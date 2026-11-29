@@ -133,6 +133,10 @@ not suggested engine or reviewer defaults:
 `merge_policy`: `merge` or `wait`. Both engine fields accept `claude` or
 `copilot`; `workers` additionally accepts `mix`, which requires `engines.routing`
 as explicit text, e.g. `"Research: Claude; all other subordinate roles: Copilot"`.
+Use semicolon-separated `role: Claude` or `role: Copilot` assignments. Route
+research, implementation, helpers and validation explicitly (role lists may
+use commas or `and`), or use `all other subordinate roles` for the remainder.
+Any additional named role must also name its engine.
 `number_one`: `on` or `off`, always supplied by the captain.
 
 Omit `working_hours`, `merge_policy`, or `cadence` to reuse a standing answer.
@@ -156,8 +160,9 @@ fix the fields and assemble again. Remove owned temporary input files afterward.
 
 Every work order explicitly names the chosen engine split, because the
 recorded engine table does **not** drive worker spawns. It states the chosen
-Number One setting; OFF is **verified from `config.json`, never from a verb's
-output**. It always includes headless operation; a heartbeat tracking helper
+Number One setting and instructs the recipient to **verify that setting in
+`config.json`, never from a verb's output**; assembly does not perform that
+verification. It always includes headless operation; a heartbeat tracking helper
 progress, stalled-helper restart, orphaned processes and temp dirs, disk growth
 and process count; standups with pictures at the agreed cadence in ONE updated
 artifact; a stop-and-ask list; and ownership-scoped cleanup.

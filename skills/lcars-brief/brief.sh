@@ -16,11 +16,12 @@ REQUIRED = {
     "orchestrator engine": r"The orchestrator is (?:Claude|Copilot);",
     "worker engines": r"everything beneath it runs on (?:Claude|Copilot|a mix \([^\n)]+\))\.",
     "Number One choice": r"Number One (?:on|off):",
-    "config verification": "verified from `config.json`, never from a verb's output",
+    "config verification": "verify this setting in `config.json`, never from a verb's output",
     "headless": "Headless always.",
     "helper progress": "report progress per helper;",
     "stalled-helper restart": "detect and restart stalled helpers",
-    "orphans": "orphaned processes and temp dirs",
+    "orphans": "orphaned processes",
+    "temporary directories": "temp dirs",
     "disk growth": "disk growth",
     "process count": "overall process count",
     "standup cadence": r"Standup every [^\n:]+:",
@@ -39,16 +40,38 @@ FORBIDDEN = {
 }
 
 
+def validate_routing(routing):
+    required = {"research", "implementation", "helpers", "validation"}
+    routed = set()
+    for clause in routing.split(";"):
+        roles, separator, engine = clause.strip().partition(":")
+        if not separator or engine.strip().lower() not in ("claude", "copilot"):
+            raise ValueError("unrouted worker roles: " + (roles.strip() or "unnamed role") +
+                             " (name Claude or Copilot after ':')")
+        roles = roles.strip().lower()
+        if roles == "all other subordinate roles":
+            routed.update(required)
+        else:
+            names = re.split(r"\s*,\s*|\s+and\s+", roles)
+            if any(not name for name in names):
+                raise ValueError("unrouted worker roles: unnamed role")
+            routed.update(names)
+    missing = required - routed
+    if missing:
+        raise ValueError("unrouted worker roles: " + ", ".join(sorted(missing)))
+
+
 def validate(prompt):
     problems = []
     for name, phrase in REQUIRED.items():
         pattern = phrase if name in (
             "orchestrator engine", "worker engines", "Number One choice",
             "standup cadence") else re.escape(phrase)
-        if name == "config verification" and "Number One off:" not in prompt:
-            continue
         if not re.search(pattern, prompt):
             problems.append("missing required item: " + name)
+    for routing in re.findall(
+            r"everything beneath it runs on a mix \(([^\n)]+)\)\.", prompt):
+        validate_routing(routing)
     normalized = prompt.translate(str.maketrans({
         "\u2019": "'", "\u2018": "'",
         **{chr(code): "-" for code in range(0x2010, 0x2016)},
@@ -268,9 +291,9 @@ def assemble(data):
             orchestrator, workers),
         "Enforce this split in every actual worker spawn; the recorded engine "
         "table does NOT drive the worker-spawn path. Do not silently substitute engines.",
-        ("Number One off: verified from `config.json`, never from a verb's output "
-         "(.git/lcars/config.json)." if number_one == "off" else
-         "Number One on: enable the chosen reviewer in .git/lcars/config.json."),
+        "Number One {}: {}verify this setting in `config.json`, never from a verb's output "
+        "(.git/lcars/config.json).".format(
+            number_one, "enable the chosen reviewer; then " if number_one == "on" else ""),
         "Headless always.",
         "Heartbeat: report progress per helper; detect and restart stalled helpers "
         "after preserving their evidence.",

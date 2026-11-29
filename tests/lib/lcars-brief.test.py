@@ -1,4 +1,4 @@
-"""Public script controls; fixtures and mutants stay under .s380/."""
+"""Public script controls; fixtures and mutants stay under .s380-f1/."""
 import json
 import os
 from pathlib import Path
@@ -15,11 +15,12 @@ REQUIRED = (
     ("orchestrator engine", "The orchestrator is Claude;"),
     ("worker engines", "everything beneath it runs on Copilot."),
     ("Number One choice", "Number One off:"),
-    ("config verification", "verified from `config.json`, never from a verb's output"),
+    ("config verification", "verify this setting in `config.json`, never from a verb's output"),
     ("headless", "Headless always."),
     ("helper progress", "report progress per helper;"),
     ("stalled-helper restart", "detect and restart stalled helpers"),
-    ("orphans", "orphaned processes and temp dirs"),
+    ("orphans", "orphaned processes"),
+    ("temporary directories", "temp dirs"),
     ("disk growth", "disk growth"),
     ("process count", "overall process count"),
     ("standup cadence", "Standup every 30 minutes:"),
@@ -64,8 +65,8 @@ def fields():
 
 class Brief(unittest.TestCase):
     def setUp(self):
-        (ROOT / ".s380").mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=ROOT / ".s380", prefix="brief-")
+        (ROOT / ".s380-f1").mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=ROOT / ".s380-f1", prefix="brief-")
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         self.repo = self.directory / "repo"
@@ -137,6 +138,20 @@ class Brief(unittest.TestCase):
                 self.assertIn(phrase, result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_temp_directory_and_orphan_monitoring_have_distinct_refusals(self):
+        assembled = self.assemble()
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        for phrase, missing, present in (
+            ("temp dirs", "temporary directories", "orphans"),
+            ("orphaned processes", "orphans", "temporary directories"),
+        ):
+            with self.subTest(missing=missing):
+                result = self.validate(assembled.stdout.replace(phrase, "[removed]"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("missing required item: " + missing, result.stderr)
+                self.assertNotIn("missing required item: " + present, result.stderr)
+
     def test_assembly_validates_before_publishing_any_text(self):
         data = fields()
         data["slice"] = "Build it; use LCARS"
@@ -172,7 +187,9 @@ class Brief(unittest.TestCase):
             data = fields()
             data["engines"] = {"orchestrator": orchestrator, "workers": workers}
             if workers == "mix":
-                data["engines"]["routing"] = "Research: Claude; implementation: Copilot"
+                data["engines"]["routing"] = (
+                    "Research: Claude; implementation: Copilot; "
+                    "helpers: Copilot; validation: Claude")
             data["number_one"] = number_one
             result = self.assemble(data)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -180,7 +197,8 @@ class Brief(unittest.TestCase):
                           result.stdout)
             self.assertIn("Number One " + number_one + ":", result.stdout)
             self.assertIn("everything beneath it runs on " + (
-                "a mix (Research: Claude; implementation: Copilot)."
+                "a mix (Research: Claude; implementation: Copilot; "
+                "helpers: Copilot; validation: Claude)."
                 if workers == "mix" else workers.capitalize() + "."), result.stdout)
             if number_one == "on":
                 self.assertNotIn("Number One off", result.stdout)
@@ -197,6 +215,78 @@ class Brief(unittest.TestCase):
         result = self.assemble(data)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("routing", result.stderr)
+
+    def test_incomplete_engine_routing_names_unrouted_roles(self):
+        assembled = self.assemble()
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        routes = {
+            "research": "Claude", "implementation": "Copilot",
+            "helpers": "Copilot", "validation": "Claude",
+        }
+        cases = [("Research: Claude", ("implementation", "helpers", "validation"))]
+        cases.extend(
+            ("; ".join(role + ": " + engine for role, engine in routes.items()
+                       if role != missing), (missing,))
+            for missing in routes)
+        cases.append((
+            "Research: Claude; implementation: Copilot; helpers: Copilot; validation:",
+            ("validation",)))
+        for routing, missing in cases:
+            with self.subTest(routing=routing):
+                data = fields()
+                data["engines"].update(workers="mix", routing=routing)
+                edited = assembled.stdout.replace(
+                    "everything beneath it runs on Copilot.",
+                    "everything beneath it runs on a mix (" + routing + ").")
+                for result in (self.assemble(data), self.validate(edited)):
+                    self.assertNotEqual(result.returncode, 0, routing + " was accepted")
+                    self.assertEqual(result.stdout, "")
+                    for role in missing:
+                        self.assertIn(role, result.stderr.lower())
+
+    def test_complete_mixed_engine_routing_is_accepted(self):
+        assembled = self.assemble()
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        for routing in (
+            "Research: Claude; implementation: Copilot; helpers: Copilot; validation: Claude",
+            "Research: Claude; all other subordinate roles: Copilot",
+            "Research: Copilot; implementation, helpers and validation: Claude",
+        ):
+            with self.subTest(routing=routing):
+                data = fields()
+                data["engines"].update(workers="mix", routing=routing)
+                result = self.assemble(data)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("a mix (" + routing + ").", result.stdout)
+                edited = assembled.stdout.replace(
+                    "everything beneath it runs on Copilot.",
+                    "everything beneath it runs on a mix (" + routing + ").")
+                self.assertEqual(self.validate(edited).returncode, 0)
+
+    def test_number_one_verification_is_an_instruction_for_the_chosen_setting(self):
+        for setting in ("off", "on"):
+            with self.subTest(setting=setting):
+                data = fields()
+                data["number_one"] = setting
+                self.assertFalse((self.repo / ".git/lcars/config.json").exists())
+                result = self.assemble(data)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                instruction = next(line for line in result.stdout.splitlines()
+                                   if line.startswith("Number One "))
+                self.assertTrue(instruction.startswith("Number One " + setting + ":"))
+                self.assertIn(
+                    "verify this setting in `config.json`, never from a verb's output",
+                    instruction)
+                self.assertIn(".git/lcars/config.json", instruction)
+                self.assertNotIn("verified from", instruction)
+                self.assertEqual(self.validate(result.stdout).returncode, 0)
+                edited = result.stdout.replace(
+                    instruction, "Number One " + setting +
+                    ": verified from `config.json`, never from a verb's output "
+                    "(.git/lcars/config.json).")
+                refused = self.validate(edited)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("config verification", refused.stderr)
 
     def test_standing_answers_survive_second_run_without_reasking_hours(self):
         self.assertEqual(self.run_script("defaults", "show").stdout, "{}\n")
@@ -304,8 +394,22 @@ def mutations():
          "test_assembly_validates_before_publishing_any_text", {}),
         ("engine choice", 'orchestrator, workers),', '"Claude", "Copilot"),',
          "test_engines_and_number_one_are_explicit_choices", {}),
-        ("Number One choice", 'if number_one == "off" else',
-         'if True else', "test_engines_and_number_one_are_explicit_choices", {}),
+        ("Number One choice",
+         'number_one = choice(data.get("number_one"), ("on", "off"), "number_one")',
+         'number_one = "off"', "test_engines_and_number_one_are_explicit_choices", {}),
+        ("D1 conflated monitoring refusal",
+         '    "orphans": "orphaned processes",\n    "temporary directories": "temp dirs",',
+         '    "orphans": "orphaned processes and temp dirs",',
+         "test_temp_directory_and_orphan_monitoring_have_distinct_refusals", {}),
+        ("D2 incomplete routing accepted", "        validate_routing(routing)",
+         "        pass", "test_incomplete_engine_routing_names_unrouted_roles", {}),
+        ("D2 complete mixed routing refused", "        validate_routing(routing)",
+         '        raise ValueError("unrouted worker roles: research, implementation, helpers, validation")',
+         "test_complete_mixed_engine_routing_is_accepted", {}),
+        ("D3 unperformed verification claimed",
+         '"Number One {}: {}verify this setting in',
+         '"Number One {}: verified from `config.json`; {}verify this setting in',
+         "test_number_one_verification_is_an_instruction_for_the_chosen_setting", {}),
         ("no silent engine default", 'engines = data.get("engines")',
          'engines = data.get("engines", {"orchestrator": "claude", "workers": "copilot"})',
          "test_engines_and_number_one_are_explicit_choices", {}),
@@ -331,8 +435,8 @@ def mutations():
         ("forbidden normalization", "re.IGNORECASE", "0",
          "test_forbidden_spelling_variations_and_word_boundaries", {}),
     ])
-    (ROOT / ".s380").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / ".s380", prefix="mutations-") as directory:
+    (ROOT / ".s380-f1").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / ".s380-f1", prefix="mutations-") as directory:
         for index, (name, old, new, control, extra_env) in enumerate(variants):
             if source.count(old) != 1:
                 raise AssertionError("mutation must replace exactly one site: " + name)
