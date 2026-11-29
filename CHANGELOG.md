@@ -4,6 +4,27 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.10 — 2026-11-29
+
+### A spec-grounded ECH work order: `lcars brief` (S380)
+
+The new skill interviews the captain briefly, proposes slices from the spec,
+and cites chunk dependencies, test budgets, safeguards, UI work and the exit
+test. Engines and Number One are explicit choices, not author-specific defaults.
+Working hours, projects directory, merge policy and standup cadence are remembered
+under `.git/lcars/`.
+
+The bundled script assembles text deterministically, computes dependency-graph
+width, adds URL handoff and holodeck-first steps where needed, and checks the
+finished output before publishing any text. Missing operating safeguards and
+restated harness-default phrases are named refusals. Public CLI controls include
+broken variants for every required-content check and forbidden phrase, engine
+choices, deterministic assembly, and standing-answer persistence.
+
+The interview and accuracy of spec interpretation remain model responsibilities;
+the script checks declared fields and text contracts, not semantic compliance by
+a future ECH. No HTML renderer is included.
+
 ## 2026.11.9 — 2026-11-25
 
 ### Refuse unsafe merges at the adapter; name runnable next steps (S377)
