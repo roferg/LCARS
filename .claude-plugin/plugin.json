@@ -5,6 +5,7 @@
     "./skills/lcars-adopt",
     "./skills/lcars-answer",
     "./skills/lcars-approve",
+    "./skills/lcars-brief",
     "./skills/lcars-ech",
     "./skills/lcars-eeh",
     "./skills/lcars-feedback",

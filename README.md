@@ -162,8 +162,7 @@ has no PR of its own and ships via its parent, `lcars resolve-logs <parent>`.
 
 ## The commands
 
-In the order you meet them. `lcars-…` names are real programs; the rest are
-skills you ask your AI CLI for, inside the repo.
+In the order you meet them. `lcars-…` are programs; the rest are skills.
 
 - `lcars init` — per-repo setup — local state and the GitHub labels. Once.
 - `lcars-viewscreen` — open the board (alias `lcars-serve`).
@@ -172,10 +171,11 @@ skills you ask your AI CLI for, inside the repo.
 - `lcars status` — the board in a terminal; `--watch` follows a run live.
 - `lcars answer` — the one inbox for everything waiting on you, approve included.
 - `lcars-launch` — start a Mission's app so you can look at it; `--stop` ends it.
-- `lcars log` / `lcars resolve-logs` — describe bugs you found, each becoming a linked bug Mission; then drive them all to **one** re-verify gate.
+- `lcars log` / `lcars resolve-logs` — describe bugs you found, each becoming a linked bug Mission, then drive them to **one** re-verify gate.
 - `lcars pause` / `lcars resume` — stop at the next safe boundary, and go again.
 - `lcars adopt <issue>` — take a Mission over on this machine from its issue alone.
 - `lcars xo` — engage or stand down Number One, and read its report.
+- `lcars brief` — interview + your spec → the work order you hand an ECH.
 - `lcars-eeh` / `lcars-ech` — the ride-along, and handing it the loop.
 - `lcars update` / `lcars version` — absorb a `git pull`, and say where you are.
 
