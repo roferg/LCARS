@@ -678,6 +678,45 @@ is the **reference** for what that subcommand composes; you do not normally run
 the `impl-*` subcommands by hand. The script owns every mechanical, testable
 handoff.
 
+### Defer an unlanded ticket instead of retrying it
+
+```bash
+bash ~/.claude/skills/lcars-run/run.sh defer-ticket \
+  --mission <id> --ticket <ticket-id> --detail "<why this should wait>"
+```
+
+This mechanical command runs only at **Implement**, with the driver stopped.
+If a driver is live, the refusal prints the real `pause.sh pause` invocation;
+pause and wait for the safe boundary first. Standalone ticket workers must
+also have finished before deferring. No worker is hired and no branch is created.
+
+The ticket leaves both active plans and its wave, so `impl-status` can expose the
+remaining work. Empty waves are removed without regrouping other tickets.
+The original plans, PRD, manifest, proof attempts and supporting inputs are
+archived under `deferrals/<ticket-id>/`, not deleted. Both Mission states record
+the reason, original ticket id, source issue, and destination/source Mission.
+
+The follow-on is a **local-only Mission**, named `<origin>-defer-<ticket-id>`,
+parked awaiting-human at Schedule with the already-approved ticket. It does not
+open, close or reparent GitHub issues; the existing issue number remains in the
+audit record. Its spec and acceptance criteria retain their original JSON bytes;
+`source/ticket.json` also retains the original dependency list. Dependencies on
+origin tickets become explicitly recorded external prerequisites, not dangling
+edges in the one-ticket follow-on. Wait for the origin to land and its base to
+be updated, then use the printed **real `respond.sh answer` command** to release
+the follow-on. Its eventual branch is created by the normal Implement driver.
+
+Deferral **refuses any ticket with dependents**, naming every direct dependent;
+it never silently severs their graph. It also refuses green/delivered tickets,
+recorded ticket commits, the initialization scaffold (using wave order), the last
+ticket, unknown tickets, existing destinations, and unrelated human gates.
+Only a gate for the deferred ticket is cleared. An explicitly paused origin
+stays paused; use the existing `pause.sh resume <id>` after deferring.
+`implement-ticket` refuses a retry of the deferred ticket in its origin before
+resolving a worker, and names its follow-on.
+An interrupted filesystem write may leave an archive for inspection; do not
+overwrite it or re-file the chunk to hide it.
+
 ### STEP 1 — Find the current wave
 
 Ask the script which wave to build and which of its tickets still need work:

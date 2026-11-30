@@ -24067,6 +24067,27 @@ $cqhint"
   die "the Plan Review worker produced a verdict that failed validation after $MAX_WORKER_TRIES attempt(s) — Stage stopped, no advance."
 }
 
+cmd_defer_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "${EV_DETAIL//[[:space:]]/}" ] || die "deferral needs a reason — pass --detail <reason>."
+  local pause_cmd rc=0
+  printf -v pause_cmd 'bash %q pause %q' "$SKILL_DIR/../lcars-pause/pause.sh" "$MISSION_ID"
+  acquire_driver_lock || die "a driver is running for $MISSION_ID — run $pause_cmd and wait for it to stop before deferring."
+  if mission_is_initialization && init_is_scaffold_ticket "$TICKET"; then
+    die "cannot defer the initialization scaffold: later tickets need its runner."
+  fi
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
+    "$MISSION_DIR" "$TICKET" "$EV_DETAIL" "$SELF" "$RESPOND_SCRIPT" || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  if [ "$(json_raw "$STATE" awaitingHuman)" != "true" ]; then
+    gh_relabel "lcars:implement" "lcars:awaiting-human"
+    [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+  fi
+  return 0
+}
+
 # === Stage driver: Implement (one ticket) ==================================
 # S133: ONE cold unified TDD worker per ticket — it writes the tests AND the
 # code, in-tree, and the harness proves the work AFTERWARDS with the S132 gates
@@ -24076,6 +24097,13 @@ $cqhint"
 cmd_implement_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  local deferred="$MISSION_DIR/deferrals/$TICKET/deferral.json" destination
+  if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
+      && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
+        | awk -F'\t' -v ticket="$TICKET" '$1==ticket{found=1} END{exit !found}'; then
+    destination="$(json_str "$deferred" toMission)"
+    die "ticket $TICKET was deferred to $destination; it is no longer active here. Continue the origin with: $(drive_hint)"
+  fi
   require_worker
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -f "$MISSION_DIR/approved-plan.json" ] || die "no approved-plan.json — Schedule has not run."
@@ -27253,7 +27281,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|drive|emit-event)
+  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|drive|emit-event)
     [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
 esac
 
@@ -27283,6 +27311,7 @@ case "$SUB" in
   plan-review)      cmd_plan_review ;;
   implement)        cmd_implement ;;
   implement-ticket) cmd_implement_ticket ;;
+  defer-ticket)     cmd_defer_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one
   # question). No --mission — research_agent_worker reaches no mission artifacts.
@@ -28005,5 +28034,5 @@ FSG_EOF
     [ -n "$RC_SHA" ] || die "proof-quality-floor-test needs --sha <parent-sha>."
     __qf_rc=0; proof_quality_floor "$TICKET" "$RC_SHA" "${POSARG:-$REPO_ROOT}" || __qf_rc=$?
     printf 'QFRC=%s\n' "$__qf_rc"; exit 0 ;;
-  ''|*) die "unknown subcommand '${SUB:-}'. Usage: run.sh drive --mission <id> [--step], or a single Stage. Drivers: research|validate|plan|plan-review|implement|implement-ticket|drive. Persistence: gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary." ;;
+  ''|*) die "unknown subcommand '${SUB:-}'. Usage: run.sh drive --mission <id> [--step], or a single Stage. Drivers: research|validate|plan|plan-review|implement|implement-ticket|drive. Persistence: gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|defer-ticket." ;;
 esac

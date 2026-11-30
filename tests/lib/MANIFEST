@@ -31,6 +31,8 @@
 100644 tests/lib/chunking-decision-mutations.py     exercised  chunking-decision — broken variants, one designated control each
 100644 tests/lib/chunking-decision.test.py          exercised  chunking-decision — the suite body
 100644 tests/lib/declared-inputs.py                 exercised  declared-inputs — temporary Schedule/Respond fixtures
+100644 tests/lib/defer-ticket-mutations.py         exercised  defer-ticket-mutations — broken variants, one designated public control each
+100644 tests/lib/defer-ticket.test.py              exercised  defer-ticket — public command preservation, graph and refusal controls
 100644 tests/lib/doc_claims.py                      exercised  doc-claims — the claim reader
 100644 tests/lib/drive-reanchor.py                  exercised  drive-reanchor — real drive boundary with local git and fake workers
 100755 tests/lib/drive-rig.sh                       exercised  establish-vision, foundation-gate

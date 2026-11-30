@@ -4,6 +4,29 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.11 — 2026-11-30
+
+### Defer a ticket without re-filing its chunk (S381)
+
+`run.sh defer-ticket --mission <id> --ticket <id> --detail "<reason>"`
+moves an unlanded leaf ticket out of the active plans and waves into a parked,
+local-only follow-on Mission. Original spec/criteria bytes, manifests, proof
+attempts and source artifacts are archived; both Mission states record why,
+where, the source issue, and the original dependencies. External prerequisites
+are recorded explicitly, and the follow-on waits for the origin to land.
+
+Dependents are a named refusal, never silently detached. Delivered/committed
+tickets, initialization scaffolds, the last ticket, unrelated human gates,
+wrong stages, existing destinations and live drivers also refuse. Hints name
+actual scripts and verbs and work from a foreign repo. No worker or branch is
+created by deferral; no GitHub issue is opened, closed or reparented.
+The old `implement-ticket` route refuses a deferred origin ticket before
+resolving a worker, rather than buying another retry without an active spec.
+
+Public-command tests drive real on-disk multi-ticket Missions, including an
+initialization Mission, preservation, runnable remaining waves, follow-on
+scheduling and refusals. Broken variants exercise every control.
+
 ## 2026.11.10 — 2026-11-29
 
 ### A spec-grounded ECH work order: `lcars brief` (S380)
