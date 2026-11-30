@@ -4,6 +4,21 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.15 — 2026-11-30
+
+### Pin the ECH's Runway lessons with mutation controls (S385)
+
+The ECH operating brief and shared orchestration authority now carry the seven
+Runway behavioural lessons, each with its reason and measured cost, assigned to
+one owner rather than restated across both files. The existing observation rule
+retains its prior incident evidence alongside the repeat failure.
+
+The fast, offline `ech-runway-rules` suite checks obligation facets and
+paragraph-local evidence rather than document snapshots. Its default run removes
+each rule, reason, cost and individual facet, duplicates each rule into the other
+authority, and accepts harmless formatting/paraphrase changes. It protects the
+written contract; it does not claim to enforce a live model's obedience.
+
 ## 2026.11.14 — 2026-11-30
 
 ### Name ticket-park exits and lifetime retries (S384)
