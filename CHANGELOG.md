@@ -4,6 +4,24 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.13 — 2026-11-30
+
+### Refuse unwaivable initialization tickets at Plan (S383)
+
+`plan-save`, the first complete structured ticket-list boundary, rejects
+non-scaffold flip-flop waivers before Plan Review or Implement, including on
+the final planning attempt. It names every offending ticket, explains the
+scaffold-only exception, and directs the captain to fold or split the work.
+The diagnostic also names the verified `defer-ticket` recovery command while
+explicitly limiting it to Implement.
+
+Test-only browser journeys must state their red-on-parent proof plan rather
+than assume a waiver. This bounded preventive check accepts a genuine proof
+declaration, product-changing browser slices, the scaffold waiver, and normal
+missions; it does not replace Implement's proof gates. Public `plan-save`
+controls include an opt-in `--mutations` run that builds broken variants for
+both refusal and acceptance.
+
 ## 2026.11.12 — 2026-11-30
 
 ### Judge proof by runner behaviour (S382)

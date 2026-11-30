@@ -5489,6 +5489,10 @@ cmd_plan_save() {
   # which is the strict reading.
   validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
     "${FINAL_ATTEMPT:-0}" 2>"$_verr" || _vrc=$?
+  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
+      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
+  fi
   if [ "$_vrc" -eq 0 ]; then
     # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
     # half-formed plan is never failed twice for the same thing, and so a

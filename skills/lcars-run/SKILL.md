@@ -413,6 +413,13 @@ required field, including the rationale, so the Stage will re-dispatch the worke
 and ultimately stop rather than advance on a half-formed plan. On success the
 driver prints `PLAN: advanced` and a `⊘ isolated` marker.
 
+For initialization missions, `plan-save` refuses non-scaffold flip-flop waivers
+before persisting the plan. Test-only browser journeys also need an explicit
+red-on-parent proof plan (`flipFlop: "expected"` plus `flipFlopReason`), or must
+be folded into a behaviour-changing slice / split into a follow-on mission.
+The scaffold waiver and normal missions are unchanged. This check is preventive;
+Implement still proves every declared result.
+
 **Report:** how many tickets the plan holds (`plan.json`) and that the Mission is
 now at **Plan Review**. (On a Plan Review loop-back, this same driver re-runs; the
 fresh Planner worker reads the latest `plan-review-<round>.json` objections

@@ -40,6 +40,7 @@
 100644 tests/lib/front-door-findings.test.py        exercised  front-door-findings
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
 100644 tests/lib/home_marks_guard.py                exercised  lcars-xo-selfrun
+100644 tests/lib/initialization-plan.py             exercised  initialization-plan — public Plan admission and opt-in broken variants
 100644 tests/lib/landing_forbidden_cures.py         exercised  lcars-xo-landing
 100644 tests/lib/lcars-brief.test.py               exercised  lcars-brief — public CLI controls and broken variants
 100644 tests/lib/lcars-ech-continuity.test.py       exercised  lcars-ech
