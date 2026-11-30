@@ -4,6 +4,30 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.12 — 2026-11-30
+
+### Judge proof by runner behaviour (S382)
+
+Proof legs no longer infer scope support from a literal variable in the test
+command: environment-reading dispatchers get the same empty-scope control as
+inline commands. A parent runner's positive executed-method count takes
+precedence over package-manager failure trailers; genuinely dead runners
+remain inconclusive.
+On per-file legs, only the failing invocation supplies that classification:
+an earlier sibling's passing count cannot hide a later launch failure.
+
+An unreadable multi-file runner falls through to ablation instead of being
+refused by grammar name. When counts remain unavailable, each file must pass
+alone, fail with that file moved aside, and pass again after restoration.
+Unchanged outcomes, empty selections, launch failures and incomplete
+measurements receive no attribution. Count comparisons remain explicitly
+unavailable; no positive-count Playwright parser was added.
+Skipped-only summaries remain zero evidence, including in file probes; positive
+Playwright counts deliberately remain unreadable.
+
+Real Playwright, pnpm/Vitest workspace and environment-dispatcher controls
+exercise both acceptance and refusal, with one broken variant per control.
+
 ## 2026.11.11 — 2026-11-30
 
 ### Defer a ticket without re-filing its chunk (S381)

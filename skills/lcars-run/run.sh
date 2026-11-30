@@ -12964,6 +12964,7 @@ proof_python_imports() { # root evidence-directory rels -> declared paths whose 
 }
 proof_file_scope_exec() { # run_dir cmd scope-abs [secs]
   PROOF_FILE_EXEC=""; PROOF_FILE_EXEC_RC=""; PROOF_FILE_IMPORTED=""; PROOF_FILE_COLLECTED_ZERO=""
+  PROOF_FILE_OUT=""
   local rd="$1" cmd="$2" sc="$3" secs="${4:-500}" of rc=0 cout observed evidence rawcmd="$2"
   case "$secs" in ''|*[!0-9]*) secs=500 ;; esac
   [ -n "$rd" ] && [ -n "$cmd" ] && [ -n "$sc" ] || return 0
@@ -12979,6 +12980,7 @@ proof_file_scope_exec() { # run_dir cmd scope-abs [secs]
   PROOF_FILE_EXEC_RC="$rc"
   if [ "$rc" != 124 ]; then
     cout="$(cat "$of" 2>/dev/null)"
+    PROOF_FILE_OUT="$cout"
     PROOF_FILE_EXEC="$(proof_executed_count_ext "$cout")"
     if [ "$rc" -eq 0 ] && [ "$PROOF_FILE_EXEC" = "unittest 0" ] \
        && printf '%s\n' "$cout" | grep -q '^Ran 0 tests in ' \
@@ -13012,9 +13014,8 @@ proof_decl_file_is_empty() { # abs-path
 }
 # PROOF_DECL_METHOD  how the accounting was attempted:
 #   leg-invocations    read off the leg's own per-file invocations (no extra run)
-#   ablation           the testCommand re-run with the LEG'S OWN SCOPE and the
-#                      declared file moved aside, once per declared file
-#   unreadable-runner  the runner prints no test count — refused BY NAME
+#   ablation           count delta with the leg's own scope; without a count,
+#                      file-scoped present/absent/restored exit statuses
 #   unscoped-command   the leg ran the full suite with no narrowing — refused
 #   not-applicable     nothing to account for, or no re-runnable testCommand
 #                      exists (the native lane: LEDGERED, see below)
@@ -13117,7 +13118,7 @@ proof_declared_accounting() { # wt rels kind leg-exec exec-each run_dir raw_cmd 
   local wt="$1" rels="$2" scope_rels="$2" kind="$3" legexec="$4" execeach="$5"
   local rundir="$6" rawcmd="$7" budget="$8" legrc="${9:-0}"
   local n legn legrunner rel idx c crunner sum=0 names
-  local hold="" held="" scope="" contrib tmo="" anc="" sym=""
+  local hold="" held="" scope="" contrib tmo="" anc="" sym="" countless="" absent_rc="" absent_env=""
   local imported="${PROOF_LEG_IMPORTED:-}" actual_imported="${PROOF_LEG_MODULES:-}"
   local PROOF_IMPORT_RELS="$rels" PROOF_IMPORT_ROOT="$wt" used_rel
   # Probes must confirm calls in the actual leg, never create their own credit.
@@ -13215,11 +13216,7 @@ PDA_EMPTY
   # the ablation lane could read one, the un-ablated leg is measured ONCE more
   # with the extended reader, and the whole arithmetic is then done in THAT
   # reader's numbers — baseline and ablations read by the same grammar, never
-  # mixed. It costs one extra run, and only on a repo that would otherwise be
-  # refused outright. A genuinely countless runner (a quiet CI wrapper printing
-  # ALL GREEN / SUITE FAILED, go, cargo) stays unreadable here too and falls
-  # straight through to the refusal below, so D9's `uncountable` path is
-  # untouched.
+  # mixed. When neither reader understands it, use exit-status ablation instead.
   case "$legn" in
     ''|*[!0-9]*)
       if [ "$kind" = ancestor ]; then
@@ -13240,43 +13237,16 @@ PDA_EMPTY
   esac
   case "$legn" in
     ''|*[!0-9]*)
-      # NO NUMBER EXISTS ANYWHERE, so no arithmetic can ever account for a file.
-      #
-      # FIX ROUND 1, D1 — WHERE THIS CAUSE ACTUALLY LIVES. The first cut refused
-      # every multi-file ticket on such a repo FOREVER, and a captain-stand-in
-      # tester measured three of them — python unittest's `Ran 3 tests in
-      # 0.000s`/`OK`, TAP's `1..2`/`ok 1`, and a bare `N passed, 0 failed` — in
-      # which BOTH declared files demonstrably ran green. The number was printed
-      # right there in the output; it was this HARNESS that could not read it.
-      # So those three grammars were added to proof_executed_count and those
-      # repos are now countable, which routes them through the ablation below
-      # like any other. What is left here is the genuinely countless runner — a
-      # quiet CI wrapper printing ALL GREEN / SUITE FAILED, go, cargo — and for
-      # those the refusal stands, because arithmetic is the whole mechanism.
-      #
-      # THE n>=2 BOUND, MEASURED, NOT ASSUMED: this accounting is about
-      # ATTRIBUTION AMONG THE DECLARED FILES — which of them contributed. With
-      # exactly ONE declared file there is nothing to attribute: the leg ran one
-      # invocation and it was handed that one file. Refusing those too parked
-      # FIVE honest tickets in tests/proof-gates.test.sh (every python row whose
-      # runner is `python3 -m unittest discover`) — the same regression S308
-      # round 2 and S310 round 1 each produced by over-applying a new guard.
+      # Preserve the single-file path; multi-file accounting can still be
+      # measured without recognizing a runner's report.
       if [ "$n" -lt 2 ]; then
         PROOF_DECL_METHOD=not-applicable
         PROOF_DECL_WHY="this repo's test command printed no test count this harness can read, and the ticket declared exactly ONE test file, so there is nothing to attribute between files — the leg's one invocation was handed that one file (whether the repo's own selection then narrowed to it is the scope question the pre-check and the control own; on a countless runner that stays unproven and is LEDGERED, pre-existing)"
         return 0
       fi
-      PROOF_DECL_METHOD=unreadable-runner
-      PROOF_DECL_UNACC="$(printf '%s\n' "$rels" | grep .)"
-      PROOF_DECL_WHY="this repo's test command printed no test count in any grammar this harness can read, so there is no number in which any of the $n declared test files could be shown to have contributed even one executed test. An accounting of declared tests is arithmetic, and a runner that counts nothing cannot be counted"
-      # D5: KEYED TO THE REASON. Nothing about the ticket's FILENAMES is at
-      # issue here, and the old advice ("have the testCommand print its runner's
-      # own summary") was sent to commands that already print one — the gap was
-      # a grammar this harness did not know, which is not his to fix in his repo.
-      PROOF_DECL_FIX="Nothing about the ticket's test files is wrong here, and nothing about their NAMES: the gate needs a test COUNT and this command's output carries none it recognises. LCARS reads node:test, vitest, jest, pytest, rspec, minitest, VSTest, python unittest (\`Ran N tests\`), TAP (\`1..N\`) and a bare \`N passed, N failed\`. If the command wraps a runner and swallows its summary (printing only ALL GREEN / SUITE FAILED), let that summary through; if the runner genuinely counts nothing, expect every multi-file ticket on this repo to need the captain's own eyes at Verify."
-      return 0 ;;
+      case "$kind" in file|files|ancestor) countless=1; kind=ablation ;; esac ;;
   esac
-  if [ "$legn" -le 0 ]; then
+  if [ -z "$countless" ] && [ -n "$legn" ] && [ "$legn" -le 0 ] 2>/dev/null; then
     # Zero executed is decided by the zero-evidence refusal on its own evidence
     # — and zero executed on a RED leg is REAL evidence (a greenfield parent
     # whose staged copy dies at import). Not this check's business.
@@ -13325,7 +13295,7 @@ PDA_EMPTY
 $rels
 PDA_FILES
       ;;
-    ancestor)
+    ancestor|ablation)
       # === THE ABLATION (fix round 1 — it REPLACES the per-file re-run) =======
       # ONE invocation covered N declared files, so the per-file numbers do not
       # exist yet and have to be MEASURED. Round 1 measured them by pointing the
@@ -13451,6 +13421,18 @@ PDA_FILES
 "
           continue
         fi
+        if [ -n "$countless" ]; then
+          # Present / absent / restored, with exactly the same file scope.
+          # An ignored file or a fixed extra suite stays green when removed.
+          scope="$wt/$rel"
+          proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
+          if [ "${PROOF_FILE_EXEC_RC:-1}" -ne 0 ] || [ "${PROOF_FILE_EXEC##* }" = 0 ]; then
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=baseline-unproven"
+            PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
+"
+            continue
+          fi
+        fi
         held="$hold/held.$idx"
         if ! cp -p "$wt/$rel" "$held" 2>/dev/null; then
           PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=unmeasurable"
@@ -13465,6 +13447,9 @@ PDA_FILES
         rm -f "$wt/$rel"
         proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
         crunner="${PROOF_FILE_EXEC%% *}"; c="${PROOF_FILE_EXEC##* }"
+        absent_rc="${PROOF_FILE_EXEC_RC:-}"
+        absent_env=""
+        if [ -n "$countless" ] && red_gate_env_failure "$PROOF_FILE_OUT"; then absent_env=1; fi
         tmo=""; [ "${PROOF_FILE_EXEC_RC:-0}" = 124 ] && tmo=1
         # PUT BACK BEFORE ANYTHING ELSE IS DECIDED, so the tree the next
         # measurement runs on is the tree the leg ran on.
@@ -13491,6 +13476,19 @@ PDA_FILES
           PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
 "
           tmo=timeout
+          continue
+        fi
+        if [ -n "$countless" ]; then
+          proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
+          if [ -n "$absent_rc" ] && [ "$absent_rc" -gt 0 ] && [ "$absent_rc" -lt 124 ] \
+             && [ -z "$absent_env" ] && [ "${PROOF_FILE_EXEC_RC:-1}" -eq 0 ] \
+             && [ "${PROOF_FILE_EXEC##* }" != 0 ]; then
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=present-absent-restored"
+          else
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=outcome-unproven"
+            PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
+"
+          fi
           continue
         fi
         if [ -z "$PROOF_FILE_EXEC" ]; then
@@ -13533,7 +13531,7 @@ PDA_ANC
       # THE JOINT CHECK. Each contribution is already measured against the leg's
       # own count, so this only catches an arithmetic impossibility: the declared
       # files cannot together have contributed more tests than the leg ran.
-      if [ -z "$PROOF_DECL_UNACC" ] && [ "$sum" -gt "$legn" ] 2>/dev/null; then
+      if [ -z "$countless" ] && [ -z "$PROOF_DECL_UNACC" ] && [ "$sum" -gt "$legn" ]; then
         PROOF_DECL_UNACC="$(printf '%s\n' "$rels" | grep .)"
         PROOF_DECL_WHY="each declared test file contributed at least one test when it was moved aside, but their contributions sum to $sum while this leg executed only $legn — that is arithmetically impossible, so none of them can be treated as accounted for"
         PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
@@ -13541,10 +13539,9 @@ PDA_ANC
       fi
       ;;
     *)
-      # NO NARROWING AT ALL. `tree` is the recorded fact that this repo's
-      # testCommand never interpolates $LCARS_TESTS_DIR, so no scope can change
-      # what it runs: every per-file measurement would be the same full suite,
-      # and running N of them to discover that costs N full suites for nothing.
+      # No narrowed selection was constructed for this scope kind. Command
+      # spelling says nothing about whether an environment-reading dispatcher
+      # can narrow; file/files/ancestor are measured above instead.
       #
       # Bounded to a MULTI-FILE ticket for the same measured reason as the
       # countless-runner arm above: with one declared file there is nothing to
@@ -13579,6 +13576,9 @@ PDA_ANC
       # reason that has nothing to do with names.
       PROOF_DECL_WHY="the declared test file(s) $sym are SYMBOLIC LINKS, and this measurement will not move a symlink aside — putting one back would replace the link with a regular file and silently damage the working tree on a PASS — so no contribution could be measured for them and the declared file(s) $names stay unaccounted for"
       PROOF_DECL_FIX="Nothing about the ticket's tests is wrong here, and nothing about their NAMES: this gate refuses to mutate a symlinked test file in order to measure it. Declare the real path the link points at instead of the link itself, or make the ticket's test files regular files."
+    elif [ -n "$countless" ]; then
+      PROOF_DECL_WHY="file-scoped present/absent/restored runs did not establish a successful baseline, a non-environment failure with the file absent, and success after restoration for $names; no attribution is proven without that behavioural difference"
+      PROOF_DECL_FIX="The runner's count is unreadable, so this gate tried exit-status ablation instead. Inspect whether the testCommand selects each declared file on its own and reports failure when that selection is absent. A command that always runs extra tests or succeeds on an empty selection cannot establish this measurement; this does not imply the filenames are wrong."
     elif [ "$PROOF_DECL_METHOD" = ablation ]; then
       PROOF_DECL_WHY="taking $names out of the leg's own scope and re-running this repo's testCommand changed NOTHING about how many tests ran (or made it run MORE), so nothing the ticket wrote in those file(s) took part in this leg"
       PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
@@ -13586,6 +13586,8 @@ PDA_ANC
       PROOF_DECL_WHY="no run measured by this gate executed a single test out of $names, so nothing shows the test(s) the ticket wrote there took part in this leg"
       PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
     fi
+  elif [ -n "$countless" ]; then
+    PROOF_DECL_WHY="every declared file passed in its own scope, failed with that file moved aside, and passed again after restoration; attribution was measured by exit status without parsing a test count (per declared file: $PROOF_DECL_EACH)"
   elif [ "$PROOF_DECL_METHOD" = ablation ]; then
     PROOF_DECL_WHY="every non-excluded declared file contributed executed tests or code called during tests in a passing, positive file-scoped run; test contributions sum to $sum inside this leg's own $legn (per declared file: $PROOF_DECL_EACH)${PROOF_DECL_RECOUNT:+ — this leg's count was re-measured for the accounting as $PROOF_DECL_RECOUNT, because the gate's main grammar set could not read this runner}"
   else
@@ -13721,19 +13723,8 @@ proof_scoped_leg_run() { # leg-root rels(newline)
     intree_scopes_for "$root" "$rels" >/dev/null
     local scopes="$INTREE_SCOPES"
     PROOF_LEG_SCOPE_KIND="$INTREE_SCOPE_KIND"; PROOF_LEG_SCOPE_WHY="$INTREE_SCOPE_WHY"
-    # A testCommand that never interpolates $LCARS_TESTS_DIR cannot be narrowed
-    # by ANY scope — it runs the repo's whole suite whatever it is handed. (init
-    # warns about that at setup; until now the GATE said nothing, and the leg's
-    # artifact recorded a scope that did nothing.) So say it here, where the
-    # consequence lands, and run the command ONCE: a per-file list would re-run
-    # the same full suite once per declared file for no added information.
-    case "$PROOF_LEG_SCOPE_KIND:$cmd" in
-      files:*'$LCARS_TESTS_DIR'*|files:*'${LCARS_TESTS_DIR'*) : ;;
-      files:*)
-        scopes="$(printf '%s' "$scopes" | head -1)"
-        PROOF_LEG_SCOPE_KIND=tree
-        PROOF_LEG_SCOPE_WHY="this repo's testCommand never interpolates \$LCARS_TESTS_DIR, so NO scope can narrow it — this leg runs the repo's FULL SUITE. Make the testCommand run only \"\$LCARS_TESTS_DIR\" when it is set (\`lcars update --fix-tests\`)." ;;
-    esac
+    # A dispatcher may consume the environment without mentioning it here.
+    # The empty-scope control, not the command's spelling, proves narrowing.
     proof_say_scope "$root"
     # S148 GUARD — a scope the runner would re-interpret as a glob PATTERN (see
     # proof_scope_glob_char). Refuse the leg rather than run it: unrun is
@@ -14139,8 +14130,12 @@ proof_missing_python_modules() { # runner-output → distinct module names, one 
 # the change's NEW SYMBOLS (compile / resolution) COUNTS as proof; an env failure
 # or absent LCARS configuration in the scratch is not proof at all.
 proof_parent_red_kind() { # runner-out files-written [parent-sha tip-worktree] → kind token
-  local out="$1" files="$2" parent="${3:-}" wt="${4:-}"
-  if red_gate_env_failure "$out"; then
+  local out="$1" files="$2" parent="${3:-}" wt="${4:-}" executed
+  # A package manager's failure trailer cannot undo executed test methods.
+  # node's file-process boot failures are counted too, but are not methods.
+  executed="$(proof_executed_count "$out")"
+  if { [ -z "$executed" ] || [ "${executed##* }" -eq 0 ] \
+       || proof_node_boot_failure "$out"; } && red_gate_env_failure "$out"; then
     # S193 (D2): …unless this is the fail-first red the ticket EXISTS to produce.
     # The parent/tip facts decide it, never the phrase — see the block comment on
     # proof_fail_first_missing_module. With no facts plumbed through it is not
@@ -14449,6 +14444,13 @@ if re.search(r"^1\.\.\d+\s*$", out, re.M):
 m = re.search(r"^[^\n]*?\b(\d+) passed,\s*(\d+) failed\b", out, re.M)
 if m:
     print("bare %d" % (int(m.group(1)) + int(m.group(2)))); sys.exit(0)
+
+# A skipped-only summary supplies ZERO evidence even when positive reports
+# remain unreadable. Mixed summaries must not erase tests that did execute.
+plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", out)
+if re.search(r"^\s*[1-9]\d* skipped\s*$", plain, re.M) and not re.search(
+        r"^\s*[1-9]\d* (?:passed|failed)\b", plain, re.M):
+    print("skipped 0")
 ' 2>/dev/null
 }
 
@@ -15381,7 +15383,7 @@ $FF_PAR_REFUSED"
   # S193 (D2): the parent sha + tip worktree are passed so the kinding can ask a
   # GIT question — is the module python could not import a file this ticket ADDS?
   # — instead of deciding on the phrase. See proof_fail_first_missing_module.
-  FF_PAR_KIND="$(proof_parent_red_kind "$par_out" "$changed_src" "$parent" "$wt")"
+  FF_PAR_KIND="$(proof_parent_red_kind "$par_zero_out" "$changed_src" "$parent" "$wt")"
   if [ "$FF_PAR_KIND" = env-failure ] || [ "$FF_PAR_KIND" = configuration-red ]; then
     local redreason="the PARENT leg's runner could not start in the scratch worktree (env failure, exit $FF_PAR_RC) — a dead runner is not a red"
     if [ "$FF_PAR_KIND" = configuration-red ]; then

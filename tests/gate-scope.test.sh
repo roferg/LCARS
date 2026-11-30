@@ -1133,20 +1133,20 @@ ff "$B29" LCARS_GATE_TIMEOUT=30
   && ok "24h. the leg really is in the UNCOUNTABLE narrowing state" \
   || bad "24h. narrowing was '$(jq_ff "$B29" 'd["scopeControl"]["narrowing"]')' (expected uncountable)"
 [ "$(jq_ff "$B29" 'd["verdict"]')" = inconclusive ] \
-  && ok "24i. uncountable: INCONCLUSIVE — no count can ever account for a file" \
+  && ok "24i. uncountable: INCONCLUSIVE — the ignored file supplies no behavioural difference" \
   || bad "24i. FALSE PASS (uncountable) — verdict '$(jq_ff "$B29" 'd["verdict"]')'"
 case "$(jq_ff "$B29" 'd["reason"]')" in
-  *"no test count"*|*"no count"*) ok "24j. and it names the unreadable runner as the reason" ;;
-  *) bad "24j. the reason must say the runner prints no count: $(jq_ff "$B29" 'd["reason"]' | head -c 220)" ;;
+  *"present/absent/restored"*) ok "24j. and it names the attempted behavioural measurement" ;;
+  *) bad "24j. the reason must name the failed ablation: $(jq_ff "$B29" 'd["reason"]' | head -c 220)" ;;
 esac
 
-# --- 24k-l. TREE / not-narrowed: the testCommand ignores the scope. -------
+# --- 24k-l. The control proves that the testCommand ignores the scope. ----
 B30="$(mkbase --files 2 --sleep 0 --tip spec2red)"
 cfg_set_testcmd "$B30" 'node --test --test-concurrency=1 $(find tests -name "*.test.js")'
 ff "$B30" LCARS_GATE_TIMEOUT=30
-[ "$(jq_ff "$B30" 'd["scopeControl"]["narrowing"]')" = not-narrowed ] \
-  && ok "24k. the leg really is in the NOT-NARROWED state (an unscoped testCommand)" \
-  || bad "24k. narrowing was '$(jq_ff "$B30" 'd["scopeControl"]["narrowing"]')' (expected not-narrowed)"
+[ "$(jq_ff "$B30" 'd["scopeControl"]["narrowing"]')" = unproven ] \
+  && ok "24k. the control measured an UNPROVEN narrowing (an unscoped testCommand)" \
+  || bad "24k. narrowing was '$(jq_ff "$B30" 'd["scopeControl"]["narrowing"]')' (expected unproven)"
 [ "$(jq_ff "$B30" 'd["verdict"]')" = inconclusive ] \
   && ok "24l. tree: INCONCLUSIVE — a full-suite run cannot show a declared file ran" \
   || bad "24l. FALSE PASS (tree) — verdict '$(jq_ff "$B30" 'd["verdict"]')', executed $(jq_ff "$B30" 'd["executed"]')"
@@ -1278,9 +1278,9 @@ ff "$B37" LCARS_GATE_TIMEOUT=30
 [ "$(jq_ff "$B37" 'd["verdict"]')" = inconclusive ] \
   && ok "25e. and the D9 shape on that SAME countable-now repo is STILL refused" \
   || bad "25e. FALSE PASS — curing D1 opened the D9 shape: verdict '$(jq_ff "$B37" 'd["verdict"]')'"
-# A genuinely countless runner (the quiet CI wrapper) is still refused BY NAME.
-[ "$(jq_ff "$B29" 'd["declaredRan"]["method"]')" = unreadable-runner ] \
-  && ok "25f. a genuinely countless runner is still refused by name" \
+# A countless runner must attempt ablation, not refuse by grammar name.
+[ "$(jq_ff "$B29" 'd["declaredRan"]["method"]')" = ablation ] \
+  && ok "25f. a genuinely countless runner falls through to behavioural ablation" \
   || bad "25f. declaredRan.method was '$(jq_ff "$B29" 'd["declaredRan"]["method"]')'"
 
 # --- 25g-i. D2: the repo whose test command always runs a FIXED EXTRA SUITE.
@@ -1380,8 +1380,8 @@ case "$(jq_ff "$B29" 'd["reason"]')" in
   *) ok "25r. and it does not advise printing a summary the command already prints" ;;
 esac
 case "$(jq_ff "$B30" 'd["reason"]')" in
-  *"the way the existing selection expects"*) bad "25s. the unscoped-command refusal still advises renaming files" ;;
-  *) ok "25s. and the unscoped-command refusal does not advise renaming files either" ;;
+  *"EMPTY directory"*) ok "25s. the unscoped command is refused by measured empty-scope evidence" ;;
+  *) bad "25s. the refusal lost its behavioural scope evidence" ;;
 esac
 # --- 25t. the ancestor refusal — the one the rename advice DOES explain —
 #          still carries it.
