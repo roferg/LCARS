@@ -46,10 +46,16 @@ def externalize_dependencies(raw):
         pos = end
 
 
-def defer(mission, ticket_id, reason, run_script, respond_script):
+def check_eligible(mission, ticket_id, run_script, respond_script):
     state = load(mission / "state.json")
+    if state.get("stage") != "implement":
+        raise ValueError("ticket deferral applies only in Implement")
     plan_bytes = (mission / "approved-plan.json").read_bytes()
     plan = json.loads(plan_bytes)
+    waves = load(mission / "waves.json")
+    first = next((t["id"] for w in waves for t in w["tickets"]), None)
+    if state.get("missionType") == "initialization" and ticket_id == first:
+        raise ValueError("cannot defer the initialization scaffold: later tickets need its runner")
     ticket = next((t for t in plan if t["id"] == ticket_id), None)
     if ticket is None:
         raise ValueError(f"no ticket {ticket_id} in approved-plan.json")
@@ -75,12 +81,20 @@ def defer(mission, ticket_id, reason, run_script, respond_script):
             answer = shlex.join(["bash", respond_script, "answer", "--mission",
                                  state["id"], "--answer", "<direction>"])
             raise ValueError(f"unrelated human gate: answer it with {answer} first")
-    waves = load(mission / "waves.json")
     follow_id = f"{state['id']}-defer-{ticket_id}"
     follow = mission.parent / follow_id
     archive = mission / "deferrals" / ticket_id
     if follow.exists() or archive.exists():
         raise ValueError("deferral destination/archive already exists; inspect it before retrying")
+    if not any(t["id"] == ticket_id for w in waves for t in w["tickets"]):
+        raise ValueError(f"{ticket_id} is absent from waves.json")
+    return state, plan_bytes, plan, ticket, waves, follow, archive
+
+
+def defer(mission, ticket_id, reason, run_script, respond_script):
+    state, plan_bytes, plan, ticket, waves, follow, archive = check_eligible(
+        mission, ticket_id, run_script, respond_script)
+    follow_id = follow.name
     record = {
         "ticketId": ticket_id, "fromMission": state["id"],
         "toMission": follow_id, "reason": reason,
@@ -183,8 +197,15 @@ def defer(mission, ticket_id, reason, run_script, respond_script):
 
 
 if __name__ == "__main__":
+    checking = sys.argv[1:2] == ["--check"]
     try:
-        defer(Path(sys.argv[1]), *sys.argv[2:6])
-    except (OSError, ValueError, KeyError, StopIteration, IndexError) as error:
+        if checking:
+            check_eligible(Path(sys.argv[2]), *sys.argv[3:6])
+        else:
+            defer(Path(sys.argv[1]), *sys.argv[2:6])
+    except ValueError as error:
+        print(f"lcars run defer-ticket: {error}", file=sys.stderr)
+        sys.exit(3 if checking else 1)
+    except (OSError, KeyError, StopIteration, IndexError) as error:
         print(f"lcars run defer-ticket: {error}", file=sys.stderr)
         sys.exit(1)

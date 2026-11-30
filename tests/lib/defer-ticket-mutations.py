@@ -113,7 +113,7 @@ MUTATIONS = [
 
 
 def main():
-    scratch = ROOT / ".s381"
+    scratch = Path(os.environ.get("LCARS_TEST_SCRATCH", ROOT / ".s381"))
     scratch.mkdir(exist_ok=True)
     baseline = subprocess.run(
         ["python3", "tests/lib/defer-ticket.test.py"], cwd=ROOT,
@@ -146,6 +146,16 @@ def main():
                 command = driver[start:end]
                 assert command.count(old) == 1, (name, old)
                 driver = driver[:start] + command.replace(old, new) + driver[end:]
+                # Scope is also checked by the predicate shared with park advice.
+                if name == "allow-wrong-stage":
+                    scope = 'if state.get("stage") != "implement":'
+                    assert helper.count(scope) == 1, (name, scope)
+                    helper = helper.replace(scope, "if False:")
+                if name in ("allow-init-scaffold", "ignore-wave-scaffold-order"):
+                    scope = ('if state.get("missionType") == "initialization" '
+                             'and ticket_id == first:')
+                    assert helper.count(scope) == 1, (name, scope)
+                    helper = helper.replace(scope, "if False:")
             elif kind == "retry-driver":
                 assert driver.count(old) == 1, (name, old)
                 driver = driver.replace(old, new)

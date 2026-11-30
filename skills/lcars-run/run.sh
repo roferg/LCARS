@@ -214,6 +214,21 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILL_DIR/../lcars-respond/respond.sh}"
 respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
                    "$RESPOND_SCRIPT" "$MISSION_ID"; }
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
+ticket_park_exits() { # ticket
+  local t="$1" rc=0 diagnostic
+  printf 'Fix the cause and re-answer: bash %q answer --mission %q --answer "<direction>" --changed "<what changed; use --no-change instead if nothing changed>"\n' \
+    "$RESPOND_SCRIPT" "$MISSION_ID"
+  diagnostic="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" --check \
+    "$MISSION_DIR" "$t" "$SELF" "$RESPOND_SCRIPT" 2>&1)" || rc=$?
+  case "$rc" in
+    0) printf 'Defer ticket: bash %q defer-ticket --mission %q --ticket %q --detail "<why defer>"\n' \
+         "$SELF" "$MISSION_ID" "$t" ;;
+    3) ;; # Expected ineligibility; never advertise an unusable command.
+    *) die "could not check ticket deferral: $diagnostic" ;;
+  esac
+  printf 'Re-file without this ticket: bash %q --park "<revised scope without %s>"\n' \
+    "$SKILL_DIR/../lcars-file/file.sh" "$t"
+}
 approve_hint() {
   printf 'bash %q --mission %q%s' \
     "${LCARS_APPROVE_SCRIPT:-$SKILL_DIR/../lcars-approve/approve.sh}" "$MISSION_ID" "${1:+ --reapprove}"
@@ -3549,6 +3564,8 @@ write_pending() { # questions-file  stage
   {
     echo '{'
     printf '  "stage": "%s",\n' "$2"
+    [ -n "${LCARS_PENDING_TICKET_ID:-}" ] && \
+      printf '  "ticketId": "%s",\n' "$(json_escape "$LCARS_PENDING_TICKET_ID")"
     # BUG-027: structured, legible escalation fields the viewscreen consumes. They
     # are OPTIONAL — only emitted when the caller exports them — so every existing
     # gate (no fields set) writes byte-identical pending.json as before, preserving
@@ -24757,16 +24774,23 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   # (BUG-027 structured fields), awaitingHuman + label overlay, ticket_flagged.
   # `lcars respond` records the answer; a re-run resumes with it (answers.json).
   local lastsig=""; [ -f "$sigfile" ] && lastsig="$(cat "$sigfile")"
+  local history exits
+  history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
+    "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
+  exits="$(ticket_park_exits "$TICKET")" || exit $?
   local q; q="$(mktemp)"
+  printf '%s\n' "$history" >"$q"
+  printf '%s\n' "$exits" >>"$q"
   printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
-    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >"$q"
-  LCARS_PENDING_HUMAN_SUMMARY="Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict is quoted below. Reply with direction (what to fix, rescope, or drop the ticket) and re-run." \
+    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
+  LCARS_PENDING_HUMAN_SUMMARY="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below." \
   LCARS_PENDING_ESCALATION_TYPE="cap" \
+  LCARS_PENDING_TICKET_ID="$TICKET" \
   LCARS_PENDING_TECHNICAL_DETAIL="${lastsig:-no gate signal captured}" \
     write_pending "$q" "implement"
   rm -f "$q"
   lcars_state_set "$STATE" awaitingHuman true
-  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human."
+  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   gh_relabel "lcars:awaiting-human" ""
   emit_event ticket_flagged implement \
@@ -24774,6 +24798,8 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
     "ticket=$TICKET" "sessions=$sessions"
   echo "IMPLEMENT: ticket flagged — $TICKET"
   echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  echo "  $history"
+  printf '%s\n' "$exits"
   echo "  Last gate verdict: ${last_verdict:-unknown}"
   echo "  Stage: implement (awaiting-human). Resolve with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"

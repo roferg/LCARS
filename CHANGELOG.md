@@ -4,6 +4,28 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.11.14 — 2026-11-30
+
+### Name ticket-park exits and lifetime retries (S384)
+
+Proof-cap parks show the cumulative per-ticket dispatch number across drives,
+the total and trailing streak of answers reporting no change, and the last
+change statement. Recovery commands name fixing the cause and re-answering,
+deferring an eligible ticket, or re-filing revised scope. Deferral advice shares
+the real command's eligibility check rather than guessing that every ticket
+can move.
+
+Respond and the Answer inbox accept `--changed "<sentence>"` or `--no-change`
+and persist structured ticket/change declarations in the existing append-only
+answer ledger. Skills require capturing the sentence. Older callers still
+proceed, recording "No change reported."; nothing imposes a lifetime cap,
+judges the fix, or blocks an answer. Historical unstructured answers remain
+unclassified rather than inferred from prose.
+
+The focused public-command suite includes mutation runs by default, exercises
+the actual named commands, and drives cap → answer → cap to distinguish lifetime
+attempts from a per-drive count.
+
 ## 2026.11.13 — 2026-11-30
 
 ### Refuse unwaivable initialization tickets at Plan (S383)

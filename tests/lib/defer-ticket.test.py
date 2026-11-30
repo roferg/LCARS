@@ -14,7 +14,7 @@ SCRIPT = Path(os.environ.get("LCARS_RUN_SCRIPT", ROOT / "skills/lcars-run/run.sh
 
 class Deferral(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".s381"
+        scratch = Path(os.environ.get("LCARS_TEST_SCRATCH", ROOT / ".s381"))
         scratch.mkdir(exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(self.tmp.cleanup)

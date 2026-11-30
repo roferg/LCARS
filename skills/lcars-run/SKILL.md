@@ -72,6 +72,14 @@ changes nothing — an inline/uncovered run must never masquerade as isolated. A
 malformed worker output stops the Stage and is re-dispatched up to a few attempts
 before surfacing failure; the Stage never silently advances on bad output.
 
+When a ticket exhausts its proof-session budget, the park shows its **lifetime**
+attempt number across drives, total and consecutive answers reporting no change,
+and the latest recorded change statement. It names concrete recovery commands:
+fix the cause and re-answer with `--changed "<sentence>"` (or `--no-change`),
+defer the ticket **only when the real `defer-ticket` eligibility check accepts
+it**, or re-file a revised scope without it. Respond records the statement in
+the answer ledger. This adds information, not a lifetime cap or a new answer gate.
+
 **Schedule** is mechanical (no worker), and the two **interactive** Stages —
 Align's re-grill and the Verify gate — stay on the host CLI (your session), not a
 cold worker. The driver subcommands sit on top of the mechanical persistence

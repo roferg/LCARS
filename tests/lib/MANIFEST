@@ -67,3 +67,4 @@
 100644 tests/lib/skill_frontmatter.py               exercised  skill-frontmatter — the strict SKILL.md frontmatter reader
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
 100644 tests/lib/test_doc_claims.py                 exercised  doc-claims — the reader's own unit tests
+100644 tests/lib/ticket-park.py                     exercised  ticket-park — public parks, answer ledger and broken variants
