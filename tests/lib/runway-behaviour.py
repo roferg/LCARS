@@ -12,7 +12,7 @@ import time
 
 ROOT = Path.cwd()
 RUN = ROOT / os.environ.get("LCARS_RUN_SCRIPT", "skills/lcars-run/run.sh")
-SCRATCH = ROOT / ".s382"
+SCRATCH = ROOT / os.environ.get("LCARS_RUNWAY_SCRATCH", ".s382")
 SCRATCH.mkdir(exist_ok=True)
 
 
@@ -259,7 +259,8 @@ def main():
     global RUN
     parser = argparse.ArgumentParser()
     parser.add_argument("--control", choices=CONTROLS)
-    parser.add_argument("--mutations", action="store_true")
+    parser.add_argument("--mutations", action="store_true",
+                        help="compatibility alias; mutations always run")
     args = parser.parse_args()
     selected = {args.control: CONTROLS[args.control]} if args.control else CONTROLS
     started = time.monotonic()
@@ -287,7 +288,7 @@ def main():
                 failed += 1
                 print(f"FAIL {name}: {error}", flush=True)
         mutation_count = 0
-        if args.mutations and not failed:
+        if not failed:
             original = RUN
             source = original.read_text()
             mutant = work / "mutant"

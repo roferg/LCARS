@@ -13663,6 +13663,7 @@ PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHIN
 PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""
 PROOF_LEG_FAILED_EXEC=""
 PROOF_LEG_FAILED_OUT=""
+PROOF_LEG_FAILURE_FEEDBACK=""
 PROOF_LEG_EXCLUDED=""
 PROOF_LEG_IMPORTED=""
 PROOF_LEG_MODULES=""
@@ -13675,13 +13676,14 @@ PROOF_LEG_ZERO_EXEC=""
 # can repeat the identical invocation with a different scope. Empty on the
 # native lane, which hands the runner no repo path and has no scope to control.
 PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
-proof_scoped_leg_run() { # leg-root rels(newline)
+proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   local root="$1" rels="$2" first cmd run_dir rc=0 out
   PROOF_LEG_RC=0; PROOF_LEG_OUT=""; PROOF_LEG_CMD=""
   PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHING=""
   PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""; PROOF_LEG_ZERO_EXEC=""
   PROOF_LEG_FAILED_EXEC=""
   PROOF_LEG_FAILED_OUT=""
+  PROOF_LEG_FAILURE_FEEDBACK=""
   PROOF_LEG_EXCLUDED=""
   PROOF_LEG_IMPORTED=""
   PROOF_LEG_MODULES=""
@@ -13841,6 +13843,9 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     # runner grammar, so an unreadable or mixed-runner leg records NOTHING
     # rather than a partial sum ("" is what `executed.checked:false` is for).
     local ex_sum=0 ex_runner="" ex_bad="" one_out one_exec ex_each=""
+    local declared_runner report_file
+    declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+      "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
     t0="$(date +%s 2>/dev/null || echo 0)"
     rc=0
     while IFS= read -r scope; do
@@ -13853,11 +13858,18 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
         rc=96; leg_out="proof-gate: could not create runtime import evidence directory"; break;
       }
       observed="$(proof_python_command "$scope_cmd" "$evidence")"
+      report_file="$(cd "$evidence" && pwd)/failures.json"
+      observed="$(python3 "$SKILL_DIR/failure-report.py" command \
+        "$declared_runner" "$observed" "$report_file")"
       one_rec="cd $(proof_shq "$run_dir") && LCARS_TESTS_DIR=$(proof_shq "$scope") bash -c $(proof_shq "$observed")"
       if [ -n "$csep" ]; then cmdrec="$cmdrec$csep( $one_rec )"; else cmdrec="$one_rec"; fi
       csep=" && "
       ( cd "$run_dir" && LCARS_TESTS_DIR="$scope" run_with_hard_timeout "$rem" "$gof" bash -c "$observed" ); rc=$?
       one_out="$(cat "$gof" 2>/dev/null)"
+      if [ "$rc" -ne 0 ]; then
+        PROOF_LEG_FAILURE_FEEDBACK="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+          "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      fi
       leg_out="${leg_out}${one_out}
 "
       # Counted HERE, per invocation, because this is where the number exists:
@@ -14527,7 +14539,7 @@ proof_repair_unavailable() { # changed_src → reason on stdout, rc 1 when withd
 }
 
 # flip-flop.json writer + the single finish point (event + verdict rc).
-FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""
+FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
 FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
 # S157 provenance: which copy of each test file the parent leg uses, the whole-leg
 # mode, and whether the leg actually executed. ALWAYS written to flip-flop.json —
@@ -14602,7 +14614,7 @@ FF_GATE_DECL_METHOD=""; FF_GATE_DECL_EACH=""; FF_GATE_DECL_UNACC=""
 FF_GATE_DECL_WHY=""
 FF_GATE_DECL_EXCLUDED=""
 _ff_reset() {
-  FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""
+  FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
   FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
   FF_PAR_SOURCES=""; FF_PAR_MODE="none"; FF_PAR_RAN=false
   FF_PAR_REFUSED=""
@@ -14740,8 +14752,10 @@ FFDX_EOF
       "$( [ "${FF_GATE_DECL_METHOD:-}" = leg-invocations ] || [ "${FF_GATE_DECL_METHOD:-}" = ablation ] && printf true || printf false )" \
       "$(json_escape "${FF_GATE_DECL_METHOD:-}")" "$(json_escape "${FF_GATE_DECL_EACH:-}")" \
       "$_dunacc" "$_dexcluded" "$(json_escape "${FF_GATE_DECL_WHY:-}")"
-    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s" },\n' \
-      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")"
+    local failure_field=""
+    [ -n "$FF_TIP_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_TIP_FAILURE_FEEDBACK"
+    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s"%s },\n' \
+      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" "$failure_field"
     printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s" }\n' \
       "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")"
     echo '}'
@@ -14841,7 +14855,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   esac
 
   # --- TIP leg: the implemented tree must be GREEN on the ticket's tests -----
-  proof_scoped_leg_run "$wt" "$rels"
+  proof_scoped_leg_run "$wt" "$rels" "$t"
   # S308: record the gate's own two decisions from the leg that just ran.
   FF_GATE_TIMEOUT="$PROOF_LEG_TIMEOUT"; FF_GATE_TIMEOUT_SRC="$PROOF_LEG_TIMEOUT_SRC"
   FF_GATE_TIMEOUT_NOTE="$PROOF_LEG_TIMEOUT_NOTE"
@@ -14850,6 +14864,11 @@ flip_flop_gate() { # ticket parent-sha worktree
   FF_TIP_RC="$PROOF_LEG_RC"
   FF_TIP_CMD="$PROOF_LEG_CMD"
   FF_TIP_TAIL="$(printf '%s' "$PROOF_LEG_OUT" | tail -20)"
+  FF_TIP_FAILURE_FEEDBACK="$PROOF_LEG_FAILURE_FEEDBACK"
+  if [ "$FF_TIP_RC" -ne 0 ] && [ -z "$FF_TIP_FAILURE_FEEDBACK" ]; then
+    FF_TIP_FAILURE_FEEDBACK="$(printf '%s' "$PROOF_LEG_OUT" | \
+      python3 "$SKILL_DIR/failure-report.py" raw "$FF_TIP_RC")"
+  fi
   # DEFECT 2: the SUM the leg counted per invocation, not a re-read of the
   # concatenated buffer (which could only ever see the first run's summary).
   FF_TIP_EXEC="$PROOF_LEG_EXEC"
@@ -15119,7 +15138,9 @@ FF_DECL
     fi
     if { [ -z "$failed_exec" ] || [ "${failed_exec##* }" -eq 0 ] \
          || proof_node_boot_failure "$failed_out"; } \
-       && ! proof_assertion_failure "$failed_out"; then
+       && ! proof_assertion_failure "$failed_out" \
+       && ! printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
+         python3 "$SKILL_DIR/failure-report.py" has-failures; then
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
         "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); a file-process boot failure is not a test method. The gate cannot attribute the non-zero exit to failing tests. The run is INCONCLUSIVE, not RED.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"

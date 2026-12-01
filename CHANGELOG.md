@@ -4,6 +4,25 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.1 — 2026-12-01
+
+### Carry runner failures, not an output window (S386)
+
+Tickets or repo config can declare `testRunner`: Playwright, vitest and Jest
+request JSON; pytest requests JUnit with source locations. Failed TIP invocations
+carry structured test names, files, one-based lines and assertion/errors into
+the next worker's gate feedback, without truncating several failures to twenty
+lines. Actual structured failed-test records also make Playwright's red path
+attributable when its text summary is unreadable.
+
+Undeclared/unsupported reporters and unavailable or malformed reports explicitly
+say "failures could not be extracted; this is the raw tail." Green runs carry
+no failure block; dead runners remain inconclusive. Invocation-local reporter
+files are cleaned up. Real runner controls cover the next-worker prompt,
+multiple failures, declarations, honest fallbacks, green and dead runs, with
+broken variants run by default. The adjacent Runway suite's existing mutation
+controls also now run by default.
+
 ## 2026.11.15 — 2026-11-30
 
 ### Pin the ECH's Runway lessons with mutation controls (S385)

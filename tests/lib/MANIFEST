@@ -58,6 +58,7 @@
 100755 tests/lib/ptyrun.py                          exercised  harness, lcars-ech
 100755 tests/lib/real-worker.sh                     exercised  real-worker-resolution
 100644 tests/lib/runway-behaviour.py                exercised  runway-behaviour — real Playwright, pnpm and dispatcher gate controls
+100644 tests/lib/runway-postmortem.py               exercised  runway-postmortem — structured failure handoff and default broken variants
 100755 tests/lib/shims/align-heal-faultinj/copilot  exercised  lcars-worker-guard
 100755 tests/lib/shims/deploy-watcher/claude        unused     claude half of the deploy-watcher shim pair; kept as the engine sibling
 100755 tests/lib/shims/deploy-watcher/copilot       exercised  lcars-worker-guard

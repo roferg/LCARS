@@ -794,6 +794,30 @@ around them (see vision.md → *Implement*):
   runner tails, and the per-file source provenance (`parentLeg`) land in
   `tickets/<id>/flip-flop.json`.
 
+  **Declared failure reporters (S386).** Set `"testRunner": "playwright"`,
+  `"vitest"`, `"jest"`, or `"pytest"` in `.git/lcars/config.json`, or on an
+  individual ticket in `approved-plan.json` (the ticket wins). The js/py scoped
+  legs request JSON from Playwright/vitest/Jest, or JUnit from pytest, alongside
+  normal runner output. `testCommand` must invoke that runner directly, or use a
+  dispatcher that forwards its trailing arguments; compound commands should
+  use such a dispatcher. The gate does not guess the runner from output.
+
+  On a failed TIP invocation, `tip.failureFeedback` records every reported
+  failed test's name, file, line and assertion/error, without a line-window
+  limit. File/line are each `null` if omitted by the reporter; line numbers
+  are one-based. These records ride the existing `## GATE FEEDBACK` block into
+  the next worker. A structured failed-test record also establishes that a
+  failed test ran when the human-readable summary is unreadable. A passing TIP
+  has **no** `failureFeedback` block.
+
+  No declaration preserves the existing command. Unknown runners, dispatchers
+  that discard reporter arguments, missing/malformed reports, native legs and
+  pre-run refusals use explicitly labelled raw feedback:
+  **"failures could not be extracted; this is the raw tail."** The reason and
+  raw tail accompany that notice; this never claims extraction or "no failures".
+  A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
+  Reporter files are invocation-local and removed after extraction.
+
   A non-zero TIP command is RED only when its failing invocation reports
   executed tests or runner-reported failed-test evidence (including Go's
   `--- FAIL: Test…`, quiet pytest's failed-test identifier plus nonzero failure
