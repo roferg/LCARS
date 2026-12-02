@@ -11,7 +11,7 @@ import time
 import unittest
 
 
-SCRATCH = Path(".s386")
+SCRATCH = Path(os.environ.get("LCARS_POSTMORTEM_SCRATCH", ".s386"))
 SKILLS = Path(os.environ.get("LCARS_POSTMORTEM_SKILLS", "skills"))
 TOOLS = Path(os.environ.get("LCARS_POSTMORTEM_TOOLS", ".s386/tools"))
 

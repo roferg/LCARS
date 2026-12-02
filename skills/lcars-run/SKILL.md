@@ -794,9 +794,12 @@ around them (see vision.md → *Implement*):
   runner tails, and the per-file source provenance (`parentLeg`) land in
   `tickets/<id>/flip-flop.json`.
 
-  **Declared failure reporters (S386).** Set `"testRunner": "playwright"`,
-  `"vitest"`, `"jest"`, or `"pytest"` in `.git/lcars/config.json`, or on an
-  individual ticket in `approved-plan.json` (the ticket wins). The js/py scoped
+  **Declared failure reporters (S386/S388).** Run
+  `lcars update --test-runner <name>` with `playwright`, `vitest`, `jest`, or
+  `pytest` to record the repo reporter. A ticket's `testRunner` in
+  `approved-plan.json` overrides it. Foundation promotion records the runner
+  automatically at merge when the established command names a supported runner
+  or a package test script does; an existing declaration wins. The js/py scoped
   legs request JSON from Playwright/vitest/Jest, or JUnit from pytest, alongside
   normal runner output. `testCommand` must invoke that runner directly, or use a
   dispatcher that forwards its trailing arguments; compound commands should

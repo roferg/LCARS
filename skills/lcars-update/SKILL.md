@@ -39,6 +39,12 @@ testCommand writers: `--test-command '<cmd>'` (manual set), `--probe-tests`
 `--fix-tests` (the one-click repair: detected suggestion or a read-only
 discovery worker, then set + probe + verdict).
 
+`--test-runner <name>` records the failure reporter independently of the test
+command. Supported names are `playwright`, `vitest`, `jest`, and `pytest`;
+unknown names are refused before writing, naming the rejected value. Use this
+verb on its own. It changes only `testRunner`, without running tests or a worker.
+Plain update and re-running init preserve the declaration.
+
 A unittest run with no genuine passes (zero collected, only skips, or only
 expected failures) is inconclusive, never verified. A genuine pass alongside
 skips or expected failures still qualifies.

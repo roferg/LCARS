@@ -4,6 +4,27 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.2 — 2026-12-01
+
+### Make declared failure extraction reachable (S388)
+
+`lcars update --test-runner <name>` records Playwright, vitest, Jest or pytest;
+unsupported names are refused by the reporter's own supported-runner inventory.
+Plain update and re-init preserve the declaration without seeding undeclared repos.
+
+Initialization foundation promotion records the runner alongside the established
+test command after successful merge. Direct runner commands and package test
+scripts identify the runner; scripts are read from the Mission branch so a stale
+captain checkout cannot hide the scaffold. Explicit declarations win, and
+unsupported or compound scripts retain the honest raw-tail fallback. Gates
+consume the recorded declaration, never re-infer it.
+
+Public-verb controls drive real Playwright extraction through both update and
+promotion, cover all four inference names, preservation, unsupported scripts and
+unchanged undeclared feedback, and mutation-prove their controls by default.
+Shared equipment lives in `tests/lib/` and its manifest. The adjacent postmortem
+suite accepts a scratch-directory override for isolated runs.
+
 ## 2026.12.1 — 2026-12-01
 
 ### Carry runner failures, not an output window (S386)

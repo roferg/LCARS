@@ -1,13 +1,16 @@
 """Declared runner adapters and lossless failed-test feedback."""
 import json
+import posixpath
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 
 RAW_NOTICE = "failures could not be extracted; this is the raw tail."
+RUNNERS = ("playwright", "vitest", "jest", "pytest")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
@@ -23,6 +26,53 @@ def declaration(config, plan, ticket):
                 value = item["testRunner"]
                 break
     return value if isinstance(value, str) else "invalid testRunner declaration"
+
+
+def infer(command, root, ref, directory=".", depth=0):
+    """Resolve only named runners and package test scripts at promotion time."""
+    if depth > 3:
+        return ""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    tokens = list(lexer)
+    if len(tokens) >= 4 and tokens[0] == "cd" and tokens[2] == "&&":
+        directory = posixpath.normpath(posixpath.join(directory, tokens[1]))
+        tokens = tokens[3:]
+    if (not tokens or directory.startswith(("/", "../")) or directory == ".."
+            or any(token in ("&&", "||", ";", "|") for token in tokens)):
+        return ""
+    executable = Path(tokens[0]).name
+    if executable in RUNNERS:
+        return executable
+    if executable in ("python", "python3") and tokens[1:3] == ["-m", "pytest"]:
+        return "pytest"
+    if executable == "node" and len(tokens) > 1:
+        paths = {
+            "@playwright/test/cli.js": "playwright", "playwright/cli.js": "playwright",
+            "vitest/vitest.mjs": "vitest", "jest/bin/jest.js": "jest",
+        }
+        for path, runner in paths.items():
+            if tokens[1].endswith("/" + path):
+                return runner
+    if executable in ("npx", "pnpm", "yarn", "npm"):
+        arguments = tokens[1:]
+        explicit_exec = arguments[:1] in (["exec"], ["dlx"])
+        if explicit_exec:
+            arguments = arguments[1:]
+        if (arguments and arguments[0] in RUNNERS
+                and (executable != "npm" or explicit_exec)):
+            return arguments[0]
+        if executable != "npx" and (arguments[:1] == ["test"]
+                                    or arguments[:2] == ["run", "test"]):
+            path = posixpath.join(directory, "package.json")
+            manifest = subprocess.run(
+                ["git", "-C", root, "show", f"{ref}:{path}"],
+                text=True, capture_output=True, check=False)
+            if manifest.returncode:
+                raise ValueError(f"could not read {path} at {ref}: {manifest.stderr.strip()}")
+            script = json.loads(manifest.stdout).get("scripts", {}).get("test", "")
+            return infer(script, root, ref, directory, depth + 1)
+    return ""
 
 
 def adapted(runner, command, report):
@@ -107,7 +157,7 @@ def feedback(runner, report, root, raw, rc):
     if rc == 0:
         return {}
     reason = f"no structured reporter declared for {runner or 'this runner'}"
-    if runner in ("playwright", "vitest", "jest", "pytest"):
+    if runner in RUNNERS:
         try:
             records = failures(runner, report, root)
         except (OSError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError) as error:
@@ -124,7 +174,18 @@ def feedback(runner, report, root, raw, rc):
 
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
-    if action == "declaration":
+    if action == "validate":
+        if len(args) != 1 or args[0] not in RUNNERS:
+            print(f"unknown test runner '{args[0] if args else ''}' — "
+                  f"supported runners: {', '.join(RUNNERS)}", file=sys.stderr)
+            sys.exit(1)
+    elif action == "infer":
+        try:
+            print(infer(*args))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"test runner inference unavailable: {error}", file=sys.stderr)
+            sys.exit(1)
+    elif action == "declaration":
         try:
             print(declaration(*args))
         except (OSError, ValueError, TypeError, AttributeError) as error:
