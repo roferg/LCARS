@@ -4,6 +4,48 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.4 — 2026-12-02
+
+### Stop the factory blaming tickets for its own port collisions
+
+This round exists because a night was lost on a bug that was never in the code
+being written. Two tickets ran side by side, both of their test suites started a
+web server on the same port, one suite reached the other one's server, got an
+answer that did not match — and the gate wrote down *the ticket's tests do not
+pass on the implemented tree*. The worker then spent the night fixing code that
+was never broken.
+
+What you get now:
+
+- **A test suite claims its port and holds it** (S389). Shared-port gate legs
+  queue instead of colliding; anything that binds no port is never checked and
+  still runs at full concurrency. A port held by something outside LCARS — a dev
+  server you left running — makes the gate decline to grade the ticket at all,
+  rather than assert something about your code it never measured.
+- **The gate can read what failed, and you can switch it on** (S386, S388).
+  `lcars update --test-runner playwright` records the reporter, and a fresh repo
+  now infers it from its own package scripts. Send-backs name the failing test
+  and its expected-versus-actual instead of carrying the last twenty lines of
+  output.
+- **A stuck ticket has somewhere to go** (S381). `lcars run` can defer a ticket
+  into a follow-on Mission by name, instead of a worker inventing a way around
+  the blockage.
+- **Spinning is visible** (S384). A ticket's retry history is carried into the
+  brief: which attempt this is for its whole life, and how many prior answers
+  reported no change. No retry limit was tightened — a legitimate retry is still
+  unblocked.
+- **Proof is judged by behaviour, not by grepping command text** (S382). A
+  runner whose invocations cannot be counted falls through to a behavioural
+  ablation rather than being refused by name.
+- **A plan cannot hide its setup work in a ticket nobody can waive** (S383), and
+  a parked ticket now says why it parked (S385).
+
+Filed with evidence and deliberately not fixed: the gate still cannot count
+Playwright tests though the reporter it asks for carries the counts; the 20KB
+declared-setup cap costs a session on npm scaffolds; the Plan stage recommends a
+test command the extractor cannot use; a leg blocked on a port lock reports its
+cause as undetermined when the lock file names the port.
+
 ## 2026.12.3 — 2026-12-01
 
 ### Stop shared Playwright ports manufacturing ticket failures (S389)
