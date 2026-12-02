@@ -53,6 +53,9 @@ die() { printf 'lcars update: %s\n' "$1" >&2; exit 1; }
 # enforced through the targeted single-key writers rather than the merge.
 VERB=""
 VERB_CMD=""
+VERB_RUNNER=""
+VERB_RUNNER_GIVEN=0
+VERB_NON_RUNNER_GIVEN=0
 VERB_ENGINE=""
 VERB_ENGINE_GIVEN=0
 VERB_MODEL=""
@@ -61,6 +64,7 @@ VERB_GATE_TIMEOUT=""
 VERB_GATE_GIVEN=0
 VERB_OTHER_GIVEN=0
 while [ $# -gt 0 ]; do
+  case "$1" in --test-runner|--test-runner=*) : ;; *) VERB_NON_RUNNER_GIVEN=1 ;; esac
   case "$1" in --gate-timeout|--gate-timeout=*) : ;; *) VERB_OTHER_GIVEN=1 ;; esac
   case "$1" in
     # S319 — `--test-command` READS A FLAG-SHAPED VALUE THE SAME WAY, and it is
@@ -79,6 +83,13 @@ while [ $# -gt 0 ]; do
                       esac
                       VERB_CMD="${1:-}"; [ $# -gt 0 ] && shift ;;
     --test-command=*) VERB="set"; VERB_CMD="${1#--test-command=}"; shift ;;
+    --test-runner)    VERB="runner"; VERB_RUNNER_GIVEN=1; shift
+                      case "${1:-}" in
+                        -*) die "--test-runner requires a runner name. Nothing was written." ;;
+                      esac
+                      VERB_RUNNER="${1:-}"; [ $# -gt 0 ] && shift ;;
+    --test-runner=*)  VERB="runner"; VERB_RUNNER_GIVEN=1
+                      VERB_RUNNER="${1#--test-runner=}"; shift ;;
     --probe-tests)    VERB="probe"; shift ;;
     --fix-tests)      VERB="fix"; shift ;;
     --gate-timeout)   VERB="gate"; VERB_GATE_GIVEN=1; shift
@@ -114,9 +125,13 @@ while [ $# -gt 0 ]; do
                       esac ;;
     --model=*)        [ "$VERB" = "engine" ] || VERB="engine"
                       VERB_MODEL="${1#--model=}"; VERB_MODEL_GIVEN=1; shift ;;
-    *) die "unknown option \"$1\" — usage: lcars update [--test-command '<cmd>' | --probe-tests | --fix-tests | --gate-timeout <seconds> | --engine <engine> | --model '<model>']" ;;
+    *) die "unknown option \"$1\" — usage: lcars update [--test-command '<cmd>' | --test-runner <name> | --probe-tests | --fix-tests | --gate-timeout <seconds> | --engine <engine> | --model '<model>']" ;;
   esac
 done
+if [ "$VERB_RUNNER_GIVEN" -eq 1 ]; then
+  [ "$VERB_NON_RUNNER_GIVEN" -eq 0 ] \
+    || die "--test-runner must be used on its own. Nothing was written."
+fi
 if [ "$VERB_GATE_GIVEN" -eq 1 ]; then
   case "$VERB_GATE_TIMEOUT" in
     ''|0*|*[!0-9]*) die "--gate-timeout requires a positive integer from 1 to 3600 seconds. Nothing was written." ;;
@@ -426,6 +441,14 @@ EOF
 
 if [ -n "$VERB" ]; then
   case "$VERB" in
+    runner)
+      python3 "$SCRIPT_DIR/../lcars-run/failure-report.py" validate "$VERB_RUNNER" \
+        || die "--test-runner '$VERB_RUNNER' was refused. Nothing was written."
+      lcars_config_set_or_add_string "$CONFIG" testRunner "$VERB_RUNNER" \
+        || die "could not write testRunner in .git/lcars/config.json."
+      echo "  ✓ testRunner recorded: $VERB_RUNNER"
+      exit 0
+      ;;
     gate)
       lcars_config_set_or_add_raw "$CONFIG" gateTimeout "$VERB_GATE_TIMEOUT" \
         || die "could not write gateTimeout in .git/lcars/config.json."
@@ -849,12 +872,19 @@ fi
 [ -n "$DEFAULT_MODEL" ] \
   || DEFAULT_MODEL="$(lcars_default_model_for_engine "$(lcars_default_engine "$CONFIG")")"
 
+# The missing-only schema must retain a runner recorded by the verb or merge.
+TEST_RUNNER_LINE=""
+if lcars_config_has_key "$CONFIG" testRunner; then
+  TEST_RUNNER_LINE="
+testRunner=$(lcars_config_get_raw "$CONFIG" testRunner)"
+fi
+
 DESIRED_CONFIG="cloneId=\"$CLONE_ID\"
 model=\"$DEFAULT_MODEL\"$WORKERBIN_LINE
 projectName=\"$PROJECT_NAME\"
 contextFile=$CONTEXT_VALUE
 stack=$STACK_VALUE
-testCommand=null
+testCommand=null$TEST_RUNNER_LINE
 worktreeSetupCommand=$WTSETUP_VALUE
 comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE

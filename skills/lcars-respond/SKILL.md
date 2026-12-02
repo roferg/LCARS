@@ -61,13 +61,18 @@ When the captain asks to answer a specific Mission's gate:
    over-cap escalation offers `override` vs `return-to-align`; a Validate scope
    question wants a direction; a Plan Review escalation wants `override` or
    redirection; an Implement flag wants guidance on the stuck ticket). **Wait for
-   the captain to answer — do not plow ahead.**
+   the captain to answer — do not plow ahead.** For an Implement ticket park,
+   also capture a sentence stating **what changed since the last attempt**.
+   Record a concrete fix (for example, "Installed pnpm.") with `--changed`;
+   if nothing changed, explicitly use `--no-change`. This is information, not
+   permission: never judge the fix, refuse an answer, or impose a lifetime cap.
 
 3. **Record it.** Pass the captain's answer verbatim to `answer`:
 
    ```bash
    bash ~/.claude/skills/lcars-respond/respond.sh \
-     answer --mission <id> --answer "<the captain's answer, verbatim>"
+     answer --mission <id> --answer "<the captain's answer, verbatim>" \
+     --changed "<what changed since the last attempt>"
    ```
 
 `respond.sh answer`:
@@ -78,6 +83,14 @@ When the captain asks to answer a specific Mission's gate:
   `stage` / `answer` / `questions` slot mirroring the newest entry for the cheap
   readers. Nothing is ever overwritten: three successive answers to one question
   used to erase each other (S180).
+- **Records the ticket's change statement** on a structured ticket park:
+  `ticketId`, `whatChanged`, and `changeReported` travel with that ledger entry.
+  `--no-change` records "No change reported." Older callers omitting both flags
+  still proceed, with that same explicit sentence, never a new refusal. Ask for
+  the sentence when capturing the answer; do not silently omit it yourself.
+  The next proof-cap park shows lifetime attempts, total no-change answers, the
+  trailing no-change streak, and the last statement. Legacy unstructured answers
+  are not guessed into a ticket or classified from their prose.
 - **Clears the awaiting-human gate** — drops `awaitingHuman` and
   `pendingQuestion` from `state.json`. **The stage is unchanged**: the Mission
   stays parked at the stage that escalated.

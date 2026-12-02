@@ -72,6 +72,14 @@ changes nothing — an inline/uncovered run must never masquerade as isolated. A
 malformed worker output stops the Stage and is re-dispatched up to a few attempts
 before surfacing failure; the Stage never silently advances on bad output.
 
+When a ticket exhausts its proof-session budget, the park shows its **lifetime**
+attempt number across drives, total and consecutive answers reporting no change,
+and the latest recorded change statement. It names concrete recovery commands:
+fix the cause and re-answer with `--changed "<sentence>"` (or `--no-change`),
+defer the ticket **only when the real `defer-ticket` eligibility check accepts
+it**, or re-file a revised scope without it. Respond records the statement in
+the answer ledger. This adds information, not a lifetime cap or a new answer gate.
+
 **Schedule** is mechanical (no worker), and the two **interactive** Stages —
 Align's re-grill and the Verify gate — stay on the host CLI (your session), not a
 cold worker. The driver subcommands sit on top of the mechanical persistence
@@ -413,6 +421,13 @@ required field, including the rationale, so the Stage will re-dispatch the worke
 and ultimately stop rather than advance on a half-formed plan. On success the
 driver prints `PLAN: advanced` and a `⊘ isolated` marker.
 
+For initialization missions, `plan-save` refuses non-scaffold flip-flop waivers
+before persisting the plan. Test-only browser journeys also need an explicit
+red-on-parent proof plan (`flipFlop: "expected"` plus `flipFlopReason`), or must
+be folded into a behaviour-changing slice / split into a follow-on mission.
+The scaffold waiver and normal missions are unchanged. This check is preventive;
+Implement still proves every declared result.
+
 **Report:** how many tickets the plan holds (`plan.json`) and that the Mission is
 now at **Plan Review**. (On a Plan Review loop-back, this same driver re-runs; the
 fresh Planner worker reads the latest `plan-review-<round>.json` objections
@@ -678,6 +693,45 @@ is the **reference** for what that subcommand composes; you do not normally run
 the `impl-*` subcommands by hand. The script owns every mechanical, testable
 handoff.
 
+### Defer an unlanded ticket instead of retrying it
+
+```bash
+bash ~/.claude/skills/lcars-run/run.sh defer-ticket \
+  --mission <id> --ticket <ticket-id> --detail "<why this should wait>"
+```
+
+This mechanical command runs only at **Implement**, with the driver stopped.
+If a driver is live, the refusal prints the real `pause.sh pause` invocation;
+pause and wait for the safe boundary first. Standalone ticket workers must
+also have finished before deferring. No worker is hired and no branch is created.
+
+The ticket leaves both active plans and its wave, so `impl-status` can expose the
+remaining work. Empty waves are removed without regrouping other tickets.
+The original plans, PRD, manifest, proof attempts and supporting inputs are
+archived under `deferrals/<ticket-id>/`, not deleted. Both Mission states record
+the reason, original ticket id, source issue, and destination/source Mission.
+
+The follow-on is a **local-only Mission**, named `<origin>-defer-<ticket-id>`,
+parked awaiting-human at Schedule with the already-approved ticket. It does not
+open, close or reparent GitHub issues; the existing issue number remains in the
+audit record. Its spec and acceptance criteria retain their original JSON bytes;
+`source/ticket.json` also retains the original dependency list. Dependencies on
+origin tickets become explicitly recorded external prerequisites, not dangling
+edges in the one-ticket follow-on. Wait for the origin to land and its base to
+be updated, then use the printed **real `respond.sh answer` command** to release
+the follow-on. Its eventual branch is created by the normal Implement driver.
+
+Deferral **refuses any ticket with dependents**, naming every direct dependent;
+it never silently severs their graph. It also refuses green/delivered tickets,
+recorded ticket commits, the initialization scaffold (using wave order), the last
+ticket, unknown tickets, existing destinations, and unrelated human gates.
+Only a gate for the deferred ticket is cleared. An explicitly paused origin
+stays paused; use the existing `pause.sh resume <id>` after deferring.
+`implement-ticket` refuses a retry of the deferred ticket in its origin before
+resolving a worker, and names its follow-on.
+An interrupted filesystem write may leave an archive for inspection; do not
+overwrite it or re-file the chunk to hide it.
+
 ### STEP 1 — Find the current wave
 
 Ask the script which wave to build and which of its tickets still need work:
@@ -739,6 +793,51 @@ around them (see vision.md → *Implement*):
   which path did it. Zero-collected legs are INCONCLUSIVE, never a pass. Verdict, both legs'
   runner tails, and the per-file source provenance (`parentLeg`) land in
   `tickets/<id>/flip-flop.json`.
+
+  **Declared failure reporters (S386/S388).** Run
+  `lcars update --test-runner <name>` with `playwright`, `vitest`, `jest`, or
+  `pytest` to record the repo reporter. A ticket's `testRunner` in
+  `approved-plan.json` overrides it. Foundation promotion records the runner
+  automatically at merge when the established command names a supported runner
+  or a package test script does; an existing declaration wins. The js/py scoped
+  legs request JSON from Playwright/vitest/Jest, or JUnit from pytest, alongside
+  normal runner output. `testCommand` must invoke that runner directly, or use a
+  dispatcher that forwards its trailing arguments; compound commands should
+  use such a dispatcher. The gate does not guess the runner from output.
+
+  On a failed TIP invocation, `tip.failureFeedback` records every reported
+  failed test's name, file, line and assertion/error, without a line-window
+  limit. File/line are each `null` if omitted by the reporter; line numbers
+  are one-based. These records ride the existing `## GATE FEEDBACK` block into
+  the next worker. A structured failed-test record also establishes that a
+  failed test ran when the human-readable summary is unreadable. A passing TIP
+  has **no** `failureFeedback` block.
+
+  No declaration preserves the existing command. Unknown runners, dispatchers
+  that discard reporter arguments, missing/malformed reports, native legs and
+  pre-run refusals use explicitly labelled raw feedback:
+  **"failures could not be extracted; this is the raw tail."** The reason and
+  raw tail accompany that notice; this never claims extraction or "no failures".
+  A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
+  Reporter files are invocation-local and removed after extraction.
+
+  **Playwright webServer isolation (S389).** Declared Playwright scoped legs
+  acquire host-local, per-user listening-port locks before server startup and
+  hold them through server teardown. Tickets sharing a port wait; port-free
+  legs and worker scheduling remain parallel. Multiple server ports are locked
+  in sorted order. Locks live in `~/.cache/lcars/server-locks`; the files remain
+  but the operating system releases ownership when the runner exits or dies.
+  Lock waiting is inside the gate's existing hard timeout.
+
+  After acquiring a local port, an already listening external server refuses
+  the leg as an **environment failure**, with `tip.failureFeedback.environmentFailure`
+  recording the reason. Reusing an unproven origin cannot produce a ticket RED.
+  This follows the existing pre-run INCONCLUSIVE route; actual assertion
+  failures still produce RED and the same extracted failures. The reporter
+  reads Playwright's loaded configuration, including its attached internal
+  server array; if that configuration or isolation cannot be measured, it
+  refuses INCONCLUSIVE rather than guessing from source or test-error wording.
+  This is prevention, not a general classifier of network assertion failures.
 
   A non-zero TIP command is RED only when its failing invocation reports
   executed tests or runner-reported failed-test evidence (including Go's

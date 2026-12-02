@@ -61,6 +61,14 @@ create` orchestration) lives in `pr-lib.sh` next to this file, shared with the
 Verify driver's auto-open (`run.sh open-pr`) so the PR body is built in exactly
 one place.
 
+For initialization Missions, successful merge promotes the established
+`testCommand` and records `testRunner` when the command identifies Playwright,
+vitest, Jest or pytest. Package test scripts are read from the Mission branch,
+not the captain's possibly stale checkout. Existing command and runner
+declarations win. Unsupported or unresolved commands retain the honest raw-tail
+failure fallback; use `lcars update --test-runner <name>` to declare a reporter.
+Proof gates consume this record; they never re-infer the runner.
+
 ## Guards & failure modes
 
 - **Verify only.** `approve.sh` refuses to run on any stage other than `verify`

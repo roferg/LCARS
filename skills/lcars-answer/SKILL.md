@@ -51,7 +51,7 @@ resolves; several → it prints a picker (pass `--mission <id>` to choose).
 
 ```bash
 # Answer an escalation (delegates to respond.sh — records the answer, clears the gate)
-bash ~/.claude/skills/lcars-answer/answer.sh respond  --mission <id> --answer "<text>"
+bash ~/.claude/skills/lcars-answer/answer.sh respond  --mission <id> --answer "<text>" --changed "<what changed>"
 
 # Ship a Verify card (delegates to approve.sh — merges its open PR, marks Done)
 bash ~/.claude/skills/lcars-answer/answer.sh approve  --mission <id>
@@ -61,7 +61,10 @@ bash ~/.claude/skills/lcars-answer/answer.sh send-back --mission <id> --feedback
 ```
 
 For an escalation, capture the captain's reply in their own words and pass it as
-`--answer`. After `respond`, a plain `lcars` (or `lcars run <id>`) resumes the
+`--answer`. On a ticket park, capture a sentence about what changed since the
+last attempt with `--changed`, or explicitly use `--no-change`. Both are
+forwarded to Respond's ledger; neither blocks a retry. After `respond`, a plain
+`lcars` (or `lcars run <id>`) resumes the
 same Stage and consumes the answer instead of re-asking. For a Verify card, lead
 with what you'd do, then approve or send back per the captain's call.
 

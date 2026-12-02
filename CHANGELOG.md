@@ -4,6 +4,215 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.4 — 2026-12-02
+
+### Stop the factory blaming tickets for its own port collisions
+
+This round exists because a night was lost on a bug that was never in the code
+being written. Two tickets ran side by side, both of their test suites started a
+web server on the same port, one suite reached the other one's server, got an
+answer that did not match — and the gate wrote down *the ticket's tests do not
+pass on the implemented tree*. The worker then spent the night fixing code that
+was never broken.
+
+What you get now:
+
+- **A test suite claims its port and holds it** (S389). Shared-port gate legs
+  queue instead of colliding; anything that binds no port is never checked and
+  still runs at full concurrency. A port held by something outside LCARS — a dev
+  server you left running — makes the gate decline to grade the ticket at all,
+  rather than assert something about your code it never measured.
+- **The gate can read what failed, and you can switch it on** (S386, S388).
+  `lcars update --test-runner playwright` records the reporter, and a fresh repo
+  now infers it from its own package scripts. Send-backs name the failing test
+  and its expected-versus-actual instead of carrying the last twenty lines of
+  output.
+- **A stuck ticket has somewhere to go** (S381). `lcars run` can defer a ticket
+  into a follow-on Mission by name, instead of a worker inventing a way around
+  the blockage.
+- **Spinning is visible** (S384). A ticket's retry history is carried into the
+  brief: which attempt this is for its whole life, and how many prior answers
+  reported no change. No retry limit was tightened — a legitimate retry is still
+  unblocked.
+- **Proof is judged by behaviour, not by grepping command text** (S382). A
+  runner whose invocations cannot be counted falls through to a behavioural
+  ablation rather than being refused by name.
+- **A plan cannot hide its setup work in a ticket nobody can waive** (S383), and
+  a parked ticket now says why it parked (S385).
+
+Filed with evidence and deliberately not fixed: the gate still cannot count
+Playwright tests though the reporter it asks for carries the counts; the 20KB
+declared-setup cap costs a session on npm scaffolds; the Plan stage recommends a
+test command the extractor cannot use; a leg blocked on a port lock reports its
+cause as undetermined when the lock file names the port.
+
+## 2026.12.3 — 2026-12-01
+
+### Stop shared Playwright ports manufacturing ticket failures (S389)
+
+Declared Playwright scoped gate legs lock each configured webServer port before
+startup, through teardown. The loaded runner configuration supplies the ports,
+including server arrays; no source-code heuristic or blanket wave serialization
+is involved. Port-free legs still overlap, and multiple ports use a sorted lock
+order. Operating-system locks release on runner death; waiting remains inside
+the existing hard gate budget.
+
+A local port already occupied after acquiring its lock is an explicit,
+recorded environment failure: its origin is unproven. The runner refuses through
+the existing pre-run INCONCLUSIVE path rather than grading another worktree's
+response as the ticket's assertion failure. Unmeasurable configuration or failed
+isolation also refuses explicitly. Genuine assertion reds retain S386's
+structured failures, and dead runners retain their existing diagnosis.
+
+The default `webserver-isolation` suite uses real parallel git worktrees and
+real headless Playwright requests. It reproduces the wrong-origin `RUNNING`
+response at an assertion expecting `running`, proves isolation and occupied-port
+attribution, and guards genuine reds, dead runners and port-free overlap.
+Every control is mutation-proven by default; shared equipment and its inventory
+entry ship in `tests/lib/`.
+
+## 2026.12.2 — 2026-12-01
+
+### Make declared failure extraction reachable (S388)
+
+`lcars update --test-runner <name>` records Playwright, vitest, Jest or pytest;
+unsupported names are refused by the reporter's own supported-runner inventory.
+Plain update and re-init preserve the declaration without seeding undeclared repos.
+
+Initialization foundation promotion records the runner alongside the established
+test command after successful merge. Direct runner commands and package test
+scripts identify the runner; scripts are read from the Mission branch so a stale
+captain checkout cannot hide the scaffold. Explicit declarations win, and
+unsupported or compound scripts retain the honest raw-tail fallback. Gates
+consume the recorded declaration, never re-infer it.
+
+Public-verb controls drive real Playwright extraction through both update and
+promotion, cover all four inference names, preservation, unsupported scripts and
+unchanged undeclared feedback, and mutation-prove their controls by default.
+Shared equipment lives in `tests/lib/` and its manifest. The adjacent postmortem
+suite accepts a scratch-directory override for isolated runs.
+
+## 2026.12.1 — 2026-12-01
+
+### Carry runner failures, not an output window (S386)
+
+Tickets or repo config can declare `testRunner`: Playwright, vitest and Jest
+request JSON; pytest requests JUnit with source locations. Failed TIP invocations
+carry structured test names, files, one-based lines and assertion/errors into
+the next worker's gate feedback, without truncating several failures to twenty
+lines. Actual structured failed-test records also make Playwright's red path
+attributable when its text summary is unreadable.
+
+Undeclared/unsupported reporters and unavailable or malformed reports explicitly
+say "failures could not be extracted; this is the raw tail." Green runs carry
+no failure block; dead runners remain inconclusive. Invocation-local reporter
+files are cleaned up. Real runner controls cover the next-worker prompt,
+multiple failures, declarations, honest fallbacks, green and dead runs, with
+broken variants run by default. The adjacent Runway suite's existing mutation
+controls also now run by default.
+
+## 2026.11.15 — 2026-11-30
+
+### Pin the ECH's Runway lessons with mutation controls (S385)
+
+The ECH operating brief and shared orchestration authority now carry the seven
+Runway behavioural lessons, each with its reason and measured cost, assigned to
+one owner rather than restated across both files. The existing observation rule
+retains its prior incident evidence alongside the repeat failure.
+
+The fast, offline `ech-runway-rules` suite checks obligation facets and
+paragraph-local evidence rather than document snapshots. Its default run removes
+each rule, reason, cost and individual facet, duplicates each rule into the other
+authority, and accepts harmless formatting/paraphrase changes. It protects the
+written contract; it does not claim to enforce a live model's obedience.
+
+## 2026.11.14 — 2026-11-30
+
+### Name ticket-park exits and lifetime retries (S384)
+
+Proof-cap parks show the cumulative per-ticket dispatch number across drives,
+the total and trailing streak of answers reporting no change, and the last
+change statement. Recovery commands name fixing the cause and re-answering,
+deferring an eligible ticket, or re-filing revised scope. Deferral advice shares
+the real command's eligibility check rather than guessing that every ticket
+can move.
+
+Respond and the Answer inbox accept `--changed "<sentence>"` or `--no-change`
+and persist structured ticket/change declarations in the existing append-only
+answer ledger. Skills require capturing the sentence. Older callers still
+proceed, recording "No change reported."; nothing imposes a lifetime cap,
+judges the fix, or blocks an answer. Historical unstructured answers remain
+unclassified rather than inferred from prose.
+
+The focused public-command suite includes mutation runs by default, exercises
+the actual named commands, and drives cap → answer → cap to distinguish lifetime
+attempts from a per-drive count.
+
+## 2026.11.13 — 2026-11-30
+
+### Refuse unwaivable initialization tickets at Plan (S383)
+
+`plan-save`, the first complete structured ticket-list boundary, rejects
+non-scaffold flip-flop waivers before Plan Review or Implement, including on
+the final planning attempt. It names every offending ticket, explains the
+scaffold-only exception, and directs the captain to fold or split the work.
+The diagnostic also names the verified `defer-ticket` recovery command while
+explicitly limiting it to Implement.
+
+Test-only browser journeys must state their red-on-parent proof plan rather
+than assume a waiver. This bounded preventive check accepts a genuine proof
+declaration, product-changing browser slices, the scaffold waiver, and normal
+missions; it does not replace Implement's proof gates. Public `plan-save`
+controls include an opt-in `--mutations` run that builds broken variants for
+both refusal and acceptance.
+
+## 2026.11.12 — 2026-11-30
+
+### Judge proof by runner behaviour (S382)
+
+Proof legs no longer infer scope support from a literal variable in the test
+command: environment-reading dispatchers get the same empty-scope control as
+inline commands. A parent runner's positive executed-method count takes
+precedence over package-manager failure trailers; genuinely dead runners
+remain inconclusive.
+On per-file legs, only the failing invocation supplies that classification:
+an earlier sibling's passing count cannot hide a later launch failure.
+
+An unreadable multi-file runner falls through to ablation instead of being
+refused by grammar name. When counts remain unavailable, each file must pass
+alone, fail with that file moved aside, and pass again after restoration.
+Unchanged outcomes, empty selections, launch failures and incomplete
+measurements receive no attribution. Count comparisons remain explicitly
+unavailable; no positive-count Playwright parser was added.
+Skipped-only summaries remain zero evidence, including in file probes; positive
+Playwright counts deliberately remain unreadable.
+
+Real Playwright, pnpm/Vitest workspace and environment-dispatcher controls
+exercise both acceptance and refusal, with one broken variant per control.
+
+## 2026.11.11 — 2026-11-30
+
+### Defer a ticket without re-filing its chunk (S381)
+
+`run.sh defer-ticket --mission <id> --ticket <id> --detail "<reason>"`
+moves an unlanded leaf ticket out of the active plans and waves into a parked,
+local-only follow-on Mission. Original spec/criteria bytes, manifests, proof
+attempts and source artifacts are archived; both Mission states record why,
+where, the source issue, and the original dependencies. External prerequisites
+are recorded explicitly, and the follow-on waits for the origin to land.
+
+Dependents are a named refusal, never silently detached. Delivered/committed
+tickets, initialization scaffolds, the last ticket, unrelated human gates,
+wrong stages, existing destinations and live drivers also refuse. Hints name
+actual scripts and verbs and work from a foreign repo. No worker or branch is
+created by deferral; no GitHub issue is opened, closed or reparented.
+The old `implement-ticket` route refuses a deferred origin ticket before
+resolving a worker, rather than buying another retry without an active spec.
+
+Public-command tests drive real on-disk multi-ticket Missions, including an
+initialization Mission, preservation, runnable remaining waves, follow-on
+scheduling and refusals. Broken variants exercise every control.
+
 ## 2026.11.10 — 2026-11-29
 
 ### A spec-grounded ECH work order: `lcars brief` (S380)

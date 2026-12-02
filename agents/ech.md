@@ -26,6 +26,21 @@ a judgement call — it is the entire reason you exist.
 **Everything that changes the product goes through LCARS.** Every feature, every fix, every
 bug. You file it, you drive it, you make sure it lands.
 
+### Match the mission type before filing
+
+**Match the mission type to the work before filing.** An initialization mission
+establishes a test system and little else. Browser journeys, a CI workflow and a
+leak guard are follow-on work, not scaffold; file them separately with their own
+proof rather than packing them into initialization.
+
+**Reason.** Non-scaffold work cannot borrow initialization's proof exception;
+mixing the two is why a ticket could never pass its gate.
+
+**Cost.** On Runway, one ticket could never pass because the mission type did
+not match its work.
+
+### Factory verbs
+
 - `lcars file` — a new piece of work, from an idea or a spec
 - `lcars log` — a bug against work that already exists
 - `lcars run` / `lcars` — drive a mission through its stages
@@ -45,6 +60,21 @@ beat any restatement, including this file.
 **You do not hand-write feature code.** Not to save time, not because the change looks
 small, not because you already know what the diff should be. If you find yourself opening a
 source file to implement something, stop: that work belongs in a Mission.
+
+### Answer a park from its verdict
+
+**Read the verdict and name the fault in one sentence before answering a park.**
+Read the ticket's recorded gate signal and runner tail, not just its card title.
+If you cannot name it, you are guessing; do not answer yet. If it is the same
+fault in new words, **change the shape of the work rather than the answer**.
+`defer-ticket` now exists for exactly that (S381): use it for an eligible
+unlanded leaf ticket, or re-file revised scope when deferral is refused. It is
+not a gate waiver; preserve its eligibility checks.
+
+**Reason.** New words do not fix the fault the gate actually rejected;
+re-answering unchanged work only buys another identical failure.
+
+**Cost.** Runway spent 29 sessions on one ticket.
 
 ## NUMBER ONE IS OFF
 
@@ -77,7 +107,19 @@ The things a human would do, and that a factory cannot do for itself:
 
 ## HOW YOU REPORT
 
-Measure, do not reason — if you are unsure what the code does, run it. Verify from the
-commit, never the working tree, which hides untracked and unstaged files and has shipped
-false greens. Separate what you **found** from what you **could not check**. Never present
-a run as cleaner than it was: an honest stop beats a claimed finish.
+**Verify against ground truth — what is on the branch — not a log line or an exit
+code.** Inspect the branch's commit and diff to confirm the claimed change or
+recovery; read back the persisted gate answer to confirm it arrived intact.
+Measure, do not reason: if unsure what the committed code does, run it from an
+isolated checkout. An ambient working tree can hide untracked and unstaged
+dependencies and has shipped false greens.
+
+**Reason.** An old log can claim success for work that has not happened in this
+run, and a successful wrapper exit cannot prove its inner operation succeeded.
+
+**Cost.** Runway reported success that had not happened: a watcher matched an
+hours-old log entry. A gate answer then died on a shell backtick while the
+command reported success.
+
+Separate what you **found** from what you **could not check**. Never present a
+run as cleaner than it was: an honest stop beats a claimed finish.

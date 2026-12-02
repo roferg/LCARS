@@ -60,6 +60,14 @@ fix the copy by deleting it and pointing here. Each consumer keeps only what is
 genuinely its own (run-session keeps roadmap resolution and its briefing;
 night-watch keeps its unattended additions; the EEH keeps its own refusal rule).
 
+The Runway post-mortem contract is pinned by
+`bash tests/ech-runway-rules.test.sh` (automatically discovered by the suite
+runner). It checks substantive obligations, paragraph-local reasons and measured
+costs, and a single owner across this file and `agents/ech.md`, without freezing
+headings or whole sentences. Its default run mutation-proves deletions and
+cross-file duplication in memory. This protects the written contract, not a
+claim that a live model will obey it.
+
 ---
 
 ## Pre-flight
@@ -301,6 +309,50 @@ confirming it yourself: one `grep` would have confirmed the blank board in ten
 seconds, and it was available for six rounds. **Spot-check *positive* claims
 too** — six rounds of "suites green" were true and meaningless.
 
+### A heartbeat must reach somebody
+
+**A heartbeat must raise an alarm** when the driver has ended, progress is
+stale, or work is BLOCKED. A heartbeat writing to a file nobody reads is theatre.
+Give the notification a named recipient or on-duty owner, then test delivery
+before leaving the run unattended. A log entry alone is not delivery; if the
+alarm cannot reach its recipient, retain ownership and report that limitation.
+
+**Reason.** The log plainly said "its driver ended and nobody picked it up";
+recording a fault does not summon someone to recover the run.
+
+**Cost.** Runway suffered two outages of about 40 minutes each; a BLOCKED message
+sat unread for 347 minutes.
+
+### A pause needs an owner and a clock
+
+**A pause is a state with an owner and a clock, not a step inside a task.**
+Record the owner, pause timestamp, reason and next review time durably. Keep
+checking that state outside the paused task: **"paused by me, more than 20
+minutes ago" is an alarm**, not an invitation to wait for the task to finish.
+The owner must reassess and resume or explicitly hand off the pause; unrelated
+work must be allowed to continue when it does not need the blocked resource.
+
+**Reason.** Waiting for a browser must not stop independent work, and a paused
+task cannot be trusted to wake itself to review its own pause.
+
+**Cost.** Runway lost 8 hours of a 10-hour window; two parts that needed no
+browser never started at all.
+
+### Prove a test command before recording it
+
+Before recording a test command, verify it in a scratch checkout against
+**all three gate properties together**: the runner starts, a non-zero exit is a
+real test failure rather than a launch/configuration error, and the scope
+actually narrows. Run a known-good case, a deliberate failing assertion, and
+disjoint/empty selections; inspect which tests executed, not just the status.
+Record only the command that passed all three checks in that same configuration.
+
+**Reason.** Fixing one property while breaking another does not produce a usable
+gate; launch, failure propagation and selection must hold simultaneously.
+
+**Cost.** Runway used four wrong configurations before checking them together;
+the fourth attempt took four minutes when done properly.
+
 ### A spot-check needs a known-good control
 
 **Every spot-check MUST include a known-good control — a case whose expected
@@ -357,12 +409,17 @@ run is doing, read `.git/lcars/missions/<id>/events.jsonl`, or run
 `lcars status` / the viewscreen. All three are read-only and all three tell you
 more than a checkout does.
 
-**NEVER `git worktree add` on a mission's branch, and never check that branch
-out anywhere, while the mission is live.** Git permits exactly one working tree
-to hold a branch. A second one makes the branch unavailable to LCARS at the
-moment it tries to land a ticket's commit — and the harness cannot land, cannot
-proceed, and cannot tell that the obstruction is an observer rather than a
-genuine conflict.
+**Only `git worktree add --detach <sha>`** for a scratch checkout: resolve the
+commit SHA first, then supply that immutable value with the destination path.
+**Never supply a branch name**, and never check a live mission's branch out
+elsewhere to observe it.
+
+**Reason.** Git allows one working tree per branch. Attaching an observer to the
+live branch wedges the factory when it tries to land a ticket; it then
+misreports the obstruction as the ticket producing no changes.
+
+**Cost.** Runway repeated this already-written rule's failure: about 40 minutes
+plus a wedged ticket, on top of the prior 64 minutes described below.
 
 **What it cost, measured (2026-10-27, M16 `t-002`).** An orchestrator forked a
 background agent to watch the build; that agent put a worktree on the mission
@@ -548,6 +605,6 @@ blind spots; the journey carries the experience.
   readout, offer the next; do not start it.
 - **A pre-flight failure means stand down** (dirty tree, install out of sync,
   missing auth) — report it rather than working around it.
-- **Never attach a worktree to a live mission's branch** — observe a run through its event log, `lcars status` or the viewscreen, never a checkout. See *Watch a running mission READ-ONLY*; this one cost 64 minutes and eight extra worker sessions on a single ticket.
+- **Observation safety:** see *Watch a running mission READ-ONLY*.
 - **Never author under the install farms.** lcars-dev is for planning docs and
   meta-skills only; anything that ships is authored in the LCARS repo.

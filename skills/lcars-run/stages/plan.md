@@ -153,6 +153,29 @@ it is drawn where it is. The ticket is the only thing the Implement stage
 receives; a slice without its rationale is how the Implementer builds the wrong
 thing.
 
+## Initialization: only the scaffold may waive the flip-flop
+
+For an initialization mission, the first ticket creates the test system and
+may declare `"flipFlop": "not-applicable"`. Later tickets cannot: the runner
+will already exist on their parent. `plan-save` rejects such declarations
+before Plan Review, including on the last planning attempt.
+
+Do not park a standalone browser journey after the tickets that implement its
+behaviour and assume it can waive. A browser-only ticket (`estimatedNewLoc: 0`
+and Playwright/browser journey/test/smoke, E2E or end-to-end criteria) must
+declare `"flipFlop": "expected"` and a nonblank `"flipFlopReason"` naming what
+actually fails on its parent. This declaration is a proof PLAN, not a waiver
+or a substitute for Implement's proof gates. Product-changing browser tickets
+are not presumed unprovable merely because they use a browser.
+
+Otherwise fold the journey into the behaviour-changing slice, or split it into
+a follow-on normal mission after initialization. At Plan, reshape the candidate
+list now. `defer-ticket` is an Implement-only recovery for an unlanded leaf,
+not a Plan command; the rejection prints its runnable invocation for missions
+already stuck there. Undeclared browser-only detection is deliberately bounded
+by the zero-new-product-code estimate and browser vocabulary; it cannot infer
+every future proof failure from prose.
+
 ## A REGRESSION LOCK IS NEVER A TICKET OF ITS OWN
 
 Golden tests, snapshot tests, characterisation tests — anything whose job is to

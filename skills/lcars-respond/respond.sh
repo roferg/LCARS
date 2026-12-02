@@ -186,6 +186,7 @@ answers_append() { # stage
   if command -v "$py" >/dev/null 2>&1; then
     if LCARS_A_STAGE="$stage" LCARS_A_AT="$NOW" LCARS_A_TEXT="$ANSWER" \
        LCARS_A_BY="${LCARS_ANSWERED_BY:-}" \
+       LCARS_A_CHANGED="$WHAT_CHANGED" LCARS_A_PENDING="$PENDING" \
        "$py" - "$out" "$qf" <<'S180_PY'
 import json, os, sys
 
@@ -199,6 +200,13 @@ entry = {
     "answer": os.environ.get("LCARS_A_TEXT", ""),
     "questions": questions,
 }
+with open(os.environ["LCARS_A_PENDING"]) as fh:
+    pending = json.load(fh)
+if entry["stage"] == "implement" and pending.get("ticketId"):
+    changed = os.environ["LCARS_A_CHANGED"].strip()
+    entry["ticketId"] = pending["ticketId"]
+    entry["whatChanged"] = changed or "No change reported."
+    entry["changeReported"] = bool(changed)
 
 # S202 — WHO ANSWERED. Additive, and ABSENT rather than null when nobody was
 # delegated: every entry already on disk is the captain's own, every reader of
@@ -467,6 +475,9 @@ cmd_answer() {
   # file already on disk — every Mission in flight — is migrated into the list on
   # the next answer rather than discarded.
   answers_append "$stage"
+  if [ "$stage" = implement ]; then
+    echo "  What changed: ${WHAT_CHANGED:-No change reported.}"
+  fi
 
   # === S180: A CAPTAIN'S ANSWER BUYS A FRESH PLAN REVIEW BUDGET ============
   # See the MAX_REVIEW_ESCALATIONS note at the top for why, and why it is capped
@@ -668,13 +679,18 @@ $FOLD_REFUSAL"
 # --- dispatch --------------------------------------------------------------
 SUB="${1:-}"; [ $# -gt 0 ] && shift
 
-MISSION_ID=""; ANSWER=""; ANSWER_SET=0
+MISSION_ID=""; ANSWER=""; ANSWER_SET=0; WHAT_CHANGED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --mission)   MISSION_ID="${2:-}"; shift 2 ;;
     --mission=*) MISSION_ID="${1#--mission=}"; shift ;;
     --answer)    ANSWER="${2:-}"; ANSWER_SET=1; shift 2 ;;
     --answer=*)  ANSWER="${1#--answer=}"; ANSWER_SET=1; shift ;;
+    --changed)
+      [ $# -ge 2 ] || die "--changed needs a sentence; use --no-change if nothing changed."
+      WHAT_CHANGED="$2"; shift 2 ;;
+    --changed=*) WHAT_CHANGED="${1#--changed=}"; shift ;;
+    --no-change) WHAT_CHANGED=""; shift ;;
     *)           die "unknown argument: $1" ;;
   esac
 done

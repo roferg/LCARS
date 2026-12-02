@@ -286,6 +286,26 @@ promote_test_command() {
     echo "  ⚠ NOTE — could not write testCommand into $cfg; set it with: lcars update --test-command '$cmd'" >&2
     return 0
   fi
+  # The scaffold is on the Mission branch, not necessarily in this checkout.
+  # Record its runner now; proof gates only consume the declaration.
+  local runner="" reporter="$SELF_DIR/../lcars-run/failure-report.py"
+  runner="$( . "$lib" >/dev/null 2>&1 && lcars_config_get "$cfg" testRunner )"
+  if [ -z "$runner" ]; then
+    if runner="$(python3 "$reporter" infer "$cmd" "$PWD" "$BRANCH")"; then
+      if [ -n "$runner" ]; then
+        if ( . "$lib" >/dev/null 2>&1 \
+             && lcars_config_set_or_add_string "$cfg" testRunner "$runner" ); then
+          echo "  ◇ FOUNDATION — testRunner recorded: $runner"
+        else
+          echo "  ⚠ NOTE — could not record testRunner; set it with: lcars update --test-runner '$runner'" >&2
+        fi
+      else
+        echo "  ◇ FOUNDATION — no supported testRunner identified; failure feedback keeps the raw-tail fallback. Set a declaration with: lcars update --test-runner <name>"
+      fi
+    else
+      echo "  ⚠ NOTE — testRunner was not recorded; failure feedback keeps the raw-tail fallback. Set it with: lcars update --test-runner <name>" >&2
+    fi
+  fi
   emit_event foundation_promoted done \
     "test foundation PROMOTED to repo config on merge — testCommand: $cmd. Normal missions and the holodeck are unlocked for this repo."
   echo "  ◇ FOUNDATION ESTABLISHED — testCommand promoted to .git/lcars/config.json: $cmd"

@@ -629,12 +629,19 @@ if [ -n "$WORKERBIN_LINE" ] && [ -n "$ENGINE_CHOSEN" ] && [ -n "$EXISTING_MODEL"
 fi
 [ -n "$ENGINE_MODEL_NOTE" ] && printf '%s\n' "$ENGINE_MODEL_NOTE"
 
+# Preserve declarations without adding one to an undeclared repo.
+TEST_RUNNER_LINE=""
+if lcars_config_has_key "$CONFIG" testRunner; then
+  TEST_RUNNER_LINE="
+testRunner=$(lcars_config_get_raw "$CONFIG" testRunner)"
+fi
+
 DESIRED_CONFIG="cloneId=\"$CLONE_ID\"
 model=\"$DEFAULT_MODEL\"$WORKERBIN_LINE
 projectName=\"$PROJECT_NAME\"
 contextFile=$CONTEXT_VALUE
 stack=$STACK_VALUE
-testCommand=$TESTCMD_VALUE
+testCommand=$TESTCMD_VALUE$TEST_RUNNER_LINE
 worktreeSetupCommand=$WTSETUP_VALUE
 comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE

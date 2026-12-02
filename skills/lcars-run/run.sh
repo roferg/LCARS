@@ -214,6 +214,21 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILL_DIR/../lcars-respond/respond.sh}"
 respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
                    "$RESPOND_SCRIPT" "$MISSION_ID"; }
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
+ticket_park_exits() { # ticket
+  local t="$1" rc=0 diagnostic
+  printf 'Fix the cause and re-answer: bash %q answer --mission %q --answer "<direction>" --changed "<what changed; use --no-change instead if nothing changed>"\n' \
+    "$RESPOND_SCRIPT" "$MISSION_ID"
+  diagnostic="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" --check \
+    "$MISSION_DIR" "$t" "$SELF" "$RESPOND_SCRIPT" 2>&1)" || rc=$?
+  case "$rc" in
+    0) printf 'Defer ticket: bash %q defer-ticket --mission %q --ticket %q --detail "<why defer>"\n' \
+         "$SELF" "$MISSION_ID" "$t" ;;
+    3) ;; # Expected ineligibility; never advertise an unusable command.
+    *) die "could not check ticket deferral: $diagnostic" ;;
+  esac
+  printf 'Re-file without this ticket: bash %q --park "<revised scope without %s>"\n' \
+    "$SKILL_DIR/../lcars-file/file.sh" "$t"
+}
 approve_hint() {
   printf 'bash %q --mission %q%s' \
     "${LCARS_APPROVE_SCRIPT:-$SKILL_DIR/../lcars-approve/approve.sh}" "$MISSION_ID" "${1:+ --reapprove}"
@@ -3549,6 +3564,8 @@ write_pending() { # questions-file  stage
   {
     echo '{'
     printf '  "stage": "%s",\n' "$2"
+    [ -n "${LCARS_PENDING_TICKET_ID:-}" ] && \
+      printf '  "ticketId": "%s",\n' "$(json_escape "$LCARS_PENDING_TICKET_ID")"
     # BUG-027: structured, legible escalation fields the viewscreen consumes. They
     # are OPTIONAL — only emitted when the caller exports them — so every existing
     # gate (no fields set) writes byte-identical pending.json as before, preserving
@@ -5489,6 +5506,10 @@ cmd_plan_save() {
   # which is the strict reading.
   validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
     "${FINAL_ATTEMPT:-0}" 2>"$_verr" || _vrc=$?
+  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
+      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
+  fi
   if [ "$_vrc" -eq 0 ]; then
     # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
     # half-formed plan is never failed twice for the same thing, and so a
@@ -12964,6 +12985,7 @@ proof_python_imports() { # root evidence-directory rels -> declared paths whose 
 }
 proof_file_scope_exec() { # run_dir cmd scope-abs [secs]
   PROOF_FILE_EXEC=""; PROOF_FILE_EXEC_RC=""; PROOF_FILE_IMPORTED=""; PROOF_FILE_COLLECTED_ZERO=""
+  PROOF_FILE_OUT=""
   local rd="$1" cmd="$2" sc="$3" secs="${4:-500}" of rc=0 cout observed evidence rawcmd="$2"
   case "$secs" in ''|*[!0-9]*) secs=500 ;; esac
   [ -n "$rd" ] && [ -n "$cmd" ] && [ -n "$sc" ] || return 0
@@ -12979,6 +13001,7 @@ proof_file_scope_exec() { # run_dir cmd scope-abs [secs]
   PROOF_FILE_EXEC_RC="$rc"
   if [ "$rc" != 124 ]; then
     cout="$(cat "$of" 2>/dev/null)"
+    PROOF_FILE_OUT="$cout"
     PROOF_FILE_EXEC="$(proof_executed_count_ext "$cout")"
     if [ "$rc" -eq 0 ] && [ "$PROOF_FILE_EXEC" = "unittest 0" ] \
        && printf '%s\n' "$cout" | grep -q '^Ran 0 tests in ' \
@@ -13012,9 +13035,8 @@ proof_decl_file_is_empty() { # abs-path
 }
 # PROOF_DECL_METHOD  how the accounting was attempted:
 #   leg-invocations    read off the leg's own per-file invocations (no extra run)
-#   ablation           the testCommand re-run with the LEG'S OWN SCOPE and the
-#                      declared file moved aside, once per declared file
-#   unreadable-runner  the runner prints no test count — refused BY NAME
+#   ablation           count delta with the leg's own scope; without a count,
+#                      file-scoped present/absent/restored exit statuses
 #   unscoped-command   the leg ran the full suite with no narrowing — refused
 #   not-applicable     nothing to account for, or no re-runnable testCommand
 #                      exists (the native lane: LEDGERED, see below)
@@ -13117,7 +13139,7 @@ proof_declared_accounting() { # wt rels kind leg-exec exec-each run_dir raw_cmd 
   local wt="$1" rels="$2" scope_rels="$2" kind="$3" legexec="$4" execeach="$5"
   local rundir="$6" rawcmd="$7" budget="$8" legrc="${9:-0}"
   local n legn legrunner rel idx c crunner sum=0 names
-  local hold="" held="" scope="" contrib tmo="" anc="" sym=""
+  local hold="" held="" scope="" contrib tmo="" anc="" sym="" countless="" absent_rc="" absent_env=""
   local imported="${PROOF_LEG_IMPORTED:-}" actual_imported="${PROOF_LEG_MODULES:-}"
   local PROOF_IMPORT_RELS="$rels" PROOF_IMPORT_ROOT="$wt" used_rel
   # Probes must confirm calls in the actual leg, never create their own credit.
@@ -13215,11 +13237,7 @@ PDA_EMPTY
   # the ablation lane could read one, the un-ablated leg is measured ONCE more
   # with the extended reader, and the whole arithmetic is then done in THAT
   # reader's numbers — baseline and ablations read by the same grammar, never
-  # mixed. It costs one extra run, and only on a repo that would otherwise be
-  # refused outright. A genuinely countless runner (a quiet CI wrapper printing
-  # ALL GREEN / SUITE FAILED, go, cargo) stays unreadable here too and falls
-  # straight through to the refusal below, so D9's `uncountable` path is
-  # untouched.
+  # mixed. When neither reader understands it, use exit-status ablation instead.
   case "$legn" in
     ''|*[!0-9]*)
       if [ "$kind" = ancestor ]; then
@@ -13240,43 +13258,16 @@ PDA_EMPTY
   esac
   case "$legn" in
     ''|*[!0-9]*)
-      # NO NUMBER EXISTS ANYWHERE, so no arithmetic can ever account for a file.
-      #
-      # FIX ROUND 1, D1 — WHERE THIS CAUSE ACTUALLY LIVES. The first cut refused
-      # every multi-file ticket on such a repo FOREVER, and a captain-stand-in
-      # tester measured three of them — python unittest's `Ran 3 tests in
-      # 0.000s`/`OK`, TAP's `1..2`/`ok 1`, and a bare `N passed, 0 failed` — in
-      # which BOTH declared files demonstrably ran green. The number was printed
-      # right there in the output; it was this HARNESS that could not read it.
-      # So those three grammars were added to proof_executed_count and those
-      # repos are now countable, which routes them through the ablation below
-      # like any other. What is left here is the genuinely countless runner — a
-      # quiet CI wrapper printing ALL GREEN / SUITE FAILED, go, cargo — and for
-      # those the refusal stands, because arithmetic is the whole mechanism.
-      #
-      # THE n>=2 BOUND, MEASURED, NOT ASSUMED: this accounting is about
-      # ATTRIBUTION AMONG THE DECLARED FILES — which of them contributed. With
-      # exactly ONE declared file there is nothing to attribute: the leg ran one
-      # invocation and it was handed that one file. Refusing those too parked
-      # FIVE honest tickets in tests/proof-gates.test.sh (every python row whose
-      # runner is `python3 -m unittest discover`) — the same regression S308
-      # round 2 and S310 round 1 each produced by over-applying a new guard.
+      # Preserve the single-file path; multi-file accounting can still be
+      # measured without recognizing a runner's report.
       if [ "$n" -lt 2 ]; then
         PROOF_DECL_METHOD=not-applicable
         PROOF_DECL_WHY="this repo's test command printed no test count this harness can read, and the ticket declared exactly ONE test file, so there is nothing to attribute between files — the leg's one invocation was handed that one file (whether the repo's own selection then narrowed to it is the scope question the pre-check and the control own; on a countless runner that stays unproven and is LEDGERED, pre-existing)"
         return 0
       fi
-      PROOF_DECL_METHOD=unreadable-runner
-      PROOF_DECL_UNACC="$(printf '%s\n' "$rels" | grep .)"
-      PROOF_DECL_WHY="this repo's test command printed no test count in any grammar this harness can read, so there is no number in which any of the $n declared test files could be shown to have contributed even one executed test. An accounting of declared tests is arithmetic, and a runner that counts nothing cannot be counted"
-      # D5: KEYED TO THE REASON. Nothing about the ticket's FILENAMES is at
-      # issue here, and the old advice ("have the testCommand print its runner's
-      # own summary") was sent to commands that already print one — the gap was
-      # a grammar this harness did not know, which is not his to fix in his repo.
-      PROOF_DECL_FIX="Nothing about the ticket's test files is wrong here, and nothing about their NAMES: the gate needs a test COUNT and this command's output carries none it recognises. LCARS reads node:test, vitest, jest, pytest, rspec, minitest, VSTest, python unittest (\`Ran N tests\`), TAP (\`1..N\`) and a bare \`N passed, N failed\`. If the command wraps a runner and swallows its summary (printing only ALL GREEN / SUITE FAILED), let that summary through; if the runner genuinely counts nothing, expect every multi-file ticket on this repo to need the captain's own eyes at Verify."
-      return 0 ;;
+      case "$kind" in file|files|ancestor) countless=1; kind=ablation ;; esac ;;
   esac
-  if [ "$legn" -le 0 ]; then
+  if [ -z "$countless" ] && [ -n "$legn" ] && [ "$legn" -le 0 ] 2>/dev/null; then
     # Zero executed is decided by the zero-evidence refusal on its own evidence
     # — and zero executed on a RED leg is REAL evidence (a greenfield parent
     # whose staged copy dies at import). Not this check's business.
@@ -13325,7 +13316,7 @@ PDA_EMPTY
 $rels
 PDA_FILES
       ;;
-    ancestor)
+    ancestor|ablation)
       # === THE ABLATION (fix round 1 — it REPLACES the per-file re-run) =======
       # ONE invocation covered N declared files, so the per-file numbers do not
       # exist yet and have to be MEASURED. Round 1 measured them by pointing the
@@ -13451,6 +13442,18 @@ PDA_FILES
 "
           continue
         fi
+        if [ -n "$countless" ]; then
+          # Present / absent / restored, with exactly the same file scope.
+          # An ignored file or a fixed extra suite stays green when removed.
+          scope="$wt/$rel"
+          proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
+          if [ "${PROOF_FILE_EXEC_RC:-1}" -ne 0 ] || [ "${PROOF_FILE_EXEC##* }" = 0 ]; then
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=baseline-unproven"
+            PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
+"
+            continue
+          fi
+        fi
         held="$hold/held.$idx"
         if ! cp -p "$wt/$rel" "$held" 2>/dev/null; then
           PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=unmeasurable"
@@ -13465,6 +13468,9 @@ PDA_FILES
         rm -f "$wt/$rel"
         proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
         crunner="${PROOF_FILE_EXEC%% *}"; c="${PROOF_FILE_EXEC##* }"
+        absent_rc="${PROOF_FILE_EXEC_RC:-}"
+        absent_env=""
+        if [ -n "$countless" ] && red_gate_env_failure "$PROOF_FILE_OUT"; then absent_env=1; fi
         tmo=""; [ "${PROOF_FILE_EXEC_RC:-0}" = 124 ] && tmo=1
         # PUT BACK BEFORE ANYTHING ELSE IS DECIDED, so the tree the next
         # measurement runs on is the tree the leg ran on.
@@ -13491,6 +13497,19 @@ PDA_FILES
           PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
 "
           tmo=timeout
+          continue
+        fi
+        if [ -n "$countless" ]; then
+          proof_file_scope_exec "$rundir" "$rawcmd" "$scope" "$budget"
+          if [ -n "$absent_rc" ] && [ "$absent_rc" -gt 0 ] && [ "$absent_rc" -lt 124 ] \
+             && [ -z "$absent_env" ] && [ "${PROOF_FILE_EXEC_RC:-1}" -eq 0 ] \
+             && [ "${PROOF_FILE_EXEC##* }" != 0 ]; then
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=present-absent-restored"
+          else
+            PROOF_DECL_EACH="$PROOF_DECL_EACH${PROOF_DECL_EACH:+ }$rel=outcome-unproven"
+            PROOF_DECL_UNACC="$PROOF_DECL_UNACC$rel
+"
+          fi
           continue
         fi
         if [ -z "$PROOF_FILE_EXEC" ]; then
@@ -13533,7 +13552,7 @@ PDA_ANC
       # THE JOINT CHECK. Each contribution is already measured against the leg's
       # own count, so this only catches an arithmetic impossibility: the declared
       # files cannot together have contributed more tests than the leg ran.
-      if [ -z "$PROOF_DECL_UNACC" ] && [ "$sum" -gt "$legn" ] 2>/dev/null; then
+      if [ -z "$countless" ] && [ -z "$PROOF_DECL_UNACC" ] && [ "$sum" -gt "$legn" ]; then
         PROOF_DECL_UNACC="$(printf '%s\n' "$rels" | grep .)"
         PROOF_DECL_WHY="each declared test file contributed at least one test when it was moved aside, but their contributions sum to $sum while this leg executed only $legn — that is arithmetically impossible, so none of them can be treated as accounted for"
         PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
@@ -13541,10 +13560,9 @@ PDA_ANC
       fi
       ;;
     *)
-      # NO NARROWING AT ALL. `tree` is the recorded fact that this repo's
-      # testCommand never interpolates $LCARS_TESTS_DIR, so no scope can change
-      # what it runs: every per-file measurement would be the same full suite,
-      # and running N of them to discover that costs N full suites for nothing.
+      # No narrowed selection was constructed for this scope kind. Command
+      # spelling says nothing about whether an environment-reading dispatcher
+      # can narrow; file/files/ancestor are measured above instead.
       #
       # Bounded to a MULTI-FILE ticket for the same measured reason as the
       # countless-runner arm above: with one declared file there is nothing to
@@ -13579,6 +13597,9 @@ PDA_ANC
       # reason that has nothing to do with names.
       PROOF_DECL_WHY="the declared test file(s) $sym are SYMBOLIC LINKS, and this measurement will not move a symlink aside — putting one back would replace the link with a regular file and silently damage the working tree on a PASS — so no contribution could be measured for them and the declared file(s) $names stay unaccounted for"
       PROOF_DECL_FIX="Nothing about the ticket's tests is wrong here, and nothing about their NAMES: this gate refuses to mutate a symlinked test file in order to measure it. Declare the real path the link points at instead of the link itself, or make the ticket's test files regular files."
+    elif [ -n "$countless" ]; then
+      PROOF_DECL_WHY="file-scoped present/absent/restored runs did not establish a successful baseline, a non-environment failure with the file absent, and success after restoration for $names; no attribution is proven without that behavioural difference"
+      PROOF_DECL_FIX="The runner's count is unreadable, so this gate tried exit-status ablation instead. Inspect whether the testCommand selects each declared file on its own and reports failure when that selection is absent. A command that always runs extra tests or succeeds on an empty selection cannot establish this measurement; this does not imply the filenames are wrong."
     elif [ "$PROOF_DECL_METHOD" = ablation ]; then
       PROOF_DECL_WHY="taking $names out of the leg's own scope and re-running this repo's testCommand changed NOTHING about how many tests ran (or made it run MORE), so nothing the ticket wrote in those file(s) took part in this leg"
       PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
@@ -13586,6 +13607,8 @@ PDA_ANC
       PROOF_DECL_WHY="no run measured by this gate executed a single test out of $names, so nothing shows the test(s) the ticket wrote there took part in this leg"
       PROOF_DECL_FIX="$PROOF_DECL_FIX_RENAME"
     fi
+  elif [ -n "$countless" ]; then
+    PROOF_DECL_WHY="every declared file passed in its own scope, failed with that file moved aside, and passed again after restoration; attribution was measured by exit status without parsing a test count (per declared file: $PROOF_DECL_EACH)"
   elif [ "$PROOF_DECL_METHOD" = ablation ]; then
     PROOF_DECL_WHY="every non-excluded declared file contributed executed tests or code called during tests in a passing, positive file-scoped run; test contributions sum to $sum inside this leg's own $legn (per declared file: $PROOF_DECL_EACH)${PROOF_DECL_RECOUNT:+ — this leg's count was re-measured for the accounting as $PROOF_DECL_RECOUNT, because the gate's main grammar set could not read this runner}"
   else
@@ -13640,6 +13663,7 @@ PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHIN
 PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""
 PROOF_LEG_FAILED_EXEC=""
 PROOF_LEG_FAILED_OUT=""
+PROOF_LEG_FAILURE_FEEDBACK=""
 PROOF_LEG_EXCLUDED=""
 PROOF_LEG_IMPORTED=""
 PROOF_LEG_MODULES=""
@@ -13652,13 +13676,14 @@ PROOF_LEG_ZERO_EXEC=""
 # can repeat the identical invocation with a different scope. Empty on the
 # native lane, which hands the runner no repo path and has no scope to control.
 PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
-proof_scoped_leg_run() { # leg-root rels(newline)
+proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   local root="$1" rels="$2" first cmd run_dir rc=0 out
   PROOF_LEG_RC=0; PROOF_LEG_OUT=""; PROOF_LEG_CMD=""
   PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHING=""
   PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""; PROOF_LEG_ZERO_EXEC=""
   PROOF_LEG_FAILED_EXEC=""
   PROOF_LEG_FAILED_OUT=""
+  PROOF_LEG_FAILURE_FEEDBACK=""
   PROOF_LEG_EXCLUDED=""
   PROOF_LEG_IMPORTED=""
   PROOF_LEG_MODULES=""
@@ -13721,19 +13746,8 @@ proof_scoped_leg_run() { # leg-root rels(newline)
     intree_scopes_for "$root" "$rels" >/dev/null
     local scopes="$INTREE_SCOPES"
     PROOF_LEG_SCOPE_KIND="$INTREE_SCOPE_KIND"; PROOF_LEG_SCOPE_WHY="$INTREE_SCOPE_WHY"
-    # A testCommand that never interpolates $LCARS_TESTS_DIR cannot be narrowed
-    # by ANY scope — it runs the repo's whole suite whatever it is handed. (init
-    # warns about that at setup; until now the GATE said nothing, and the leg's
-    # artifact recorded a scope that did nothing.) So say it here, where the
-    # consequence lands, and run the command ONCE: a per-file list would re-run
-    # the same full suite once per declared file for no added information.
-    case "$PROOF_LEG_SCOPE_KIND:$cmd" in
-      files:*'$LCARS_TESTS_DIR'*|files:*'${LCARS_TESTS_DIR'*) : ;;
-      files:*)
-        scopes="$(printf '%s' "$scopes" | head -1)"
-        PROOF_LEG_SCOPE_KIND=tree
-        PROOF_LEG_SCOPE_WHY="this repo's testCommand never interpolates \$LCARS_TESTS_DIR, so NO scope can narrow it — this leg runs the repo's FULL SUITE. Make the testCommand run only \"\$LCARS_TESTS_DIR\" when it is set (\`lcars update --fix-tests\`)." ;;
-    esac
+    # A dispatcher may consume the environment without mentioning it here.
+    # The empty-scope control, not the command's spelling, proves narrowing.
     proof_say_scope "$root"
     # S148 GUARD — a scope the runner would re-interpret as a glob PATTERN (see
     # proof_scope_glob_char). Refuse the leg rather than run it: unrun is
@@ -13829,6 +13843,9 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     # runner grammar, so an unreadable or mixed-runner leg records NOTHING
     # rather than a partial sum ("" is what `executed.checked:false` is for).
     local ex_sum=0 ex_runner="" ex_bad="" one_out one_exec ex_each=""
+    local declared_runner report_file
+    declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+      "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
     t0="$(date +%s 2>/dev/null || echo 0)"
     rc=0
     while IFS= read -r scope; do
@@ -13841,11 +13858,18 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
         rc=96; leg_out="proof-gate: could not create runtime import evidence directory"; break;
       }
       observed="$(proof_python_command "$scope_cmd" "$evidence")"
+      report_file="$(cd "$evidence" && pwd)/failures.json"
+      observed="$(python3 "$SKILL_DIR/failure-report.py" command \
+        "$declared_runner" "$observed" "$report_file")"
       one_rec="cd $(proof_shq "$run_dir") && LCARS_TESTS_DIR=$(proof_shq "$scope") bash -c $(proof_shq "$observed")"
       if [ -n "$csep" ]; then cmdrec="$cmdrec$csep( $one_rec )"; else cmdrec="$one_rec"; fi
       csep=" && "
       ( cd "$run_dir" && LCARS_TESTS_DIR="$scope" run_with_hard_timeout "$rem" "$gof" bash -c "$observed" ); rc=$?
       one_out="$(cat "$gof" 2>/dev/null)"
+      if [ "$rc" -ne 0 ]; then
+        PROOF_LEG_FAILURE_FEEDBACK="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+          "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      fi
       leg_out="${leg_out}${one_out}
 "
       # Counted HERE, per invocation, because this is where the number exists:
@@ -14139,8 +14163,12 @@ proof_missing_python_modules() { # runner-output → distinct module names, one 
 # the change's NEW SYMBOLS (compile / resolution) COUNTS as proof; an env failure
 # or absent LCARS configuration in the scratch is not proof at all.
 proof_parent_red_kind() { # runner-out files-written [parent-sha tip-worktree] → kind token
-  local out="$1" files="$2" parent="${3:-}" wt="${4:-}"
-  if red_gate_env_failure "$out"; then
+  local out="$1" files="$2" parent="${3:-}" wt="${4:-}" executed
+  # A package manager's failure trailer cannot undo executed test methods.
+  # node's file-process boot failures are counted too, but are not methods.
+  executed="$(proof_executed_count "$out")"
+  if { [ -z "$executed" ] || [ "${executed##* }" -eq 0 ] \
+       || proof_node_boot_failure "$out"; } && red_gate_env_failure "$out"; then
     # S193 (D2): …unless this is the fail-first red the ticket EXISTS to produce.
     # The parent/tip facts decide it, never the phrase — see the block comment on
     # proof_fail_first_missing_module. With no facts plumbed through it is not
@@ -14449,6 +14477,13 @@ if re.search(r"^1\.\.\d+\s*$", out, re.M):
 m = re.search(r"^[^\n]*?\b(\d+) passed,\s*(\d+) failed\b", out, re.M)
 if m:
     print("bare %d" % (int(m.group(1)) + int(m.group(2)))); sys.exit(0)
+
+# A skipped-only summary supplies ZERO evidence even when positive reports
+# remain unreadable. Mixed summaries must not erase tests that did execute.
+plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", out)
+if re.search(r"^\s*[1-9]\d* skipped\s*$", plain, re.M) and not re.search(
+        r"^\s*[1-9]\d* (?:passed|failed)\b", plain, re.M):
+    print("skipped 0")
 ' 2>/dev/null
 }
 
@@ -14504,7 +14539,7 @@ proof_repair_unavailable() { # changed_src → reason on stdout, rc 1 when withd
 }
 
 # flip-flop.json writer + the single finish point (event + verdict rc).
-FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""
+FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
 FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
 # S157 provenance: which copy of each test file the parent leg uses, the whole-leg
 # mode, and whether the leg actually executed. ALWAYS written to flip-flop.json —
@@ -14579,7 +14614,7 @@ FF_GATE_DECL_METHOD=""; FF_GATE_DECL_EACH=""; FF_GATE_DECL_UNACC=""
 FF_GATE_DECL_WHY=""
 FF_GATE_DECL_EXCLUDED=""
 _ff_reset() {
-  FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""
+  FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
   FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
   FF_PAR_SOURCES=""; FF_PAR_MODE="none"; FF_PAR_RAN=false
   FF_PAR_REFUSED=""
@@ -14717,8 +14752,10 @@ FFDX_EOF
       "$( [ "${FF_GATE_DECL_METHOD:-}" = leg-invocations ] || [ "${FF_GATE_DECL_METHOD:-}" = ablation ] && printf true || printf false )" \
       "$(json_escape "${FF_GATE_DECL_METHOD:-}")" "$(json_escape "${FF_GATE_DECL_EACH:-}")" \
       "$_dunacc" "$_dexcluded" "$(json_escape "${FF_GATE_DECL_WHY:-}")"
-    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s" },\n' \
-      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")"
+    local failure_field=""
+    [ -n "$FF_TIP_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_TIP_FAILURE_FEEDBACK"
+    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s"%s },\n' \
+      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" "$failure_field"
     printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s" }\n' \
       "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")"
     echo '}'
@@ -14818,7 +14855,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   esac
 
   # --- TIP leg: the implemented tree must be GREEN on the ticket's tests -----
-  proof_scoped_leg_run "$wt" "$rels"
+  proof_scoped_leg_run "$wt" "$rels" "$t"
   # S308: record the gate's own two decisions from the leg that just ran.
   FF_GATE_TIMEOUT="$PROOF_LEG_TIMEOUT"; FF_GATE_TIMEOUT_SRC="$PROOF_LEG_TIMEOUT_SRC"
   FF_GATE_TIMEOUT_NOTE="$PROOF_LEG_TIMEOUT_NOTE"
@@ -14827,6 +14864,11 @@ flip_flop_gate() { # ticket parent-sha worktree
   FF_TIP_RC="$PROOF_LEG_RC"
   FF_TIP_CMD="$PROOF_LEG_CMD"
   FF_TIP_TAIL="$(printf '%s' "$PROOF_LEG_OUT" | tail -20)"
+  FF_TIP_FAILURE_FEEDBACK="$PROOF_LEG_FAILURE_FEEDBACK"
+  if [ "$FF_TIP_RC" -ne 0 ] && [ -z "$FF_TIP_FAILURE_FEEDBACK" ]; then
+    FF_TIP_FAILURE_FEEDBACK="$(printf '%s' "$PROOF_LEG_OUT" | \
+      python3 "$SKILL_DIR/failure-report.py" raw "$FF_TIP_RC")"
+  fi
   # DEFECT 2: the SUM the leg counted per invocation, not a re-read of the
   # concatenated buffer (which could only ever see the first run's summary).
   FF_TIP_EXEC="$PROOF_LEG_EXEC"
@@ -15096,7 +15138,9 @@ FF_DECL
     fi
     if { [ -z "$failed_exec" ] || [ "${failed_exec##* }" -eq 0 ] \
          || proof_node_boot_failure "$failed_out"; } \
-       && ! proof_assertion_failure "$failed_out"; then
+       && ! proof_assertion_failure "$failed_out" \
+       && ! printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
+         python3 "$SKILL_DIR/failure-report.py" has-failures; then
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
         "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); a file-process boot failure is not a test method. The gate cannot attribute the non-zero exit to failing tests. The run is INCONCLUSIVE, not RED.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
@@ -15381,7 +15425,7 @@ $FF_PAR_REFUSED"
   # S193 (D2): the parent sha + tip worktree are passed so the kinding can ask a
   # GIT question — is the module python could not import a file this ticket ADDS?
   # — instead of deciding on the phrase. See proof_fail_first_missing_module.
-  FF_PAR_KIND="$(proof_parent_red_kind "$par_out" "$changed_src" "$parent" "$wt")"
+  FF_PAR_KIND="$(proof_parent_red_kind "$par_zero_out" "$changed_src" "$parent" "$wt")"
   if [ "$FF_PAR_KIND" = env-failure ] || [ "$FF_PAR_KIND" = configuration-red ]; then
     local redreason="the PARENT leg's runner could not start in the scratch worktree (env failure, exit $FF_PAR_RC) — a dead runner is not a red"
     if [ "$FF_PAR_KIND" = configuration-red ]; then
@@ -24067,6 +24111,27 @@ $cqhint"
   die "the Plan Review worker produced a verdict that failed validation after $MAX_WORKER_TRIES attempt(s) — Stage stopped, no advance."
 }
 
+cmd_defer_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "${EV_DETAIL//[[:space:]]/}" ] || die "deferral needs a reason — pass --detail <reason>."
+  local pause_cmd rc=0
+  printf -v pause_cmd 'bash %q pause %q' "$SKILL_DIR/../lcars-pause/pause.sh" "$MISSION_ID"
+  acquire_driver_lock || die "a driver is running for $MISSION_ID — run $pause_cmd and wait for it to stop before deferring."
+  if mission_is_initialization && init_is_scaffold_ticket "$TICKET"; then
+    die "cannot defer the initialization scaffold: later tickets need its runner."
+  fi
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
+    "$MISSION_DIR" "$TICKET" "$EV_DETAIL" "$SELF" "$RESPOND_SCRIPT" || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  if [ "$(json_raw "$STATE" awaitingHuman)" != "true" ]; then
+    gh_relabel "lcars:implement" "lcars:awaiting-human"
+    [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+  fi
+  return 0
+}
+
 # === Stage driver: Implement (one ticket) ==================================
 # S133: ONE cold unified TDD worker per ticket — it writes the tests AND the
 # code, in-tree, and the harness proves the work AFTERWARDS with the S132 gates
@@ -24076,6 +24141,13 @@ $cqhint"
 cmd_implement_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  local deferred="$MISSION_DIR/deferrals/$TICKET/deferral.json" destination
+  if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
+      && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
+        | awk -F'\t' -v ticket="$TICKET" '$1==ticket{found=1} END{exit !found}'; then
+    destination="$(json_str "$deferred" toMission)"
+    die "ticket $TICKET was deferred to $destination; it is no longer active here. Continue the origin with: $(drive_hint)"
+  fi
   require_worker
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -f "$MISSION_DIR/approved-plan.json" ] || die "no approved-plan.json — Schedule has not run."
@@ -24723,16 +24795,23 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   # (BUG-027 structured fields), awaitingHuman + label overlay, ticket_flagged.
   # `lcars respond` records the answer; a re-run resumes with it (answers.json).
   local lastsig=""; [ -f "$sigfile" ] && lastsig="$(cat "$sigfile")"
+  local history exits
+  history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
+    "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
+  exits="$(ticket_park_exits "$TICKET")" || exit $?
   local q; q="$(mktemp)"
+  printf '%s\n' "$history" >"$q"
+  printf '%s\n' "$exits" >>"$q"
   printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
-    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >"$q"
-  LCARS_PENDING_HUMAN_SUMMARY="Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict is quoted below. Reply with direction (what to fix, rescope, or drop the ticket) and re-run." \
+    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
+  LCARS_PENDING_HUMAN_SUMMARY="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below." \
   LCARS_PENDING_ESCALATION_TYPE="cap" \
+  LCARS_PENDING_TICKET_ID="$TICKET" \
   LCARS_PENDING_TECHNICAL_DETAIL="${lastsig:-no gate signal captured}" \
     write_pending "$q" "implement"
   rm -f "$q"
   lcars_state_set "$STATE" awaitingHuman true
-  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human."
+  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   gh_relabel "lcars:awaiting-human" ""
   emit_event ticket_flagged implement \
@@ -24740,6 +24819,8 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
     "ticket=$TICKET" "sessions=$sessions"
   echo "IMPLEMENT: ticket flagged — $TICKET"
   echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  echo "  $history"
+  printf '%s\n' "$exits"
   echo "  Last gate verdict: ${last_verdict:-unknown}"
   echo "  Stage: implement (awaiting-human). Resolve with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
@@ -27253,7 +27334,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|drive|emit-event)
+  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|drive|emit-event)
     [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
 esac
 
@@ -27283,6 +27364,7 @@ case "$SUB" in
   plan-review)      cmd_plan_review ;;
   implement)        cmd_implement ;;
   implement-ticket) cmd_implement_ticket ;;
+  defer-ticket)     cmd_defer_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one
   # question). No --mission — research_agent_worker reaches no mission artifacts.
@@ -28005,5 +28087,5 @@ FSG_EOF
     [ -n "$RC_SHA" ] || die "proof-quality-floor-test needs --sha <parent-sha>."
     __qf_rc=0; proof_quality_floor "$TICKET" "$RC_SHA" "${POSARG:-$REPO_ROOT}" || __qf_rc=$?
     printf 'QFRC=%s\n' "$__qf_rc"; exit 0 ;;
-  ''|*) die "unknown subcommand '${SUB:-}'. Usage: run.sh drive --mission <id> [--step], or a single Stage. Drivers: research|validate|plan|plan-review|implement|implement-ticket|drive. Persistence: gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary." ;;
+  ''|*) die "unknown subcommand '${SUB:-}'. Usage: run.sh drive --mission <id> [--step], or a single Stage. Drivers: research|validate|plan|plan-review|implement|implement-ticket|drive. Persistence: gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|defer-ticket." ;;
 esac

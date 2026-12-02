@@ -193,7 +193,8 @@ cmd_list() {
 cmd_respond() {
   [ -n "$ANSWER" ] || die "no answer — pass --answer \"<your answer>\"."
   resolve_pending "$MISSION_SEL" || exit $?
-  exec bash "$RESPOND_SCRIPT" answer --mission "$RESOLVED_MID" --answer "$ANSWER"
+  exec bash "$RESPOND_SCRIPT" answer --mission "$RESOLVED_MID" --answer "$ANSWER" \
+    ${CHANGE_ARGS[@]+"${CHANGE_ARGS[@]}"}
 }
 
 # === subcommand: approve ====================================================
@@ -212,13 +213,18 @@ cmd_send_back() {
 # --- dispatch --------------------------------------------------------------
 SUB="${1:-list}"; [ $# -gt 0 ] && shift
 
-MISSION_SEL=""; ANSWER=""; FEEDBACK=""
+MISSION_SEL=""; ANSWER=""; FEEDBACK=""; CHANGE_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --mission)    MISSION_SEL="${2:-}"; shift 2 ;;
     --mission=*)  MISSION_SEL="${1#--mission=}"; shift ;;
     --answer)     ANSWER="${2:-}"; shift 2 ;;
     --answer=*)   ANSWER="${1#--answer=}"; shift ;;
+    --changed)
+      [ $# -ge 2 ] || die "--changed needs a sentence; use --no-change if nothing changed."
+      CHANGE_ARGS=(--changed "$2"); shift 2 ;;
+    --changed=*)  CHANGE_ARGS=(--changed "${1#--changed=}"); shift ;;
+    --no-change)  CHANGE_ARGS=(--no-change); shift ;;
     --feedback)   FEEDBACK="${2:-}"; shift 2 ;;
     --feedback=*) FEEDBACK="${1#--feedback=}"; shift ;;
     *)            die "unknown argument: $1" ;;
