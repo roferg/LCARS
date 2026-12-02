@@ -4,6 +4,31 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.3 — 2026-12-01
+
+### Stop shared Playwright ports manufacturing ticket failures (S389)
+
+Declared Playwright scoped gate legs lock each configured webServer port before
+startup, through teardown. The loaded runner configuration supplies the ports,
+including server arrays; no source-code heuristic or blanket wave serialization
+is involved. Port-free legs still overlap, and multiple ports use a sorted lock
+order. Operating-system locks release on runner death; waiting remains inside
+the existing hard gate budget.
+
+A local port already occupied after acquiring its lock is an explicit,
+recorded environment failure: its origin is unproven. The runner refuses through
+the existing pre-run INCONCLUSIVE path rather than grading another worktree's
+response as the ticket's assertion failure. Unmeasurable configuration or failed
+isolation also refuses explicitly. Genuine assertion reds retain S386's
+structured failures, and dead runners retain their existing diagnosis.
+
+The default `webserver-isolation` suite uses real parallel git worktrees and
+real headless Playwright requests. It reproduces the wrong-origin `RUNNING`
+response at an assertion expecting `running`, proves isolation and occupied-port
+attribution, and guards genuine reds, dead runners and port-free overlap.
+Every control is mutation-proven by default; shared equipment and its inventory
+entry ship in `tests/lib/`.
+
 ## 2026.12.2 — 2026-12-01
 
 ### Make declared failure extraction reachable (S388)

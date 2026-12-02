@@ -821,6 +821,24 @@ around them (see vision.md → *Implement*):
   A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
   Reporter files are invocation-local and removed after extraction.
 
+  **Playwright webServer isolation (S389).** Declared Playwright scoped legs
+  acquire host-local, per-user listening-port locks before server startup and
+  hold them through server teardown. Tickets sharing a port wait; port-free
+  legs and worker scheduling remain parallel. Multiple server ports are locked
+  in sorted order. Locks live in `~/.cache/lcars/server-locks`; the files remain
+  but the operating system releases ownership when the runner exits or dies.
+  Lock waiting is inside the gate's existing hard timeout.
+
+  After acquiring a local port, an already listening external server refuses
+  the leg as an **environment failure**, with `tip.failureFeedback.environmentFailure`
+  recording the reason. Reusing an unproven origin cannot produce a ticket RED.
+  This follows the existing pre-run INCONCLUSIVE route; actual assertion
+  failures still produce RED and the same extracted failures. The reporter
+  reads Playwright's loaded configuration, including its attached internal
+  server array; if that configuration or isolation cannot be measured, it
+  refuses INCONCLUSIVE rather than guessing from source or test-error wording.
+  This is prevention, not a general classifier of network assertion failures.
+
   A non-zero TIP command is RED only when its failing invocation reports
   executed tests or runner-reported failed-test evidence (including Go's
   `--- FAIL: Test…`, quiet pytest's failed-test identifier plus nonzero failure

@@ -78,8 +78,9 @@ def infer(command, root, ref, directory=".", depth=0):
 def adapted(runner, command, report):
     path = shlex.quote(report)
     if runner == "playwright":
+        guard = shlex.quote(str(Path(__file__).with_name("webserver-reporter.cjs").resolve()))
         return (f"export PLAYWRIGHT_JSON_OUTPUT_NAME={path}; "
-                f"{command} --reporter=line,json")
+                f"{command} --reporter=line,json,{guard}")
     if runner == "vitest":
         return (f"{command} --includeTaskLocation --reporter=default "
                 f"--reporter=json --outputFile.json={path}")
@@ -156,6 +157,14 @@ def failures(runner, report, root):
 def feedback(runner, report, root, raw, rc):
     if rc == 0:
         return {}
+    environment = Path(report + ".environment.json")
+    if runner == "playwright" and environment.is_file():
+        evidence = json.loads(environment.read_text())
+        return {
+            "status": "raw", "runner": runner, "notice": RAW_NOTICE,
+            "reason": evidence["reason"], "environmentFailure": evidence,
+            "rawTail": "\n".join(raw.splitlines()[-20:]),
+        }
     reason = f"no structured reporter declared for {runner or 'this runner'}"
     if runner in RUNNERS:
         try:
