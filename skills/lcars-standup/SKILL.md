@@ -40,7 +40,8 @@ as an array. This freezes the evidence even when the live run advances.
   and omitted, not printed as zero.
 - Every available total gets a delta against the newest completed snapshot
   **for this Mission**. The baseline is the stored figure, never a re-read of
-  its original sources. No previous snapshot means no delta.
+  its original sources. No previous snapshot, a missing reading, or an
+  unsourced baseline means no delta.
 - Goal text is the PRD verbatim. Optional links are file-time `attachments`;
   no independent external spec URL field is recorded by the filing command.
 - Flow, work, current ticket activity, stage events, gates, decisions, answers,
@@ -48,11 +49,28 @@ as an array. This freezes the evidence even when the live run advances.
   over a still-editable plan. Wave membership comes only from `waves.json`.
   Worker-session counts come from `ticket_attempt` events with `phase: tdd`,
   not the worker's own `result.json.attempts` iteration count.
+  A missing event ledger makes worker counts, lifecycle and activity unknown;
+  neither waves nor a passing gate supplies that evidence. An available empty
+  ledger supports genuine zero counts and a pending lifecycle. Partial event
+  fields make the affected readings unknown too. Event types, ticket identities
+  and attempt phases must be nonblank strings; whitespace-only and non-string
+  values cannot establish zero activity.
 - Activity is **last recorded**, not a process-liveness assertion. Recorded
   elapsed seconds run from `state.created` to the latest recorded event, not
   to the current wall clock. XO suite durations appear only when `ran` is true;
   their recorded timeout is not described as a performance budget.
-- Missing measurements stay absent. `newTests[]` records test-file paths,
+- Displayed missing readings use `value: null` with no invented sources and
+  render as **not recorded**, including missing PRD text (`text: null`) and
+  optional table cells. Recorded zero, pending, passing and valid empty text
+  are preserved. Missing or invalid (blank or non-string) stages/types in scoped
+  Mission records make the affected shipped/fixed totals unknown. Missing merge
+  evidence and elapsed measurements remain omitted; elapsed requires a recorded
+  timestamp on every event.
+- Waiting without question details says **waiting, details not recorded**,
+  never zero open questions. A genuine zero requires explicit
+  `awaitingHuman: false`, or an explicitly empty `pending.json.questions`
+  ledger when the state does not say it is waiting.
+- Other unrecorded measurements stay absent. `newTests[]` records test-file paths,
   not test-case additions, so there is no invented "tests added" count.
   The harness version comes only from `config.json.lcarsVersion`.
 

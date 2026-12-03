@@ -1,5 +1,6 @@
 """Drive the standup CLI against real Git repositories; no model or network."""
 import json
+from html import escape
 import os
 from pathlib import Path
 import re
@@ -157,6 +158,36 @@ class Standup(unittest.TestCase):
         if delta is not None:
             self.assertIn(f'data-delta="{key}">{delta:+g}</span>', match[2])
 
+    def assert_display_evidence(self, directory, doc):
+        def visit(node):
+            if isinstance(node, dict):
+                if {"path", "pointer", "kind", "value"} <= node.keys():
+                    return
+                if "value" in node and node["value"] is not None:
+                    self.assertTrue(node.get("sources"), f"unsourced displayed figure: {node}")
+                for key, value in node.items():
+                    if key != "sources":
+                        visit(value)
+            elif isinstance(node, list):
+                for value in node:
+                    visit(value)
+        visit(doc)
+        if doc["goal"]["text"] is not None:
+            self.assertTrue(doc["goal"]["sources"], "unsourced goal")
+        html = (directory / "index.html").read_text()
+        def displayed(value):
+            return "not recorded" if value is None else escape(str(value))
+        self.assertIn(f'<pre>{displayed(doc["goal"]["text"])}</pre>', html)
+        for section, attr in (("figures", "figure"), ("rightNow", "reading")):
+            for key, item in doc[section].items():
+                if "label" not in item:
+                    continue
+                self.assertRegex(html, rf'data-{attr}="{key}">.*?<strong>'
+                                 + re.escape(displayed(item["value"])) + r'</strong>')
+                if "delta" in item:
+                    self.assertIn(f'data-delta="{key}">{item["delta"]["display"]}</span>',
+                                  html)
+
     def test_goal_is_verbatim_and_snapshot_stays_inside_git(self):
         directory, doc = self.snapshot()
         self.assertEqual(doc["goal"]["text"], "# Goal\n\nBuild a local instrument.\n")
@@ -196,9 +227,12 @@ class Standup(unittest.TestCase):
         self.assertEqual(doc["rightNow"]["harnessVersion"]["value"], "2026.12.4")
         self.assertEqual([n["state"]["value"] for n in doc["flow"]], ["green", "in-flight"])
         self.assertEqual(doc["flow"][1]["dependencies"]["value"], ["a"])
+        self.assertEqual(len(doc["suites"]), 1, "recorded suite omitted")
         self.assertEqual(doc["suites"][0]["durationSeconds"]["value"], 12.5)
         self.assertEqual(doc["suites"][0]["timeoutSeconds"]["value"], 40)
+        self.assertEqual(len(doc["decisions"]), 1, "recorded decision omitted")
         self.assertEqual(doc["decisions"][0]["record"]["chose"], "disk")
+        self.assertEqual(len(doc["answers"]), 1, "recorded answer omitted")
         self.assertEqual(doc["answers"][0]["record"]["answer"], "Use disk")
 
         self.write(self.data / "config.json", {"lcarsVersion": "2026.12.5"})
@@ -342,12 +376,268 @@ class Standup(unittest.TestCase):
         self.assertEqual((self.data / "standups/latest").resolve(), first)
         self.run_cli("--mission", "../main", ok=False)
 
+    def test_missing_events_do_not_invent_activity_or_lifecycle(self):
+        self.known_run()
+        (self.mission / "events.jsonl").unlink()
+        directory, doc = self.snapshot()
+        for node in doc["flow"]:
+            for key in ("workerSessions", "state"):
+                self.assertEqual(node[key], {"value": None, "sources": []}, key)
+        for key in ("inFlight", "pastTwoAttempts"):
+            self.assertIsNone(doc["rightNow"][key]["value"], key)
+            self.assertEqual(doc["rightNow"][key]["sources"], [], key)
+        self.assertNotIn("recordedElapsedSeconds", doc["figures"])
+        html = (directory / "index.html").read_text()
+        self.assertIn("<td>not recorded</td>", html)
+        self.assertNotIn("<td>pending</td>", html)
+        self.assertNotIn("<td>green</td>", html)
+        self.assertIn('data-reading="inFlight">Tickets in flight (last recorded activity): '
+                      '<strong>not recorded</strong>', html)
+
+    def test_questions_require_waiting_details_or_recorded_no_questions(self):
+        state = json.loads((self.mission / "state.json").read_text())
+        state["awaitingHuman"] = True
+        self.write(self.mission / "state.json", state)
+        directory, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+        self.assertEqual(doc["rightNow"]["openQuestions"]["sources"], [])
+        self.assertIn("waiting, details not recorded", (directory / "index.html").read_text())
+        self.write(self.mission / "pending.json", {"questions": []})
+        _, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+        self.write(self.mission / "pending.json", {"questions": [None, "Which storage?"]})
+        directory, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+        self.assertIn("waiting, details not recorded", (directory / "index.html").read_text())
+        self.write(self.mission / "pending.json", {"questions": None})
+        _, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+        (self.mission / "pending.json").unlink()
+        state["awaitingHuman"] = False
+        self.write(self.mission / "state.json", state)
+        _, doc = self.snapshot()
+        self.assertEqual(doc["rightNow"]["openQuestions"]["value"], 0)
+        self.assertEqual(doc["rightNow"]["openQuestions"]["sources"][0]["pointer"],
+                         "/awaitingHuman")
+        del state["awaitingHuman"]
+        self.write(self.mission / "state.json", state)
+        self.write(self.mission / "pending.json", {"questions": []})
+        _, doc = self.snapshot()
+        self.assertEqual(doc["rightNow"]["openQuestions"]["value"], 0)
+        self.assertEqual(doc["rightNow"]["openQuestions"]["sources"][0]["path"],
+                         "missions/main/pending.json")
+        state["pendingQuestion"] = "Unresolved?"
+        self.write(self.mission / "state.json", state)
+        _, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+        (self.mission / "pending.json").unlink()
+        _, doc = self.snapshot()
+        self.assertIsNone(doc["rightNow"]["openQuestions"]["value"])
+
+    def test_sparse_measurements_are_visible_and_deltas_stay_unknown(self):
+        self.known_run()
+        first, _ = self.snapshot()
+        (self.mission / "prd.md").unlink()
+        self.write(self.mission / "state.json", {"id": "main"})
+        (self.data / "config.json").unlink()
+        self.write(self.mission / "plan.json", [{"id": "a"}])
+        self.write(self.mission / "waves.json", [{"wave": 0, "tickets": [{"id": "a"}]}])
+        self.write(self.mission / "xo/tests.json", {"ran": True, "durationSeconds": 0})
+        self.write(self.mission / "tickets/a/flip-flop.json",
+                   {"ticketId": "a", "verdict": "pass"})
+        self.events(self.mission, [{"type": "stage_start", "detail": ""}])
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["goal"], {"text": None, "sources": [], "links": []})
+        self.assertEqual(doc["rightNow"]["stage"], {"value": None, "sources": []})
+        self.assertNotIn("harnessVersion", doc["rightNow"])
+        for key in ("missionsShipped", "bugsFixed"):
+            self.assertIsNone(doc["figures"][key]["value"], key)
+            self.assertEqual(doc["figures"][key]["sources"], [], key)
+            self.assertNotIn("delta", doc["figures"][key])
+        self.assertNotIn("ticketsMerged", doc["figures"])
+        self.assertNotIn("recordedElapsedSeconds", doc["figures"])
+        self.assertEqual(doc["suites"][0]["durationSeconds"]["value"], 0)
+        html = (directory / "index.html").read_text()
+        self.assertIn("<pre>not recorded</pre>", html)
+        self.assertIn("<td>a</td><td>not recorded</td><td>0</td>", html)
+        self.assertIn("<td>stage_start</td><td></td>", html)
+        self.assertIn("<td>pass</td><td>not recorded</td>", html)
+        self.assertIn("<td>not recorded</td><td>not recorded</td><td>0</td>"
+                      "<td>not recorded</td>", html)
+        self.assert_display_evidence(directory, doc)
+        self.assert_sources(doc)
+        # A recorded total must not subtract a missing (or unsourced) baseline.
+        self.write(self.mission / "state.json",
+                   {"id": "main", "stage": "done", "type": "feature"})
+        directory, restored = self.snapshot()
+        self.assertEqual(restored["figures"]["missionsShipped"]["value"], 2)
+        self.assertNotIn("delta", restored["figures"]["missionsShipped"])
+        self.assert_display_evidence(directory, restored)
+        baseline = json.loads((directory / "standup.json").read_text())
+        baseline["figures"]["missionsShipped"]["sources"] = []
+        self.write(directory / "standup.json", baseline)
+        _, doc = self.snapshot()
+        self.assertNotIn("delta", doc["figures"]["missionsShipped"])
+        self.assertTrue(first.is_dir())
+
+    def test_recorded_empty_events_preserve_real_zero_and_pending(self):
+        self.known_run()
+        self.events(self.mission, [])
+        state = json.loads((self.mission / "state.json").read_text())
+        state["awaitingHuman"] = False
+        self.write(self.mission / "state.json", state)
+        directory, doc = self.snapshot()
+        for node in doc["flow"]:
+            self.assertEqual(node["workerSessions"]["value"], 0)
+            self.assertEqual(node["state"]["value"], "pending")
+            for key in ("workerSessions", "state"):
+                self.assertEqual(node[key]["sources"][0]["path"], "missions/main/events.jsonl")
+                self.assertEqual(node[key]["sources"][0]["value"], [])
+        for key in ("inFlight", "pastTwoAttempts", "openQuestions"):
+            self.assertEqual(doc["rightNow"][key]["value"], 0)
+        html = (directory / "index.html").read_text()
+        self.assertIn("<td>pending</td><td>0</td>", html)
+        self.assertIn('data-reading="inFlight">Tickets in flight (last recorded activity): '
+                      '<strong>0</strong>', html)
+        self.assertIn("<td>pass</td>", html)
+        self.assert_display_evidence(directory, doc)
+        self.events(self.mission, [{"type": "stage_start", "stage": "implement"}])
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["flow"][0]["state"]["value"], "pending")
+        self.assert_display_evidence(directory, doc)
+
+    def test_partial_child_states_do_not_fabricate_merged_or_bug_totals(self):
+        self.known_run()
+        child = self.data / "missions/bug"
+        self.write(child / "state.json", {"id": "bug", "parentMission": "main",
+                                        "stage": "done"})
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["figures"]["missionsShipped"]["value"], 1)
+        self.assertIsNone(doc["figures"]["bugsFixed"]["value"])
+        self.assertEqual(doc["figures"]["bugsFixed"]["sources"], [])
+        self.assertEqual(doc["figures"]["ticketsMerged"]["value"], 1)
+        self.assert_display_evidence(directory, doc)
+        self.write(child / "state.json", {"id": "bug", "parentMission": "main",
+                                        "type": "bug"})
+        directory, doc = self.snapshot()
+        for key in ("missionsShipped", "bugsFixed"):
+            self.assertIsNone(doc["figures"][key]["value"])
+        self.assertNotIn("ticketsMerged", doc["figures"])
+        self.assert_display_evidence(directory, doc)
+        self.write(child / "state.json", {"id": "bug", "parentMission": "main",
+                                        "stage": "done", "type": "bug"})
+        (child / "events.jsonl").unlink()
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["figures"]["bugsFixed"]["value"], 1)
+        self.assertNotIn("ticketsMerged", doc["figures"])
+        self.assert_display_evidence(directory, doc)
+        self.events(child, [{"type": "merged"}, {"type": "ticket_green"}])
+        _, doc = self.snapshot()
+        self.assertNotIn("ticketsMerged", doc["figures"])
+
+    def test_all_displayed_readings_have_evidence(self):
+        self.known_run()
+        for _ in range(2):
+            directory, doc = self.snapshot()
+            self.assert_display_evidence(directory, doc)
+            self.assert_sources(doc)
+
+    def test_partial_event_fields_are_not_zero_or_pending(self):
+        self.known_run()
+        self.write(self.mission / "waves.json", [{"tickets": [{"id": "a"}]}])
+        for events, sessions, lifecycle in (
+            ([{"type": "ticket_attempt", "ticket": "a"}], None, "in-flight"),
+            ([{"type": "ticket_attempt", "phase": "tdd"}], None, None),
+            ([{"ticket": "a"}], None, None),
+        ):
+            with self.subTest(events=events):
+                self.events(self.mission, events)
+                directory, doc = self.snapshot()
+                node = doc["flow"][0]
+                self.assertEqual(node["workerSessions"]["value"], sessions)
+                self.assertEqual(node["state"]["value"], lifecycle)
+                self.assertIsNone(node["wave"]["value"])
+                self.assertIsNone(doc["rightNow"]["pastTwoAttempts"]["value"])
+                if lifecycle is None:
+                    self.assertIsNone(doc["rightNow"]["inFlight"]["value"])
+                self.assert_display_evidence(directory, doc)
+        # A partial timestamp must not turn a known elapsed time into a stale one.
+        self.events(self.mission, [{"ts": 1796083320, "type": "stage_start"},
+                                   {"type": "stage_done"}])
+        _, doc = self.snapshot()
+        self.assertNotIn("recordedElapsedSeconds", doc["figures"])
+
+    def test_blank_or_invalid_discriminators_do_not_prove_inactivity(self):
+        self.known_run()
+        child = self.data / "missions/bug"
+        child_state = {"id": "bug", "parentMission": "main",
+                       "stage": "done", "type": "bug"}
+        merged = [{"type": "merged"}, {"type": "ticket_green", "ticket": "fix"}]
+        for invalid in ("", " \t\n", None, 0, False, [], {}):
+            for field in ("type", "ticket", "phase"):
+                with self.subTest(event_field=field, invalid=invalid):
+                    event = {"type": "ticket_attempt", "ticket": "a", "phase": "tdd"}
+                    event[field] = invalid
+                    self.events(self.mission, [event])
+                    directory, doc = self.snapshot()
+                    node = doc["flow"][0]
+                    self.assertEqual(node["workerSessions"], {"value": None, "sources": []})
+                    self.assertIsNone(doc["rightNow"]["pastTwoAttempts"]["value"])
+                    if field == "phase":
+                        self.assertEqual(node["state"]["value"], "in-flight")
+                        self.assertEqual(doc["rightNow"]["inFlight"]["value"], 1)
+                    else:
+                        self.assertEqual(node["state"], {"value": None, "sources": []})
+                        self.assertIsNone(doc["rightNow"]["inFlight"]["value"])
+                    self.assert_display_evidence(directory, doc)
+                    self.assert_sources(doc)
+            self.events(self.mission, [])
+            for field in ("stage", "type"):
+                with self.subTest(child_field=field, invalid=invalid):
+                    self.write(child / "state.json", {**child_state, field: invalid})
+                    directory, doc = self.snapshot()
+                    self.assertEqual(doc["figures"]["bugsFixed"],
+                                     {"label": "Bugs fixed (recorded done)",
+                                      "value": None, "sources": []})
+                    if field == "stage":
+                        self.assertIsNone(doc["figures"]["missionsShipped"]["value"])
+                        self.assertNotIn("ticketsMerged", doc["figures"])
+                    else:
+                        self.assertEqual(doc["figures"]["missionsShipped"]["value"], 1)
+                        self.assertEqual(doc["figures"]["ticketsMerged"]["value"], 1)
+                    self.assert_display_evidence(directory, doc)
+                    self.assert_sources(doc)
+            self.write(child / "state.json", child_state)
+            for event in ({"type": invalid}, {"type": "ticket_green", "ticket": invalid}):
+                with self.subTest(merge_event=event):
+                    self.events(child, [*merged, event])
+                    directory, doc = self.snapshot()
+                    self.assertNotIn("ticketsMerged", doc["figures"])
+                    self.assert_display_evidence(directory, doc)
+                    self.assert_sources(doc)
+            self.events(child, merged)
+        # Validation must not normalize recorded strings or discard valid empty text.
+        (self.mission / "prd.md").write_text("")
+        self.events(self.mission, [{"type": "ticket_attempt", "ticket": "a", "phase": "tdd "},
+                                   {"type": "ticket_green", "ticket": "a"}])
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["goal"]["text"], "")
+        self.assertEqual(doc["flow"][0]["workerSessions"]["value"], 0)
+        self.assertEqual(doc["flow"][0]["state"]["value"], "green")
+        self.assertEqual(doc["flow"][1]["state"]["value"], "pending")
+        self.assertEqual(doc["rightNow"]["inFlight"]["value"], 0)
+        self.assertEqual(doc["rightNow"]["pastTwoAttempts"]["value"], 0)
+        self.assert_display_evidence(directory, doc)
+        self.assert_sources(doc)
+
     def test_default_controls_reject_broken_implementations(self):
         source = (SCRIPT.parent / "standup.py").read_text()
         mutants = [
-            ("shipped-count", "**fact(len(shipped), states)", "**fact(0, states)",
+            ("shipped-count", "len(shipped) if stages_complete else None",
+             "0 if stages_complete else None",
              "test_known_figures_trace_to_ledger_and_change_with_it"),
-            ("empty-is-not-shipped", "**fact(len(shipped), states)", "**fact(1, states)",
+            ("empty-is-not-shipped", "len(shipped) if stages_complete else None",
+             "1 if stages_complete else None",
              "test_goal_is_verbatim_and_snapshot_stays_inside_git"),
             ("frozen-page", 'value=text(item["value"]), delta=delta',
              'value=text(0), delta=delta',
@@ -356,9 +646,10 @@ class Standup(unittest.TestCase):
              "test_deltas_use_previous_stored_figures_and_are_mission_scoped"),
             ("cross-mission-baseline", 'if prior["mission"] != mission:', "if False:",
              "test_deltas_use_previous_stored_figures_and_are_mission_scoped"),
-            ("worker-history", "fact(len(attempts), history or [", "fact(0, history or [",
+            ("worker-history", "len(attempts) if sessions_complete else None",
+             "0 if sessions_complete else None",
              "test_known_figures_trace_to_ledger_and_change_with_it"),
-            ("question-count", 'enumerate(pending.get("questions", []))', "enumerate([])",
+            ("question-count", 'enumerate(pending.get("questions") or [])', "enumerate([])",
              "test_record_mutations_reach_each_block_and_html_is_escaped"),
             ("suite-omitted", 'if suite.get("ran") is True:', "if False:",
              "test_known_figures_trace_to_ledger_and_change_with_it"),
@@ -390,6 +681,53 @@ class Standup(unittest.TestCase):
              "test_goal_is_verbatim_and_snapshot_stays_inside_git"),
             ("error-is-success", "sys.exit(1)", "sys.exit(0)",
              "test_missing_measurements_are_absent_and_corruption_does_not_move_latest"),
+            ("missing-events-workers", "len(attempts) if sessions_complete else None",
+             "len(attempts)",
+             "test_missing_events_do_not_invent_activity_or_lifecycle"),
+            ("missing-events-in-flight", "if activity_sources else None, activity_sources",
+             "if activity_sources else 0, activity_sources",
+             "test_missing_events_do_not_invent_activity_or_lifecycle"),
+            ("missing-events-past-two", "if session_sources else None, session_sources",
+             "if session_sources else 0, session_sources",
+             "test_missing_events_do_not_invent_activity_or_lifecycle"),
+            ("missing-events-pending", "if lifecycle_complete else None,",
+             'if lifecycle_complete else "pending",',
+             "test_missing_events_do_not_invent_activity_or_lifecycle"),
+            ("missing-question-is-zero", "len(questions) if question_sources else None",
+             "len(questions)",
+             "test_questions_require_waiting_details_or_recorded_no_questions"),
+            ("missing-goal-is-empty", 'goal = {"text": None,', 'goal = {"text": "",',
+             "test_sparse_measurements_are_visible_and_deltas_stay_unknown"),
+            ("swallowed-real-zero", 'return "not recorded" if value is None',
+             'return "not recorded" if not value',
+             "test_recorded_empty_events_preserve_real_zero_and_pending"),
+            ("lost-real-pending", 'if relevant else "pending"', 'if relevant else None',
+             "test_recorded_empty_events_preserve_real_zero_and_pending"),
+            ("unsourced-displayed-figure", '    return {\n        "schemaVersion": 1',
+             '    figures["unbackedReading"] = {"label": "Unbacked", "value": 42, "sources": []}\n'
+             '    return {\n        "schemaVersion": 1',
+             "test_all_displayed_readings_have_evidence"),
+            ("partial-stage-is-done-count", "stages_complete = all(",
+             "stages_complete = True or all(",
+             "test_partial_child_states_do_not_fabricate_merged_or_bug_totals"),
+            ("missing-bug-type-is-zero", "bug_types_complete = stages_complete and all(",
+             "bug_types_complete = stages_complete or all(",
+             "test_partial_child_states_do_not_fabricate_merged_or_bug_totals"),
+            ("sparse-cells-are-empty", 'item["record"].get(key)', 'item["record"].get(key, "")',
+             "test_sparse_measurements_are_visible_and_deltas_stay_unknown"),
+            ("partial-events-are-typed", 'all(recorded_string(e.get("type")) for e in events)',
+             "True",
+             "test_partial_event_fields_are_not_zero_or_pending"),
+            ("partial-elapsed-is-stale", "if stamps and len(stamps) == len(selected_events):",
+             "if stamps:",
+             "test_partial_event_fields_are_not_zero_or_pending"),
+            ("unsourced-baseline-is-measured", 'or not prior["figures"][key].get("sources")',
+             "or False",
+             "test_sparse_measurements_are_visible_and_deltas_stay_unknown"),
+            ("blank-discriminators-are-complete",
+             "return isinstance(value, str) and bool(value.strip())",
+             "return isinstance(value, str)",
+             "test_blank_or_invalid_discriminators_do_not_prove_inactivity"),
         ]
         for name, old, new, method in mutants:
             with self.subTest(mutation=name):
@@ -403,8 +741,11 @@ class Standup(unittest.TestCase):
                 case.script = skill / "standup.sh"
                 result = unittest.TestResult()
                 case.run(result)
+                self.assertEqual(result.errors, [], f"mutation crashed: {name}")
                 self.assertFalse(result.wasSuccessful(), f"mutation survived: {name}")
-                print(f"MUTATION KILLED {name}", flush=True)
+                reason = next(line for line in result.failures[0][1].splitlines()
+                              if line.startswith("AssertionError"))[:180]
+                print(f"MUTATION KILLED {name}: {reason}", flush=True)
 
 
 if __name__ == "__main__":

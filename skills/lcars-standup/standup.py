@@ -25,6 +25,10 @@ def fact(value, sources):
     return {"value": value, "sources": sources}
 
 
+def recorded_string(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 class Record:
     def __init__(self, root):
         self.root = root
@@ -59,7 +63,7 @@ def collect(root, mission):
     state_path = f"missions/{mission}/state.json"
     state = record.source(state_path)["value"]
     prd_path = f"missions/{mission}/prd.md"
-    goal = {"text": "", "sources": [], "links": []}
+    goal = {"text": None, "sources": [], "links": []}
     if (root / prd_path).is_file():
         source = record.source(prd_path, kind="text")
         goal.update(text=source["value"], sources=[source])
@@ -81,31 +85,42 @@ def collect(root, mission):
         if path.parent.name == mission or value.get("parentMission") == mission:
             states.append(source)
     shipped = [s for s in states if s["value"].get("stage") == "done"]
+    stages_complete = all(recorded_string(s["value"].get("stage")) for s in states)
+    bug_types_complete = stages_complete and all(
+        recorded_string(s["value"].get("type")) for s in shipped)
     merged_sources = list(states)
     merged_tickets = set()
-    merge_records_complete = True
+    merge_records_complete = stages_complete
     flow, work, stages, gates, suites, decisions, answers, questions = (
         [], [], [], [], [], [], [], [])
     selected_events = []
+    selected_events_source = None
+    question_sources = []
     for source in states:
         mid = Path(source["path"]).parent.name
         prefix = f"missions/{mid}"
         events_path = f"{prefix}/events.jsonl"
         events = []
+        events_source = None
         if (root / events_path).is_file():
             events_source = record.source(events_path, kind="jsonl")
             events = events_source["value"]
             merged_sources.append(events_source)
         if mid == mission:
             selected_events = events
+            selected_events_source = events_source
         is_shipped = source["value"].get("stage") == "done"
         has_merge = any(e.get("type") == "merged" for e in events)
-        if is_shipped and not has_merge:
+        if is_shipped and (not has_merge or any(
+                not recorded_string(e.get("type")) or
+                (e.get("type") == "ticket_green" and not recorded_string(e.get("ticket")))
+                for e in events)):
             merge_records_complete = False
         # A green ticket in a shipped Mission has reached the merged branch.
         if is_shipped and has_merge:
             merged_tickets.update((mid, e["ticket"]) for e in events
-                                  if e.get("type") == "ticket_green" and e.get("ticket"))
+                                  if e.get("type") == "ticket_green"
+                                  and recorded_string(e.get("ticket")))
         if mid != mission:
             continue
         for i, event in enumerate(events):
@@ -123,6 +138,17 @@ def collect(root, mission):
                 for i, t in enumerate(plan)]
         waves_path = f"{prefix}/waves.json"
         waves = record.source(waves_path)["value"] if (root / waves_path).is_file() else []
+        lifecycle = {
+            "ticket_attempt": "in-flight", "ticket_start": "in-flight",
+            "ticket_green": "green", "ticket_flagged": "flagged",
+            "ticket_gate_bounce": "retrying", "ticket_replay_failed": "blocked",
+            "ticket_replay_conflict": "blocked",
+        }
+        typed_events = events_source is not None and all(recorded_string(e.get("type")) for e in events)
+        lifecycle_complete = typed_events and all(
+            recorded_string(e.get("ticket")) for e in events if e.get("type") in lifecycle)
+        attempts_complete = typed_events and all(
+            recorded_string(e.get("ticket")) for e in events if e.get("type") == "ticket_attempt")
         seen = set()
         for wi, wave in enumerate(waves):
             for ti, ticket in enumerate(wave["tickets"]):
@@ -133,7 +159,8 @@ def collect(root, mission):
                 base = f"/{wi}/tickets/{ti}"
                 node = {
                     "id": record.field(waves_path, base + "/id"),
-                    "wave": record.field(waves_path, f"/{wi}/wave"),
+                    "wave": record.field(waves_path, f"/{wi}/wave")
+                    if "wave" in wave else fact(None, []),
                 }
                 if "issue" in ticket:
                     node["issue"] = record.field(waves_path, base + "/issue")
@@ -146,20 +173,18 @@ def collect(root, mission):
                                  if e.get("ticket") == tid]
                 attempts = [(i, e) for i, e in ticket_events
                             if e.get("type") == "ticket_attempt" and e.get("phase") == "tdd"]
-                history = [record.source(events_path, f"/{i}", "jsonl")
-                           for i, _ in ticket_events]
-                node["workerSessions"] = fact(len(attempts), history or [
-                    record.source(waves_path, base)])
-                lifecycle = {
-                    "ticket_attempt": "in-flight", "ticket_start": "in-flight",
-                    "ticket_green": "green", "ticket_flagged": "flagged",
-                    "ticket_gate_bounce": "retrying", "ticket_replay_failed": "blocked",
-                    "ticket_replay_conflict": "blocked",
-                }
-                relevant = [(i, e) for i, e in ticket_events if e.get("type") in lifecycle]
+                sessions_complete = attempts_complete and all(
+                    recorded_string(e.get("phase")) for _, e in ticket_events
+                    if e.get("type") == "ticket_attempt")
+                node["workerSessions"] = fact(
+                    len(attempts) if sessions_complete else None,
+                    [events_source] if sessions_complete else [])
+                relevant = [(i, e) for i, e in ticket_events
+                            if recorded_string(e.get("type")) and e["type"] in lifecycle]
                 node["state"] = fact(
-                    lifecycle[relevant[-1][1]["type"]] if relevant else "pending",
-                    history or [record.source(waves_path, base)],
+                    (lifecycle[relevant[-1][1]["type"]] if relevant else "pending")
+                    if lifecycle_complete else None,
+                    [events_source] if lifecycle_complete else [],
                 )
                 result_path = f"{prefix}/tickets/{tid}/result.json"
                 if (root / result_path).is_file():
@@ -192,22 +217,30 @@ def collect(root, mission):
                 for i, entry in enumerate(entries):
                     destination.append({"record": entry, "sources": [
                         record.source(path, f"/{key}/{i}")]})
+        pending_path = f"{prefix}/pending.json"
+        pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
         if state.get("awaitingHuman") is True:
-            pending_path = f"{prefix}/pending.json"
-            if (root / pending_path).is_file():
-                pending = record.source(pending_path)["value"]
-                for i, question in enumerate(pending.get("questions", [])):
+            if pending:
+                for i, question in enumerate(pending.get("questions") or []):
                     questions.append(fact(question, [
                         record.source(pending_path, f"/questions/{i}")]))
             if not questions and state.get("pendingQuestion"):
                 questions.append(record.field(state_path, "/pendingQuestion"))
+            if all(q["value"] is not None for q in questions):
+                question_sources = [s for q in questions for s in q["sources"]]
+        elif state.get("awaitingHuman") is False:
+            question_sources = [record.source(state_path, "/awaitingHuman")]
+        elif pending.get("questions") == [] and not state.get("pendingQuestion"):
+            question_sources = [record.source(pending_path, "/questions")]
     figures = {
         "missionsShipped": {
-            "label": "Missions shipped (recorded done)", **fact(len(shipped), states),
+            "label": "Missions shipped (recorded done)", **fact(
+                len(shipped) if stages_complete else None, states if stages_complete else []),
         },
         "bugsFixed": {
             "label": "Bugs fixed (recorded done)",
-            **fact(sum(s["value"].get("type") == "bug" for s in shipped), states),
+            **fact(sum(s["value"].get("type") == "bug" for s in shipped)
+                   if bug_types_complete else None, states if bug_types_complete else []),
         },
         "ticketsMerged": {
             "label": "Tickets merged", **fact(len(merged_tickets), merged_sources),
@@ -215,11 +248,11 @@ def collect(root, mission):
     }
     if not merge_records_complete:
         del figures["ticketsMerged"]
-    if "created" in state and selected_events:
+    if state.get("created") is not None and selected_events:
         start = datetime.fromisoformat(state["created"].replace("Z", "+00:00")).timestamp()
         stamps = [(i, e["ts"]) for i, e in enumerate(selected_events)
                   if isinstance(e.get("ts"), (int, float))]
-        if stamps:
+        if stamps and len(stamps) == len(selected_events):
             i, end = max(stamps, key=lambda pair: pair[1])
             if end >= start:
                 figures["recordedElapsedSeconds"] = {
@@ -229,22 +262,27 @@ def collect(root, mission):
                                                       f"/{i}/ts", "jsonl")]),
                 }
     right_now = {
-        "stage": record.field(state_path, "/stage"),
+        "stage": record.field(state_path, "/stage") if "stage" in state else fact(None, []),
         "openQuestions": {"label": "Open questions", **fact(
-            len(questions), [s for q in questions for s in q["sources"]]
-            or [record.source(state_path)])},
+            len(questions) if question_sources else None, question_sources)},
     }
+    if state.get("awaitingHuman") is True and not question_sources:
+        right_now["questionStatus"] = {
+            "label": "Question status", **fact("waiting, details not recorded",
+                                             [record.source(state_path, "/awaitingHuman")])}
     if (root / f"missions/{mission}/waves.json").is_file():
-        graph_source = record.source(f"missions/{mission}/waves.json")
+        activity_sources = [selected_events_source] if lifecycle_complete else []
+        session_sources = [selected_events_source] if attempts_complete and all(
+            n["workerSessions"]["value"] is not None for n in flow) else []
         right_now.update({
             "inFlight": {"label": "Tickets in flight (last recorded activity)", **fact(
-                sum(n["state"]["value"] == "in-flight" for n in flow),
-                [s for n in flow for s in n["state"]["sources"]] or [graph_source])},
+                sum(n["state"]["value"] == "in-flight" for n in flow)
+                if activity_sources else None, activity_sources)},
             "pastTwoAttempts": {"label": "Tickets past two worker sessions", **fact(
-                sum(n["workerSessions"]["value"] > 2 for n in flow),
-                [s for n in flow for s in n["workerSessions"]["sources"]] or [graph_source])},
+                sum(n["workerSessions"]["value"] > 2 for n in flow)
+                if session_sources else None, session_sources)},
         })
-    config = record.source("config.json")["value"]
+    config = record.source("config.json")["value"] if (root / "config.json").is_file() else {}
     if "lcarsVersion" in config:
         right_now["harnessVersion"] = {
             "label": "Harness version", **record.field("config.json", "/lcarsVersion")}
@@ -263,6 +301,9 @@ def collect(root, mission):
             if key not in prior["figures"]:
                 continue
             old = prior["figures"][key]["value"]
+            if (figure["value"] is None or old is None or not figure["sources"]
+                    or not prior["figures"][key].get("sources")):
+                continue
             if type(old) not in (int, float) or not math.isfinite(old):
                 raise ValueError(f"{previous}: invalid stored figure {key}")
             delta = figure["value"] - old
@@ -292,14 +333,14 @@ def render(document, output):
                  for name, body in re.findall(pattern, template, re.DOTALL)}
 
     def text(value):
-        return escape(str(value))
+        return "not recorded" if value is None else escape(str(value))
 
     def fragment(name, **values):
         return fragments[name].substitute(values)
 
     def rows(items, columns):
         return "".join(fragment("row", cells="".join(
-            fragment("cell", value=text(item[key]["value"]) if key in item else "")
+            fragment("cell", value=text(item[key]["value"] if key in item else None))
             for key in columns)) for item in items)
 
     def records(items):
@@ -308,7 +349,7 @@ def render(document, output):
 
     def record_rows(items, columns):
         return "".join(fragment("row", cells="".join(
-            fragment("cell", value=text(item["record"].get(key, "")))
+            fragment("cell", value=text(item["record"].get(key)))
             for key in columns)) for item in items)
 
     figures = []
