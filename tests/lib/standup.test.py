@@ -1,6 +1,7 @@
 """Drive the standup CLI against real Git repositories; no model or network."""
 import json
-from html import escape
+import copy
+from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,75 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "skills/lcars-standup/standup.sh"
+
+
+def display_injections():
+    """Each scalar substitution site, plus values easily mistaken for absence."""
+    yield "mission-identity", ("identity",), {"value": "999", "sources": []}
+    yield "goal-text", ("goal",), {
+        "text": "Unbacked goal", "links": [], "sources": []}
+    for field in ("label", "href"):
+        yield f"attachment-{field}", ("goal", "links", 0), {
+            "label": "Unbacked attachment" if field == "label" else None,
+            "href": "file:///unbacked" if field == "href" else None, "sources": []}
+    yield "figure-value", ("figures", "missionsShipped"), {
+        "label": "Missions shipped (recorded done)", "value": 999, "sources": []}
+    yield "delta-display", ("figures", "missionsShipped", "delta"), {
+        "value": 999, "display": "+999", "sources": []}
+    yield "current-stage", ("rightNow", "stage"), {"value": "verify", "sources": []}
+    for field in ("openQuestions", "inFlight", "pastTwoAttempts", "harnessVersion",
+                  "questionStatus"):
+        yield f"reading-{field}", ("rightNow", field), {
+            "label": field, "value": 999, "sources": []}
+    for field in ("id", "title", "wave", "state", "workerSessions", "dependencies"):
+        value = ["unbacked"] if field == "dependencies" else 999
+        yield f"flow-{field}", ("flow", 0, field), {"value": value, "sources": []}
+    for section, columns in (
+        ("work", ("id", "title", "dependencies")),
+        ("stages", ("ts", "stage", "type", "detail")),
+        ("gates", ("ticketId", "verdict", "reason", "executed", "gate")),
+    ):
+        for field in columns:
+            value = "pass" if field == "verdict" else 999
+            yield f"{section}-{field}", (section, 0), {
+                "record": {field: value}, "sources": []}
+    for field in ("command", "outcome", "durationSeconds", "timeoutSeconds"):
+        yield f"suite-{field}", ("suites", 0, field), {"value": 999, "sources": []}
+    for section in ("decisions", "answers"):
+        yield f"{section}-record", (section, 0), {
+            "record": {"nested": {"claim": "Unbacked"}}, "sources": []}
+    yield "question-text", ("questions", 0), {"value": "Unbacked?", "sources": []}
+    for name, value in (("zero", 0), ("false", False), ("empty-text", ""),
+                        ("unknown-text", "not recorded"), ("empty-array", []),
+                        ("empty-object", {})):
+        yield f"unsourced-{name}", ("flow", 0, "dependencies"), {
+            "value": value, "sources": []}
+    for name, record in (
+        ("raw-sources-list", {"sources": ["Unbacked quoted source"]}),
+        ("raw-sources-map", {"sources": {"nested": "Unbacked quoted source"}}),
+        ("raw-sources-empty", {"sources": []}),
+        ("raw-key-null", {"Unbacked choice key": None}),
+        ("raw-key-empty", {"Unbacked choice key": {}}),
+        ("raw-nested-sources", {"nested": [{"sources": ["Unbacked"]}]}),
+    ):
+        yield name, ("decisions", 0), {"record": record, "sources": []}
+    source = [{"path": "missions/main/plan.json", "pointer": "/0/title",
+               "kind": "json", "value": "Storage"}]
+    yield "raw-key-backed-child", ("decisions", 0), {
+        "record": {"Unbacked choice key": {"value": "Storage", "sources": source}},
+        "sources": []}
+    for name, child in (
+        ("scalar", {"value": "Unbacked", "sources": []}),
+        ("key", {"Unbacked nested key": None, "sources": []}),
+        ("null", {"value": "Unbacked", "sources": None}),
+        ("map", {"value": "Unbacked", "sources": {"value": "Not evidence"}}),
+        ("list", {"value": "Unbacked", "sources": ["Not evidence"]}),
+    ):
+        yield f"inherited-sources-{name}-override", ("decisions", 0), {
+            "record": {"choice": child}, "sources": source}
+
+
+DISPLAY_INJECTIONS = list(display_injections())
 
 
 class Standup(unittest.TestCase):
@@ -58,7 +128,7 @@ class Standup(unittest.TestCase):
         )
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
-        else:
+        elif ok is False:
             self.assertNotEqual(result.returncode, 0, result.stdout)
         return result
 
@@ -159,34 +229,93 @@ class Standup(unittest.TestCase):
             self.assertIn(f'data-delta="{key}">{delta:+g}</span>', match[2])
 
     def assert_display_evidence(self, directory, doc):
-        def visit(node):
+        class Page(HTMLParser):
+            def __init__(self, html):
+                super().__init__()
+                self.content = []
+                self.feed(html)
+
+            def handle_data(self, data):
+                self.content.append(data)
+
+            def handle_starttag(self, tag, attrs):
+                self.content.extend(value for _, value in attrs if value is not None)
+
+        # Keep lookup keys intact; aliases expose keys that iteration or
+        # serialization actually emits, without breaking structural lookups.
+        leaves, keys, empty = {}, {}, []
+
+        def source_list(value):
+            return isinstance(value, list) and all(
+                isinstance(source, dict)
+                and set(source) == {"path", "pointer", "kind", "value"}
+                and isinstance(source["path"], str)
+                and isinstance(source["pointer"], str)
+                and source["kind"] in ("json", "jsonl", "text")
+                for source in value)
+
+        def visit(node, pointer="", sources=(), raw=False):
+            # A source's exact recorded value is raw payload, including any
+            # fields named "sources". Outside it, provenance can override an
+            # ancestor (including an explicitly empty evidence list).
+            raw = raw or any(node == source["value"] for source in sources)
+            if isinstance(node, dict) and not raw and "sources" in node:
+                sources = node["sources"] if source_list(node["sources"]) else ()
+            if isinstance(node, (dict, list)) and not node and not sources:
+                empty.append((pointer, node))
             if isinstance(node, dict):
-                if {"path", "pointer", "kind", "value"} <= node.keys():
-                    return
-                if "value" in node and node["value"] is not None:
-                    self.assertTrue(node.get("sources"), f"unsourced displayed figure: {node}")
+                result = {}
                 for key, value in node.items():
-                    if key != "sources":
-                        visit(value)
+                    path = pointer + "/" + key.replace("~", "~0").replace("/", "~1")
+                    result[key] = visit(value, path, sources, raw)
+                    if not sources:
+                        marker = f"S391_EVIDENCE_KEY_{len(keys):06d}_END"
+                        keys[marker] = (path, key)
+                        result[marker] = result[key]
+                return result
             elif isinstance(node, list):
-                for value in node:
-                    visit(value)
-        visit(doc)
-        if doc["goal"]["text"] is not None:
-            self.assertTrue(doc["goal"]["sources"], "unsourced goal")
-        html = (directory / "index.html").read_text()
-        def displayed(value):
-            return "not recorded" if value is None else escape(str(value))
-        self.assertIn(f'<pre>{displayed(doc["goal"]["text"])}</pre>', html)
-        for section, attr in (("figures", "figure"), ("rightNow", "reading")):
-            for key, item in doc[section].items():
-                if "label" not in item:
-                    continue
-                self.assertRegex(html, rf'data-{attr}="{key}">.*?<strong>'
-                                 + re.escape(displayed(item["value"])) + r'</strong>')
-                if "delta" in item:
-                    self.assertIn(f'data-delta="{key}">{item["delta"]["display"]}</span>',
-                                  html)
+                return [visit(value, f"{pointer}/{i}", sources, raw)
+                        for i, value in enumerate(node)]
+            marker = f"S391_EVIDENCE_LEAF_{len(leaves):06d}_END"
+            leaves[marker] = (pointer, node, sources)
+            return marker
+
+        probe = directory / "evidence-probe"
+        probe.mkdir(exist_ok=True)
+        try:
+            self.write(probe / "standup.json", doc)
+            self.run_cli("--render", str(probe / "standup.json"))
+            self.assertEqual((directory / "index.html").read_text(),
+                             (probe / "index.html").read_text(),
+                             "displayed page differs from its stored document/template")
+            self.write(probe / "standup.json", visit(doc))
+            self.run_cli("--render", str(probe / "standup.json"))
+            page = "\n".join(Page((probe / "index.html").read_text()).content)
+            for marker, (pointer, value, sources) in leaves.items():
+                if marker in page and value is not None:
+                    self.assertTrue(sources, f"unsourced displayed scalar: {pointer} = {value!r}")
+            for marker, (pointer, key) in keys.items():
+                self.assertNotIn(marker, page, f"unsourced displayed key: {pointer} = {key!r}")
+            # Empty collections might be displayed values or merely empty row
+            # lists. Perturb them individually: structural lists cannot render
+            # a scalar, whereas displayed [] / {} must still have evidence.
+            for pointer, value in empty:
+                candidate = copy.deepcopy(doc)
+                parts = pointer.strip("/").split("/")
+                parent = candidate
+                for part in parts[:-1]:
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    parent = parent[int(key)] if isinstance(parent, list) else parent[key]
+                key = parts[-1].replace("~1", "/").replace("~0", "~")
+                parent[int(key) if isinstance(parent, list) else key] = "S391_EMPTY_VALUE"
+                self.write(probe / "standup.json", candidate)
+                result = self.run_cli("--render", str(probe / "standup.json"), ok=None)
+                if result.returncode == 0:
+                    page = "\n".join(Page((probe / "index.html").read_text()).content)
+                    self.assertNotIn("S391_EMPTY_VALUE", page,
+                                     f"unsourced displayed collection: {pointer} = {value!r}")
+        finally:
+            shutil.rmtree(probe)
 
     def test_goal_is_verbatim_and_snapshot_stays_inside_git(self):
         directory, doc = self.snapshot()
@@ -296,6 +425,11 @@ class Standup(unittest.TestCase):
         shutil.rmtree(self.data / "missions")
         (self.data / "config.json").unlink()
         (directory / "index.html").unlink()
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assertEqual((directory / "index.html").read_text(), original)
+        legacy = copy.deepcopy(doc)
+        del legacy["identity"]
+        self.write(directory / "standup.json", legacy)
         self.run_cli("--render", str(directory / "standup.json"))
         self.assertEqual((directory / "index.html").read_text(), original)
         doc["figures"]["bugsFixed"]["value"] = 27
@@ -500,6 +634,8 @@ class Standup(unittest.TestCase):
         self.assertIn('data-reading="inFlight">Tickets in flight (last recorded activity): '
                       '<strong>0</strong>', html)
         self.assertIn("<td>pass</td>", html)
+        self.assertIn("<td>Storage</td>", html)
+        self.assertIn("<td>Reader</td>", html)
         self.assert_display_evidence(directory, doc)
         self.events(self.mission, [{"type": "stage_start", "stage": "implement"}])
         directory, doc = self.snapshot()
@@ -541,6 +677,152 @@ class Standup(unittest.TestCase):
             directory, doc = self.snapshot()
             self.assert_display_evidence(directory, doc)
             self.assert_sources(doc)
+
+    def test_display_guard_rejects_unsourced_work_title(self):
+        self.known_run()
+        directory, doc = self.snapshot()
+        doc["work"] = [{"record": {"title": 999}, "sources": []}]
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assertIn("<td>999</td>", (directory / "index.html").read_text())
+        with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+            self.assert_display_evidence(directory, doc)
+
+    def test_display_guard_rejects_unsourced_gate_verdict(self):
+        self.known_run()
+        directory, doc = self.snapshot()
+        doc["gates"] = [{"record": {"verdict": "pass"}, "sources": []}]
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assertIn("<td>pass</td>", (directory / "index.html").read_text())
+        with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+            self.assert_display_evidence(directory, doc)
+
+    def test_display_guard_rejects_each_rendered_value_site(self):
+        self.known_run()
+        directory, baseline = self.snapshot()
+        for name, path, value in DISPLAY_INJECTIONS:
+            with self.subTest(injection=name):
+                doc = copy.deepcopy(baseline)
+                parent = doc
+                for part in path[:-1]:
+                    parent = parent[part]
+                parent[path[-1]] = value
+                self.write(directory / "standup.json", doc)
+                self.run_cli("--render", str(directory / "standup.json"))
+                self.assert_sources(doc)
+                with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+                    self.assert_display_evidence(directory, doc)
+                print(f"DISPLAY INJECTION REJECTED {name}", flush=True)
+
+    def test_display_guard_checks_raw_keys_and_source_overrides(self):
+        self.known_run()
+        directory, baseline = self.snapshot()
+        source = baseline["decisions"][0]["sources"]
+        for name, row in (
+            ("key-with-backed-child", {
+                "record": {"Unbacked choice key": {"value": "disk", "sources": source}},
+                "sources": []}),
+            ("nested-empty-override", {
+                "record": {"choice": {"value": "Unbacked", "sources": []}},
+                "sources": source}),
+            ("nested-key-empty-override", {
+                "record": {"choice": {"Unbacked nested key": None, "sources": []}},
+                "sources": source}),
+        ):
+            with self.subTest(injection=name):
+                doc = copy.deepcopy(baseline)
+                doc["decisions"] = [row]
+                self.write(directory / "standup.json", doc)
+                self.run_cli("--render", str(directory / "standup.json"))
+                with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+                    self.assert_display_evidence(directory, doc)
+                print(f"DISPLAY INJECTION REJECTED {name}", flush=True)
+
+    def test_display_guard_accepts_recorded_arbitrary_source_named_data(self):
+        self.known_run()
+        source = {"path": "missions/main/plan.json", "pointer": "/0/title",
+                  "kind": "json", "value": "Storage"}
+        for value in ([], ["Quoted source"], {"nested": None},
+                      [{"value": "Quoted value", "sources": []}], [source]):
+            with self.subTest(raw_sources=value):
+                self.write(self.mission / "decisions.json", {"decisions": [{
+                    "sources": value, "Raw choice key": {"sources": [], "value": None},
+                }]})
+                directory, doc = self.snapshot()
+                self.assertIn("Raw choice key", (directory / "index.html").read_text())
+                self.assert_display_evidence(directory, doc)
+                self.assert_sources(doc)
+
+    def test_unknown_reading_keys_have_static_attributes_and_captions(self):
+        self.known_run()
+        self.snapshot()
+        directory, doc = self.snapshot()
+        for section in ("figures", "rightNow"):
+            doc[section]["UnbackedFigureAttribute"] = {
+                "label": "Unbacked caption", "value": None, "sources": []}
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        html = (directory / "index.html").read_text()
+        self.assertNotIn("UnbackedFigureAttribute", html)
+        self.assertNotIn("Unbacked caption", html)
+        self.assertIn("Recorded reading", html)
+        self.assert_display_evidence(directory, doc)
+        doc["figures"]["AdditionalRecordedReading"] = copy.deepcopy(
+            doc["figures"]["bugsFixed"])
+        doc["rightNow"]["AdditionalRecordedReading"] = copy.deepcopy(
+            doc["rightNow"]["harnessVersion"])
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        html = (directory / "index.html").read_text()
+        self.assertNotIn("AdditionalRecordedReading", html)
+        self.assertIn('data-figure="recordedReading"><span>Recorded reading</span>: '
+                      '<strong>1</strong>(delta <span data-delta="recordedReading">+0</span>)',
+                      html)
+        self.assertIn('data-reading="recordedReading">Recorded reading: '
+                      '<strong>2026.12.4</strong>', html)
+        self.assert_display_evidence(directory, doc)
+        self.assert_sources(doc)
+
+    def test_display_guard_rejects_dynamic_keys_in_attributes(self):
+        self.known_run()
+        directory, doc = self.snapshot()
+        skill = self.data / "dynamic-key-control"
+        shutil.copytree(Path(getattr(self, "script", SCRIPT)).parent, skill)
+        renderer = skill / "standup.py"
+        renderer.write_text(renderer.read_text().replace(
+            "key=reading_key(key)", "key=text(key)"))
+        self.script = skill / "standup.sh"
+        for section in ("figures", "rightNow"):
+            with self.subTest(section=section):
+                candidate = copy.deepcopy(doc)
+                candidate[section]["UnbackedFigureAttribute"] = {
+                    "label": "Unbacked caption", "value": None, "sources": []}
+                self.write(directory / "standup.json", candidate)
+                self.run_cli("--render", str(directory / "standup.json"))
+                self.assertIn("UnbackedFigureAttribute",
+                              (directory / "index.html").read_text())
+                with self.assertRaisesRegex(AssertionError, "unsourced displayed key"):
+                    self.assert_display_evidence(directory, candidate)
+                print(f"DISPLAY INJECTION REJECTED dynamic-{section}-attribute", flush=True)
+
+    def test_display_guard_follows_swapped_template_text_and_attributes(self):
+        self.known_run()
+        directory, doc = self.snapshot()
+        skill = self.data / "evidence-template"
+        shutil.copytree(Path(getattr(self, "script", SCRIPT)).parent, skill)
+        template = skill / "template.html"
+        template.write_text(template.read_text()
+                            .replace("<strong>$value</strong>", "<output>$value</output>")
+                            .replace("<pre>$goal</pre>", '<input value="$goal">'))
+        self.script = skill / "standup.sh"
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assert_display_evidence(directory, doc)
+        doc["goal"].update(text="Attribute-only claim", sources=[])
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        with self.assertRaisesRegex(AssertionError, "unsourced displayed scalar: /goal/text"):
+            self.assert_display_evidence(directory, doc)
 
     def test_partial_event_fields_are_not_zero_or_pending(self):
         self.known_run()
@@ -728,7 +1010,23 @@ class Standup(unittest.TestCase):
              "return isinstance(value, str) and bool(value.strip())",
              "return isinstance(value, str)",
              "test_blank_or_invalid_discriminators_do_not_prove_inactivity"),
+            ("dynamic-figure-attribute", 'fragment("figure", key=reading_key(key)',
+             'fragment("figure", key=text(key)',
+             "test_all_displayed_readings_have_evidence"),
+            ("dynamic-reading-attribute", 'fragment("reading", key=reading_key(key)',
+             'fragment("reading", key=text(key)',
+             "test_all_displayed_readings_have_evidence"),
+            ("dynamic-delta-attribute", 'fragment("delta", key=reading_key(key)',
+             'fragment("delta", key=text(key)',
+             "test_all_displayed_readings_have_evidence"),
         ]
+        for name, path, value in DISPLAY_INJECTIONS:
+            target = "doc" + "".join(f"[{part!r}]" for part in path)
+            mutants.append((
+                f"display-{name}", "        doc = collect(root, args.mission)",
+                "        doc = collect(root, args.mission)\n"
+                f"        {target} = {value!r}",
+                "test_all_displayed_readings_have_evidence"))
         for name, old, new, method in mutants:
             with self.subTest(mutation=name):
                 self.assertEqual(source.count(old), 1, name)

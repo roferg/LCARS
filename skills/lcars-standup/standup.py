@@ -315,6 +315,7 @@ def collect(root, mission):
         break
     return {
         "schemaVersion": 1, "mission": mission,
+        "identity": fact(mission, [record.source(state_path)]),
         "collectedAt": datetime.now(timezone.utc).isoformat(),
         "scope": [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
         "goal": goal, "figures": figures,
@@ -338,6 +339,12 @@ def render(document, output):
     def fragment(name, **values):
         return fragments[name].substitute(values)
 
+    def label(key):
+        return fragments.get("label_" + key, Template("Recorded reading")).substitute()
+
+    def reading_key(key):
+        return text(key) if "label_" + key in fragments else "recordedReading"
+
     def rows(items, columns):
         return "".join(fragment("row", cells="".join(
             fragment("cell", value=text(item[key]["value"] if key in item else None))
@@ -354,15 +361,16 @@ def render(document, output):
 
     figures = []
     for key, item in doc["figures"].items():
-        delta = fragment("delta", key=text(key), value=text(item["delta"]["display"])) \
+        delta = fragment("delta", key=reading_key(key), value=text(item["delta"]["display"])) \
             if "delta" in item else ""
-        figures.append(fragment("figure", key=text(key), label=text(item["label"]),
+        figures.append(fragment("figure", key=reading_key(key), label=label(key),
                                 value=text(item["value"]), delta=delta))
     values = {
-        "mission": text(doc["mission"]), "goal": text(doc["goal"]["text"]),
+        "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
+        "goal": text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
-        "right_now": "".join(fragment("reading", key=text(key), label=text(item["label"]),
+        "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
                              for key, item in doc["rightNow"].items() if "label" in item),
         "links": "".join(fragment("link", href=text(link["href"]), label=text(link["label"]))

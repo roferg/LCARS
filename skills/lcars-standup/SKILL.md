@@ -27,6 +27,10 @@ snapshot. Nothing is published or added to the target working tree.
 `previous`, `goal`, `figures`, `rightNow`, `flow`, `work`, `stages`, `gates`,
 `suites`, `decisions`, `answers`, and `questions`.
 
+`identity` records the selected directory ID with its Mission state as evidence;
+`mission` remains the snapshot/baseline selector. Older snapshots without
+`identity` can still be re-rendered.
+
 Readings have `{value, sources}`. Each source stores a path relative to
 `.git/lcars/`, a JSON Pointer, a format (`json`, `jsonl`, or `text`), and the
 exact source value. For JSONL, the pointer addresses the parsed nonblank lines
@@ -84,6 +88,22 @@ across a running writer. Malformed records fail explicitly without advancing
 All markup, including repeated rows, lives in `template.html`. Its named
 `<!-- template:name -->` fragments use escaped `$placeholders`; the renderer
 only repeats/substitutes those fragments. It computes no figures or deltas.
+Fixed reading captions live in `label_*` template fragments (snapshot `label`
+fields remain descriptive metadata), not in dynamic page data. Those fragment
+names also define the fixed reading identities used in HTML attributes. Unknown
+reading keys use the fixed caption **Recorded reading** and the fixed identity
+`recordedReading`; their values and deltas still render normally. All displayed
+data, including record/table cells and attachment attributes, must carry
+evidence; a missing value may instead be `null` and display **not recorded**.
+The scoped test guard probes document leaves and mapping keys through the real
+renderer and parses its HTML text and attributes, independent of record shape
+or template tags. Key
+probes retain structural lookup keys and add marked aliases. No field spelling,
+including `sources`, is excluded from probing. Evidence inheritance recognizes
+only source lists with the documented source schema. Explicit empty or invalid
+source fields withdraw inherited evidence. An exact recorded source value and
+its descendants are raw payload: fields named `sources` there remain ordinary
+recorded data, not nested provenance overrides.
 There is no theme, feed, publishing adapter, or viewscreen route.
 
 Re-render a stored snapshot without reading Mission state:
