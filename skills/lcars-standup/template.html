@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LCARS standup</title>
+</head>
+<body>
+  <h1>LCARS standup: $mission</h1>
+  <p><a href="standup.json">Data and provenance</a></p>
+  <h2>The goal</h2>
+  <pre>$goal</pre>
+  <ul>$links</ul>
+  <h2>Shipped so far</h2>
+  <ul>$figures</ul>
+  <h2>Right now</h2>
+  <p>$stage</p>
+  <ul>$right_now</ul>
+  <h2>The flow / work</h2>
+  <table>
+    <thead><tr><th>Ticket</th><th>Title</th><th>Wave</th><th>State</th>
+      <th>Worker sessions</th><th>Dependencies</th></tr></thead>
+    <tbody>$flow</tbody>
+  </table>
+  <h2>Work plan</h2>
+  <table>
+    <thead><tr><th>Ticket</th><th>Title</th><th>Dependencies</th></tr></thead>
+    <tbody>$work</tbody>
+  </table>
+  <h2>Recorded stages</h2>
+  <table>
+    <thead><tr><th>Recorded timestamp</th><th>Stage</th><th>Event</th><th>Detail</th></tr></thead>
+    <tbody>$stages</tbody>
+  </table>
+  <h2>Gate results</h2>
+  <table>
+    <thead><tr><th>Ticket</th><th>Verdict</th><th>Reason</th>
+      <th>Executed tests</th><th>Recorded gate</th></tr></thead>
+    <tbody>$gates</tbody>
+  </table>
+  <h2>Suite times against recorded timeouts</h2>
+  <table>
+    <thead><tr><th>Command</th><th>Outcome</th><th>Duration (seconds)</th>
+      <th>Timeout (seconds)</th></tr></thead>
+    <tbody>$suites</tbody>
+  </table>
+  <h2>Decisions</h2>
+  <ul>$decisions</ul>
+  <h2>Recorded answers</h2>
+  <ul>$answers</ul>
+  <h2>Open questions</h2>
+  <ul>$questions</ul>
+</body>
+</html>
+
+<!-- template:figure -->
+<li data-figure="$key"><span>$label</span>: <strong>$value</strong>$delta</li>
+<!-- /template:figure -->
+<!-- template:delta -->
+ (delta <span data-delta="$key">$value</span>)
+<!-- /template:delta -->
+<!-- template:reading -->
+<li data-reading="$key">$label: <strong>$value</strong></li>
+<!-- /template:reading -->
+<!-- template:link -->
+<li><a href="$href">$label</a></li>
+<!-- /template:link -->
+<!-- template:row -->
+<tr>$cells</tr>
+<!-- /template:row -->
+<!-- template:cell -->
+<td>$value</td>
+<!-- /template:cell -->
+<!-- template:record -->
+<li><pre>$value</pre></li>
+<!-- /template:record -->
+<!-- template:question -->
+<li>$value</li>
+<!-- /template:question -->

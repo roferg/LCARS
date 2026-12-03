@@ -4,6 +4,22 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.5 — 2026-12-02
+
+### The standup is a record, not a summary
+
+`lcars standup` collects a Mission's recorded goal, shipped work, ticket
+activity, wave graph, stages, gates, suite timings, decisions and open
+questions into a provenance-bearing `standup.json`, then renders local HTML
+through a replaceable plain template. Snapshots stay under
+`.git/lcars/standups/`, with an atomic `latest` pointer and per-Mission deltas
+from the previous snapshot's stored figures. There is no model call,
+publishing, theme or feed. Missing measurements are omitted, not estimated.
+
+The default scoped suite drives real Git fixtures, mutates records and prior
+snapshots, checks the rendered values against their source fields, and rejects
+broken collector/renderer variants.
+
 ## 2026.12.4 — 2026-12-02
 
 ### Stop the factory blaming tickets for its own port collisions

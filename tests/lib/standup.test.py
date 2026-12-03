@@ -1,0 +1,411 @@
+"""Drive the standup CLI against real Git repositories; no model or network."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "skills/lcars-standup/standup.sh"
+
+
+class Standup(unittest.TestCase):
+    def setUp(self):
+        scratch = ROOT / ".s391"
+        scratch.mkdir(exist_ok=True)
+        self.repo = Path(tempfile.mkdtemp(prefix="standup-", dir=scratch))
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.data = self.repo / ".git/lcars"
+        self.mission = self.data / "missions/main"
+        self.env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        self.env["LCARS_STANDUP_FORBIDDEN_CALL"] = str(self.data / "forbidden-call")
+        for name in ("claude", "copilot", "gh", "curl"):
+            path = self.data / "bin" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('#!/bin/sh\nprintf "%s\\n" "$0" >> '
+                            '"$LCARS_STANDUP_FORBIDDEN_CALL"\nexit 97\n')
+            path.chmod(0o755)
+        self.env["PATH"] = str(self.data / "bin") + os.pathsep + os.environ["PATH"]
+        self.write(self.data / "config.json", {"lcarsVersion": "2026.12.4"})
+        self.write(self.mission / "state.json", {
+            "id": "main", "title": "Build the recorded goal", "type": "feature",
+            "stage": "implement", "created": "2026-12-01T00:00:00Z",
+        })
+        (self.mission / "prd.md").write_text("# Goal\n\nBuild a local instrument.\n")
+
+    def tearDown(self):
+        try:
+            self.assertFalse((self.data / "forbidden-call").exists(), "model/network tool invoked")
+        finally:
+            shutil.rmtree(self.repo)
+
+    @staticmethod
+    def write(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    def run_cli(self, *args, ok=True):
+        result = subprocess.run(
+            ["bash", str(getattr(self, "script", SCRIPT)), *args], cwd=self.repo, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            stdin=subprocess.DEVNULL,
+            env=self.env,
+        )
+        if ok:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+        return result
+
+    def snapshot(self):
+        self.run_cli("--mission", "main")
+        latest = self.data / "standups/latest"
+        self.assertTrue(latest.is_symlink())
+        return latest.resolve(), json.loads((latest / "standup.json").read_text())
+
+    def known_run(self):
+        state = json.loads((self.mission / "state.json").read_text())
+        state.update(awaitingHuman=True, pendingQuestion="Which storage?",
+                     attachments=["attachments/spec.md"])
+        self.write(self.mission / "state.json", state)
+        (self.mission / "attachments").mkdir()
+        (self.mission / "attachments/spec.md").write_text("Recorded input")
+        self.write(self.mission / "pending.json",
+                   {"stage": "implement", "questions": ["Which storage?"]})
+        self.write(self.mission / "plan.json", [
+            {"id": "a", "title": "Storage", "dependencies": []},
+            {"id": "b", "title": "Reader", "dependencies": ["a"]},
+        ])
+        self.write(self.mission / "waves.json", [
+            {"wave": 1, "tickets": [{"id": "a", "issue": 21}]},
+            {"wave": 2, "tickets": [{"id": "b", "issue": 22}]},
+        ])
+        self.write(self.mission / "tickets/a/result.json",
+                   {"ticketId": "a", "passed": True, "attempts": 9,
+                    "newTests": ["tests/storage.py"], "summary": "Stored"})
+        self.write(self.mission / "tickets/a/flip-flop.json",
+                   {"ticketId": "a", "verdict": "pass", "gate": {"timeoutSecs": 40},
+                    "executed": {"tip": "7", "parent": "7", "checked": True}})
+        self.write(self.mission / "tickets/b/result.json",
+                   {"ticketId": "b", "passed": False, "attempts": 9, "newTests": []})
+        self.write(self.mission / "xo/tests.json",
+                   {"ran": True, "durationSeconds": 12.5, "timeoutSeconds": 40,
+                    "outcome": "passed", "command": "python3 -m unittest"})
+        self.write(self.mission / "decisions.json", {"decisions": [{
+            "question": "Storage?", "options": ["disk", "memory"], "chose": "disk",
+            "why": "Survives restart", "where": "Storage",
+        }]})
+        self.write(self.mission / "answers.json",
+                   {"answers": [{"stage": "plan", "answer": "Use disk",
+                                 "questions": ["Storage?"]}]})
+        self.events(self.mission, [
+            {"ts": 1796083200, "type": "ticket_start", "stage": "implement", "ticket": "a"},
+            *[{"ts": 1796083210 + n, "type": "ticket_attempt", "stage": "implement",
+               "ticket": "a", "phase": "tdd", "attempt": n} for n in (1, 2, 3)],
+            {"ts": 1796083300, "type": "ticket_green", "stage": "implement", "ticket": "a"},
+            {"ts": 1796083310, "type": "ticket_attempt", "stage": "implement",
+             "ticket": "b", "phase": "tdd", "attempt": 1},
+            {"ts": 1796083320, "type": "stage_start", "stage": "implement"},
+        ])
+        bug = self.data / "missions/bug"
+        self.write(bug / "state.json",
+                   {"id": "bug", "type": "bug", "parentMission": "main", "stage": "done"})
+        self.write(bug / "waves.json", [{"wave": 1, "tickets": [{"id": "fix", "issue": 23}]}])
+        self.write(bug / "tickets/fix/result.json",
+                   {"passed": True, "newTests": ["tests/fix.py"]})
+        self.events(bug, [{"ts": 1796083250, "type": "ticket_green", "ticket": "fix"},
+                          {"ts": 1796083260, "type": "merged", "stage": "verify"}])
+        self.write(self.data / "missions/unrelated/state.json",
+                   {"id": "unrelated", "stage": "done", "type": "bug"})
+
+    @staticmethod
+    def events(mission, rows):
+        (mission / "events.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows))
+
+    def assert_sources(self, node):
+        if isinstance(node, dict):
+            if {"path", "pointer", "kind", "value"} <= node.keys():
+                path = self.data / node["path"]
+                if node["kind"] == "text":
+                    value = path.read_text()
+                elif node["kind"] == "jsonl":
+                    value = [json.loads(row) for row in path.read_text().splitlines()]
+                else:
+                    value = json.loads(path.read_text())
+                for part in node["pointer"].strip("/").split("/") if node["pointer"] else []:
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    value = value[int(key)] if isinstance(value, list) else value[key]
+                self.assertEqual(value, node["value"], node)
+                return
+            for value in node.values():
+                self.assert_sources(value)
+        elif isinstance(node, list):
+            for value in node:
+                self.assert_sources(value)
+
+    def assert_rendered_figure(self, directory, key, expected, delta=None):
+        html = (directory / "index.html").read_text()
+        match = re.search(
+            rf'<li data-figure="{key}">.*?<strong>(.*?)</strong>(.*?)</li>', html)
+        self.assertIsNotNone(match, key)
+        self.assertEqual(float(match[1]), expected, key)
+        if delta is not None:
+            self.assertIn(f'data-delta="{key}">{delta:+g}</span>', match[2])
+
+    def test_goal_is_verbatim_and_snapshot_stays_inside_git(self):
+        directory, doc = self.snapshot()
+        self.assertEqual(doc["goal"]["text"], "# Goal\n\nBuild a local instrument.\n")
+        self.assertEqual(doc["goal"]["sources"][0]["path"], "missions/main/prd.md")
+        self.assertEqual(doc["mission"], "main")
+        self.assertTrue((directory / "index.html").is_file())
+        self.assertEqual(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=self.repo, text=True), "")
+        self.assertEqual(doc["figures"]["missionsShipped"]["value"], 0)
+        self.assertEqual(doc["figures"]["bugsFixed"]["value"], 0)
+        self.assertEqual(doc["figures"]["ticketsMerged"]["value"], 0)
+        self.assertEqual(doc["goal"]["links"], [])
+        self.assertNotIn("testsAdded", doc["figures"])
+        self.assertNotIn("runningSeconds", doc["figures"])
+        self.assertNotIn("harnessVersion", doc["figures"])
+        self.assertEqual(doc["suites"], [])
+        self.assertEqual(doc["flow"], [])
+        self.assertEqual(doc["decisions"], [])
+        self.assertEqual(doc["questions"], [])
+        self.assertNotIn("inFlight", doc["rightNow"])
+
+    def test_known_figures_trace_to_ledger_and_change_with_it(self):
+        self.known_run()
+        first, doc = self.snapshot()
+        self.assert_sources(doc)
+        self.assertEqual(set(doc["scope"]), {"main", "bug"})
+        for key, expected in {
+            "missionsShipped": 1, "bugsFixed": 1, "ticketsMerged": 1,
+            "recordedElapsedSeconds": 120,
+        }.items():
+            self.assertEqual(doc["figures"][key]["value"], expected, key)
+            self.assertTrue(doc["figures"][key]["sources"])
+            self.assert_rendered_figure(first, key, expected)
+        self.assertEqual(doc["rightNow"]["pastTwoAttempts"]["value"], 1)
+        self.assertEqual(doc["rightNow"]["inFlight"]["value"], 1)
+        self.assertEqual(doc["rightNow"]["openQuestions"]["value"], 1)
+        self.assertEqual(doc["rightNow"]["harnessVersion"]["value"], "2026.12.4")
+        self.assertEqual([n["state"]["value"] for n in doc["flow"]], ["green", "in-flight"])
+        self.assertEqual(doc["flow"][1]["dependencies"]["value"], ["a"])
+        self.assertEqual(doc["suites"][0]["durationSeconds"]["value"], 12.5)
+        self.assertEqual(doc["suites"][0]["timeoutSeconds"]["value"], 40)
+        self.assertEqual(doc["decisions"][0]["record"]["chose"], "disk")
+        self.assertEqual(doc["answers"][0]["record"]["answer"], "Use disk")
+
+        self.write(self.data / "config.json", {"lcarsVersion": "2026.12.5"})
+        self.write(self.data / "missions/bug/state.json",
+                   {"id": "bug", "parentMission": "main", "type": "bug", "stage": "verify"})
+        events = [json.loads(s) for s in (self.mission / "events.jsonl").read_text().splitlines()]
+        events.append({"ts": 1796083380, "type": "ticket_attempt", "stage": "implement",
+                       "ticket": "b", "phase": "tdd", "attempt": 2})
+        events.append({"ts": 1796083381, "type": "ticket_attempt", "stage": "implement",
+                       "ticket": "b", "phase": "tdd", "attempt": 3})
+        self.events(self.mission, events)
+        suite = json.loads((self.mission / "xo/tests.json").read_text())
+        suite.update(durationSeconds=19.25, timeoutSeconds=55)
+        self.write(self.mission / "xo/tests.json", suite)
+        second, changed = self.snapshot()
+        self.assert_sources(changed)
+        for key, expected in {
+            "missionsShipped": 0, "bugsFixed": 0, "ticketsMerged": 0,
+            "recordedElapsedSeconds": 181,
+        }.items():
+            self.assertEqual(changed["figures"][key]["value"], expected, key)
+            self.assertNotEqual(doc["figures"][key]["value"],
+                                changed["figures"][key]["value"], key)
+            self.assert_rendered_figure(second, key, expected)
+        self.assertEqual(changed["rightNow"]["pastTwoAttempts"]["value"], 2)
+        self.assertEqual(changed["rightNow"]["harnessVersion"]["value"], "2026.12.5")
+        self.assertEqual(changed["suites"][0]["durationSeconds"]["value"], 19.25)
+        self.assertEqual(changed["suites"][0]["timeoutSeconds"]["value"], 55)
+        html = (second / "index.html").read_text()
+        self.assertIn("19.25", html)
+        self.assertIn("2026.12.5", html)
+        self.assertNotEqual((first / "index.html").read_text(), html)
+
+    def test_deltas_use_previous_stored_figures_and_are_mission_scoped(self):
+        self.known_run()
+        first, baseline = self.snapshot()
+        self.assertNotIn("delta", baseline["figures"]["bugsFixed"])
+        baseline["figures"]["bugsFixed"]["value"] = 6
+        baseline["figures"]["ticketsMerged"]["value"] = 11
+        baseline["figures"]["recordedElapsedSeconds"]["value"] = 20
+        self.write(first / "standup.json", baseline)
+        # A newer standup for another Mission must not become this one's baseline.
+        self.run_cli("--mission", "unrelated")
+        second, doc = self.snapshot()
+        self.assertNotEqual(first, second)
+        self.assertEqual(doc["previous"], first.relative_to(self.data).as_posix() + "/standup.json")
+        for key, value, delta in (
+            ("bugsFixed", 1, -5), ("ticketsMerged", 1, -10),
+            ("recordedElapsedSeconds", 120, 100),
+        ):
+            item = doc["figures"][key]
+            self.assertEqual(item["delta"]["value"], delta, key)
+            self.assertEqual(item["delta"]["previousValue"], baseline["figures"][key]["value"])
+            self.assert_rendered_figure(second, key, value, delta)
+        self.assert_sources(doc)
+
+    def test_renderer_reads_only_snapshot_and_template(self):
+        self.known_run()
+        directory, doc = self.snapshot()
+        original = (directory / "index.html").read_text()
+        shutil.rmtree(self.data / "missions")
+        (self.data / "config.json").unlink()
+        (directory / "index.html").unlink()
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assertEqual((directory / "index.html").read_text(), original)
+        doc["figures"]["bugsFixed"]["value"] = 27
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assert_rendered_figure(directory, "bugsFixed", 27)
+        skill = self.data / "template-control"
+        shutil.copytree(Path(getattr(self, "script", SCRIPT)).parent, skill)
+        template = skill / "template.html"
+        source = template.read_text()
+        self.assertIn("<strong>$value</strong>", source)
+        template.write_text(source.replace("<strong>$value</strong>", "<output>$value</output>"))
+        self.script = skill / "standup.sh"
+        self.run_cli("--render", str(directory / "standup.json"))
+        self.assertIn("<output>27</output>", (directory / "index.html").read_text())
+
+    def test_record_mutations_reach_each_block_and_html_is_escaped(self):
+        self.known_run()
+        _, before = self.snapshot()
+        (self.mission / "prd.md").write_text("Build <script>bad()</script> & keep it local.")
+        state = json.loads((self.mission / "state.json").read_text())
+        state.update(stage="verify", attachments=[])
+        self.write(self.mission / "state.json", state)
+        self.write(self.mission / "pending.json",
+                   {"stage": "verify", "questions": ["Where?", "When?"]})
+        plan = json.loads((self.mission / "plan.json").read_text())
+        plan[1].update(title="Read from the record", dependencies=[])
+        self.write(self.mission / "approved-plan.json", plan)
+        waves = json.loads((self.mission / "waves.json").read_text())
+        waves[1]["wave"] = 8
+        self.write(self.mission / "waves.json", waves)
+        events = [json.loads(s) for s in (self.mission / "events.jsonl").read_text().splitlines()]
+        events.extend([
+            {"ts": 1796083390, "type": "ticket_flagged", "stage": "implement", "ticket": "a"},
+            {"ts": 1796083391, "type": "ticket_green", "stage": "implement", "ticket": "b"},
+            {"ts": 1796083400, "type": "stage_done", "stage": "implement"},
+        ])
+        self.events(self.mission, events)
+        self.write(self.mission / "decisions.json", {"decisions": [
+            {"question": "Storage?", "chose": "memory", "why": "Ephemeral"}]})
+        self.write(self.mission / "answers.json",
+                   {"stage": "verify", "answer": "Keep it local", "questions": ["Where?"]})
+        self.write(self.mission / "tickets/a/flip-flop.json",
+                   {"ticketId": "a", "verdict": "fail", "gate": {"timeoutSecs": 55},
+                    "executed": {"tip": "17"}})
+        directory, after = self.snapshot()
+        self.assert_sources(after)
+        self.assertEqual(after["rightNow"]["stage"]["value"], "verify")
+        self.assertEqual(after["rightNow"]["openQuestions"]["value"], 2)
+        self.assertEqual(after["rightNow"]["inFlight"]["value"], 0)
+        self.assertEqual(after["flow"][1]["wave"]["value"], 8)
+        self.assertEqual(after["flow"][1]["dependencies"]["value"], [])
+        self.assertEqual(after["flow"][0]["state"]["value"], "flagged")
+        self.assertEqual(after["goal"]["links"], [])
+        self.assertNotEqual(before["goal"], after["goal"])
+        html = (directory / "index.html").read_text()
+        for expected in ("&lt;script&gt;bad()&lt;/script&gt;", "&amp; keep",
+                         "Read from the record", "memory", "Ephemeral", "Keep it local",
+                         "stage_done", "&#x27;tip&#x27;: &#x27;17&#x27;", "flagged",
+                         "Where?", "When?"):
+            self.assertIn(expected, html)
+        self.assertNotIn("<script>", html)
+
+    def test_missing_measurements_are_absent_and_corruption_does_not_move_latest(self):
+        self.known_run()
+        self.write(self.data / "config.json", {})
+        self.write(self.mission / "xo/tests.json",
+                   {"ran": False, "durationSeconds": 0, "timeoutSeconds": 45})
+        (self.data / "missions/bug/events.jsonl").unlink()
+        first, doc = self.snapshot()
+        self.assertNotIn("harnessVersion", doc["rightNow"])
+        self.assertEqual(doc["suites"], [])
+        self.assertNotIn("testsAdded", doc["figures"])
+        self.assertNotIn("ticketsMerged", doc["figures"])
+        (self.mission / "waves.json").write_text("{broken")
+        result = self.run_cli("--mission", "main", ok=False)
+        self.assertIn("lcars standup:", result.stderr)
+        self.assertEqual((self.data / "standups/latest").resolve(), first)
+        self.run_cli("--mission", "../main", ok=False)
+
+    def test_default_controls_reject_broken_implementations(self):
+        source = (SCRIPT.parent / "standup.py").read_text()
+        mutants = [
+            ("shipped-count", "**fact(len(shipped), states)", "**fact(0, states)",
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("empty-is-not-shipped", "**fact(len(shipped), states)", "**fact(1, states)",
+             "test_goal_is_verbatim_and_snapshot_stays_inside_git"),
+            ("frozen-page", 'value=text(item["value"]), delta=delta',
+             'value=text(0), delta=delta',
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("zero-baseline", 'old = prior["figures"][key]["value"]', "old = 0",
+             "test_deltas_use_previous_stored_figures_and_are_mission_scoped"),
+            ("cross-mission-baseline", 'if prior["mission"] != mission:', "if False:",
+             "test_deltas_use_previous_stored_figures_and_are_mission_scoped"),
+            ("worker-history", "fact(len(attempts), history or [", "fact(0, history or [",
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("question-count", 'enumerate(pending.get("questions", []))', "enumerate([])",
+             "test_record_mutations_reach_each_block_and_html_is_escaped"),
+            ("suite-omitted", 'if suite.get("ran") is True:', "if False:",
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("ledger-omitted", 'entries = ledger.get(key, [])', "entries = []",
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("wrong-provenance", '"pointer": pointer, "kind": kind, "value": value',
+             '"pointer": "", "kind": kind, "value": value',
+             "test_known_figures_trace_to_ledger_and_change_with_it"),
+            ("unsafe-html", '"goal": text(doc["goal"]["text"])',
+             '"goal": doc["goal"]["text"]',
+             "test_record_mutations_reach_each_block_and_html_is_escaped"),
+            ("live-render", "doc = load(document)",
+             'doc = collect(document.parents[2], load(document)["mission"])',
+             "test_renderer_reads_only_snapshot_and_template"),
+            ("fixed-markup", 'template = (HERE / "template.html").read_text()',
+             'template = (HERE / "template.html").read_text().replace('
+             '"<output>$value</output>", "<strong>$value</strong>")',
+             "test_renderer_reads_only_snapshot_and_template"),
+            ("invented-tests", '    return {\n        "schemaVersion": 1',
+             '    figures["testsAdded"] = {"label": "Tests added", "value": 42, "sources": []}\n'
+             '    return {\n        "schemaVersion": 1',
+             "test_goal_is_verbatim_and_snapshot_stays_inside_git"),
+            ("missing-merge-is-zero", "    if not merge_records_complete:",
+             "    if False:",
+             "test_missing_measurements_are_absent_and_corruption_does_not_move_latest"),
+            ("model-call", "        doc = collect(root, args.mission)",
+             '        subprocess.run(["copilot", "--version"], check=False)\n'
+             "        doc = collect(root, args.mission)",
+             "test_goal_is_verbatim_and_snapshot_stays_inside_git"),
+            ("error-is-success", "sys.exit(1)", "sys.exit(0)",
+             "test_missing_measurements_are_absent_and_corruption_does_not_move_latest"),
+        ]
+        for name, old, new, method in mutants:
+            with self.subTest(mutation=name):
+                self.assertEqual(source.count(old), 1, name)
+                mutated = source.replace(old, new)
+                compile(mutated, name, "exec")
+                skill = self.data / "mutations" / name
+                shutil.copytree(SCRIPT.parent, skill)
+                (skill / "standup.py").write_text(mutated)
+                case = Standup(method)
+                case.script = skill / "standup.sh"
+                result = unittest.TestResult()
+                case.run(result)
+                self.assertFalse(result.wasSuccessful(), f"mutation survived: {name}")
+                print(f"MUTATION KILLED {name}", flush=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
