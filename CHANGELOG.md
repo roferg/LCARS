@@ -4,6 +4,42 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.7 — 2026-12-05
+
+### The factory writes its own progress report
+
+An ECH driving a build used to write you a progress report by hand. Now it runs
+`lcars standup` and the report is rendered from the Mission's own records — so
+every figure on the page carries the file it came from, and a number nobody
+recorded cannot appear on it.
+
+What you get:
+
+- **`lcars standup`** renders a Mission's progress to
+  `.git/lcars/standups/<time>/`: what is being built and a link to the spec,
+  counters for what has shipped so far with a delta each time, what is happening
+  right now, the work flow, every claim beside the control that had to fail, and
+  suite times against their budgets.
+- **Pictures ride in a feed at the bottom**, newest first, as separate files the
+  page points at rather than payload inside it. The report stays about 14KB
+  whether it carries no screenshots or twenty, and the same markup works whether
+  the folder is opened locally or served.
+- **Your ECH decides when.** LCARS schedules nothing — no timer, no cron. The
+  work order now tells the agent to run the verb instead of composing a report,
+  at two hours rather than thirty minutes; the heartbeat stays at thirty, because
+  a liveness check nobody reads and a report you open are different things.
+- **Where it goes is yours.** The file is always written. Beyond that: a link
+  anyone holding the URL can read, your artifacts when Claude is driving, the
+  viewscreen, or nothing. One destination updated across a run, not a new link
+  each time.
+
+Honest limits, written down rather than claimed fixed. The promise that every
+figure is traceable is **enforced by the tests, not by the product** — the data
+is real and two independent checkers resolved every pointer, but the renderer
+itself would print an untraceable number. Small labels stay small on a phone even
+after contrast was raised to a 4.58:1 page minimum. Publishing natively to Claude
+artifacts rests on a stand-in; the fallback is proven, the success path is not.
+
 ## 2026.12.6 — 2026-12-05
 
 ### A local LCARS panel, bounded updates, and sibling pictures
