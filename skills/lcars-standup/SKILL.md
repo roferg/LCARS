@@ -88,7 +88,10 @@ across a running writer. Malformed records fail explicitly without advancing
 ## Presentation seam
 
 Structured values use recursive labelled fields and numbered list items, not
-Python representations or JSON dumps. Booleans read **Yes**/**No**, empty
+Python representations or JSON dumps. Lists containing only scalars of at most
+80 characters per entry read inline, comma-separated, including singletons.
+Lists with longer entries or structured values remain itemized.
+Booleans read **Yes**/**No**, empty
 collections **None recorded**, and recorded timestamps display in UTC.
 Unrecognized record fields remain visible under their recorded field names.
 These are presentation changes only; stored values and provenance remain intact.
@@ -114,7 +117,8 @@ its descendants are raw payload: fields named `sources` there remain ordinary
 recorded data, not nested provenance overrides.
 The default template is a single dark LCARS panel. Its palette comes from
 `docs/lcars.css`; one rail variable controls the grid column and both elbow
-strokes. A flexible filler extends the desktop rail to the bottom elbow as
+strokes. Numbered palette segments retain their varied fixed heights and gaps;
+only a neutral flexible filler extends the desktop rail to the bottom elbow as
 content grows. Headers and nested field labels wrap between words, not within them.
 At phone width the rail becomes a horizontal strip and the sweep
 disappears. Tables scroll within their own region, not the page. Display

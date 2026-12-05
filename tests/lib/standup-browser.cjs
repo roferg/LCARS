@@ -72,6 +72,14 @@ async function evaluate(expression) {
       const sections = [...document.querySelectorAll('h2')].map(e => e.textContent.trim());
       const cap = document.querySelector('.cap'), rail = document.querySelector('.rail');
       const foot = document.querySelector('.foot-cap'), bar = document.querySelector('.cap .bar');
+      const filler = rail.querySelector('.fill');
+      const fillerStyle = filler ? getComputedStyle(filler) : getComputedStyle(rail, '::after');
+      const railSegments = [...rail.querySelectorAll('i')].map(e => {
+        const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return {top:r.top, bottom:r.bottom, width:r.width, height:r.height,
+          color:s.backgroundColor, display:s.display, visibility:s.visibility,
+          opacity:Number(s.opacity), number:e.textContent.trim()};
+      });
       const splitHeaderWords = [];
       for (const header of document.querySelectorAll('h1,h2,h3,th,dt')) {
         const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
@@ -88,6 +96,12 @@ async function evaluate(expression) {
       }
       return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
         visibleText: document.body.innerText, splitHeaderWords,
+        fields: [...document.querySelectorAll('.fields dt')].map(e => ({
+          label:e.textContent, text:e.nextElementSibling.innerText,
+          items:[...e.nextElementSibling.querySelectorAll('dt')].map(d => d.textContent)
+        })),
+        tables: [...document.querySelectorAll('table')].map(t =>
+          [...t.rows].map(r => [...r.cells].map(c => c.textContent.trim()))),
         width: document.documentElement.scrollWidth,
         left: rect?.left, right: rect ? innerWidth - rect.right : null,
         rail: getComputedStyle(document.querySelector('.rail')).flexDirection,
@@ -99,7 +113,7 @@ async function evaluate(expression) {
           railHeight: rail.getBoundingClientRect().height,
           contentHeight: rect.height, contentBottom: rect.bottom,
           footTop: foot.getBoundingClientRect().top,
-          fillerHeight: getComputedStyle(rail, '::after').height,
+          railSegments, fillerHeight: fillerStyle.height, fillerColor: fillerStyle.backgroundColor,
           capLeft: cap.getBoundingClientRect().left,
           stroke: parseFloat(getComputedStyle(cap).borderLeftWidth),
           footStroke: parseFloat(getComputedStyle(foot).borderLeftWidth),

@@ -17,6 +17,7 @@ import sys
 
 
 HERE = Path(__file__).resolve().parent
+INLINE_SCALAR_MAX_CHARS = 80
 
 
 def load(path):
@@ -398,6 +399,9 @@ def render(document, output):
                 fragment("field", label=field_label(key), value=field_value(child, key))
                 for key, child in value.items())) if value else fragment("empty")
         if isinstance(value, list):
+            if value and all(not isinstance(child, (dict, list))
+                             and len(str(child)) <= INLINE_SCALAR_MAX_CHARS for child in value):
+                return ", ".join(text(child) for child in value)
             return fragment("fields", fields="".join(
                 fragment("field", label=f"Item {i}", value=text(child))
                 for i, child in enumerate(value, 1))) if value else fragment("empty")

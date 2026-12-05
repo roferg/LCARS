@@ -429,6 +429,47 @@ class Standup(unittest.TestCase):
         self.assertNotIn("<script>", (directory / "index.html").read_text())
         self.assert_display_evidence(directory, doc)
 
+    def test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized(self):
+        self.known_run()
+        self.write(self.mission / "decisions.json", {"decisions": [{
+            "options": ["disk", "memory"],
+            "single": ["a"],
+            "scalars": ["<local> & safe", 0, False, None, ""],
+            "boundary": ["x" * 80],
+            "longEntries": ["y" * 81, "short"],
+            "objects": [{"choice": "disk"}, {"choice": "memory"}],
+            "nested": [["disk", "memory"], ["a"]],
+            "empty": [],
+        }]})
+        directory, doc = self.snapshot()
+        metrics = self.browser((directory / "index.html").as_uri())
+        fields = {f["label"]: f for f in metrics["fields"]}
+        for label, expected in (
+            ("Options", "disk, memory"), ("Single", "a"),
+            ("Scalars", "<local> & safe, 0, No, not recorded, "),
+            ("Boundary", "x" * 80),
+        ):
+            self.assertEqual(fields[label]["text"].strip(), expected.strip(),
+                             "all short scalar lists must read inline, without Item labels")
+            self.assertEqual(fields[label]["items"], [])
+        self.assertEqual(fields["Long entries"]["items"], ["Item 1", "Item 2"],
+                         "long entry lists must remain itemized")
+        self.assertEqual(fields["Objects"]["items"],
+                         ["Item 1", "Choice", "Item 2", "Choice"],
+                         "object lists must remain itemized")
+        self.assertEqual(fields["Nested"]["items"], ["Item 1", "Item 2"],
+                         "nested lists must remain itemized")
+        self.assertEqual(fields["Empty"]["text"], "None recorded")
+        for table in metrics["tables"][:2]:
+            dependency = table[0].index("Dependencies")
+            row = next(r for r in table[1:] if r[0] == "b")
+            self.assertEqual(row[dependency], "a", "singleton dependencies must read inline")
+        self.assert_readable_body(metrics)
+        self.assertLessEqual(metrics["width"], metrics["clientWidth"], metrics)
+        self.assertEqual(metrics["splitHeaderWords"], [])
+        self.assert_sources(doc)
+        self.assert_display_evidence(directory, doc)
+
     def test_panel_is_measured_at_phone_width(self):
         self.known_run()
         (self.mission / "prd.md").write_text("LongGoal" * 100)
@@ -469,6 +510,47 @@ class Standup(unittest.TestCase):
         self.assertGreater(extended["contentHeight"], geometry["contentHeight"] + 2000)
         self.assertGreater(extended["railHeight"], geometry["railHeight"] + 2000,
                            "rail height must follow content, not a constant")
+        self.assertAlmostEqual(extended["railBottom"], extended["contentBottom"])
+        self.assertAlmostEqual(extended["footTop"] - extended["railBottom"], extended["gap"])
+
+    def test_rail_has_fixed_numbered_palette_segments_and_neutral_slack(self):
+        self.known_run()
+        directory, _ = self.snapshot()
+        geometry = self.browser((directory / "index.html").as_uri(), width=1100)["geometry"]
+
+        def visible_segments(measured):
+            return [s for s in measured["railSegments"]
+                    if s["width"] > 0 and s["height"] > 0 and s["display"] != "none"
+                    and s["visibility"] == "visible" and s["opacity"] > 0
+                    and s["color"] != "rgba(0, 0, 0, 0)"]
+
+        segments = visible_segments(geometry)
+        self.assertGreater(len(segments), 1, "rail must have separate visible segments")
+        self.assertGreater(len({s["color"] for s in segments}), 1,
+                           "rail must have varied computed palette colors")
+        self.assertGreater(len({s["height"] for s in segments}), 1,
+                           "rail segments must have varied heights")
+        for segment in segments:
+            self.assertRegex(segment["number"], r"^\d+$", "rail segments must be numbered")
+            self.assertEqual(segment["width"], geometry["rail"])
+            self.assertIn(segment["height"], (19, 38, 84), "colored blocks must not stretch")
+        for first, second in zip(segments, segments[1:]):
+            self.assertGreaterEqual(second["top"] - first["bottom"], geometry["gap"])
+        self.assertEqual(geometry["fillerColor"], "rgb(27, 39, 66)",
+                         "only neutral filler may absorb rail slack")
+        self.assertGreater(float(geometry["fillerHeight"].removesuffix("px")), 0)
+        self.assertAlmostEqual(geometry["railBottom"], geometry["contentBottom"])
+        self.assertAlmostEqual(geometry["footTop"] - geometry["railBottom"], geometry["gap"])
+
+        (self.mission / "prd.md").write_text("Recorded long-content goal.\n" * 160)
+        longer, _ = self.snapshot()
+        extended = self.browser((longer / "index.html").as_uri(), width=1100)["geometry"]
+        self.assertEqual(visible_segments(extended), [
+            {**s, "top": e["top"], "bottom": e["bottom"]}
+            for s, e in zip(segments, visible_segments(extended))],
+            "content growth must not change colored segment sizes, colors or numbers")
+        self.assertGreater(float(extended["fillerHeight"].removesuffix("px")),
+                           float(geometry["fillerHeight"].removesuffix("px")) + 2000)
         self.assertAlmostEqual(extended["railBottom"], extended["contentBottom"])
         self.assertAlmostEqual(extended["footTop"] - extended["railBottom"], extended["gap"])
 
@@ -1398,6 +1480,45 @@ class Standup(unittest.TestCase):
             ("fixed-height-rail", "template.html", "align-self:stretch",
              "align-self:start;height:420px",
              "test_elbows_rail_and_column_share_measured_geometry", None),
+            ("single-slab-rail", "template.html", ".rail i{height:var(--h,38px);",
+             ".rail i{display:none!important;height:var(--h,38px);",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack",
+             "rail must have separate visible segments"),
+            ("monochrome-rail", "template.html",
+             "background:var(--c,var(--peach));display:flex;",
+             "background:var(--amber);display:flex;",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack",
+             "rail must have varied computed palette colors"),
+            ("unnumbered-rail-segment", "template.html", ">1701</i>", "></i>",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack",
+             "rail segments must be numbered"),
+            ("gapless-rail", "template.html",
+             "flex-direction:column;gap:var(--gap);align-self:stretch",
+             "flex-direction:column;gap:0;align-self:stretch",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack", None),
+            ("stretched-colored-segments", "template.html", "flex-shrink:0;", "flex:1;",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack",
+             "colored blocks must not stretch"),
+            ("colored-rail-slack", "template.html",
+             ".rail .fill{flex:1;background:var(--idle)",
+             ".rail .fill{flex:1;background:var(--peach)",
+             "test_rail_has_fixed_numbered_palette_segments_and_neutral_slack",
+             "only neutral filler may absorb rail slack"),
+            ("short-scalars-itemized", "standup.py", "if value and all(", "if False and all(",
+             "test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized",
+             "all short scalar lists must read inline"),
+            ("object-lists-inline", "standup.py", "not isinstance(child, (dict, list))",
+             "not isinstance(child, list)",
+             "test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized",
+             "object lists must remain itemized"),
+            ("long-entry-lists-inline", "standup.py",
+             "len(str(child)) <= INLINE_SCALAR_MAX_CHARS", "True",
+             "test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized",
+             "long entry lists must remain itemized"),
+            ("nested-lists-inline", "standup.py", "not isinstance(child, (dict, list))",
+             "not isinstance(child, dict)",
+             "test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized",
+             "nested lists must remain itemized"),
             ("midword-phone-headers", "template.html",
              "h1,h2,h3,th{overflow-wrap:normal;word-break:normal;hyphens:none}",
              "h1,h2,h3,th{overflow-wrap:anywhere;word-break:normal;hyphens:none}",
