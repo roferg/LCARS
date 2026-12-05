@@ -46,7 +46,7 @@ That is **20 labels** total.
 ## How to run it
 
 ```text
-usage: lcars init [--help|-h] [--dry-run]
+usage: lcars init [--help|-h] [--dry-run] [--standup <off|file|gist|artifact|viewscreen>]
 ```
 
 `--help` (or `-h`) prints this usage and exits successfully. Unknown options
@@ -61,6 +61,16 @@ are not queried, all 20 candidate labels are listed. A new clone identity and
 creation timestamp in the preview are provisional until a real init.
 
 With no arguments, initialization runs as before.
+
+On first setup, ask once where standups should go: `off`, `file` (recommended
+default), `gist`, `artifact`, or `viewscreen`. Explain that a gist is unlisted,
+not access-controlled, and that artifact publishing requires a Claude host
+plug-in. Pass the answer with `--standup <destination>`. Do not re-ask when
+`config.json.standup` already exists. In a direct terminal invocation the
+script asks if the setting is missing; unattended setup defaults to `file`.
+Dry runs do not ask or persist anything. Re-running init preserves the choice;
+change it later with `lcars update --standup <destination>`, on its own.
+The ECH calls `lcars standup`; init installs no scheduling.
 
 The detected test command gets one live probe, bounded to 500 seconds by
 default (`LCARS_PROBE_TIMEOUT` overrides it). Proof gates also default to 500

@@ -13,13 +13,79 @@ Run the bundled script with the selected Mission directory ID:
 bash ~/.claude/skills/lcars-standup/standup.sh --mission <id>
 ```
 
-Report the printed file path verbatim. Do not write, summarize, or embellish
-the standup yourself. No model or network is used by this command.
+Report the printed file path and, when present, the published URL verbatim.
+Do not write, summarize, or embellish the standup yourself. Every figure comes
+from the record. Collection and rendering use no model or network; only the
+optional publishing hop contacts a destination.
 
 The command collects `standup.json` first, then renders it through
 `template.html` to `index.html`. Both live in
 `.git/lcars/standups/<utc-timestamp>/`; `latest` points at the completed
-snapshot. Nothing is published or added to the target working tree.
+snapshot. Nothing is added to the target working tree.
+
+## Caller and destination
+
+The ECH calls `lcars standup` on the cadence agreed in the brief (recommended:
+2 hours). LCARS never schedules a standup. The separate liveness heartbeat
+remains every 30 minutes.
+
+`lcars init` asks for the destination once and records `config.json.standup`.
+Change it with `lcars update --standup <off|file|gist|artifact|viewscreen>`,
+used on its own:
+
+- **file** is the default, including when nothing is configured. The local
+  snapshot is always rendered before any publishing attempt.
+- **off** refuses a collection call clearly, before creating any files, even
+  when the ECH calls anyway.
+- **gist** works on either engine through `LCARS_GH_BIN` (default `gh`).
+  Creation tries `gh gist create --private`; versions without that flag use
+  gh's documented secret-by-default creation, with privacy verified through
+  the API. An existing gist must still be secret before an update is uploaded.
+  Secret means unlisted, **not access-controlled**: anyone with its URL can
+  read it. Do not choose this destination for sensitive records.
+- **artifact** requires a recorded Claude orchestrator and a host publishing
+  plug-in, `LCARS_ARTIFACT_BIN`. Copilot, an unrecorded orchestrator, or an
+  unavailable plug-in produces an explicit reason and keeps the file.
+- **viewscreen** reuses the already-running local daemon, at
+  `/standup/latest/index.html`. The daemon records its address in
+  `.git/lcars/viewscreen.json`; the publisher verifies it serves the current
+  bytes. Start/restart the existing viewscreen from a normal terminal if it
+  is unavailable. The standup never starts a server.
+
+The render never branches on engine. A publishing failure never discards the
+completed snapshot: stderr says why, and sibling `publish.json` records
+`destination`, `status` (`published` or `file`), and the URL or reason.
+Publishing configuration does not affect the explicit offline `--render` mode.
+
+`standups/destinations.json` remembers one destination per publishing type for
+the ECH run's recorded `autopilot.json.startedAt`, shared across its Missions.
+Without an ECH run identity it remembers one per Mission. Subsequent invocations
+update that identity, including after switching away and back; a failed update
+does not create a replacement. The collector lock also serializes publishing.
+
+Gists are text-file destinations, not HTML hosting. The stable `index.html`
+entry and named snapshot/archive HTML files can be downloaded together. Only
+the upload copy embeds pictures and rewrites sibling HTML links; local HTML
+and sibling pictures remain unchanged.
+
+### Claude artifact plug-in contract
+
+`LCARS_ARTIFACT_BIN` names an executable supplied by a Claude host with artifact
+capability. It is called without a shell:
+
+```text
+<binary> create <absolute-or-cwd-relative-index.html>
+<binary> update <recorded-id> <absolute-or-cwd-relative-index.html>
+```
+
+The executable publishes the page **and its sibling feed pages and img/**
+without changing the local render. It returns one JSON object on stdout,
+`{"id":"stable-id","url":"https://..."}`, and exits zero only after publishing.
+Updates must return the same ID and URL. Diagnostics go to stderr; nonzero
+exit, timeout, malformed output or an identity change falls back explicitly
+to the file. The verb does not invent an artifact API when the host has none.
+The orchestrator is read from `autopilot.json.engines.orchestrator.engine`,
+then its legacy `engine`, then `config.json.engine` — never the worker pin.
 
 ## Record contract
 
@@ -180,8 +246,7 @@ Images are never embedded. The template uses relative `src` and full-size
 plain links, `loading="lazy"`, and explicit dimensions. Identical bytes share
 one sibling file. A completed folder works unchanged as `file://` or served
 HTTP. Re-rendering needs no live Mission or original picture files; it reuses
-the frozen sibling images. There is no lightbox, publishing adapter, or
-viewscreen route. This command never captures screenshots.
+the frozen sibling images. There is no lightbox. This command never captures screenshots.
 
 Re-render a stored snapshot without reading Mission state:
 
@@ -201,3 +266,8 @@ contrast at phone and desktop widths, and file/HTTP image loading through owned 
 installing a driver or contacting an external service. All mutations run by
 default, including an embedded-image mutation rejected by the 0/1/20-picture
 HTML-size control.
+
+`bash tests/lcars-standup-publish.test.sh` exercises destination configuration,
+private-gist transport, Claude-only degradation, three-call identity reuse,
+the existing daemon route, engine-independent rendering and absence of
+scheduling. Its mutations run by default and use no external service.

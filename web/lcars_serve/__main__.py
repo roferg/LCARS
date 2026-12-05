@@ -20,6 +20,7 @@ power alias for the same launcher; the `LCARS_SERVE_*` env names are unchanged.)
 Stdlib only; no pip/npm/build step.
 """
 import argparse
+import json
 import os
 import sys
 import threading
@@ -28,7 +29,7 @@ import webbrowser
 from .local_adapter import LocalAdapter, default_worker_engine
 from .github_adapter import GitHubAdapter
 from .remote import RemoteMissions
-from .server import make_server, PortInUseError
+from .server import make_server, PortInUseError, standup_root
 from .actions import build_actions, LogFacts
 from .version_check import VersionChecker
 
@@ -241,6 +242,15 @@ def main(argv=None):
         return 2
     bound = httpd.server_address
     url = "http://%s:%d/" % (bound[0], bound[1])
+    snapshots = standup_root(adapter)
+    if snapshots is not None and snapshots.parent.is_dir():
+        record = snapshots.parent / "viewscreen.json"
+        temporary = record.with_name("viewscreen-%d-%d.tmp" % (os.getpid(), bound[1]))
+        try:
+            temporary.write_text(json.dumps({"url": url, "pid": os.getpid()}) + "\n")
+            os.replace(temporary, record)
+        except OSError as exc:
+            sys.stderr.write("LCARS viewscreen: could not record standup route: %s\n" % exc)
     mode = "read-only" if actions is None else "read+write"
     sys.stderr.write(
         "LCARS viewscreen — %s adapter (%s) — %s  (Ctrl-C to stop)\n"
@@ -265,6 +275,12 @@ def main(argv=None):
     finally:
         httpd.shutdown()
         httpd.server_close()
+        if snapshots is not None and snapshots.parent.is_dir():
+            try:
+                if json.loads(record.read_text()).get("url") == url:
+                    record.unlink()
+            except FileNotFoundError:
+                pass
     return 0
 
 

@@ -91,7 +91,7 @@ DISPLAY_INJECTIONS = list(display_injections())
 
 class Standup(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".s392" / "tmp"
+        scratch = Path(os.environ.get("TMPDIR", ROOT / ".s393/tmp"))
         scratch.mkdir(parents=True, exist_ok=True)
         self.repo = Path(tempfile.mkdtemp(prefix="standup-", dir=scratch))
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
