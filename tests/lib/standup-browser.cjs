@@ -72,7 +72,8 @@ async function evaluate(expression) {
       const sections = [...document.querySelectorAll('h2')].map(e => e.textContent.trim());
       const cap = document.querySelector('.cap'), rail = document.querySelector('.rail');
       const foot = document.querySelector('.foot-cap'), bar = document.querySelector('.cap .bar');
-      return {viewport: innerWidth, width: document.documentElement.scrollWidth,
+      return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
+        width: document.documentElement.scrollWidth,
         left: rect?.left, right: rect ? innerWidth - rect.right : null,
         rail: getComputedStyle(document.querySelector('.rail')).flexDirection,
         sections, srcs, posts: document.querySelectorAll('.post').length,

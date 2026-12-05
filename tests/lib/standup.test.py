@@ -359,7 +359,7 @@ class Standup(unittest.TestCase):
         directory, _ = self.snapshot()
         metrics = self.browser((directory / "index.html").as_uri())
         self.assertEqual(metrics["viewport"], 400)
-        self.assertLessEqual(metrics["width"], 400, metrics)
+        self.assertLessEqual(metrics["width"], metrics["clientWidth"], metrics)
         self.assertGreaterEqual(metrics["left"], 16, metrics)
         self.assertGreaterEqual(metrics["right"], 16, metrics)
         self.assertEqual(metrics["rail"], "row")
@@ -489,7 +489,7 @@ class Standup(unittest.TestCase):
                         self.assertTrue(image["loaded"], image)
                         self.assertTrue(image["src"].startswith("img/"), image)
                         self.assertTrue(image["resolved"].startswith(url.rsplit("/", 1)[0] + "/img/"))
-                    self.assertLessEqual(metrics["width"], 400)
+                    self.assertLessEqual(metrics["width"], metrics["clientWidth"])
                     self.assertGreaterEqual(metrics["left"], 16)
                     self.assertGreaterEqual(metrics["right"], 16)
                     before, after = metrics["pictures"]
@@ -1334,6 +1334,9 @@ class Standup(unittest.TestCase):
              "test_panel_is_measured_at_phone_width", None),
             ("page-scrolls-sideways", "template.html",
              ".scroll{overflow-x:auto;", ".scroll{overflow-x:visible;",
+             "test_panel_is_measured_at_phone_width", None),
+            ("ten-pixel-page-overflow", "template.html",
+             "body{margin:0;", "body{width:calc(100% + 10px);margin:0;",
              "test_panel_is_measured_at_phone_width", None),
             ("phone-rail-not-collapsed", "template.html",
              ".rail{grid-column:1;flex-direction:row;",
