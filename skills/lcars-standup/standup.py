@@ -393,10 +393,63 @@ def render(document, output):
                  for name, body in re.findall(pattern, template, re.DOTALL)}
 
     def text(value):
+        if isinstance(value, dict):
+            return fragment("fields", fields="".join(
+                fragment("field", label=field_label(key), value=field_value(child, key))
+                for key, child in value.items())) if value else fragment("empty")
+        if isinstance(value, list):
+            return fragment("fields", fields="".join(
+                fragment("field", label=f"Item {i}", value=text(child))
+                for i, child in enumerate(value, 1))) if value else fragment("empty")
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        if isinstance(value, str):
+            if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", value):
+                try:
+                    return timestamp(datetime.fromisoformat(value.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
+            try:
+                decoded = json.loads(value)
+            except (ValueError, TypeError):
+                pass
+            else:
+                if not isinstance(decoded, str):
+                    return text(decoded)
         return "not recorded" if value is None else escape(str(value))
 
     def fragment(name, **values):
         return fragments[name].substitute(values)
+
+    def field_label(key):
+        if re.fullmatch(r"[a-z][a-zA-Z0-9_-]*", key):
+            key = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", key).replace("_", " ").replace("-", " ")
+            key = key[0].upper() + key[1:].lower()
+        return escape(key)
+
+    def timestamp(value):
+        return value.astimezone(timezone.utc).strftime("%d %b %Y · %H:%M:%S UTC")
+
+    def field_value(value, key):
+        if key in ("ts", "timestamp", "created", "updated") or key.endswith(("At", "Timestamp")):
+            if type(value) in (int, float) and math.isfinite(value):
+                try:
+                    return timestamp(datetime.fromtimestamp(value, timezone.utc))
+                except (ValueError, OverflowError, OSError):
+                    pass
+        return text(value)
+
+    def goal_text(value):
+        if not isinstance(value, str):
+            return text(value)
+        value = re.sub(r"(?m)^[ \t]*(?:`{3,}|~{3,}).*$", "", value)
+        value = re.sub(r"(?m)^[ \t]*(?:[-*_][ \t]*){3,}$", "", value)
+        value = re.sub(r"(?m)^[ \t]*(?:(?:#{1,6}|[-+*>]|\d+[.)])[ \t]+)+", "", value)
+        value = re.sub(r"(?m)[ \t]+#+[ \t]*$", "", value)
+        value = re.sub(r"!?\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", value)
+        value = re.sub(r"(\*\*|~~|`|\*)(.+?)\1", r"\2", value)
+        value = re.sub(r"(?<!\w)(__|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", value)
+        return text(value)
 
     def label(key):
         return fragments.get("label_" + key, Template("Recorded reading")).substitute()
@@ -410,13 +463,25 @@ def render(document, output):
             for key in columns)) for item in items)
 
     def records(items):
-        return "".join(fragment("record", value=text(json.dumps(item["record"], indent=2)))
+        return "".join(fragment("record", value=text(
+            item["record"] if isinstance(item["record"], (dict, list))
+            else {"value": item["record"]}))
                        for item in items)
 
     def record_rows(items, columns):
-        return "".join(fragment("row", cells="".join(
-            fragment("cell", value=text(item["record"].get(key)))
-            for key in columns)) for item in items)
+        rendered = []
+        for item in items:
+            if not isinstance(item["record"], dict):
+                rendered.append(fragment("row", cells=fragment(
+                    "cell", value=text({"value": item["record"]})) + "".join(
+                        fragment("cell", value=text(None)) for _ in columns[1:])))
+                continue
+            extra = {key: value for key, value in item["record"].items() if key not in columns}
+            rendered.append(fragment("row", cells="".join(
+                fragment("cell", value=field_value(item["record"].get(key), key)
+                         + (text(extra) if extra and key == columns[-1] else ""))
+                for key in columns)))
+        return "".join(rendered)
 
     figures = []
     for key, item in doc["figures"].items():
@@ -434,7 +499,7 @@ def render(document, output):
             "node", status=status, id=text(node["id"]["value"]), state=text(state)))
     values = {
         "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
-        "goal": text(doc["goal"]["text"]),
+        "goal": goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
@@ -477,9 +542,17 @@ def render(document, output):
                     caption=fragment("before" if role == "before" else "after")
                     if pair else text(picture["caption"])))
             posts.append(fragment(
-                "post", status=style, caption=caption, ts=text(entry.get("ts")),
+                "post", status=style, caption=caption, ts=field_value(entry.get("ts"), "ts"),
                 title=text(entry.get("title")) if entry.get("title") is not None else caption,
-                detail=text(entry.get("detail")), pictures=fragment(
+                detail=text(entry.get("detail")) + "".join(
+                    text({key: value for key, value in source["value"].items()
+                          if key not in ("ts", "type", "title", "detail", "pictures")})
+                    for source in item.get("sources", [])[:1]
+                    if isinstance(source.get("value"), dict)
+                    and "detail" in source["value"]
+                    and any(key not in ("ts", "type", "title", "detail", "pictures")
+                            for key in source["value"])),
+                pictures=fragment(
                     "shots", status="pair" if pair else "row", pictures="".join(shots))
                 if shots else ""))
         values["feed"] = "".join(posts)

@@ -47,7 +47,8 @@ as an array. This freezes the evidence even when the live run advances.
   **for this Mission**. The baseline is the stored figure, never a re-read of
   its original sources. No previous snapshot, a missing reading, or an
   unsourced baseline means no delta.
-- Goal text is the PRD verbatim. Optional links are file-time `attachments`;
+- Goal text is stored as the PRD verbatim; the panel strips common Markdown
+  markers for reading, without interpreting embedded HTML. Optional links are file-time `attachments`;
   no independent external spec URL field is recorded by the filing command.
 - Flow, work, current ticket activity, stage events, gates, decisions, answers,
   and questions describe the selected Mission. The approved plan is preferred
@@ -86,6 +87,12 @@ across a running writer. Malformed records fail explicitly without advancing
 
 ## Presentation seam
 
+Structured values use recursive labelled fields and numbered list items, not
+Python representations or JSON dumps. Booleans read **Yes**/**No**, empty
+collections **None recorded**, and recorded timestamps display in UTC.
+Unrecognized record fields remain visible under their recorded field names.
+These are presentation changes only; stored values and provenance remain intact.
+
 All markup, including repeated rows, lives in `template.html`. Its named
 `<!-- template:name -->` fragments use escaped `$placeholders`; the renderer
 only repeats/substitutes those fragments. It computes no figures or deltas.
@@ -107,7 +114,9 @@ its descendants are raw payload: fields named `sources` there remain ordinary
 recorded data, not nested provenance overrides.
 The default template is a single dark LCARS panel. Its palette comes from
 `docs/lcars.css`; one rail variable controls the grid column and both elbow
-strokes. At phone width the rail becomes a horizontal strip and the sweep
+strokes. A flexible filler extends the desktop rail to the bottom elbow as
+content grows. Headers and nested field labels wrap between words, not within them.
+At phone width the rail becomes a horizontal strip and the sweep
 disappears. Tables scroll within their own region, not the page. Display
 fonts use local fallbacks: the page fetches no fonts, scripts or styles.
 

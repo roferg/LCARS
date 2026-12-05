@@ -72,13 +72,34 @@ async function evaluate(expression) {
       const sections = [...document.querySelectorAll('h2')].map(e => e.textContent.trim());
       const cap = document.querySelector('.cap'), rail = document.querySelector('.rail');
       const foot = document.querySelector('.foot-cap'), bar = document.querySelector('.cap .bar');
+      const splitHeaderWords = [];
+      for (const header of document.querySelectorAll('h1,h2,h3,th,dt')) {
+        const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          for (const match of node.textContent.matchAll(/\\S+/g)) {
+            const range = document.createRange();
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + match[0].length);
+            const lines = [...new Set([...range.getClientRects()]
+              .filter(r => r.width > 0 && r.height > 0).map(r => Math.round(r.y)))];
+            if (lines.length > 1) splitHeaderWords.push({word: match[0], lines});
+          }
+        }
+      }
       return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
+        visibleText: document.body.innerText, splitHeaderWords,
         width: document.documentElement.scrollWidth,
         left: rect?.left, right: rect ? innerWidth - rect.right : null,
         rail: getComputedStyle(document.querySelector('.rail')).flexDirection,
         sections, srcs, posts: document.querySelectorAll('.post').length,
         geometry: {
           rail: rail.getBoundingClientRect().width, railRight: rail.getBoundingClientRect().right,
+          railTop: rail.getBoundingClientRect().top,
+          railBottom: rail.getBoundingClientRect().bottom,
+          railHeight: rail.getBoundingClientRect().height,
+          contentHeight: rect.height, contentBottom: rect.bottom,
+          footTop: foot.getBoundingClientRect().top,
+          fillerHeight: getComputedStyle(rail, '::after').height,
           capLeft: cap.getBoundingClientRect().left,
           stroke: parseFloat(getComputedStyle(cap).borderLeftWidth),
           footStroke: parseFloat(getComputedStyle(foot).borderLeftWidth),
@@ -97,7 +118,11 @@ async function evaluate(expression) {
         })};
     })()`);
     if (screenshot && screenshot !== '-') {
-      const result = await call('Page.captureScreenshot', {captureBeyondViewport: true});
+      const {cssContentSize} = await call('Page.getLayoutMetrics');
+      const result = await call('Page.captureScreenshot', {
+        captureBeyondViewport: true,
+        clip: {x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1}
+      });
       fs.mkdirSync(path.dirname(screenshot), {recursive: true});
       fs.writeFileSync(screenshot, Buffer.from(result.data, 'base64'));
     }

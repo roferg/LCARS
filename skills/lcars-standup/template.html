@@ -23,14 +23,16 @@ body{margin:0;color:var(--text);font:15px/1.58 ui-sans-serif,-apple-system,"Sego
 .frame{display:grid;grid-template-columns:var(--rail) var(--gap) minmax(0,1fr);align-items:start}
 .cap{grid-column:1/-1;height:var(--sweep);border-left:var(--rail) solid var(--amber);border-top:var(--barh) solid var(--amber);border-top-left-radius:var(--lcars-elbow);position:relative;margin-bottom:var(--gap)}
 .cap .bar{position:absolute;top:calc(-1 * var(--barh));left:0;right:0;height:var(--barh);display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 12px 0 14px;font:700 14px/1 var(--disp);letter-spacing:.17em;text-transform:uppercase;color:var(--on);white-space:nowrap;overflow:hidden}
-.cap .title{position:absolute;left:14px;right:0;bottom:2px;font:700 clamp(27px,6.6vw,50px)/.9 var(--disp);letter-spacing:.015em;text-transform:uppercase;color:var(--bright);margin:0;overflow-wrap:anywhere}
-.rail{grid-column:1;display:flex;flex-direction:column;gap:var(--gap)}
-.rail i{height:var(--h,38px);background:var(--c,var(--peach));display:block}
+.cap .title{position:absolute;left:14px;right:0;bottom:2px;font:700 clamp(27px,6.6vw,50px)/.9 var(--disp);letter-spacing:.015em;text-transform:uppercase;color:var(--bright);margin:0;overflow-wrap:normal}
+.rail{grid-column:1;display:flex;flex-direction:column;gap:var(--gap);align-self:stretch}
+.rail i{height:var(--h,38px);background:var(--c,var(--peach));display:block;flex-shrink:0}
+.rail::after{content:"";flex:1;background:var(--peach);min-height:38px}
 .rail i.t{--h:84px}.rail i.s{--h:19px}
 .col{grid-column:3;min-width:0;overflow-wrap:anywhere}
 .foot-cap{grid-column:1/-1;height:72px;margin-top:var(--gap);border-left:var(--rail) solid var(--amber);border-bottom:var(--barh) solid var(--amber);border-bottom-left-radius:var(--lcars-elbow);position:relative}
 .foot-cap .bar{position:absolute;bottom:calc(-1 * var(--barh));left:0;right:0;height:var(--barh);display:flex;align-items:center;padding:0 14px;font:600 11px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--on);overflow:hidden}
-h2{font:700 14px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--on);margin:1.5rem 0 .55rem;display:flex;align-items:stretch;gap:var(--gap);min-height:26px}
+h1,h2,h3,th{overflow-wrap:normal;word-break:normal;hyphens:none}
+h2{font:700 14px/1.3 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--on);margin:1.5rem 0 .55rem;display:flex;align-items:stretch;gap:var(--gap);min-height:26px}
 h2 .k{background:var(--c,var(--amber));display:flex;align-items:center;padding:5px 12px;min-width:0}
 h2 .b{background:var(--c,var(--amber));opacity:.3;flex:1;min-width:1rem}
 h2 .n{background:var(--c,var(--amber));width:42px;flex:none}
@@ -74,6 +76,10 @@ figure.was figcaption{color:var(--peach)}figure.now figcaption{color:var(--teal)
 .more{display:block;background:var(--card-alt);color:var(--amber);text-align:center;font:700 11px/1.3 var(--disp);letter-spacing:.15em;text-transform:uppercase;padding:.75rem;text-decoration:none;margin-top:var(--gap)}
 .more:hover{background:var(--amber);color:var(--on)}
 ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem}
+.fields{margin:.25rem 0;padding-left:.6rem;border-left:2px solid var(--idle)}
+.fields dt{font-weight:600;color:var(--bright);overflow-wrap:normal}
+.fields dd{margin:0 0 .4rem;padding-left:.65rem}
+.empty{color:var(--dim)}
 @media (max-width:660px){
   :root{--rail:0px;--gap:4px}
   .frame{grid-template-columns:minmax(0,1fr)}
@@ -82,6 +88,7 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
   .cap .title{position:static;padding:0 0 0 2px}
   .rail{grid-column:1;flex-direction:row;overflow-x:auto;padding-bottom:.4rem}
   .rail i{height:15px!important;flex:1 0 1rem}
+  .rail::after{display:none}
   .col{grid-column:1}
   .foot-cap{border-left:0;border-bottom-left-radius:0;height:auto;padding-bottom:34px}
   .foot-cap .bar{height:auto;padding:.4rem 12px;line-height:1.5}
@@ -173,8 +180,17 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
 <td>$value</td>
 <!-- /template:cell -->
 <!-- template:record -->
-<li><pre>$value</pre></li>
+<li>$value</li>
 <!-- /template:record -->
+<!-- template:fields -->
+<dl class="fields">$fields</dl>
+<!-- /template:fields -->
+<!-- template:field -->
+<dt>$label</dt><dd>$value</dd>
+<!-- /template:field -->
+<!-- template:empty -->
+<span class="empty">None recorded</span>
+<!-- /template:empty -->
 <!-- template:question -->
 <li>$value</li>
 <!-- /template:question -->
@@ -185,7 +201,7 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
 <div class="node $status"><div class="t">$id</div><div class="s">$state</div></div>
 <!-- /template:node -->
 <!-- template:post -->
-<article class="post $status"><div class="m"><span class="chip">$caption</span><time>$ts</time></div><h3>$title</h3><p>$detail</p>$pictures</article>
+<article class="post $status"><div class="m"><span class="chip">$caption</span><time>$ts</time></div><h3>$title</h3><div class="detail">$detail</div>$pictures</article>
 <!-- /template:post -->
 <!-- template:shots -->
 <div class="shots $status">$pictures</div>

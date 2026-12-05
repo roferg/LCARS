@@ -353,6 +353,82 @@ class Standup(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def readable_run(self):
+        self.known_run()
+        nested = {"enabled": True, "checks": [
+            {"name": "Storage check", "passed": False, "ts": 1796083200},
+            {"futureField": {"explanation": "Retain this recorded extension"}},
+        ], "emptyList": [], "emptyMap": {}}
+        self.write(self.mission / "tickets/a/flip-flop.json", {
+            "ticketId": "a", "verdict": "pass", "gate": nested,
+            "executed": {"tip": {"count": 7, "checked": True}},
+            "futureGate": {"note": "Unknown gate field"},
+        })
+        self.write(self.mission / "tickets/b/flip-flop.json", "Legacy gate note")
+        self.write(self.mission / "decisions.json", {"decisions": [
+            {"question": "Storage?", "chose": nested, "ts": 1796083200},
+            ["A scalar list member", {"futureChoice": nested}], False, None,
+        ]})
+        self.write(self.mission / "answers.json", {"answers": [
+            {"answer": nested, "answeredAt": "2026-12-01T00:00:00Z"},
+        ]})
+        self.events(self.mission, [
+            {"ts": 1796083320, "type": "stage_start", "stage": "implement",
+             "detail": nested, "futureStage": {"note": "Unknown stage field"}},
+            {"ts": 1796083400, "type": "screen_changed",
+             "title": "Nested recorded update", "detail": nested,
+             "futureEvent": {"note": "Unknown event field"}},
+        ])
+
+    def assert_readable_body(self, metrics):
+        body = metrics["visibleText"]
+        self.assertNotIn("{'", body)
+        self.assertNotIn("': '", body)
+        self.assertNotRegex(body, r"\b(?:True|False)\b")
+        self.assertNotRegex(body, r"[{}]", "rendered records must not dump objects")
+
+    def test_recorded_values_are_readable_in_browser(self):
+        self.readable_run()
+        directory, doc = self.snapshot()
+        metrics = self.browser((directory / "index.html").as_uri())
+        self.assert_readable_body(metrics)
+        self.assertEqual(metrics["splitHeaderWords"], [], "headers and field labels split words across lines")
+        self.assertLessEqual(metrics["width"], metrics["clientWidth"], metrics)
+        body = metrics["visibleText"]
+        for expected in ("Enabled", "Yes", "No", "Checks", "Item 1", "Name",
+                         "Storage check", "Future field", "Explanation",
+                         "Retain this recorded extension", "Empty list", "Empty map",
+                         "None recorded", "Unknown gate field", "Unknown stage field",
+                         "Unknown event field", "A scalar list member",
+                         "01 Dec 2026", "00:00:00 UTC", "Answered at"):
+            self.assertIn(expected, body)
+        self.assertNotIn("1796083200", body)
+        self.assertNotIn("2026-12-01T00:00:00", body)
+        self.assertIn("Value\nLegacy gate note", body, "unknown scalar records need a named row")
+        self.assert_sources(doc)
+        self.assert_display_evidence(directory, doc)
+
+    def test_goal_has_no_visible_markdown_markers(self):
+        (self.mission / "prd.md").write_text(
+            "# Goal\n\n## **Recorded aim**\n"
+            "- Keep the **local** instrument.\n"
+            "> Read the [design](design.md).\n"
+            "1. Preserve `facts` and _evidence_.\n"
+            "```text\nNo injected <script>code()</script>\n```\n")
+        directory, doc = self.snapshot()
+        metrics = self.browser((directory / "index.html").as_uri())
+        body = metrics["visibleText"]
+        self.assertNotRegex(body, r"(?m)^\s*(?:#{1,6}\s|[-*+>]\s|\d+[.)]\s|`{3}|~{3})")
+        for expected in ("Recorded aim", "Keep the local instrument.",
+                         "Read the design", "Preserve facts and evidence.",
+                         "No injected <script>code()</script>"):
+            self.assertIn(expected, body)
+        self.assertNotIn("**", body)
+        self.assertNotIn("_evidence_", body)
+        self.assertIn("# Goal", doc["goal"]["text"], "snapshot must retain the recorded goal")
+        self.assertNotIn("<script>", (directory / "index.html").read_text())
+        self.assert_display_evidence(directory, doc)
+
     def test_panel_is_measured_at_phone_width(self):
         self.known_run()
         (self.mission / "prd.md").write_text("LongGoal" * 100)
@@ -363,6 +439,7 @@ class Standup(unittest.TestCase):
         self.assertGreaterEqual(metrics["left"], 16, metrics)
         self.assertGreaterEqual(metrics["right"], 16, metrics)
         self.assertEqual(metrics["rail"], "row")
+        self.assertEqual(metrics["splitHeaderWords"], [], "phone headers split words across lines")
         self.assertEqual(metrics["sections"][-1], "Updates")
         html = (directory / "index.html").read_text()
         self.assertIn('class="frame"', html)
@@ -383,6 +460,17 @@ class Standup(unittest.TestCase):
         self.assertAlmostEqual(metrics["left"],
                                geometry["capLeft"] + geometry["stroke"] + geometry["gap"])
         self.assertEqual(geometry["rounded"], ["cap", "foot-cap"])
+        self.assertAlmostEqual(geometry["railBottom"], geometry["contentBottom"])
+        self.assertAlmostEqual(geometry["footTop"] - geometry["railBottom"], geometry["gap"])
+        self.assertGreater(float(geometry["fillerHeight"].removesuffix("px")), 0)
+        (self.mission / "prd.md").write_text("Recorded long-content goal.\n" * 160)
+        longer, _ = self.snapshot()
+        extended = self.browser((longer / "index.html").as_uri(), width=1100)["geometry"]
+        self.assertGreater(extended["contentHeight"], geometry["contentHeight"] + 2000)
+        self.assertGreater(extended["railHeight"], geometry["railHeight"] + 2000,
+                           "rail height must follow content, not a constant")
+        self.assertAlmostEqual(extended["railBottom"], extended["contentBottom"])
+        self.assertAlmostEqual(extended["footTop"] - extended["railBottom"], extended["gap"])
 
     def picture_run(self, count=1, moments=1):
         self.known_run()
@@ -729,7 +817,7 @@ class Standup(unittest.TestCase):
         html = (directory / "index.html").read_text()
         for expected in ("&lt;script&gt;bad()&lt;/script&gt;", "&amp; keep",
                          "Read from the record", "memory", "Ephemeral", "Keep it local",
-                         "stage_done", "&#x27;tip&#x27;: &#x27;17&#x27;", "flagged",
+                         "stage_done", "<dt>Tip</dt><dd>17</dd>", "flagged",
                          "Where?", "When?"):
             self.assertIn(expected, html)
         self.assertNotIn("<script>", html)
@@ -1181,7 +1269,7 @@ class Standup(unittest.TestCase):
             ("wrong-provenance", '"pointer": pointer, "kind": kind, "value": value',
              '"pointer": "", "kind": kind, "value": value',
              "test_known_figures_trace_to_ledger_and_change_with_it"),
-            ("unsafe-html", '"goal": text(doc["goal"]["text"])',
+            ("unsafe-html", '"goal": goal_text(doc["goal"]["text"])',
              '"goal": doc["goal"]["text"]',
              "test_record_mutations_reach_each_block_and_html_is_escaped"),
             ("live-render", "doc = load(document)",
@@ -1288,6 +1376,37 @@ class Standup(unittest.TestCase):
 
     def test_default_panel_controls_reject_broken_implementations(self):
         controls = [
+            ("object-json-dump", "standup.py", "    def text(value):\n",
+             "    def text(value):\n"
+             "        if isinstance(value, dict):\n"
+             "            return escape(json.dumps(value))\n",
+             "test_recorded_values_are_readable_in_browser",
+             "rendered records must not dump objects"),
+            ("object-python-repr", "standup.py", "    def text(value):\n",
+             "    def text(value):\n"
+             "        if isinstance(value, dict):\n"
+             "            return escape(str(value))\n",
+             "test_recorded_values_are_readable_in_browser", None),
+            ("python-booleans", "standup.py", 'return "Yes" if value else "No"',
+             "return str(value)", "test_recorded_values_are_readable_in_browser", None),
+            ("unnamed-scalar-record", "standup.py", 'value=text({"value": item["record"]})',
+             'value=text(item["record"])',
+             "test_recorded_values_are_readable_in_browser", "unknown scalar records need a named row"),
+            ("visible-goal-markdown", "standup.py",
+             '"goal": goal_text(doc["goal"]["text"])', '"goal": text(doc["goal"]["text"])',
+             "test_goal_has_no_visible_markdown_markers", None),
+            ("fixed-height-rail", "template.html", "align-self:stretch",
+             "align-self:start;height:420px",
+             "test_elbows_rail_and_column_share_measured_geometry", None),
+            ("midword-phone-headers", "template.html",
+             "h1,h2,h3,th{overflow-wrap:normal;word-break:normal;hyphens:none}",
+             "h1,h2,h3,th{overflow-wrap:anywhere;word-break:normal;hyphens:none}",
+             "test_panel_is_measured_at_phone_width", None),
+            ("midword-nested-field-labels", "template.html",
+             ".fields dt{font-weight:600;color:var(--bright);overflow-wrap:normal}",
+             ".fields dt{font-weight:600;color:var(--bright)}",
+             "test_recorded_values_are_readable_in_browser",
+             "headers and field labels split words across lines"),
             ("embedded-image-payload", "standup.py", 'src=text(picture["src"])',
              'src="data:image/png;base64," + __import__("base64").b64encode('
              '(output.parent / picture["src"]).read_bytes()).decode() '
