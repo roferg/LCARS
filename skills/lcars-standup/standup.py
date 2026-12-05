@@ -3,12 +3,14 @@
 import argparse
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 from html import escape
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 from string import Template
 import subprocess
 import sys
@@ -96,6 +98,49 @@ def collect(root, mission):
     selected_events = []
     selected_events_source = None
     question_sources = []
+    feed, assets = [], {}
+
+    def moment(entry, source, kind, evidence=()):
+        payload = entry if isinstance(entry, dict) else {}
+        stamp = payload.get("ts")
+        if stamp is not None and (type(stamp) not in (int, float) or not math.isfinite(stamp)):
+            raise ValueError(f"{source['path']}: feed ts must be finite Unix seconds")
+        pictures = []
+        for picture in payload.get("pictures", []):
+            path = picture["path"]
+            original = root / Path(source["path"]).parent / path
+            if (not isinstance(path, str) or Path(path).is_absolute()
+                    or not original.resolve().is_relative_to(
+                        (root / Path(source["path"]).parent).resolve())):
+                raise ValueError(f"{source['path']}: picture escapes the Mission")
+            suffix = original.suffix.lower()
+            if suffix not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+                raise ValueError(f"{source['path']}: unsupported picture format")
+            for dimension in ("width", "height"):
+                if type(picture.get(dimension)) is not int or picture[dimension] <= 0:
+                    raise ValueError(f"{source['path']}: picture {dimension} must be positive")
+            for field in ("alt", "caption"):
+                if not recorded_string(picture.get(field)):
+                    raise ValueError(f"{source['path']}: picture {field} is required")
+            role = picture.get("role", "new")
+            if role not in ("before", "after", "new"):
+                raise ValueError(f"{source['path']}: invalid picture role")
+            digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            target = f"img/{digest}{suffix}"
+            assets[target] = original.relative_to(root).as_posix()
+            pictures.append({**picture, "src": target, "role": role})
+        roles = [picture["role"] for picture in pictures]
+        if ("before" in roles or "after" in roles) and roles != ["before", "after"]:
+            raise ValueError(f"{source['path']}: before/after requires one ordered pair")
+        feed.append({"record": {
+            "kind": kind,
+            "ts": datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+            if stamp is not None else None,
+            "title": payload.get("title"),
+            "detail": payload.get("detail", json.dumps(entry, ensure_ascii=True)),
+            "pictures": pictures,
+        }, "sources": [source, *evidence]})
+
     for source in states:
         mid = Path(source["path"]).parent.name
         prefix = f"missions/{mid}"
@@ -109,6 +154,12 @@ def collect(root, mission):
         if mid == mission:
             selected_events = events
             selected_events_source = events_source
+        for i, event in enumerate(events):
+            kind = event.get("type")
+            if kind == "merged":
+                kind = "bug_fixed" if source["value"].get("type") == "bug" else "shipped"
+            if kind in ("shipped", "screen_changed", "bug_fixed", "decided_alone"):
+                moment(event, record.source(events_path, f"/{i}", "jsonl"), kind, [source])
         is_shipped = source["value"].get("stage") == "done"
         has_merge = any(e.get("type") == "merged" for e in events)
         if is_shipped and (not has_merge or any(
@@ -217,6 +268,8 @@ def collect(root, mission):
                 for i, entry in enumerate(entries):
                     destination.append({"record": entry, "sources": [
                         record.source(path, f"/{key}/{i}")]})
+                    if key == "decisions":
+                        moment(entry, record.source(path, f"/{key}/{i}"), "decided_alone")
         pending_path = f"{prefix}/pending.json"
         pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
         if state.get("awaitingHuman") is True:
@@ -313,6 +366,8 @@ def collect(root, mission):
                             record.source(previous, f"/figures/{key}/value")],
             }
         break
+    feed.sort(key=lambda item: (
+        item["record"]["ts"] is not None, item["record"]["ts"] or 0), reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
         "identity": fact(mission, [record.source(state_path)]),
@@ -323,6 +378,10 @@ def collect(root, mission):
         "suites": suites, "decisions": decisions, "answers": answers,
         "questions": questions,
         "previous": previous,
+        "previousStandup": fact(
+            f"../{Path(previous).parent.name}/index.html",
+            [record.source(previous, "/mission")]) if previous else fact(None, []),
+        "feed": feed, "assets": assets,
     }
 
 
@@ -365,6 +424,14 @@ def render(document, output):
             if "delta" in item else ""
         figures.append(fragment("figure", key=reading_key(key), label=label(key),
                                 value=text(item["value"]), delta=delta))
+    waves = {}
+    for node in doc["flow"]:
+        wave = str(node.get("wave", {}).get("value"))
+        state = node.get("state", {}).get("value")
+        status = {"green": "done", "in-flight": "now", "retrying": "now",
+                  "flagged": "blocked", "blocked": "blocked"}.get(state, "idle")
+        waves.setdefault(wave, []).append(fragment(
+            "node", status=status, id=text(node["id"]["value"]), state=text(state)))
     values = {
         "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
         "goal": text(doc["goal"]["text"]),
@@ -377,6 +444,8 @@ def render(document, output):
                          for link in doc["goal"]["links"]),
         "flow": rows(doc["flow"], ("id", "title", "wave", "state",
                                    "workerSessions", "dependencies")),
+        "waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values()),
+        "feed": "", "older": "", "previous": "",
         "suites": rows(doc["suites"], ("command", "outcome", "durationSeconds", "timeoutSeconds")),
         "questions": "".join(fragment("question", value=text(q["value"]))
                              for q in doc["questions"]),
@@ -386,7 +455,41 @@ def render(document, output):
     }
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
-    output.write_text(Template(re.sub(pattern, "", template, flags=re.DOTALL)).substitute(values))
+    kinds = {"shipped": "ship", "screen_changed": "screen",
+             "bug_fixed": "bug", "decided_alone": "call"}
+    feed = doc.get("feed", [])
+    page_size = 20
+    for offset in range(0, max(1, len(feed)), page_size):
+        posts = []
+        for item in feed[offset:offset + page_size]:
+            entry = item["record"]
+            style = kinds.get(entry["kind"], "call")
+            caption = fragment("caption_" + style)
+            pictures = entry.get("pictures", [])
+            pair = [p.get("role") for p in pictures] == ["before", "after"]
+            shots = []
+            for picture in pictures:
+                role = picture.get("role")
+                shots.append(fragment(
+                    "picture", status="was" if role == "before" else "now",
+                    src=text(picture["src"]), alt=text(picture["alt"]),
+                    width=text(picture["width"]), height=text(picture["height"]),
+                    caption=fragment("before" if role == "before" else "after")
+                    if pair else text(picture["caption"])))
+            posts.append(fragment(
+                "post", status=style, caption=caption, ts=text(entry.get("ts")),
+                title=text(entry.get("title")) if entry.get("title") is not None else caption,
+                detail=text(entry.get("detail")), pictures=fragment(
+                    "shots", status="pair" if pair else "row", pictures="".join(shots))
+                if shots else ""))
+        values["feed"] = "".join(posts)
+        next_page = offset // page_size + 2
+        values["older"] = fragment("older", href=f"feed-{next_page}.html") \
+            if offset + page_size < len(feed) else ""
+        previous = doc.get("previousStandup", {}).get("value")
+        values["previous"] = fragment("previous", href=text(previous)) if previous else ""
+        page = output if offset == 0 else output.with_name(f"feed-{offset // page_size + 1}.html")
+        page.write_text(Template(re.sub(pattern, "", template, flags=re.DOTALL)).substitute(values))
 
 
 def main():
@@ -414,6 +517,10 @@ def main():
         name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         directory = standups / name
         directory.mkdir()
+        for target, original in doc["assets"].items():
+            destination = directory / target
+            destination.parent.mkdir(exist_ok=True)
+            shutil.copyfile(root / original, destination)
         document = directory / "standup.json"
         document.write_text(json.dumps(doc, indent=2, ensure_ascii=True) + "\n")
         render(document, directory / "index.html")

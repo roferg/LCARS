@@ -1,14 +1,19 @@
 """Drive the standup CLI against real Git repositories; no model or network."""
 import json
 import copy
+import functools
 from html.parser import HTMLParser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
+import threading
 import unittest
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,8 +91,8 @@ DISPLAY_INJECTIONS = list(display_injections())
 
 class Standup(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".s391"
-        scratch.mkdir(exist_ok=True)
+        scratch = ROOT / ".s392" / "tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
         self.repo = Path(tempfile.mkdtemp(prefix="standup-", dir=scratch))
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         self.data = self.repo / ".git/lcars"
@@ -143,7 +148,7 @@ class Standup(unittest.TestCase):
         state.update(awaitingHuman=True, pendingQuestion="Which storage?",
                      attachments=["attachments/spec.md"])
         self.write(self.mission / "state.json", state)
-        (self.mission / "attachments").mkdir()
+        (self.mission / "attachments").mkdir(exist_ok=True)
         (self.mission / "attachments/spec.md").write_text("Recorded input")
         self.write(self.mission / "pending.json",
                    {"stage": "implement", "questions": ["Which storage?"]})
@@ -282,15 +287,16 @@ class Standup(unittest.TestCase):
 
         probe = directory / "evidence-probe"
         probe.mkdir(exist_ok=True)
+        def rendered_pages(folder):
+            return "\n".join(page.read_text() for page in sorted(folder.glob("*.html")))
         try:
             self.write(probe / "standup.json", doc)
             self.run_cli("--render", str(probe / "standup.json"))
-            self.assertEqual((directory / "index.html").read_text(),
-                             (probe / "index.html").read_text(),
+            self.assertEqual(rendered_pages(directory), rendered_pages(probe),
                              "displayed page differs from its stored document/template")
             self.write(probe / "standup.json", visit(doc))
             self.run_cli("--render", str(probe / "standup.json"))
-            page = "\n".join(Page((probe / "index.html").read_text()).content)
+            page = "\n".join(Page(rendered_pages(probe)).content)
             for marker, (pointer, value, sources) in leaves.items():
                 if marker in page and value is not None:
                     self.assertTrue(sources, f"unsourced displayed scalar: {pointer} = {value!r}")
@@ -311,7 +317,7 @@ class Standup(unittest.TestCase):
                 self.write(probe / "standup.json", candidate)
                 result = self.run_cli("--render", str(probe / "standup.json"), ok=None)
                 if result.returncode == 0:
-                    page = "\n".join(Page((probe / "index.html").read_text()).content)
+                    page = "\n".join(Page(rendered_pages(probe)).content)
                     self.assertNotIn("S391_EMPTY_VALUE", page,
                                      f"unsourced displayed collection: {pointer} = {value!r}")
         finally:
@@ -337,6 +343,241 @@ class Standup(unittest.TestCase):
         self.assertEqual(doc["decisions"], [])
         self.assertEqual(doc["questions"], [])
         self.assertNotIn("inFlight", doc["rightNow"])
+
+    def browser(self, page, screenshot=None, width=400):
+        result = subprocess.run(
+            ["node", str(ROOT / "tests/lib/standup-browser.cjs"), page,
+             str(self.repo / "chrome"), str(screenshot) if screenshot else "-", str(width)],
+            text=True, capture_output=True, timeout=40, stdin=subprocess.DEVNULL,
+            env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_panel_is_measured_at_phone_width(self):
+        self.known_run()
+        (self.mission / "prd.md").write_text("LongGoal" * 100)
+        directory, _ = self.snapshot()
+        metrics = self.browser((directory / "index.html").as_uri())
+        self.assertEqual(metrics["viewport"], 400)
+        self.assertLessEqual(metrics["width"], 400, metrics)
+        self.assertGreaterEqual(metrics["left"], 16, metrics)
+        self.assertGreaterEqual(metrics["right"], 16, metrics)
+        self.assertEqual(metrics["rail"], "row")
+        self.assertEqual(metrics["sections"][-1], "Updates")
+        html = (directory / "index.html").read_text()
+        self.assertIn('class="frame"', html)
+        self.assertIn("border-left:var(--rail)", html)
+        self.assertIn("grid-template-columns:var(--rail)", html)
+        self.assertIn('class="node', html)
+
+    def test_elbows_rail_and_column_share_measured_geometry(self):
+        self.known_run()
+        directory, _ = self.snapshot()
+        metrics = self.browser((directory / "index.html").as_uri(), width=1100)
+        geometry = metrics["geometry"]
+        self.assertEqual(geometry["stroke"], 148)
+        self.assertEqual(geometry["stroke"], geometry["rail"])
+        self.assertEqual(geometry["stroke"], geometry["footStroke"])
+        self.assertEqual(geometry["topStroke"], geometry["bar"])
+        self.assertAlmostEqual(metrics["left"], geometry["railRight"] + geometry["gap"])
+        self.assertAlmostEqual(metrics["left"],
+                               geometry["capLeft"] + geometry["stroke"] + geometry["gap"])
+        self.assertEqual(geometry["rounded"], ["cap", "foot-cap"])
+
+    def picture_run(self, count=1, moments=1):
+        self.known_run()
+        # A real, deliberately non-tiny PNG makes embedded payload growth observable.
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+        pixels = bytes((n * 71 + n // 256) % 256 for n in range(320 * 200 * 3))
+        png = (b"\x89PNG\r\n\x1a\n" +
+               chunk(b"IHDR", struct.pack(">IIBBBBB", 320, 200, 8, 2, 0, 0, 0)) +
+               chunk(b"IDAT", zlib.compress(b"".join(
+                   b"\0" + pixels[n:n + 960] for n in range(0, len(pixels), 960)))) +
+               chunk(b"tEXt", b"fixture\0" + pixels) + chunk(b"IEND", b""))
+        images = self.mission / "screens"
+        images.mkdir(exist_ok=True)
+        pictures = []
+        for n in range(count):
+            (images / f"view-{n}.png").write_bytes(png)
+            pictures.append({"path": f"screens/view-{n}.png", "alt": f"View {n}",
+                             "width": 320, "height": 200, "caption": f"View {n}",
+                             "role": ("before", "after")[n] if count == 2 else "new"})
+        self.events(self.mission, [
+            {"type": "screen_changed", "ts": 1796083400 + n,
+             "title": f"Moment {n:03}", "detail": "A recorded screen change.",
+             "pictures": pictures if n == moments - 1 else []}
+            for n in range(moments)])
+
+    def test_pictures_are_sibling_files_with_flat_html_payload(self):
+        sizes = []
+        for count in (0, 1, 20):
+            with self.subTest(pictures=count):
+                if (self.data / "missions").exists():
+                    shutil.rmtree(self.data / "missions")
+                self.write(self.mission / "state.json", {
+                    "id": "main", "stage": "implement", "type": "feature"})
+                (self.mission / "prd.md").write_text("Goal")
+                self.picture_run(count)
+                directory, doc = self.snapshot()
+                self.assert_sources(doc)
+                html = (directory / "index.html").read_text()
+                sizes.append(len(html.encode()))
+                class Images(HTMLParser):
+                    def __init__(self):
+                        super().__init__()
+                        self.images = []
+                        self.links = []
+                    def handle_starttag(self, tag, attrs):
+                        if tag == "img":
+                            self.images.append(dict(attrs))
+                        if tag == "a":
+                            self.links.append(dict(attrs).get("href"))
+                page = Images()
+                page.feed(html)
+                self.assertEqual(len(page.images), count)
+                self.assertNotIn("data:image", html)
+                for image in page.images:
+                    self.assertTrue(image["src"].startswith("img/"), image)
+                    self.assertTrue((directory / image["src"]).is_file(), image)
+                    self.assertEqual(image["loading"], "lazy")
+                    self.assertEqual((image["width"], image["height"]), ("320", "200"))
+                    self.assertIn(image["src"], page.links)
+                # The renderer must need no live records or original image files.
+                shutil.rmtree(self.data / "missions")
+                self.run_cli("--render", str(directory / "standup.json"))
+                self.assertEqual((directory / "index.html").read_text(), html)
+        # Markup grows a little; image payload (over 190KB each) never enters HTML.
+        self.assertLess(max(sizes) - min(sizes), 18000, sizes)
+
+    def test_html_size_does_not_scale_with_picture_payload(self):
+        sizes = []
+        for count in (0, 1, 20):
+            self.picture_run(count)
+            directory, _ = self.snapshot()
+            sizes.append((directory / "index.html").stat().st_size)
+        print(f"HTML BYTES 0/1/20 pictures: {sizes}", flush=True)
+        self.assertLess(max(sizes) - min(sizes), 18000,
+                        f"HTML payload grew with image bytes: {sizes}")
+
+    def test_picture_sources_load_from_file_and_http(self):
+        self.picture_run(2, 21)
+        events = [json.loads(line) for line in (self.mission / "events.jsonl").read_text().splitlines()]
+        events[0]["pictures"] = events[-1]["pictures"]
+        self.events(self.mission, events)
+        directory, _ = self.snapshot()
+        html = (directory / "index.html").read_text()
+        self.assertIn('class="shots pair"', html)
+        self.assertIn("<figcaption>Before", html)
+        self.assertIn("<figcaption>After", html)
+        self.assertNotIn("<script", html)
+        handler = functools.partial(SimpleHTTPRequestHandler, directory=str(directory))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for url in (
+                    (directory / "index.html").as_uri(),
+                    f"http://127.0.0.1:{server.server_port}/index.html",
+                    (directory / "feed-2.html").as_uri(),
+                    f"http://127.0.0.1:{server.server_port}/feed-2.html"):
+                with self.subTest(url=url):
+                    metrics = self.browser(url)
+                    self.assertEqual(len(metrics["srcs"]), 2)
+                    for image in metrics["srcs"]:
+                        self.assertTrue(image["loaded"], image)
+                        self.assertTrue(image["src"].startswith("img/"), image)
+                        self.assertTrue(image["resolved"].startswith(url.rsplit("/", 1)[0] + "/img/"))
+                    self.assertLessEqual(metrics["width"], 400)
+                    self.assertGreaterEqual(metrics["left"], 16)
+                    self.assertGreaterEqual(metrics["right"], 16)
+                    before, after = metrics["pictures"]
+                    self.assertEqual((before["caption"], after["caption"]), ("Before", "After"))
+                    self.assertEqual(before["y"], after["y"])
+                    self.assertGreater(after["x"], before["x"])
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_feed_is_newest_first_bounded_and_links_onward(self):
+        self.picture_run(0, 45)
+        first, _ = self.snapshot()
+        directory, doc = self.snapshot()
+        self.assert_sources(doc)
+        html = (directory / "index.html").read_text()
+        self.assertEqual(html.count('<article class="post '), 20)
+        self.assertIn("Moment 044", html)
+        self.assertIn("Moment 043", html)
+        self.assertLess(html.index("Moment 044"), html.index("Moment 043"))
+        self.assertNotIn("Moment 024", html)
+        self.assertIn('href="feed-2.html"', html)
+        self.assertIn(f'href="../{first.name}/index.html"', html)
+        self.assertIn("Moment 024", (directory / "feed-2.html").read_text())
+        self.assertIn('href="feed-3.html"', (directory / "feed-2.html").read_text())
+        self.assertIn("Moment 000", (directory / "feed-3.html").read_text())
+        for path in directory.glob("*.html"):
+            self.assertLessEqual(path.read_text().count('<article class="post '), 20)
+
+    def test_feed_keeps_evidence_and_rejects_unsourced_claims(self):
+        self.picture_run(2, 21)
+        directory, doc = self.snapshot()
+        self.assertTrue(doc["feed"])
+        self.assert_display_evidence(directory, doc)
+        doc["feed"][0]["sources"] = []
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+            self.assert_display_evidence(directory, doc)
+        doc["feed"][0]["sources"] = copy.deepcopy(doc["feed"][1]["sources"])
+        doc["feed"][-1]["sources"] = []
+        self.write(directory / "standup.json", doc)
+        self.run_cli("--render", str(directory / "standup.json"))
+        with self.assertRaisesRegex(AssertionError, "unsourced displayed"):
+            self.assert_display_evidence(directory, doc)
+
+    def test_template_swap_changes_no_collected_data(self):
+        self.picture_run(2)
+        first, before = self.snapshot()
+        skill = self.data / "panel-template-control"
+        shutil.copytree(Path(getattr(self, "script", SCRIPT)).parent, skill)
+        template = skill / "template.html"
+        template.write_text(template.read_text().replace(
+            '<article class="post $status">', '<section class="post $status">').replace(
+                "</article>", "</section>"))
+        (self.data / "standups").rename(self.data / "stored-standups")
+        self.script = skill / "standup.sh"
+        directory, after = self.snapshot()
+        before.pop("collectedAt")
+        after.pop("collectedAt")
+        self.assertEqual(before, after, "template swap changed the collector")
+        self.assertIn('<section class="post screen">', (directory / "index.html").read_text())
+
+    def test_bad_picture_record_does_not_advance_latest(self):
+        self.picture_run(1)
+        first, _ = self.snapshot()
+        path = self.mission / "events.jsonl"
+        baseline = [json.loads(line) for line in path.read_text().splitlines()]
+        for field, value in (("path", "../outside.png"), ("width", 0),
+                             ("alt", ""), ("role", "after"),
+                             ("path", "screens/missing.png")):
+            with self.subTest(field=field, value=value):
+                events = copy.deepcopy(baseline)
+                events[0]["pictures"][0][field] = value
+                self.events(self.mission, events)
+                result = self.run_cli("--mission", "main", ok=False)
+                self.assertIn("lcars standup:", result.stderr)
+                self.assertEqual((self.data / "standups/latest").resolve(), first)
+
+    def test_feed_preserves_arbitrary_recorded_decision_values(self):
+        self.write(self.mission / "decisions.json", {
+            "decisions": [None, "A recorded choice", ["disk", "memory"], 12]})
+        directory, doc = self.snapshot()
+        self.assertEqual(len(doc["feed"]), 4)
+        self.assertIn("A recorded choice", (directory / "index.html").read_text())
+        self.assert_sources(doc)
+        self.assert_display_evidence(directory, doc)
 
     def test_known_figures_trace_to_ledger_and_change_with_it(self):
         self.known_run()
@@ -1044,6 +1285,112 @@ class Standup(unittest.TestCase):
                 reason = next(line for line in result.failures[0][1].splitlines()
                               if line.startswith("AssertionError"))[:180]
                 print(f"MUTATION KILLED {name}: {reason}", flush=True)
+
+    def test_default_panel_controls_reject_broken_implementations(self):
+        controls = [
+            ("embedded-image-payload", "standup.py", 'src=text(picture["src"])',
+             'src="data:image/png;base64," + __import__("base64").b64encode('
+             '(output.parent / picture["src"]).read_bytes()).decode() '
+             'if picture["alt"] == "View 0" else text(picture["src"])',
+             "test_html_size_does_not_scale_with_picture_payload",
+             "HTML payload grew"),
+            ("pictures-not-copied", "standup.py",
+             'for target, original in doc["assets"].items():',
+             "for target, original in {}.items():",
+             "test_pictures_are_sibling_files_with_flat_html_payload", None),
+            ("absolute-image-reference", "standup.py", 'src=text(picture["src"])',
+             'src=text((output.parent / picture["src"]).resolve().as_uri())',
+             "test_picture_sources_load_from_file_and_http", None),
+            ("broken-relative-reference", "standup.py", 'src=text(picture["src"])',
+             'src=text("../" + picture["src"])',
+             "test_picture_sources_load_from_file_and_http", None),
+            ("eager-pictures", "template.html", 'loading="lazy"', 'loading="eager"',
+             "test_pictures_are_sibling_files_with_flat_html_payload", None),
+            ("wrong-picture-dimensions", "template.html", 'width="$width" height="$height"',
+             'width="1" height="1"',
+             "test_pictures_are_sibling_files_with_flat_html_payload", None),
+            ("no-full-size-link", "template.html", '<a href="$src">', '<a href="#">',
+             "test_pictures_are_sibling_files_with_flat_html_payload", None),
+            ("stacked-before-after", "template.html",
+             ".shots.pair{display:grid;", ".shots.pair{display:block;",
+             "test_picture_sources_load_from_file_and_http", None),
+            ("unlabelled-before", "template.html",
+             "<!-- template:before -->Before", "<!-- template:before -->Image",
+             "test_picture_sources_load_from_file_and_http", None),
+            ("unbounded-feed", "standup.py", "page_size = 20", "page_size = 20000",
+             "test_feed_is_newest_first_bounded_and_links_onward", None),
+            ("oldest-first-feed", "standup.py",
+             'item["record"]["ts"] or 0), reverse=True)',
+             'item["record"]["ts"] or 0), reverse=False)',
+             "test_feed_is_newest_first_bounded_and_links_onward", None),
+            ("missing-archive-link", "standup.py",
+             'if offset + page_size < len(feed) else ""', 'if False else ""',
+             "test_feed_is_newest_first_bounded_and_links_onward", None),
+            ("missing-previous-standup", "standup.py",
+             'previous = doc.get("previousStandup", {}).get("value")', "previous = None",
+             "test_feed_is_newest_first_bounded_and_links_onward", None),
+            ("no-phone-gutter", "template.html",
+             "padding:1.1rem 16px 2rem", "padding:1.1rem 0 2rem",
+             "test_panel_is_measured_at_phone_width", None),
+            ("page-scrolls-sideways", "template.html",
+             ".scroll{overflow-x:auto;", ".scroll{overflow-x:visible;",
+             "test_panel_is_measured_at_phone_width", None),
+            ("phone-rail-not-collapsed", "template.html",
+             ".rail{grid-column:1;flex-direction:row;",
+             ".rail{grid-column:1;flex-direction:column;",
+             "test_panel_is_measured_at_phone_width", None),
+            ("flow-blocks-omitted", "standup.py",
+             '"waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values())',
+             '"waves": ""', "test_panel_is_measured_at_phone_width", None),
+            ("feed-before-fixed-state", "template.html",
+             '<div class="feed">$feed</div>',
+             '<div class="feed">$feed</div><h2>More fixed state</h2>',
+             "test_panel_is_measured_at_phone_width", None),
+            ("unbacked-feed", "standup.py",
+             '"feed": feed, "assets": assets,',
+             '"feed": [{**item, "sources": []} for item in feed], "assets": assets,',
+             "test_feed_keeps_evidence_and_rejects_unsourced_claims", None),
+            ("template-sensitive-collector", "standup.py", "    feed.sort(key=lambda item:",
+             '    if \'<section class="post $status">\' in (HERE / "template.html").read_text():\n'
+             '        goal["text"] = "Template-sensitive goal"\n'
+             '    feed.sort(key=lambda item:',
+             "test_template_swap_changes_no_collected_data", None),
+            ("zero-image-width-accepted", "standup.py",
+             "picture[dimension] <= 0", "picture[dimension] < 0",
+             "test_bad_picture_record_does_not_advance_latest", None),
+            ("rail-drifts-from-elbow", "template.html",
+             ".rail{grid-column:1;display:flex;", ".rail{grid-column:1;width:100px;display:flex;",
+             "test_elbows_rail_and_column_share_measured_geometry", None),
+            ("header-is-not-top-stroke", "template.html",
+             "border-top:var(--barh) solid var(--amber)",
+             "border-top:12px solid var(--amber)",
+             "test_elbows_rail_and_column_share_measured_geometry", None),
+            ("rounded-cards", "template.html",
+             ".stand li{background:", ".stand li{border-radius:8px;background:",
+             "test_elbows_rail_and_column_share_measured_geometry", None),
+            ("scalar-decisions-no-longer-render", "standup.py",
+             "payload = entry if isinstance(entry, dict) else {}", "payload = entry",
+             "test_feed_preserves_arbitrary_recorded_decision_values", None),
+        ]
+        for name, file, old, new, method, expected in controls:
+            with self.subTest(mutation=name):
+                source = (SCRIPT.parent / file).read_text()
+                self.assertEqual(source.count(old), 1, name)
+                skill = self.data / "panel-mutations" / name
+                shutil.copytree(SCRIPT.parent, skill)
+                (skill / file).write_text(source.replace(old, new))
+                case = Standup(method)
+                case.script = skill / "standup.sh"
+                result = unittest.TestResult()
+                case.run(result)
+                self.assertEqual(result.errors, [], f"mutation crashed: {name}")
+                self.assertFalse(result.wasSuccessful(), f"mutation survived: {name}")
+                reasons = "\n".join(failure for _, failure in result.failures)
+                if expected:
+                    self.assertIn(expected, reasons, name)
+                reason = next(line for line in reasons.splitlines()
+                              if line.startswith("AssertionError"))[:180]
+                print(f"PANEL MUTATION KILLED {name}: {reason}", flush=True)
 
 
 if __name__ == "__main__":

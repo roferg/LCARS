@@ -25,7 +25,8 @@ snapshot. Nothing is published or added to the target working tree.
 
 `standup.json` contains `schemaVersion`, `mission`, `scope`, `collectedAt`,
 `previous`, `goal`, `figures`, `rightNow`, `flow`, `work`, `stages`, `gates`,
-`suites`, `decisions`, `answers`, and `questions`.
+`suites`, `decisions`, `answers`, `questions`, `feed`, `assets`, and
+`previousStandup`.
 
 `identity` records the selected directory ID with its Mission state as evidence;
 `mission` remains the snapshot/baseline selector. Older snapshots without
@@ -104,7 +105,67 @@ only source lists with the documented source schema. Explicit empty or invalid
 source fields withdraw inherited evidence. An exact recorded source value and
 its descendants are raw payload: fields named `sources` there remain ordinary
 recorded data, not nested provenance overrides.
-There is no theme, feed, publishing adapter, or viewscreen route.
+The default template is a single dark LCARS panel. Its palette comes from
+`docs/lcars.css`; one rail variable controls the grid column and both elbow
+strokes. At phone width the rail becomes a horizontal strip and the sweep
+disappears. Tables scroll within their own region, not the page. Display
+fonts use local fallbacks: the page fetches no fonts, scripts or styles.
+
+## Updates and pictures
+
+Updates are the final section, newest first, with at most 20 moments per
+HTML page. Overflow goes to sibling `feed-2.html`, `feed-3.html`, and so on;
+each page links onward and to the previous standup for the same Mission.
+The frozen JSON retains all collected moments so re-rendering cannot lose
+the archive. Older snapshots without feed fields still render.
+
+The collector takes shipment moments from scoped `merged` events (a bug
+Mission's merge is a bug-fixed moment), screen changes from `screen_changed`
+events, and explicit `shipped`, `bug_fixed`, or `decided_alone` events.
+Each recorded `decisions.json.decisions[]` entry is also a decision moment.
+Do not record an explicit update for a moment already represented by a merge
+or decision record. Nothing is inferred from processes or screenshots.
+
+Events use finite Unix seconds in `ts`; the collector stores their UTC display
+timestamp with the original event as evidence. Missing timestamps sort last
+and say **not recorded**. Optional `title` and `detail` are recorded text;
+without them the template supplies a fixed kind caption and displays the
+original record. Every moment carries the source event/decision and, for
+events, the Mission state.
+
+A moment may carry `pictures`, for example:
+
+```json
+{
+  "type": "screen_changed",
+  "ts": 1796083400,
+  "title": "Review screen changed",
+  "detail": "The recorded before and after.",
+  "pictures": [
+    {"path": "screens/before.png", "role": "before", "alt": "Earlier review",
+     "caption": "Earlier review", "width": 320, "height": 200},
+    {"path": "screens/after.png", "role": "after", "alt": "Updated review",
+     "caption": "Updated review", "width": 320, "height": 200}
+  ]
+}
+```
+
+Paths must resolve inside that Mission, including through symlinks. Files must
+exist and use PNG, JPEG, GIF, WebP or SVG extensions. Width/height are positive
+integer intrinsic dimensions; alt text and captions are required. Roles are
+`new` (the default), or exactly one ordered `before`/`after` pair. A pair is a
+labelled two-up; new pictures form a wrapping row. The collector records the
+relative `img/<content-hash>.<extension>` destination with the event's
+provenance and an `assets` copy manifest. The command copies those files
+beside the page before advancing `latest`. Invalid or missing pictures fail
+explicitly and leave `latest` unchanged.
+
+Images are never embedded. The template uses relative `src` and full-size
+plain links, `loading="lazy"`, and explicit dimensions. Identical bytes share
+one sibling file. A completed folder works unchanged as `file://` or served
+HTTP. Re-rendering needs no live Mission or original picture files; it reuses
+the frozen sibling images. There is no lightbox, publishing adapter, or
+viewscreen route. This command never captures screenshots.
 
 Re-render a stored snapshot without reading Mission state:
 
@@ -112,6 +173,14 @@ Re-render a stored snapshot without reading Mission state:
 bash ~/.claude/skills/lcars-standup/standup.sh --render <standup.json>
 ```
 
-This replaces only `index.html` beside that document, using the current
-template. It does not collect or advance `latest`. Python 3.9+ and Git are
+This writes `index.html` and any feed archive pages beside that document,
+using the current template. It does not collect or advance `latest`.
+Python 3.9+ and Git are
 required; `LCARS_PYTHON_BIN` can select the Python executable.
+
+The default scoped suite also requires Node and a local headless Chrome
+binary (`LCARS_TEST_CHROME` overrides the standard macOS location). It measures
+400px layout and file/HTTP image loading through owned CDP pipes, without
+installing a driver or contacting an external service. All mutations run by
+default, including an embedded-image mutation rejected by the 0/1/20-picture
+HTML-size control.

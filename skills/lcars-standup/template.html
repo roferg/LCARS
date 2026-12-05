@@ -4,52 +4,153 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LCARS standup</title>
+  <style>
+:root{
+  /* Tokens from docs/lcars.css; panel geometry from the approved mock. */
+  --black:#030608; --surface:#070d1c; --card:#0b1224; --card-alt:#0e1830; --well:#060b17;
+  --amber:#ffaa00; --peach:#ff9966; --blue:#4499ff; --violet:#9977ff;
+  --teal:#00ccaa; --red:#ff3344; --gold:#ffdd44;
+  --text:#c4d4ee; --dim:#50688a; --bright:#e4eeff; --on:#030608; --idle:#1b2742;
+  --rail:148px; --gap:5px; --barh:36px; --sweep:96px; --lcars-elbow:74px;
+  --disp:"Antonio","Oswald","Arial Narrow",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","Fira Code",Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{background:var(--black)}
+body{margin:0;color:var(--text);font:15px/1.58 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+.shell{max-width:64rem;margin:0 auto;padding:1.1rem 16px 2rem}
+.frame{display:grid;grid-template-columns:var(--rail) var(--gap) minmax(0,1fr);align-items:start}
+.cap{grid-column:1/-1;height:var(--sweep);border-left:var(--rail) solid var(--amber);border-top:var(--barh) solid var(--amber);border-top-left-radius:var(--lcars-elbow);position:relative;margin-bottom:var(--gap)}
+.cap .bar{position:absolute;top:calc(-1 * var(--barh));left:0;right:0;height:var(--barh);display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 12px 0 14px;font:700 14px/1 var(--disp);letter-spacing:.17em;text-transform:uppercase;color:var(--on);white-space:nowrap;overflow:hidden}
+.cap .title{position:absolute;left:14px;right:0;bottom:2px;font:700 clamp(27px,6.6vw,50px)/.9 var(--disp);letter-spacing:.015em;text-transform:uppercase;color:var(--bright);margin:0;overflow-wrap:anywhere}
+.rail{grid-column:1;display:flex;flex-direction:column;gap:var(--gap)}
+.rail i{height:var(--h,38px);background:var(--c,var(--peach));display:block}
+.rail i.t{--h:84px}.rail i.s{--h:19px}
+.col{grid-column:3;min-width:0;overflow-wrap:anywhere}
+.foot-cap{grid-column:1/-1;height:72px;margin-top:var(--gap);border-left:var(--rail) solid var(--amber);border-bottom:var(--barh) solid var(--amber);border-bottom-left-radius:var(--lcars-elbow);position:relative}
+.foot-cap .bar{position:absolute;bottom:calc(-1 * var(--barh));left:0;right:0;height:var(--barh);display:flex;align-items:center;padding:0 14px;font:600 11px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--on);overflow:hidden}
+h2{font:700 14px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--on);margin:1.5rem 0 .55rem;display:flex;align-items:stretch;gap:var(--gap);min-height:26px}
+h2 .k{background:var(--c,var(--amber));display:flex;align-items:center;padding:5px 12px;min-width:0}
+h2 .b{background:var(--c,var(--amber));opacity:.3;flex:1;min-width:1rem}
+h2 .n{background:var(--c,var(--amber));width:42px;flex:none}
+h2:first-child{margin-top:0}
+.brief{background:var(--card);border-left:4px solid var(--blue);padding:.85rem 1rem;margin:0 0 .6rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:inherit}
+a{color:var(--blue)}
+.stand{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.4rem,1fr));gap:var(--gap);padding:0;list-style:none}
+.stand li{background:var(--card);padding:.55rem .7rem .5rem;min-width:0;border-left:4px solid var(--c,var(--blue));font-size:11px;color:var(--dim)}
+.stand li:nth-child(2n){--c:var(--teal)}.stand li:nth-child(3n){--c:var(--peach)}
+.stand strong{display:block;font:700 clamp(23px,4.4vw,31px)/1.1 var(--disp);color:var(--c,var(--blue));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+[data-delta]{color:var(--teal)}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 .5rem}
+table{border-collapse:separate;border-spacing:0 var(--gap);width:100%;font-size:13px;min-width:29rem}
+th{font:600 10px/1.3 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);text-align:left;padding:0 10px .2rem}
+td{background:var(--card);padding:.5rem .65rem;vertical-align:top}
+td:first-child{border-left:4px solid var(--violet)}
+.flow{background:var(--well);padding:.85rem;overflow-x:auto;margin:0 0 .45rem}
+.waves{display:flex;gap:var(--gap);align-items:stretch;width:max-content}
+.wave{display:flex;flex-direction:column;gap:4px;justify-content:center;flex:0 0 auto}
+.node{width:7rem;padding:.38rem .45rem;background:var(--card-alt);border-left:4px solid var(--c,var(--idle))}
+.node .t{font:700 13px/1 var(--disp);letter-spacing:.09em;color:var(--bright)}
+.node .s{font:500 11px/1.3 var(--disp);text-transform:uppercase;color:var(--c,var(--dim))}
+.node.done{--c:var(--teal)}.node.now{--c:var(--amber);background:#1a1403}
+.node.blocked{--c:var(--red)}.node.idle{--c:var(--dim)}
+.feed{display:flex;flex-direction:column;gap:var(--gap)}
+.post{background:var(--card);border-left:4px solid var(--c,var(--violet));padding:.7rem .85rem}
+.post.ship{--c:var(--teal)}.post.screen{--c:var(--blue)}.post.bug{--c:var(--red)}.post.call{--c:var(--violet)}
+.post .m{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;margin-bottom:.35rem}
+.post time{font:500 11px/1 var(--mono);color:var(--dim)}
+.post h3{font:700 14px/1.25 var(--disp);letter-spacing:.055em;text-transform:uppercase;color:var(--bright);margin:0 0 .25rem}
+.post p{margin:0;font-size:13px}
+.chip{display:inline-block;font:600 10px/1 var(--disp);letter-spacing:.11em;text-transform:uppercase;padding:.33rem .5rem;color:var(--on);background:var(--c,var(--violet))}
+.shots{display:flex;flex-wrap:wrap;gap:var(--gap);margin-top:.6rem}
+figure{margin:0;flex:1 1 13rem;min-width:0;max-width:19rem}
+figure a{display:block;background:var(--well);padding:3px;line-height:0}
+figure img{width:100%;height:auto;display:block}
+figcaption{font:600 11px/1.3 var(--disp);letter-spacing:.13em;text-transform:uppercase;color:var(--dim);padding:.3rem 0 0}
+figure.was figcaption{color:var(--peach)}figure.now figcaption{color:var(--teal)}
+.shots.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.more{display:block;background:var(--card-alt);color:var(--amber);text-align:center;font:700 11px/1.3 var(--disp);letter-spacing:.15em;text-transform:uppercase;padding:.75rem;text-decoration:none;margin-top:var(--gap)}
+.more:hover{background:var(--amber);color:var(--on)}
+ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem}
+@media (max-width:660px){
+  :root{--rail:0px;--gap:4px}
+  .frame{grid-template-columns:minmax(0,1fr)}
+  .cap{grid-column:1;height:auto;border-left:0;border-top-left-radius:0;padding-top:46px}
+  .cap .bar{padding-left:12px;justify-content:space-between;font-size:12px;letter-spacing:.1em}
+  .cap .title{position:static;padding:0 0 0 2px}
+  .rail{grid-column:1;flex-direction:row;overflow-x:auto;padding-bottom:.4rem}
+  .rail i{height:15px!important;flex:1 0 1rem}
+  .col{grid-column:1}
+  .foot-cap{border-left:0;border-bottom-left-radius:0;height:auto;padding-bottom:34px}
+  .foot-cap .bar{height:auto;padding:.4rem 12px;line-height:1.5}
+}
+  </style>
 </head>
 <body>
-  <h1>LCARS standup: $mission</h1>
+<div class="shell"><div class="frame">
+  <header class="cap">
+    <div class="bar">LCARS standup</div>
+    <h1 class="title">Mission $mission</h1>
+  </header>
+  <div class="rail" aria-hidden="true">
+    <i class="t" style="--c:var(--amber)"></i><i></i>
+    <i class="s" style="--c:var(--blue)"></i><i style="--c:var(--violet)"></i>
+    <i class="t" style="--c:var(--teal)"></i><i class="s" style="--c:var(--gold)"></i>
+  </div>
+  <main class="col">
   <p><a href="standup.json">Data and provenance</a></p>
-  <h2>The goal</h2>
-  <pre>$goal</pre>
+  <h2 style="--c:var(--blue)"><span class="k">The goal</span><span class="b"></span><span class="n"></span></h2>
+  <div class="brief"><pre>$goal</pre></div>
   <ul>$links</ul>
-  <h2>Shipped so far</h2>
-  <ul>$figures</ul>
-  <h2>Right now</h2>
+  <h2><span class="k">Shipped so far</span><span class="b"></span><span class="n"></span></h2>
+  <ul class="stand">$figures</ul>
+  <h2 style="--c:var(--teal)"><span class="k">Right now</span><span class="b"></span><span class="n"></span></h2>
   <p>$stage</p>
-  <ul>$right_now</ul>
-  <h2>The flow / work</h2>
-  <table>
+  <ul class="stand">$right_now</ul>
+  <h2 style="--c:var(--violet)"><span class="k">The flow / work</span><span class="b"></span><span class="n"></span></h2>
+  <div class="flow"><div class="waves">$waves</div></div>
+  <div class="scroll"><table>
     <thead><tr><th>Ticket</th><th>Title</th><th>Wave</th><th>State</th>
       <th>Worker sessions</th><th>Dependencies</th></tr></thead>
     <tbody>$flow</tbody>
-  </table>
-  <h2>Work plan</h2>
-  <table>
+  </table></div>
+  <h2 style="--c:var(--violet)"><span class="k">Work plan</span><span class="b"></span><span class="n"></span></h2>
+  <div class="scroll"><table>
     <thead><tr><th>Ticket</th><th>Title</th><th>Dependencies</th></tr></thead>
     <tbody>$work</tbody>
-  </table>
-  <h2>Recorded stages</h2>
-  <table>
+  </table></div>
+  <h2><span class="k">Recorded stages</span><span class="b"></span><span class="n"></span></h2>
+  <div class="scroll"><table>
     <thead><tr><th>Recorded timestamp</th><th>Stage</th><th>Event</th><th>Detail</th></tr></thead>
     <tbody>$stages</tbody>
-  </table>
-  <h2>Gate results</h2>
-  <table>
+  </table></div>
+  <h2 style="--c:var(--teal)"><span class="k">Gate results</span><span class="b"></span><span class="n"></span></h2>
+  <div class="scroll"><table>
     <thead><tr><th>Ticket</th><th>Verdict</th><th>Reason</th>
       <th>Executed tests</th><th>Recorded gate</th></tr></thead>
     <tbody>$gates</tbody>
-  </table>
-  <h2>Suite times against recorded timeouts</h2>
-  <table>
+  </table></div>
+  <h2 style="--c:var(--gold)"><span class="k">Suite times / recorded timeouts</span><span class="b"></span><span class="n"></span></h2>
+  <div class="scroll"><table>
     <thead><tr><th>Command</th><th>Outcome</th><th>Duration (seconds)</th>
       <th>Timeout (seconds)</th></tr></thead>
     <tbody>$suites</tbody>
-  </table>
-  <h2>Decisions</h2>
+  </table></div>
+  <h2 style="--c:var(--violet)"><span class="k">Decisions</span><span class="b"></span><span class="n"></span></h2>
   <ul>$decisions</ul>
-  <h2>Recorded answers</h2>
+  <h2 style="--c:var(--blue)"><span class="k">Recorded answers</span><span class="b"></span><span class="n"></span></h2>
   <ul>$answers</ul>
-  <h2>Open questions</h2>
+  <h2 style="--c:var(--gold)"><span class="k">Open questions</span><span class="b"></span><span class="n"></span></h2>
   <ul>$questions</ul>
+  <h2 style="--c:var(--peach)"><span class="k">Updates</span><span class="b"></span><span class="n"></span></h2>
+  <div class="feed">$feed</div>
+  $older
+  $previous
+  </main>
+  <footer class="foot-cap"><div class="bar">Rendered from recorded ledgers</div></footer>
+</div></div>
 </body>
 </html>
 
@@ -77,6 +178,33 @@
 <!-- template:question -->
 <li>$value</li>
 <!-- /template:question -->
+<!-- template:wave -->
+<div class="wave">$nodes</div>
+<!-- /template:wave -->
+<!-- template:node -->
+<div class="node $status"><div class="t">$id</div><div class="s">$state</div></div>
+<!-- /template:node -->
+<!-- template:post -->
+<article class="post $status"><div class="m"><span class="chip">$caption</span><time>$ts</time></div><h3>$title</h3><p>$detail</p>$pictures</article>
+<!-- /template:post -->
+<!-- template:shots -->
+<div class="shots $status">$pictures</div>
+<!-- /template:shots -->
+<!-- template:picture -->
+<figure class="$status"><a href="$src"><img src="$src" alt="$alt" loading="lazy" width="$width" height="$height"></a><figcaption>$caption</figcaption></figure>
+<!-- /template:picture -->
+<!-- template:before -->Before<!-- /template:before -->
+<!-- template:after -->After<!-- /template:after -->
+<!-- template:caption_ship -->Shipped<!-- /template:caption_ship -->
+<!-- template:caption_screen -->Screen changed<!-- /template:caption_screen -->
+<!-- template:caption_bug -->Bug fixed<!-- /template:caption_bug -->
+<!-- template:caption_call -->Decided alone<!-- /template:caption_call -->
+<!-- template:older -->
+<a class="more" href="$href">Older updates</a>
+<!-- /template:older -->
+<!-- template:previous -->
+<a class="more" href="$href">Previous standup</a>
+<!-- /template:previous -->
 
 <!-- template:label_missionsShipped -->Missions shipped (recorded done)<!-- /template:label_missionsShipped -->
 <!-- template:label_bugsFixed -->Bugs fixed (recorded done)<!-- /template:label_bugsFixed -->

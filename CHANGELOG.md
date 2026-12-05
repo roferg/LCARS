@@ -4,6 +4,27 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.6 — 2026-12-05
+
+### A local LCARS panel, bounded updates, and sibling pictures
+
+The standup now uses the approved dark panel: aligned elbows and rail,
+solid section bars, grouped counters and coloured wave blocks. Its palette
+is reused from the existing LCARS stylesheet. The phone rail collapses to
+a strip, with measured side gutters and contained table scrolling.
+
+Updates follow all fixed state, newest first, twenty moments per page with
+sibling archive links and a previous-standup link. Recorded shipments,
+screen changes, bug fixes and decisions retain provenance. Pictures are
+copied into sibling `img/` files, lazy-loaded at explicit dimensions, with
+plain full-size links and labelled before/after pairs. No image payload,
+external font, lightbox or publishing dependency enters the page.
+
+The collector/template boundary and existing default mutations remain
+covered. New default mutations prove headless file/HTTP loading, phone and
+desktop geometry, bounded feed navigation, and flat HTML payload for
+0/1/20 pictures; embedding one image breaks the size control.
+
 ## 2026.12.5 — 2026-12-02
 
 ### The standup is a record, not a summary

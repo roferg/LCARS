@@ -69,6 +69,7 @@
 100755 tests/lib/shims/holodeck/copilot             exercised  lcars-worker-guard
 100644 tests/lib/skill_frontmatter.py               exercised  skill-frontmatter — the strict SKILL.md frontmatter reader
 100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
+100644 tests/lib/standup-browser.cjs               exercised  lcars-standup — headless file/HTTP and phone measurements
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
 100644 tests/lib/test_doc_claims.py                 exercised  doc-claims — the reader's own unit tests
 100644 tests/lib/ticket-park.py                     exercised  ticket-park — public parks, answer ledger and broken variants
