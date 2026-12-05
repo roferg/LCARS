@@ -17,6 +17,7 @@
     "./skills/lcars-resolve-logs",
     "./skills/lcars-respond",
     "./skills/lcars-run",
+    "./skills/lcars-standup",
     "./skills/lcars-status",
     "./skills/lcars-update",
     "./skills/lcars-usage",

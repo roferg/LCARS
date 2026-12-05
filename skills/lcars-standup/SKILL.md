@@ -1,0 +1,273 @@
+---
+name: lcars-standup
+description: >-
+  Render a local standup for one LCARS Mission directly from its recorded
+  state. Use when the captain runs lcars standup or asks for a Mission standup.
+---
+
+# lcars standup
+
+Run the bundled script with the selected Mission directory ID:
+
+```bash
+bash ~/.claude/skills/lcars-standup/standup.sh --mission <id>
+```
+
+Report the printed file path and, when present, the published URL verbatim.
+Do not write, summarize, or embellish the standup yourself. Every figure comes
+from the record. Collection and rendering use no model or network; only the
+optional publishing hop contacts a destination.
+
+The command collects `standup.json` first, then renders it through
+`template.html` to `index.html`. Both live in
+`.git/lcars/standups/<utc-timestamp>/`; `latest` points at the completed
+snapshot. Nothing is added to the target working tree.
+
+## Caller and destination
+
+The ECH calls `lcars standup` on the cadence agreed in the brief (recommended:
+2 hours). LCARS never schedules a standup. The separate liveness heartbeat
+remains every 30 minutes.
+
+`lcars init` asks for the destination once and records `config.json.standup`.
+Change it with `lcars update --standup <off|file|gist|artifact|viewscreen>`,
+used on its own:
+
+- **file** is the default, including when nothing is configured. The local
+  snapshot is always rendered before any publishing attempt.
+- **off** refuses a collection call clearly, before creating any files, even
+  when the ECH calls anyway.
+- **gist** works on either engine through `LCARS_GH_BIN` (default `gh`).
+  Creation tries `gh gist create --private`; versions without that flag use
+  gh's documented secret-by-default creation, with privacy verified through
+  the API. An existing gist must still be secret before an update is uploaded.
+  Secret means unlisted, **not access-controlled**: anyone with its URL can
+  read it. Do not choose this destination for sensitive records.
+- **artifact** requires a recorded Claude orchestrator and a host publishing
+  plug-in, `LCARS_ARTIFACT_BIN`. Copilot, an unrecorded orchestrator, or an
+  unavailable plug-in produces an explicit reason and keeps the file.
+- **viewscreen** reuses the already-running local daemon, at
+  `/standup/latest/index.html`. The daemon records its address in
+  `.git/lcars/viewscreen.json`; the publisher verifies it serves the current
+  bytes. Start/restart the existing viewscreen from a normal terminal if it
+  is unavailable. The standup never starts a server.
+
+The render never branches on engine. A publishing failure never discards the
+completed snapshot: stderr says why, and sibling `publish.json` records
+`destination`, `status` (`published` or `file`), and the URL or reason.
+Publishing configuration does not affect the explicit offline `--render` mode.
+
+`standups/destinations.json` remembers one destination per publishing type for
+the ECH run's recorded `autopilot.json.startedAt`, shared across its Missions.
+Without an ECH run identity it remembers one per Mission. Subsequent invocations
+update that identity, including after switching away and back; a failed update
+does not create a replacement. The collector lock also serializes publishing.
+
+Gists are text-file destinations, not HTML hosting. The stable `index.html`
+entry and named snapshot/archive HTML files can be downloaded together. Only
+the upload copy embeds pictures and rewrites sibling HTML links; local HTML
+and sibling pictures remain unchanged.
+
+### Claude artifact plug-in contract
+
+`LCARS_ARTIFACT_BIN` names an executable supplied by a Claude host with artifact
+capability. It is called without a shell:
+
+```text
+<binary> create <absolute-or-cwd-relative-index.html>
+<binary> update <recorded-id> <absolute-or-cwd-relative-index.html>
+```
+
+The executable publishes the page **and its sibling feed pages and img/**
+without changing the local render. It returns one JSON object on stdout,
+`{"id":"stable-id","url":"https://..."}`, and exits zero only after publishing.
+Updates must return the same ID and URL. Diagnostics go to stderr; nonzero
+exit, timeout, malformed output or an identity change falls back explicitly
+to the file. The verb does not invent an artifact API when the host has none.
+The orchestrator is read from `autopilot.json.engines.orchestrator.engine`,
+then its legacy `engine`, then `config.json.engine` — never the worker pin.
+
+## Record contract
+
+`standup.json` contains `schemaVersion`, `mission`, `scope`, `collectedAt`,
+`previous`, `goal`, `figures`, `rightNow`, `flow`, `work`, `stages`, `gates`,
+`suites`, `decisions`, `answers`, `questions`, `feed`, `assets`, and
+`previousStandup`.
+
+`identity` records the selected directory ID with its Mission state as evidence;
+`mission` remains the snapshot/baseline selector. Older snapshots without
+`identity` can still be re-rendered.
+
+Readings have `{value, sources}`. Each source stores a path relative to
+`.git/lcars/`, a JSON Pointer, a format (`json`, `jsonl`, or `text`), and the
+exact source value. For JSONL, the pointer addresses the parsed nonblank lines
+as an array. This freezes the evidence even when the live run advances.
+
+- Totals cover the selected Mission and its directly linked bug Missions
+  (`parentMission`). Shipped/fixed means the record's `stage` is `done`.
+  Merged tickets require both a `merged` event and `ticket_green` events
+  within a done Mission; a green ticket on an unmerged branch is not shipped.
+  If a done Mission lacks merge evidence, the merged-ticket total is unknown
+  and omitted, not printed as zero.
+- Every available total gets a delta against the newest completed snapshot
+  **for this Mission**. The baseline is the stored figure, never a re-read of
+  its original sources. No previous snapshot, a missing reading, or an
+  unsourced baseline means no delta.
+- Goal text is stored as the PRD verbatim; the panel strips common Markdown
+  markers for reading, without interpreting embedded HTML. Optional links are file-time `attachments`;
+  no independent external spec URL field is recorded by the filing command.
+- Flow, work, current ticket activity, stage events, gates, decisions, answers,
+  and questions describe the selected Mission. The approved plan is preferred
+  over a still-editable plan. Wave membership comes only from `waves.json`.
+  Worker-session counts come from `ticket_attempt` events with `phase: tdd`,
+  not the worker's own `result.json.attempts` iteration count.
+  A missing event ledger makes worker counts, lifecycle and activity unknown;
+  neither waves nor a passing gate supplies that evidence. An available empty
+  ledger supports genuine zero counts and a pending lifecycle. Partial event
+  fields make the affected readings unknown too. Event types, ticket identities
+  and attempt phases must be nonblank strings; whitespace-only and non-string
+  values cannot establish zero activity.
+- Activity is **last recorded**, not a process-liveness assertion. Recorded
+  elapsed seconds run from `state.created` to the latest recorded event, not
+  to the current wall clock. XO suite durations appear only when `ran` is true;
+  their recorded timeout is not described as a performance budget.
+- Displayed missing readings use `value: null` with no invented sources and
+  render as **not recorded**, including missing PRD text (`text: null`) and
+  optional table cells. Recorded zero, pending, passing and valid empty text
+  are preserved. Missing or invalid (blank or non-string) stages/types in scoped
+  Mission records make the affected shipped/fixed totals unknown. Missing merge
+  evidence and elapsed measurements remain omitted; elapsed requires a recorded
+  timestamp on every event.
+- Waiting without question details says **waiting, details not recorded**,
+  never zero open questions. A genuine zero requires explicit
+  `awaitingHuman: false`, or an explicitly empty `pending.json.questions`
+  ledger when the state does not say it is waiting.
+- Other unrecorded measurements stay absent. `newTests[]` records test-file paths,
+  not test-case additions, so there is no invented "tests added" count.
+  The harness version comes only from `config.json.lcarsVersion`.
+
+The collector reads each source file once per invocation. It does not lock or
+modify the live Mission; this is a per-file snapshot, not an atomic transaction
+across a running writer. Malformed records fail explicitly without advancing
+`latest`. A standup lock serializes collectors with each other only.
+
+## Presentation seam
+
+Structured values use recursive labelled fields and numbered list items, not
+Python representations or JSON dumps. Lists containing only scalars of at most
+80 characters per entry read inline, comma-separated, including singletons.
+Lists with longer entries or structured values remain itemized.
+Booleans read **Yes**/**No**, empty
+collections **None recorded**, and recorded timestamps display in UTC.
+Unrecognized record fields remain visible under their recorded field names.
+These are presentation changes only; stored values and provenance remain intact.
+
+All markup, including repeated rows, lives in `template.html`. Its named
+`<!-- template:name -->` fragments use escaped `$placeholders`; the renderer
+only repeats/substitutes those fragments. It computes no figures or deltas.
+Fixed reading captions live in `label_*` template fragments (snapshot `label`
+fields remain descriptive metadata), not in dynamic page data. Those fragment
+names also define the fixed reading identities used in HTML attributes. Unknown
+reading keys use the fixed caption **Recorded reading** and the fixed identity
+`recordedReading`; their values and deltas still render normally. All displayed
+data, including record/table cells and attachment attributes, must carry
+evidence; a missing value may instead be `null` and display **not recorded**.
+The scoped test guard probes document leaves and mapping keys through the real
+renderer and parses its HTML text and attributes, independent of record shape
+or template tags. Key
+probes retain structural lookup keys and add marked aliases. No field spelling,
+including `sources`, is excluded from probing. Evidence inheritance recognizes
+only source lists with the documented source schema. Explicit empty or invalid
+source fields withdraw inherited evidence. An exact recorded source value and
+its descendants are raw payload: fields named `sources` there remain ordinary
+recorded data, not nested provenance overrides.
+The default template is a single dark LCARS panel. Its palette comes from
+`docs/lcars.css`; one rail variable controls the grid column and both elbow
+strokes. Numbered palette segments retain their varied fixed heights and gaps;
+only a neutral flexible filler extends the desktop rail to the bottom elbow as
+content grows. Headers, nested field labels, and table body text wrap between
+words, not within them. The blue-grey secondary-text token maintains at least
+4.5:1 contrast on its rendered backgrounds.
+At phone width the rail becomes a horizontal strip and the sweep
+disappears. Nested fields stay within their table cells; wide tables scroll
+within their own region, not the page. Display
+fonts use local fallbacks: the page fetches no fonts, scripts or styles.
+
+## Updates and pictures
+
+Updates are the final section, newest first, with at most 20 moments per
+HTML page. Overflow goes to sibling `feed-2.html`, `feed-3.html`, and so on;
+each page links onward and to the previous standup for the same Mission.
+The frozen JSON retains all collected moments so re-rendering cannot lose
+the archive. Older snapshots without feed fields still render.
+
+The collector takes shipment moments from scoped `merged` events (a bug
+Mission's merge is a bug-fixed moment), screen changes from `screen_changed`
+events, and explicit `shipped`, `bug_fixed`, or `decided_alone` events.
+Each recorded `decisions.json.decisions[]` entry is also a decision moment.
+Do not record an explicit update for a moment already represented by a merge
+or decision record. Nothing is inferred from processes or screenshots.
+
+Events use finite Unix seconds in `ts`; the collector stores their UTC display
+timestamp with the original event as evidence. Missing timestamps sort last
+and say **not recorded**. Optional `title` and `detail` are recorded text;
+without them the template supplies a fixed kind caption and displays the
+original record. Every moment carries the source event/decision and, for
+events, the Mission state.
+
+A moment may carry `pictures`, for example:
+
+```json
+{
+  "type": "screen_changed",
+  "ts": 1796083400,
+  "title": "Review screen changed",
+  "detail": "The recorded before and after.",
+  "pictures": [
+    {"path": "screens/before.png", "role": "before", "alt": "Earlier review",
+     "caption": "Earlier review", "width": 320, "height": 200},
+    {"path": "screens/after.png", "role": "after", "alt": "Updated review",
+     "caption": "Updated review", "width": 320, "height": 200}
+  ]
+}
+```
+
+Paths must resolve inside that Mission, including through symlinks. Files must
+exist and use PNG, JPEG, GIF, WebP or SVG extensions. Width/height are positive
+integer intrinsic dimensions; alt text and captions are required. Roles are
+`new` (the default), or exactly one ordered `before`/`after` pair. A pair is a
+labelled two-up; new pictures form a wrapping row. The collector records the
+relative `img/<content-hash>.<extension>` destination with the event's
+provenance and an `assets` copy manifest. The command copies those files
+beside the page before advancing `latest`. Invalid or missing pictures fail
+explicitly and leave `latest` unchanged.
+
+Images are never embedded. The template uses relative `src` and full-size
+plain links, `loading="lazy"`, and explicit dimensions. Identical bytes share
+one sibling file. A completed folder works unchanged as `file://` or served
+HTTP. Re-rendering needs no live Mission or original picture files; it reuses
+the frozen sibling images. There is no lightbox. This command never captures screenshots.
+
+Re-render a stored snapshot without reading Mission state:
+
+```bash
+bash ~/.claude/skills/lcars-standup/standup.sh --render <standup.json>
+```
+
+This writes `index.html` and any feed archive pages beside that document,
+using the current template. It does not collect or advance `latest`.
+Python 3.9+ and Git are
+required; `LCARS_PYTHON_BIN` can select the Python executable.
+
+The default scoped suite also requires Node and a local headless Chrome
+binary (`LCARS_TEST_CHROME` overrides the standard macOS location). It measures
+320/400px table wrapping and containment, every rendered text node's composited
+contrast at phone and desktop widths, and file/HTTP image loading through owned CDP pipes, without
+installing a driver or contacting an external service. All mutations run by
+default, including an embedded-image mutation rejected by the 0/1/20-picture
+HTML-size control.
+
+`bash tests/lcars-standup-publish.test.sh` exercises destination configuration,
+private-gist transport, Claude-only degradation, three-call identity reuse,
+the existing daemon route, engine-independent rendering and absence of
+scheduling. Its mutations run by default and use no external service.

@@ -51,7 +51,7 @@ SCRIPT="${LCARS_INIT_SCRIPT:-$REPO_ROOT/skills/lcars-init/init.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcars-init.XXXXXX")"
 trap 'rm -rf "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
@@ -105,7 +105,7 @@ echo "lcars init"
 [ -f "$SCRIPT" ] || { echo "script under test not found at $SCRIPT"; exit 1; }
 
 # --- Argument handling: informational commands never initialize -----------
-USAGE='usage: lcars init [--help|-h] [--dry-run]'
+USAGE='usage: lcars init [--help|-h] [--dry-run] [--standup <off|file|gist|artifact|viewscreen>]'
 for flag in --help -h --nope -x --dry-run; do
   repo="$(new_repo)"
   make_claude_stub "$repo/claude"

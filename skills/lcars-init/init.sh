@@ -20,13 +20,22 @@ set -uo pipefail
 die() { printf 'lcars init: %s\n' "$1" >&2; exit 1; }
 
 # --- args -----------------------------------------------------------------
-USAGE='usage: lcars init [--help|-h] [--dry-run]'
+USAGE='usage: lcars init [--help|-h] [--dry-run] [--standup <off|file|gist|artifact|viewscreen>]'
 DRY_RUN=0
 HELP=0
+STANDUP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --help|-h) HELP=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --standup)
+      shift
+      case "${1:-}" in
+        ''|-*) die "--standup requires off, file, gist, artifact or viewscreen." ;;
+      esac
+      STANDUP="$1"; shift ;;
+    --standup=*) STANDUP="${1#--standup=}"; shift
+      [ -n "$STANDUP" ] || die "--standup requires a destination." ;;
     -*) die "unknown option \"$1\" — $USAGE" ;;
     *) die "unexpected argument \"$1\" — $USAGE" ;;
   esac
@@ -35,6 +44,10 @@ if [ "$HELP" -eq 1 ]; then
   printf '%s\n' "$USAGE"
   exit 0
 fi
+case "$STANDUP" in
+  ''|off|file|gist|artifact|viewscreen) : ;;
+  *) die "--standup requires off, file, gist, artifact or viewscreen." ;;
+esac
 
 # Kept as the named default for the header above; the engine actually verified
 # (and the bin actually run) is resolved below through lcars-common.sh's shared
@@ -74,6 +87,18 @@ esac
 LCARS_DIR="$GIT_DIR/lcars"
 MISSIONS_DIR="$LCARS_DIR/missions"
 CONFIG="$LCARS_DIR/config.json"
+
+if ! lcars_config_has_key "$CONFIG" standup; then
+  if [ -z "$STANDUP" ] && [ "$DRY_RUN" -eq 0 ] && [ -t 0 ]; then
+    printf 'Standup destination (off/file/gist/artifact/viewscreen) [file]: ' >&2
+    read -r STANDUP || die "could not read standup destination."
+  fi
+  case "$STANDUP" in
+    ''|off|file|gist|artifact|viewscreen) : ;;
+    *) die "--standup requires off, file, gist, artifact or viewscreen." ;;
+  esac
+fi
+[ -n "$STANDUP" ] || STANDUP="file"
 
 # --- verify a WORKER ENGINE ----------------------------------------------
 # S195 — through the SHARED detector (lcars-common.sh `lcars_engine_available`),
@@ -646,6 +671,7 @@ worktreeSetupCommand=$WTSETUP_VALUE
 comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE
 numberOne={\"enabled\": false}$VERSION_LINE
+standup=\"$STANDUP\"
 created=\"$CREATED\""
 if [ "$DRY_RUN" -eq 1 ]; then
   printf 'lcars init: dry run — no changes made.\n'

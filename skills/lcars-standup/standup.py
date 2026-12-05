@@ -1,0 +1,618 @@
+#!/usr/bin/env python3
+"""Collect a ledger snapshot, then render that document without reading the run."""
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+from html import escape
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+from string import Template
+import subprocess
+import sys
+from publish import destination as standup_destination, publish
+
+
+HERE = Path(__file__).resolve().parent
+INLINE_SCALAR_MAX_CHARS = 80
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def fact(value, sources):
+    return {"value": value, "sources": sources}
+
+
+def recorded_string(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+class Record:
+    def __init__(self, root):
+        self.root = root
+        self.documents = {}
+
+    def source(self, path, pointer="", kind="json"):
+        key = (path, kind)
+        if key not in self.documents:
+            file = self.root / path
+            if kind == "text":
+                value = file.read_text()
+            elif kind == "jsonl":
+                value = [json.loads(line) for line in file.read_text().splitlines() if line.strip()]
+            else:
+                value = load(file)
+            self.documents[key] = value
+        value = self.documents[key]
+        if pointer:
+            for part in pointer.strip("/").split("/"):
+                key = part.replace("~1", "/").replace("~0", "~")
+                value = value[int(key)] if isinstance(value, list) else value[key]
+        return {"path": path, "pointer": pointer, "kind": kind, "value": value}
+
+    def field(self, path, pointer):
+        source = self.source(path, pointer)
+        return fact(source["value"], [source])
+
+
+def collect(root, mission):
+    record = Record(root)
+    mdir = root / "missions" / mission
+    state_path = f"missions/{mission}/state.json"
+    state = record.source(state_path)["value"]
+    prd_path = f"missions/{mission}/prd.md"
+    goal = {"text": None, "sources": [], "links": []}
+    if (root / prd_path).is_file():
+        source = record.source(prd_path, kind="text")
+        goal.update(text=source["value"], sources=[source])
+    for i, attachment in enumerate(state.get("attachments", [])):
+        if not isinstance(attachment, str):
+            raise ValueError(f"{state_path}: attachment must be a path string")
+        # File-time attachments are mission-relative copies, not arbitrary URLs.
+        target = mdir / attachment
+        if not target.resolve().is_relative_to(mdir.resolve()):
+            raise ValueError(f"{state_path}: attachment escapes the Mission")
+        goal["links"].append({
+            "label": attachment, "href": target.resolve().as_uri(),
+            "sources": [record.source(state_path, f"/attachments/{i}")],
+        })
+    states = []
+    for path in sorted((root / "missions").glob("*/state.json")):
+        source = record.source(path.relative_to(root).as_posix())
+        value = source["value"]
+        if path.parent.name == mission or value.get("parentMission") == mission:
+            states.append(source)
+    shipped = [s for s in states if s["value"].get("stage") == "done"]
+    stages_complete = all(recorded_string(s["value"].get("stage")) for s in states)
+    bug_types_complete = stages_complete and all(
+        recorded_string(s["value"].get("type")) for s in shipped)
+    merged_sources = list(states)
+    merged_tickets = set()
+    merge_records_complete = stages_complete
+    flow, work, stages, gates, suites, decisions, answers, questions = (
+        [], [], [], [], [], [], [], [])
+    selected_events = []
+    selected_events_source = None
+    question_sources = []
+    feed, assets = [], {}
+
+    def moment(entry, source, kind, evidence=()):
+        payload = entry if isinstance(entry, dict) else {}
+        stamp = payload.get("ts")
+        if stamp is not None and (type(stamp) not in (int, float) or not math.isfinite(stamp)):
+            raise ValueError(f"{source['path']}: feed ts must be finite Unix seconds")
+        pictures = []
+        for picture in payload.get("pictures", []):
+            path = picture["path"]
+            original = root / Path(source["path"]).parent / path
+            if (not isinstance(path, str) or Path(path).is_absolute()
+                    or not original.resolve().is_relative_to(
+                        (root / Path(source["path"]).parent).resolve())):
+                raise ValueError(f"{source['path']}: picture escapes the Mission")
+            suffix = original.suffix.lower()
+            if suffix not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+                raise ValueError(f"{source['path']}: unsupported picture format")
+            for dimension in ("width", "height"):
+                if type(picture.get(dimension)) is not int or picture[dimension] <= 0:
+                    raise ValueError(f"{source['path']}: picture {dimension} must be positive")
+            for field in ("alt", "caption"):
+                if not recorded_string(picture.get(field)):
+                    raise ValueError(f"{source['path']}: picture {field} is required")
+            role = picture.get("role", "new")
+            if role not in ("before", "after", "new"):
+                raise ValueError(f"{source['path']}: invalid picture role")
+            digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            target = f"img/{digest}{suffix}"
+            assets[target] = original.relative_to(root).as_posix()
+            pictures.append({**picture, "src": target, "role": role})
+        roles = [picture["role"] for picture in pictures]
+        if ("before" in roles or "after" in roles) and roles != ["before", "after"]:
+            raise ValueError(f"{source['path']}: before/after requires one ordered pair")
+        feed.append({"record": {
+            "kind": kind,
+            "ts": datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+            if stamp is not None else None,
+            "title": payload.get("title"),
+            "detail": payload.get("detail", json.dumps(entry, ensure_ascii=True)),
+            "pictures": pictures,
+        }, "sources": [source, *evidence]})
+
+    for source in states:
+        mid = Path(source["path"]).parent.name
+        prefix = f"missions/{mid}"
+        events_path = f"{prefix}/events.jsonl"
+        events = []
+        events_source = None
+        if (root / events_path).is_file():
+            events_source = record.source(events_path, kind="jsonl")
+            events = events_source["value"]
+            merged_sources.append(events_source)
+        if mid == mission:
+            selected_events = events
+            selected_events_source = events_source
+        for i, event in enumerate(events):
+            kind = event.get("type")
+            if kind == "merged":
+                kind = "bug_fixed" if source["value"].get("type") == "bug" else "shipped"
+            if kind in ("shipped", "screen_changed", "bug_fixed", "decided_alone"):
+                moment(event, record.source(events_path, f"/{i}", "jsonl"), kind, [source])
+        is_shipped = source["value"].get("stage") == "done"
+        has_merge = any(e.get("type") == "merged" for e in events)
+        if is_shipped and (not has_merge or any(
+                not recorded_string(e.get("type")) or
+                (e.get("type") == "ticket_green" and not recorded_string(e.get("ticket")))
+                for e in events)):
+            merge_records_complete = False
+        # A green ticket in a shipped Mission has reached the merged branch.
+        if is_shipped and has_merge:
+            merged_tickets.update((mid, e["ticket"]) for e in events
+                                  if e.get("type") == "ticket_green"
+                                  and recorded_string(e.get("ticket")))
+        if mid != mission:
+            continue
+        for i, event in enumerate(events):
+            if event.get("type") in ("stage_start", "stage_done"):
+                stages.append({"record": event, "sources": [
+                    record.source(events_path, f"/{i}", "jsonl")]})
+        plan_path = f"{prefix}/approved-plan.json"
+        if not (root / plan_path).is_file():
+            plan_path = f"{prefix}/plan.json"
+        plan = record.source(plan_path)["value"] if (root / plan_path).is_file() else []
+        if not isinstance(plan, list):
+            raise ValueError(f"{plan_path}: expected the recorded plan array")
+        plans = {t["id"]: (i, t) for i, t in enumerate(plan)}
+        work = [{"record": t, "sources": [record.source(plan_path, f"/{i}")]}
+                for i, t in enumerate(plan)]
+        waves_path = f"{prefix}/waves.json"
+        waves = record.source(waves_path)["value"] if (root / waves_path).is_file() else []
+        lifecycle = {
+            "ticket_attempt": "in-flight", "ticket_start": "in-flight",
+            "ticket_green": "green", "ticket_flagged": "flagged",
+            "ticket_gate_bounce": "retrying", "ticket_replay_failed": "blocked",
+            "ticket_replay_conflict": "blocked",
+        }
+        typed_events = events_source is not None and all(recorded_string(e.get("type")) for e in events)
+        lifecycle_complete = typed_events and all(
+            recorded_string(e.get("ticket")) for e in events if e.get("type") in lifecycle)
+        attempts_complete = typed_events and all(
+            recorded_string(e.get("ticket")) for e in events if e.get("type") == "ticket_attempt")
+        seen = set()
+        for wi, wave in enumerate(waves):
+            for ti, ticket in enumerate(wave["tickets"]):
+                tid = ticket["id"]
+                if tid in seen:
+                    raise ValueError(f"{waves_path}: duplicate ticket {tid}")
+                seen.add(tid)
+                base = f"/{wi}/tickets/{ti}"
+                node = {
+                    "id": record.field(waves_path, base + "/id"),
+                    "wave": record.field(waves_path, f"/{wi}/wave")
+                    if "wave" in wave else fact(None, []),
+                }
+                if "issue" in ticket:
+                    node["issue"] = record.field(waves_path, base + "/issue")
+                if tid in plans:
+                    pi, planned = plans[tid]
+                    for field in ("title", "dependencies"):
+                        if field in planned:
+                            node[field] = record.field(plan_path, f"/{pi}/{field}")
+                ticket_events = [(i, e) for i, e in enumerate(events)
+                                 if e.get("ticket") == tid]
+                attempts = [(i, e) for i, e in ticket_events
+                            if e.get("type") == "ticket_attempt" and e.get("phase") == "tdd"]
+                sessions_complete = attempts_complete and all(
+                    recorded_string(e.get("phase")) for _, e in ticket_events
+                    if e.get("type") == "ticket_attempt")
+                node["workerSessions"] = fact(
+                    len(attempts) if sessions_complete else None,
+                    [events_source] if sessions_complete else [])
+                relevant = [(i, e) for i, e in ticket_events
+                            if recorded_string(e.get("type")) and e["type"] in lifecycle]
+                node["state"] = fact(
+                    (lifecycle[relevant[-1][1]["type"]] if relevant else "pending")
+                    if lifecycle_complete else None,
+                    [events_source] if lifecycle_complete else [],
+                )
+                result_path = f"{prefix}/tickets/{tid}/result.json"
+                if (root / result_path).is_file():
+                    node["result"] = {"record": record.source(result_path)["value"],
+                                      "sources": [record.source(result_path)]}
+                gate_path = f"{prefix}/tickets/{tid}/flip-flop.json"
+                if (root / gate_path).is_file():
+                    gates.append({"ticket": tid, "record": record.source(gate_path)["value"],
+                                  "sources": [record.source(gate_path)]})
+                flow.append(node)
+        suite_path = f"{prefix}/xo/tests.json"
+        if (root / suite_path).is_file():
+            suite = record.source(suite_path)["value"]
+            if suite.get("ran") is True:
+                row = {"sources": [record.source(suite_path, "/ran")]}
+                for field in ("command", "outcome", "durationSeconds", "timeoutSeconds"):
+                    if field in suite and suite[field] is not None:
+                        row[field] = record.field(suite_path, f"/{field}")
+                suites.append(row)
+        for filename, key, destination in (
+            ("decisions.json", "decisions", decisions),
+            ("answers.json", "answers", answers),
+        ):
+            path = f"{prefix}/{filename}"
+            if (root / path).is_file():
+                ledger = record.source(path)["value"]
+                entries = ledger.get(key, [])
+                if filename == "answers.json" and "answers" not in ledger and "answer" in ledger:
+                    destination.append({"record": ledger, "sources": [record.source(path)]})
+                for i, entry in enumerate(entries):
+                    destination.append({"record": entry, "sources": [
+                        record.source(path, f"/{key}/{i}")]})
+                    if key == "decisions":
+                        moment(entry, record.source(path, f"/{key}/{i}"), "decided_alone")
+        pending_path = f"{prefix}/pending.json"
+        pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
+        if state.get("awaitingHuman") is True:
+            if pending:
+                for i, question in enumerate(pending.get("questions") or []):
+                    questions.append(fact(question, [
+                        record.source(pending_path, f"/questions/{i}")]))
+            if not questions and state.get("pendingQuestion"):
+                questions.append(record.field(state_path, "/pendingQuestion"))
+            if all(q["value"] is not None for q in questions):
+                question_sources = [s for q in questions for s in q["sources"]]
+        elif state.get("awaitingHuman") is False:
+            question_sources = [record.source(state_path, "/awaitingHuman")]
+        elif pending.get("questions") == [] and not state.get("pendingQuestion"):
+            question_sources = [record.source(pending_path, "/questions")]
+    figures = {
+        "missionsShipped": {
+            "label": "Missions shipped (recorded done)", **fact(
+                len(shipped) if stages_complete else None, states if stages_complete else []),
+        },
+        "bugsFixed": {
+            "label": "Bugs fixed (recorded done)",
+            **fact(sum(s["value"].get("type") == "bug" for s in shipped)
+                   if bug_types_complete else None, states if bug_types_complete else []),
+        },
+        "ticketsMerged": {
+            "label": "Tickets merged", **fact(len(merged_tickets), merged_sources),
+        },
+    }
+    if not merge_records_complete:
+        del figures["ticketsMerged"]
+    if state.get("created") is not None and selected_events:
+        start = datetime.fromisoformat(state["created"].replace("Z", "+00:00")).timestamp()
+        stamps = [(i, e["ts"]) for i, e in enumerate(selected_events)
+                  if isinstance(e.get("ts"), (int, float))]
+        if stamps and len(stamps) == len(selected_events):
+            i, end = max(stamps, key=lambda pair: pair[1])
+            if end >= start:
+                figures["recordedElapsedSeconds"] = {
+                    "label": "Recorded elapsed seconds (not a live clock)",
+                    **fact(end - start, [record.source(state_path, "/created"),
+                                        record.source(f"missions/{mission}/events.jsonl",
+                                                      f"/{i}/ts", "jsonl")]),
+                }
+    right_now = {
+        "stage": record.field(state_path, "/stage") if "stage" in state else fact(None, []),
+        "openQuestions": {"label": "Open questions", **fact(
+            len(questions) if question_sources else None, question_sources)},
+    }
+    if state.get("awaitingHuman") is True and not question_sources:
+        right_now["questionStatus"] = {
+            "label": "Question status", **fact("waiting, details not recorded",
+                                             [record.source(state_path, "/awaitingHuman")])}
+    if (root / f"missions/{mission}/waves.json").is_file():
+        activity_sources = [selected_events_source] if lifecycle_complete else []
+        session_sources = [selected_events_source] if attempts_complete and all(
+            n["workerSessions"]["value"] is not None for n in flow) else []
+        right_now.update({
+            "inFlight": {"label": "Tickets in flight (last recorded activity)", **fact(
+                sum(n["state"]["value"] == "in-flight" for n in flow)
+                if activity_sources else None, activity_sources)},
+            "pastTwoAttempts": {"label": "Tickets past two worker sessions", **fact(
+                sum(n["workerSessions"]["value"] > 2 for n in flow)
+                if session_sources else None, session_sources)},
+        })
+    config = record.source("config.json")["value"] if (root / "config.json").is_file() else {}
+    if "lcarsVersion" in config:
+        right_now["harnessVersion"] = {
+            "label": "Harness version", **record.field("config.json", "/lcarsVersion")}
+    previous = None
+    for candidate in sorted((root / "standups").iterdir(), reverse=True):
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        document = candidate / "standup.json"
+        if not document.is_file() or not (candidate / "index.html").is_file():
+            continue
+        prior = load(document)
+        if prior["mission"] != mission:
+            continue
+        previous = document.relative_to(root).as_posix()
+        for key, figure in figures.items():
+            if key not in prior["figures"]:
+                continue
+            old = prior["figures"][key]["value"]
+            if (figure["value"] is None or old is None or not figure["sources"]
+                    or not prior["figures"][key].get("sources")):
+                continue
+            if type(old) not in (int, float) or not math.isfinite(old):
+                raise ValueError(f"{previous}: invalid stored figure {key}")
+            delta = figure["value"] - old
+            figure["delta"] = {
+                "value": delta, "display": f"{delta:+g}", "previousValue": old,
+                "sources": [*figure["sources"],
+                            record.source(previous, f"/figures/{key}/value")],
+            }
+        break
+    feed.sort(key=lambda item: (
+        item["record"]["ts"] is not None, item["record"]["ts"] or 0), reverse=True)
+    return {
+        "schemaVersion": 1, "mission": mission,
+        "identity": fact(mission, [record.source(state_path)]),
+        "collectedAt": datetime.now(timezone.utc).isoformat(),
+        "scope": [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
+        "goal": goal, "figures": figures,
+        "rightNow": right_now, "flow": flow, "work": work, "stages": stages, "gates": gates,
+        "suites": suites, "decisions": decisions, "answers": answers,
+        "questions": questions,
+        "previous": previous,
+        "previousStandup": fact(
+            f"../{Path(previous).parent.name}/index.html",
+            [record.source(previous, "/mission")]) if previous else fact(None, []),
+        "feed": feed, "assets": assets,
+    }
+
+
+def render(document, output):
+    doc = load(document)
+    template = (HERE / "template.html").read_text()
+    pattern = r"<!-- template:(\w+) -->(.*?)<!-- /template:\1 -->"
+    fragments = {name: Template(body.strip())
+                 for name, body in re.findall(pattern, template, re.DOTALL)}
+
+    def text(value):
+        if isinstance(value, dict):
+            return fragment("fields", fields="".join(
+                fragment("field", label=field_label(key), value=field_value(child, key))
+                for key, child in value.items())) if value else fragment("empty")
+        if isinstance(value, list):
+            if value and all(not isinstance(child, (dict, list))
+                             and len(str(child)) <= INLINE_SCALAR_MAX_CHARS for child in value):
+                return ", ".join(text(child) for child in value)
+            return fragment("fields", fields="".join(
+                fragment("field", label=f"Item {i}", value=text(child))
+                for i, child in enumerate(value, 1))) if value else fragment("empty")
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        if isinstance(value, str):
+            if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", value):
+                try:
+                    return timestamp(datetime.fromisoformat(value.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
+            try:
+                decoded = json.loads(value)
+            except (ValueError, TypeError):
+                pass
+            else:
+                if not isinstance(decoded, str):
+                    return text(decoded)
+        return "not recorded" if value is None else escape(str(value))
+
+    def fragment(name, **values):
+        return fragments[name].substitute(values)
+
+    def field_label(key):
+        if re.fullmatch(r"[a-z][a-zA-Z0-9_-]*", key):
+            key = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", key).replace("_", " ").replace("-", " ")
+            key = key[0].upper() + key[1:].lower()
+        return escape(key)
+
+    def timestamp(value):
+        return value.astimezone(timezone.utc).strftime("%d %b %Y · %H:%M:%S UTC")
+
+    def field_value(value, key):
+        if key in ("ts", "timestamp", "created", "updated") or key.endswith(("At", "Timestamp")):
+            if type(value) in (int, float) and math.isfinite(value):
+                try:
+                    return timestamp(datetime.fromtimestamp(value, timezone.utc))
+                except (ValueError, OverflowError, OSError):
+                    pass
+        return text(value)
+
+    def goal_text(value):
+        if not isinstance(value, str):
+            return text(value)
+        value = re.sub(r"(?m)^[ \t]*(?:`{3,}|~{3,}).*$", "", value)
+        value = re.sub(r"(?m)^[ \t]*(?:[-*_][ \t]*){3,}$", "", value)
+        value = re.sub(r"(?m)^[ \t]*(?:(?:#{1,6}|[-+*>]|\d+[.)])[ \t]+)+", "", value)
+        value = re.sub(r"(?m)[ \t]+#+[ \t]*$", "", value)
+        value = re.sub(r"!?\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", value)
+        value = re.sub(r"(\*\*|~~|`|\*)(.+?)\1", r"\2", value)
+        value = re.sub(r"(?<!\w)(__|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", value)
+        return text(value)
+
+    def label(key):
+        return fragments.get("label_" + key, Template("Recorded reading")).substitute()
+
+    def reading_key(key):
+        return text(key) if "label_" + key in fragments else "recordedReading"
+
+    def rows(items, columns):
+        return "".join(fragment("row", cells="".join(
+            fragment("cell", value=text(item[key]["value"] if key in item else None))
+            for key in columns)) for item in items)
+
+    def records(items):
+        return "".join(fragment("record", value=text(
+            item["record"] if isinstance(item["record"], (dict, list))
+            else {"value": item["record"]}))
+                       for item in items)
+
+    def record_rows(items, columns):
+        rendered = []
+        for item in items:
+            if not isinstance(item["record"], dict):
+                rendered.append(fragment("row", cells=fragment(
+                    "cell", value=text({"value": item["record"]})) + "".join(
+                        fragment("cell", value=text(None)) for _ in columns[1:])))
+                continue
+            extra = {key: value for key, value in item["record"].items() if key not in columns}
+            rendered.append(fragment("row", cells="".join(
+                fragment("cell", value=field_value(item["record"].get(key), key)
+                         + (text(extra) if extra and key == columns[-1] else ""))
+                for key in columns)))
+        return "".join(rendered)
+
+    figures = []
+    for key, item in doc["figures"].items():
+        delta = fragment("delta", key=reading_key(key), value=text(item["delta"]["display"])) \
+            if "delta" in item else ""
+        figures.append(fragment("figure", key=reading_key(key), label=label(key),
+                                value=text(item["value"]), delta=delta))
+    waves = {}
+    for node in doc["flow"]:
+        wave = str(node.get("wave", {}).get("value"))
+        state = node.get("state", {}).get("value")
+        status = {"green": "done", "in-flight": "now", "retrying": "now",
+                  "flagged": "blocked", "blocked": "blocked"}.get(state, "idle")
+        waves.setdefault(wave, []).append(fragment(
+            "node", status=status, id=text(node["id"]["value"]), state=text(state)))
+    values = {
+        "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
+        "goal": goal_text(doc["goal"]["text"]),
+        "figures": "".join(figures),
+        "stage": text(doc["rightNow"]["stage"]["value"]),
+        "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
+                                      value=text(item["value"]))
+                             for key, item in doc["rightNow"].items() if "label" in item),
+        "links": "".join(fragment("link", href=text(link["href"]), label=text(link["label"]))
+                         for link in doc["goal"]["links"]),
+        "flow": rows(doc["flow"], ("id", "title", "wave", "state",
+                                   "workerSessions", "dependencies")),
+        "waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values()),
+        "feed": "", "older": "", "previous": "",
+        "suites": rows(doc["suites"], ("command", "outcome", "durationSeconds", "timeoutSeconds")),
+        "questions": "".join(fragment("question", value=text(q["value"]))
+                             for q in doc["questions"]),
+        "work": record_rows(doc["work"], ("id", "title", "dependencies")),
+        "stages": record_rows(doc["stages"], ("ts", "stage", "type", "detail")),
+        "gates": record_rows(doc["gates"], ("ticketId", "verdict", "reason", "executed", "gate")),
+    }
+    values.update({key: records(doc[key])
+                   for key in ("decisions", "answers")})
+    kinds = {"shipped": "ship", "screen_changed": "screen",
+             "bug_fixed": "bug", "decided_alone": "call"}
+    feed = doc.get("feed", [])
+    page_size = 20
+    for offset in range(0, max(1, len(feed)), page_size):
+        posts = []
+        for item in feed[offset:offset + page_size]:
+            entry = item["record"]
+            style = kinds.get(entry["kind"], "call")
+            caption = fragment("caption_" + style)
+            pictures = entry.get("pictures", [])
+            pair = [p.get("role") for p in pictures] == ["before", "after"]
+            shots = []
+            for picture in pictures:
+                role = picture.get("role")
+                shots.append(fragment(
+                    "picture", status="was" if role == "before" else "now",
+                    src=text(picture["src"]), alt=text(picture["alt"]),
+                    width=text(picture["width"]), height=text(picture["height"]),
+                    caption=fragment("before" if role == "before" else "after")
+                    if pair else text(picture["caption"])))
+            posts.append(fragment(
+                "post", status=style, caption=caption, ts=field_value(entry.get("ts"), "ts"),
+                title=text(entry.get("title")) if entry.get("title") is not None else caption,
+                detail=text(entry.get("detail")) + "".join(
+                    text({key: value for key, value in source["value"].items()
+                          if key not in ("ts", "type", "title", "detail", "pictures")})
+                    for source in item.get("sources", [])[:1]
+                    if isinstance(source.get("value"), dict)
+                    and "detail" in source["value"]
+                    and any(key not in ("ts", "type", "title", "detail", "pictures")
+                            for key in source["value"])),
+                pictures=fragment(
+                    "shots", status="pair" if pair else "row", pictures="".join(shots))
+                if shots else ""))
+        values["feed"] = "".join(posts)
+        next_page = offset // page_size + 2
+        values["older"] = fragment("older", href=f"feed-{next_page}.html") \
+            if offset + page_size < len(feed) else ""
+        previous = doc.get("previousStandup", {}).get("value")
+        values["previous"] = fragment("previous", href=text(previous)) if previous else ""
+        page = output if offset == 0 else output.with_name(f"feed-{offset // page_size + 1}.html")
+        page.write_text(Template(re.sub(pattern, "", template, flags=re.DOTALL)).substitute(values))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--mission")
+    modes.add_argument("--render", type=Path, metavar="STANDUP_JSON")
+    args = parser.parse_args()
+    if args.render is not None:
+        render(args.render, args.render.with_name("index.html"))
+        print(args.render.with_name("index.html"))
+        return
+    if args.mission in (".", "..") or "/" in args.mission or "\\" in args.mission:
+        parser.error("mission must be a single mission directory name")
+    result = subprocess.run(["git", "rev-parse", "--git-dir"], check=True,
+                            text=True, stdout=subprocess.PIPE)
+    root = Path(result.stdout.strip()) / "lcars"
+    if not (root / "missions" / args.mission / "state.json").is_file():
+        parser.error("mission state not found; run lcars init / lcars file first")
+    publish_target = standup_destination(root)
+    standups = root / "standups"
+    standups.mkdir(exist_ok=True)
+    with (standups / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        doc = collect(root, args.mission)
+        name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+        directory = standups / name
+        directory.mkdir()
+        for target, original in doc["assets"].items():
+            destination = directory / target
+            destination.parent.mkdir(exist_ok=True)
+            shutil.copyfile(root / original, destination)
+        document = directory / "standup.json"
+        document.write_text(json.dumps(doc, indent=2, ensure_ascii=True) + "\n")
+        render(document, directory / "index.html")
+        pointer = standups / f".latest-{name}"
+        pointer.symlink_to(name)
+        os.replace(pointer, standups / "latest")
+        publish(root, args.mission, directory, publish_target)
+    print(directory / "index.html")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"lcars standup: {error}", file=sys.stderr)
+        sys.exit(1)

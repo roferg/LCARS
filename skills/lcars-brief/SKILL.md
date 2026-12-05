@@ -46,8 +46,11 @@ Honor answers already supplied in the request; do not ask them again.
    or `~/Projects/<name>` as an editable convention, not a silent choice.
 4. **Presence:** present or away? Recommend present for unresolved product
    decisions, away for a fully specified slice, explaining why. With this answer,
-   confirm standup cadence: recommend remembered cadence, otherwise 30 minutes
-   for a useful signal without constant interruption.
+   confirm standup cadence: recommend remembered cadence, otherwise 2 hours
+   for a useful signal without constant interruption. The ECH runs
+   `lcars standup` on that cadence; every figure comes from the record,
+   never a report composed by hand. The separate heartbeat remains 30 minutes;
+   LCARS does not schedule standups.
 5. **Working hours, only if missing:** ask hours **and timezone**, or an explicit
    no-working-hours answer. Recommend protecting the captain's working day by
    reducing machine load then; never invent their schedule.
@@ -105,7 +108,7 @@ not suggested engine or reviewer defaults:
   "presence": "away",
   "working_hours": "Mon-Fri 09:00-17:00 America/Los_Angeles",
   "merge_policy": "wait",
-  "cadence": "30 minutes",
+  "cadence": "2 hours",
   "engines": {"orchestrator": "claude", "workers": "copilot"},
   "number_one": "off",
   "chunks": [

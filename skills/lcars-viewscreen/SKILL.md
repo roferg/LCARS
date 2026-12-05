@@ -20,6 +20,14 @@ description: >-
 
 # lcars viewscreen
 
+The existing local daemon also serves the latest rendered standup at
+`/standup/latest/index.html`, with sibling pictures and frozen snapshot/archive
+routes under `/standup/`. These are no-cache read routes, available on a local
+read-only board too; JSON state is not exposed. The daemon records its address
+in the checkout's `.git/lcars/viewscreen.json` so `lcars standup` can reuse it
+when configured with `lcars update --standup viewscreen`. It never collects or
+schedules a standup, and the standup verb never starts a second server.
+
 `lcars viewscreen` starts the **LCARS Kanban interface** — the bridge
 viewscreen, the browser-based command-and-control board promised in `vision.md`
 → *Future: The Kanban Interface*, specified in the Kanban PRD §5.1–5.2 and §6. It

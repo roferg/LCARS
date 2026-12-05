@@ -4,6 +4,79 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.7 — 2026-12-05
+
+### The factory writes its own progress report
+
+An ECH driving a build used to write you a progress report by hand. Now it runs
+`lcars standup` and the report is rendered from the Mission's own records — so
+every figure on the page carries the file it came from, and a number nobody
+recorded cannot appear on it.
+
+What you get:
+
+- **`lcars standup`** renders a Mission's progress to
+  `.git/lcars/standups/<time>/`: what is being built and a link to the spec,
+  counters for what has shipped so far with a delta each time, what is happening
+  right now, the work flow, every claim beside the control that had to fail, and
+  suite times against their budgets.
+- **Pictures ride in a feed at the bottom**, newest first, as separate files the
+  page points at rather than payload inside it. The report stays about 14KB
+  whether it carries no screenshots or twenty, and the same markup works whether
+  the folder is opened locally or served.
+- **Your ECH decides when.** LCARS schedules nothing — no timer, no cron. The
+  work order now tells the agent to run the verb instead of composing a report,
+  at two hours rather than thirty minutes; the heartbeat stays at thirty, because
+  a liveness check nobody reads and a report you open are different things.
+- **Where it goes is yours.** The file is always written. Beyond that: a link
+  anyone holding the URL can read, your artifacts when Claude is driving, the
+  viewscreen, or nothing. One destination updated across a run, not a new link
+  each time.
+
+Honest limits, written down rather than claimed fixed. The promise that every
+figure is traceable is **enforced by the tests, not by the product** — the data
+is real and two independent checkers resolved every pointer, but the renderer
+itself would print an untraceable number. Small labels stay small on a phone even
+after contrast was raised to a 4.58:1 page minimum. Publishing natively to Claude
+artifacts rests on a stand-in; the fallback is proven, the success path is not.
+
+## 2026.12.6 — 2026-12-05
+
+### A local LCARS panel, bounded updates, and sibling pictures
+
+The standup now uses the approved dark panel: aligned elbows and rail,
+solid section bars, grouped counters and coloured wave blocks. Its palette
+is reused from the existing LCARS stylesheet. The phone rail collapses to
+a strip, with measured side gutters and contained table scrolling.
+
+Updates follow all fixed state, newest first, twenty moments per page with
+sibling archive links and a previous-standup link. Recorded shipments,
+screen changes, bug fixes and decisions retain provenance. Pictures are
+copied into sibling `img/` files, lazy-loaded at explicit dimensions, with
+plain full-size links and labelled before/after pairs. No image payload,
+external font, lightbox or publishing dependency enters the page.
+
+The collector/template boundary and existing default mutations remain
+covered. New default mutations prove headless file/HTTP loading, phone and
+desktop geometry, bounded feed navigation, and flat HTML payload for
+0/1/20 pictures; embedding one image breaks the size control.
+
+## 2026.12.5 — 2026-12-02
+
+### The standup is a record, not a summary
+
+`lcars standup` collects a Mission's recorded goal, shipped work, ticket
+activity, wave graph, stages, gates, suite timings, decisions and open
+questions into a provenance-bearing `standup.json`, then renders local HTML
+through a replaceable plain template. Snapshots stay under
+`.git/lcars/standups/`, with an atomic `latest` pointer and per-Mission deltas
+from the previous snapshot's stored figures. There is no model call,
+publishing, theme or feed. Missing measurements are omitted, not estimated.
+
+The default scoped suite drives real Git fixtures, mutates records and prior
+snapshots, checks the rendered values against their source fields, and rejects
+broken collector/renderer variants.
+
 ## 2026.12.4 — 2026-12-02
 
 ### Stop the factory blaming tickets for its own port collisions

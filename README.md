@@ -5,13 +5,11 @@ request.**
 
 ![The LCARS viewscreen, nine stage columns across a live board of 89 cards, each carrying its issue number, engine, estimated and actual cost, reasoning and implementation difficulty; a mission mid-way through Implement showing its wave strip and ticket list, and three missions waiting at the Verify gate.](docs/assets/viewscreen-board-2026-10.png)
 
-LCARS works with **Claude Code** or the **GitHub Copilot CLI** and runs a whole
-piece of work end to end. An idea goes in; it is sharpened into a spec,
-researched, planned, cut into small tickets, built test-first, and handed back
-as a branch and a pull request. It runs unattended between those two points,
-stopping for a decision that is yours to make and, now and then, for a
-permission prompt from the tool underneath. **You keep the decisions. It keeps
-the typing.**
+LCARS works with **Claude Code** or the **Copilot CLI** and runs a whole piece
+of work end to end. An idea goes in; it is sharpened into a spec, researched,
+planned, cut into tickets, built test-first, and handed back as a branch and a
+pull request. Between those points it runs unattended, stopping for a decision
+that is yours. **You keep the decisions. It keeps the typing.**
 
 **How hands-on you are is your choice.** Answer every gate yourself and nothing
 moves without you. Or hand the work to the **Emergency Command Hologram** — a
@@ -22,18 +20,16 @@ somewhere else. You can take any step back whenever you want it.
 It installs once, works in **any** repo, and leaves **zero** files in your
 working tree. The board above — the **viewscreen** — is the usual way to drive
 it, and everything on it is also a terminal command. **The project need not
-exist yet.** Point LCARS at an empty folder and it recommends a stack, builds a
-running skeleton with a real test system, and proves one thin slice end to end
-before any feature work.
+exist yet:** point LCARS at an empty folder and it recommends a stack, builds a
+running skeleton with a real test system, and proves one slice end to end.
 
 ## What it does
 
 LCARS is laid out like a small factory, and its words are the factory's. A
-**Mission** is a **work order** — one human intent, admitted at one end, on its
-own branch and mirrored as a GitHub issue. The eight **Stages** are the
-stations it passes through, and the **board** is the floor — every work order
-showing at the station it is standing at. Several are on the line at once; they
-merge one at a time, when you say so.
+**Mission** is a **work order** — one human intent, on its own branch and
+mirrored as a GitHub issue. The eight **Stages** are the stations it passes
+through, and the **board** is the floor, every work order at the station it is
+standing at. Several run at once; they merge one at a time, when you say so.
 
 ```mermaid
 flowchart LR
@@ -80,18 +76,17 @@ cd LCARS
 ```
 
 `./install.sh` links the commands into the Claude Code skills directory, and
-registers this clone as a Copilot CLI plugin too when Copilot is installed. It
-also drops five real programs on your `PATH` at `~/.local/bin`:
-**`lcars-viewscreen`** (alias **`lcars-serve`**) opens the board,
-**`lcars-launch`** runs a Mission's app, **`lcars-eeh`** is the Emergency
-Engineering Hologram (EEH) that rides along with you, and **`lcars-ech`** is the
-Emergency Command Hologram (ECH) you hand the loop to. If `~/.local/bin` is not
-on your `PATH`, the installer says so loudly and prints the exact line to add to
-your shell profile.
+registers this clone as a Copilot CLI plugin too when Copilot is installed, and
+drops five real programs on your `PATH` at `~/.local/bin`: **`lcars-viewscreen`**
+(alias **`lcars-serve`**) opens the board, **`lcars-launch`** runs a Mission's
+app, **`lcars-eeh`** is the Emergency Engineering Hologram that rides along, and
+**`lcars-ech`** is the Emergency Command Hologram you hand the loop to. If
+`~/.local/bin` is not on your `PATH`, the installer says so and prints the exact
+line to add to your shell profile.
 
 The closing verdict is the exit contract — **READY exits 0; NOT READY exits 1**,
-so `./install.sh && next-command` never continues with unusable commands — fix
-what it reports and re-run. **PARTIAL exits 0** too — the commands work, but
+so `./install.sh && next-command` never continues with unusable commands. **PARTIAL
+exits 0** too — the commands work, but
 something is unfinished, such as a refused Copilot registration.
 
 Then, **inside the project you want to ship work in** (not this repo):
@@ -141,8 +136,7 @@ now, or park it in the backlog for later.
 **3. Walk away.** The Mission advances itself through Research, Validate, Plan,
 Plan Review, Schedule and Implement, the card showing the stage, the cost so far
 and the ticket it is on. Nothing needs you until something does. On a long run a
-lighter model will sometimes pause and report where it has got to; tell it to
-carry on and it picks up where it left off.
+lighter model may pause and report where it got to; tell it to carry on.
 
 **4. Answer what it asks.** An escalation turns the card red, says what needs
 your answer, and sends a notification; reaching Verify alone does not turn a card
@@ -176,6 +170,7 @@ In the order you meet them. `lcars-…` are programs; the rest are skills.
 - `lcars adopt <issue>` — take a Mission over on this machine from its issue alone.
 - `lcars xo` — engage or stand down Number One, and read its report.
 - `lcars brief` — interview + your spec → the work order you hand an ECH.
+- `lcars standup` — the run's progress as a page, rendered from its own records.
 - `lcars-eeh` / `lcars-ech` — the ride-along, and handing it the loop.
 - `lcars update` / `lcars version` — absorb a `git pull`, and say where you are.
 
@@ -185,9 +180,9 @@ In the order you meet them. `lcars-…` are programs; the rest are skills.
 
 Every Mission as a card in its Stage column, progress streamed live. Every button
 maps to a command, so the board and the terminal never disagree. A Mission
-belongs to a **person**, not a laptop — you can see Missions running on machines
-you do not have, you cannot drive someone else's by accident, and you can
-deliberately take one over.
+belongs to a **person**, not a laptop — you can see Missions on machines you do
+not have, cannot drive someone else's by accident, and can deliberately take one
+over.
 
 ![Two LCARS mission cards side by side on the viewscreen, one in Implement marked REMOTE — DRIVEN ELSEWHERE, one in Verify reading "copilot — chosen at adopt", both carrying their owner's avatar and handle, above an ownership filter strip.](docs/assets/ownership-board.png)
 
@@ -240,22 +235,27 @@ reproduction quoting the real output, re-proves each fix on deliberately
 different data, writes down every decision it made alone, and says so plainly
 when a check found nothing.
 
-On the run that proved it, across one night, it built a working command-line
-tool, a page and a CI workflow, needed its operator **once** (the opening
-alignment round), and **found two real bugs a fully green suite had passed**. A
-human still ran the final landing; it is not claimed to ship with nobody there.
+On the run that proved it, in one night, it built a command-line tool, a page
+and a CI workflow, needed its operator **once**, and **found two real bugs a
+fully green suite had passed**. A human still ran the final landing; it is not
+claimed to ship with nobody there.
 
 A big ask gets **split** across helpers one layer deep, and finished work
 **cannot merge while a bug is logged against it** — merging early orphans the fix.
 
 ![The ECH's own status in a terminal — the spec it is working to, the missions in scope with their stages and gates, the parallel slots in use, and the one question it has parked for you.](docs/assets/ech-status.png)
 
+Ask it for a **standup** and you get a page, not prose — rendered from the run's
+own ledgers, so every figure on it carries the file it came from.
+
+![A rendered LCARS standup — the goal and the spec link, counters for what has shipped so far beside what is happening right now, the chunk flow as coloured blocks, tables of work, gates and suite times, and a feed of changed screens with before and after.](docs/assets/standup.png)
+
 ### Knowing the cost before you spend it
 
-Once the spec is written, LCARS reads it against your actual repo, judges how
-much reasoning and how much implementation it needs, picks a model tier per Stage
-accordingly, and prices the run. The estimate sits on the card, and after the run
-the real figure sits next to it.
+Once the spec is written, LCARS reads it against your repo, judges how much
+reasoning and implementation it needs, picks a model tier per Stage, and prices
+the run. The estimate sits on the card; after the run the real figure sits next
+to it.
 
 ![An estimate close up on a mission card — the cost band, the reasoning and implementation difficulty pills, and the actual spend beside the estimate.](docs/assets/estimate-close-up.png)
 

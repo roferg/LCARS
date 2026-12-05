@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<!-- lcars-docs-src: README.md sha256:910fa6f38cb02d6c3f05690ed035e5930b80181b9d0a461d5132b0b8891d288f -->
-<!-- lcars-docs-src: vision.md sha256:c4651f2065a2470dc7111ba54d9161ae38e192192b661a29cf8ee9aeb8e01997 -->
+<!-- lcars-docs-src: README.md sha256:51ce133d84d2f32c4d2b30255ee02f824046d85e589f0cf562a5d3c89ce1e5a5 -->
+<!-- lcars-docs-src: vision.md sha256:ee5837dbfea1919833bc5d112cfbf78589bacf1e31433fa479a41f4de6e5c893 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -381,6 +381,7 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
             <li><code>lcars adopt &lt;issue&gt;</code> — take a Mission over on this machine from its issue alone.</li>
             <li><code>lcars xo</code> — engage or stand down Number One, and read its report.</li>
             <li><code>lcars brief</code> — interview plus your spec, producing the work order you hand an ECH.</li>
+            <li><code>lcars standup</code> — the run's progress as a page, rendered from its own records.</li>
             <li><code>lcars-eeh</code> / <code>lcars-ech</code> — the ride-along, and handing it the loop.</li>
             <li><code>lcars update</code> / <code>lcars version</code> — absorb a <code>git pull</code>, and say where you are.</li>
           </ul>
@@ -491,6 +492,15 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
       <figure class="screenshot">
         <img src="assets/ech-status.png" alt="The ECH's own status in a terminal: the spec it is working to, the missions in scope with their stages and gates, the parallel slots in use, and the one question it has parked for you." />
         <figcaption>The ECH's own status: the spec, the Missions in scope, the slots in use, and the one question it has parked for you.</figcaption>
+      </figure>
+
+      <p>Ask it for a <strong>standup</strong> and you get a page, not prose —
+      rendered from the run's own ledgers, so every figure on it carries the
+      file it came from.</p>
+
+      <figure class="screenshot">
+        <img src="assets/standup.png" alt="A rendered LCARS standup: the goal and the spec link, counters for what has shipped so far beside what is happening right now, the chunk flow as coloured blocks, tables of work, gates and suite times, and a feed of changed screens with before and after." />
+        <figcaption>A standup, rendered from a Mission's own records. Screens that changed ride in a feed at the bottom, kept beside the page rather than inside it.</figcaption>
       </figure>
 
       <h3>Knowing the cost before you spend it</h3>

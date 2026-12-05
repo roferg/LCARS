@@ -24,6 +24,8 @@ REQUIRED = (
     ("disk growth", "disk growth"),
     ("process count", "overall process count"),
     ("standup cadence", "Standup every 30 minutes:"),
+    ("standup verb", "run `lcars standup`"),
+    ("standup record", "every figure comes from the record"),
     ("standup pictures", "include pictures (screenshots or rendered progress diagrams);"),
     ("single artifact", "publish to ONE artifact and update it rather than re-create it."),
     ("stop and ask", "Stop and ask:"),
@@ -65,8 +67,9 @@ def fields():
 
 class Brief(unittest.TestCase):
     def setUp(self):
-        (ROOT / ".s380-f1").mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=ROOT / ".s380-f1", prefix="brief-")
+        scratch = Path(os.environ.get("TMPDIR", ROOT / ".s393/tmp"))
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="brief-")
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         self.repo = self.directory / "repo"
@@ -111,6 +114,18 @@ class Brief(unittest.TestCase):
             "product.md#editor", "America/Los_Angeles",
         ):
             self.assertIn(expected, first.stdout)
+
+    def test_ech_runs_recorded_standup_with_two_hour_default(self):
+        data = fields()
+        del data["cadence"]
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Standup every 2 hours:", result.stdout)
+        self.assertIn("run `lcars standup`", result.stdout)
+        self.assertIn("every figure comes from the record", result.stdout)
+        self.assertIn("Heartbeat every 30 minutes:", result.stdout)
+        skill = (ROOT / "skills/lcars-brief/SKILL.md").read_text()
+        self.assertIn("otherwise 2 hours", skill)
 
     def test_required_contract_refuses_each_missing_item_by_name(self):
         assembled = self.assemble()
@@ -387,6 +402,12 @@ def mutations():
         ("determinism", 'return "\\n".join(lines) + "\\n"',
          'return "\\n".join(lines) + "\\n" + str(os.getpid()) + "\\n"',
          "test_assembly_is_deterministic_and_spec_grounded", {}),
+        ("standup default", 'data.get("cadence", "2 hours")',
+         'data.get("cadence", "30 minutes")',
+         "test_ech_runs_recorded_standup_with_two_hour_default", {}),
+        ("heartbeat cadence", "Heartbeat every 30 minutes:",
+         "Heartbeat every 2 hours:",
+         "test_ech_runs_recorded_standup_with_two_hour_default", {}),
         ("standing-answer persistence",
          "return check_defaults(read_json(path)) if path.exists() else {}",
          "return {}", "test_standing_answers_survive_second_run_without_reasking_hours", {}),
@@ -435,8 +456,9 @@ def mutations():
         ("forbidden normalization", "re.IGNORECASE", "0",
          "test_forbidden_spelling_variations_and_word_boundaries", {}),
     ])
-    (ROOT / ".s380-f1").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / ".s380-f1", prefix="mutations-") as directory:
+    scratch = Path(os.environ.get("TMPDIR", ROOT / ".s393/tmp"))
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="mutations-") as directory:
         for index, (name, old, new, control, extra_env) in enumerate(variants):
             if source.count(old) != 1:
                 raise AssertionError("mutation must replace exactly one site: " + name)
