@@ -1,0 +1,1 @@
+The standup: a progress report the factory renders from a mission's own records — what it is building, what has shipped so far, the work flow, every claim beside the control that had to fail, and a feed of screens as they change.

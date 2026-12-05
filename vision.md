@@ -118,10 +118,9 @@ change against a fake version of the thing it changed.
 
 ### August — the holodeck, and handing over a drawing
 
-A paragraph is a poor way to specify a screen. The holodeck is a room on the
-board where you talk a mockup into existence against your real project, see it
-rendered live, and then hand the finished drawing to Align as a Mission
-(`2026.8.3`).
+A paragraph is a poor way to specify a screen. The holodeck is a room on the board
+where you talk a mockup into existence against your real project, see it rendered
+live, and then hand the finished drawing to Align as a Mission (`2026.8.3`).
 
 ![The LCARS holodeck — the programs list on the left, the design conversation in the middle, and the live-rendered mockup of a tile editor on the right.](docs/assets/holodeck.png)
 
@@ -156,12 +155,11 @@ what it saw against what you asked for (`2026.9.7`).
 
 ![The First Officer's Report — everything Number One has looked at, grouped by mission, with the ones it is handing back to you beside its verdicts and the entries you can open.](docs/assets/number-one-report.png)
 
-The honest part is the number it reports *about itself*. On three identical
-looks it published a confident verdict over a review that was only 55–64%
-checked (`2026.9.7`). That is why it is advisory and not a gatekeeper — a
-measured position, not caution. It is also why every report it writes now has to
-state plainly what it could not check, and only says so when that count is not
-zero.
+The honest part is the number it reports *about itself*. On three identical looks
+it published a confident verdict over a review that was only 55–64% checked
+(`2026.9.7`). That is why it is advisory and not a gatekeeper — a measured
+position, not caution. It is also why every report it writes now has to state
+plainly what it could not check, and only says so when that count is not zero.
 
 It got worse before it got better. A later round found it had been *inventing*
 citations — a filename split into one citation per letter, a lookup table cited
@@ -178,14 +176,13 @@ one milestone at a time on its own (`2026.10.1`).
 
 ![The ECH's own status in a terminal — the spec it is working to, the missions in scope with their stages and gates, the parallel slots in use, and the one question it has parked for you.](docs/assets/ech-status.png)
 
-The first night it ran unwatched is in here for what it settled, not for what
-it produced. The question was never whether an unattended shift could produce
+The first night it ran unwatched is in here for what it settled, not for what it
+produced. The question was never whether an unattended shift could produce
 working software; it was whether anything it produced could be believed. Two of
-its bug reports had come through a fully green suite (`2026.10.1`) — the kind
-of finding that shows a shift inspecting its own work rather than merely
-finishing it. Autonomy it did not settle — the last milestone's landing was mine
-to run (`2026.10.1`), and nothing here claims a shift can end with nobody
-there.
+its bug reports had come through a fully green suite (`2026.10.1`) — the kind of
+finding that shows a shift inspecting its own work rather than merely finishing
+it. Autonomy it did not settle — the last milestone's landing was mine to run
+(`2026.10.1`), and nothing here claims a shift can end with nobody there.
 
 What makes the rest of it worth anything is not that it was clever. It is that
 the evidence was first-hand — nothing in that night's report was a prediction
@@ -323,8 +320,12 @@ shared-board work is already laid — ownership, remote cards, taking a Mission
 over — and the piece it deliberately did not take on is a registry of several
 projects in one view.
 
-**Copilot to parity.** Not just "it runs", but the same number of miles, the
-same confidence, and cost shown in its own unit without a mental conversion.
+**Copilot to parity.** Not just "it runs", but the same miles, the same
+confidence, and cost in its own unit without a mental conversion.
+
+**The run reports itself.** A standup is rendered from a Mission's own ledgers
+rather than written by the agent driving it, every figure carrying the file it
+came from. The honest limit: enforced by the tests, not yet by the product.
 
 **A spend meter, and an estimator that can see what it is pricing.** In that
 order. Showing the true number is worth more than predicting it better.
@@ -334,18 +335,17 @@ kind of thing it is looking at, and verdicts as repeatable as its observations
 already are (`2026.10.2`).
 
 **This round itself** — making the repo something a stranger can clone, install
-with whichever CLI they happen to have, and understand in five minutes. That is
-what you are reading the output of.
+with whichever CLI they have, and understand in five minutes.
 
 ### Two things I tried and cut
 
 **The anti-gutting guard.** Letting a worker edit an already-failing test opens
 an obvious door — delete the test instead of fixing it, and the evidence looks
-identical. I built four successive guards to close it, and five adversarial
-review rounds beat every one at a new token. Round five then caught a guard
-*false-failing an honest repair*. So about a thousand lines of source parsing
-were deleted for one source-blind check — the runner may not execute fewer tests
-than it did before — and repairs are made visible to you at Verify instead
+identical. Four successive guards, and five adversarial review rounds beat every
+one. Round five then caught a guard *false-failing an honest repair*. So about a
+thousand lines of source parsing were deleted for one source-blind check — the
+runner may not execute fewer tests than before — and repairs are visible at
+Verify instead
 (`2026.7.19`). What remains is called a screen, not a proof, in every place it is
 described.
 
