@@ -429,6 +429,57 @@ class Standup(unittest.TestCase):
         self.assertNotIn("<script>", (directory / "index.html").read_text())
         self.assert_display_evidence(directory, doc)
 
+    def test_all_rendered_text_has_composited_browser_contrast(self):
+        self.picture_run(count=3)
+        picture_event = json.loads((self.mission / "events.jsonl").read_text().splitlines()[-1])
+        picture_event["ts"] += 60
+        self.readable_run()
+        with (self.mission / "events.jsonl").open("a") as ledger:
+            ledger.write(json.dumps(picture_event) + "\n")
+        directory, _ = self.snapshot()
+        for width in (320, 400, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser((directory / "index.html").as_uri(), width=width)
+                self.assertEqual(metrics["unsupportedContrast"], [])
+                self.assertGreater(len(metrics["contrast"]), 150)
+                self.assertEqual(sum(text["tag"] == "FIGCAPTION"
+                                     for text in metrics["contrast"]), 3)
+                failures = [text for text in metrics["contrast"] if text["ratio"] < 4.5]
+                self.assertEqual(failures, [], "rendered text contrast below 4.5:1")
+
+    def test_phone_table_body_wraps_only_between_words(self):
+        self.readable_run()
+        directory, _ = self.snapshot()
+        for width in (320, 400):
+            with self.subTest(width=width):
+                metrics = self.browser((directory / "index.html").as_uri(), width=width)
+                self.assertEqual(metrics["splitBodyWords"], [],
+                                 "table body must wrap whole words")
+                self.assertLessEqual(metrics["width"], metrics["clientWidth"])
+
+    def test_phone_nested_fields_stay_inside_table_cells(self):
+        self.readable_run()
+        nested = {"RecordedExtensibleField" * 8: {
+            "checks": [{"description": "UnbrokenRecordedValue" * 20,
+                        "reason": "Keep complete recorded words readable. " * 12}],
+            "nested": {"details": {"items": [{"note": "Nested recorded detail"}]}}
+        }}
+        self.write(self.mission / "tickets/a/flip-flop.json", {
+            "ticketId": "a", "verdict": "pass", "gate": nested,
+            "executed": {"tip": {"count": 7, "checked": True}},
+        })
+        directory, _ = self.snapshot()
+        for width in (320, 400):
+            with self.subTest(width=width):
+                metrics = self.browser((directory / "index.html").as_uri(), width=width)
+                self.assertEqual(metrics["tableOverflow"], [],
+                                 "nested table content must not overflow a container or cell")
+                self.assertEqual(metrics["splitBodyWords"], [],
+                                 "nested table body must wrap whole words")
+                self.assertLessEqual(metrics["width"], metrics["clientWidth"],
+                                     "tables must scroll locally, never the page")
+                self.assertIn("UnbrokenRecordedValue" * 20, metrics["visibleText"])
+
     def test_short_scalar_lists_are_inline_but_objects_and_long_entries_are_itemized(self):
         self.known_run()
         self.write(self.mission / "decisions.json", {"decisions": [{
@@ -1458,6 +1509,32 @@ class Standup(unittest.TestCase):
 
     def test_default_panel_controls_reject_broken_implementations(self):
         controls = [
+            ("dim-text-contrast", "template.html", "--dim:#7183a0", "--dim:#50688a",
+             "test_all_rendered_text_has_composited_browser_contrast",
+             "rendered text contrast below 4.5:1"),
+            ("dim-timestamp-contrast", "template.html",
+             ".post time{font:500 11px/1 var(--mono);color:var(--dim)}",
+             ".post time{font:500 11px/1 var(--mono);color:#50688a}",
+             "test_all_rendered_text_has_composited_browser_contrast",
+             "rendered text contrast below 4.5:1"),
+            ("dim-table-header-contrast", "template.html",
+             "color:var(--dim);text-align:left", "color:#50688a;text-align:left",
+             "test_all_rendered_text_has_composited_browser_contrast",
+             "rendered text contrast below 4.5:1"),
+            ("midword-phone-table-body", "template.html",
+             "vertical-align:top;overflow-wrap:normal",
+             "vertical-align:top;overflow-wrap:anywhere",
+             "test_phone_table_body_wraps_only_between_words",
+             "table body must wrap whole words"),
+            ("nested-table-fields-escape", "template.html",
+             "table{border-collapse:separate", "table{table-layout:fixed;border-collapse:separate",
+             "test_phone_nested_fields_stay_inside_table_cells",
+             "nested table content must not overflow a container or cell"),
+            ("midword-nested-table-body", "template.html",
+             "vertical-align:top;overflow-wrap:normal",
+             "vertical-align:top;overflow-wrap:anywhere",
+             "test_phone_nested_fields_stay_inside_table_cells",
+             "nested table"),
             ("object-json-dump", "standup.py", "    def text(value):\n",
              "    def text(value):\n"
              "        if isinstance(value, dict):\n"
@@ -1525,7 +1602,7 @@ class Standup(unittest.TestCase):
              "test_panel_is_measured_at_phone_width", None),
             ("midword-nested-field-labels", "template.html",
              ".fields dt{font-weight:600;color:var(--bright);overflow-wrap:normal}",
-             ".fields dt{font-weight:600;color:var(--bright)}",
+             ".fields dt{font-weight:600;color:var(--bright);overflow-wrap:anywhere}",
              "test_recorded_values_are_readable_in_browser",
              "headers and field labels split words across lines"),
             ("embedded-image-payload", "standup.py", 'src=text(picture["src"])',

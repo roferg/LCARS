@@ -80,22 +80,94 @@ async function evaluate(expression) {
           color:s.backgroundColor, display:s.display, visibility:s.visibility,
           opacity:Number(s.opacity), number:e.textContent.trim()};
       });
-      const splitHeaderWords = [];
-      for (const header of document.querySelectorAll('h1,h2,h3,th,dt')) {
-        const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
-        for (let node; (node = walker.nextNode());) {
-          for (const match of node.textContent.matchAll(/\\S+/g)) {
-            const range = document.createRange();
-            range.setStart(node, match.index);
-            range.setEnd(node, match.index + match[0].length);
-            const lines = [...new Set([...range.getClientRects()]
-              .filter(r => r.width > 0 && r.height > 0).map(r => Math.round(r.y)))];
-            if (lines.length > 1) splitHeaderWords.push({word: match[0], lines});
+      function splitWords(selector) {
+        const split = [];
+        for (const header of document.querySelectorAll(selector)) {
+          const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+          for (let node; (node = walker.nextNode());) {
+            for (const match of node.textContent.matchAll(/\\S+/g)) {
+              const range = document.createRange();
+              range.setStart(node, match.index);
+              range.setEnd(node, match.index + match[0].length);
+              const lines = [...new Set([...range.getClientRects()]
+                .filter(r => r.width > 0 && r.height > 0).map(r => Math.round(r.y)))];
+              if (lines.length > 1) split.push({word: match[0], lines});
+            }
           }
         }
+        return split;
       }
+      const splitHeaderWords = splitWords('h1,h2,h3,th,dt');
+      const splitBodyWords = splitWords('tbody td');
+      const rgba = color => {
+        const values = color.match(/[\\d.]+/g).map(Number);
+        return [...values.slice(0, 3), values[3] ?? 1];
+      };
+      const over = (front, back) => [
+        ...front.slice(0, 3).map((v, i) => v * front[3] + back[i] * (1 - front[3])), 1
+      ];
+      const luminance = color => color.slice(0, 3).map(v => {
+        v /= 255;
+        return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+      }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+      const contrast = [], unsupportedContrast = [];
+      const textWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node; (node = textWalker.nextNode());) {
+        if (!node.textContent.trim()) continue;
+        const element = node.parentElement, style = getComputedStyle(element);
+        if (style.visibility !== 'visible') continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const chain = [];
+        for (let e = element; e; e = e.parentElement) chain.unshift(e);
+        if (chain.some(e => Number(getComputedStyle(e).opacity) === 0)) continue;
+        for (const r of range.getClientRects()) {
+          if (!r.width || !r.height) continue;
+          const x = r.x + r.width / 2, y = r.y + r.height / 2;
+          const layers = chain.map(e => {
+            const s = getComputedStyle(e), box = e.getBoundingClientRect();
+            if (s.backgroundImage !== 'none' || s.mixBlendMode !== 'normal' ||
+                s.filter !== 'none')
+              unsupportedContrast.push(e.tagName + '.' + e.className);
+            let background = rgba(s.backgroundColor);
+            // Absolutely positioned bar text is painted on the elbow's border.
+            for (const [edge, inside] of [
+              ['Top', y < box.top + parseFloat(s.borderTopWidth)],
+              ['Bottom', y > box.bottom - parseFloat(s.borderBottomWidth)],
+              ['Left', x < box.left + parseFloat(s.borderLeftWidth)],
+              ['Right', x > box.right - parseFloat(s.borderRightWidth)]
+            ]) {
+              if (inside && x >= box.left && x <= box.right &&
+                  y >= box.top && y <= box.bottom &&
+                  !['none', 'hidden'].includes(s['border' + edge + 'Style']))
+                background = over(rgba(s['border' + edge + 'Color']), background);
+            }
+            return {background, opacity:Number(s.opacity)};
+          });
+          function painted(text) {
+            function layer(i, backdrop) {
+              if (i === layers.length) return text ? over(rgba(style.color), backdrop) : backdrop;
+              const {background, opacity} = layers[i];
+              const result = layer(i + 1, over(background, backdrop));
+              return over([...result.slice(0, 3), opacity], backdrop);
+            }
+            return layer(0, [255, 255, 255, 1]);
+          }
+          const background = painted(false), foreground = painted(true);
+          const a = luminance(background), b = luminance(foreground);
+          contrast.push({text:node.textContent.trim(), tag:element.tagName,
+            foreground:foreground.slice(0, 3), background:background.slice(0, 3),
+            ratio:(Math.max(a, b) + .05) / (Math.min(a, b) + .05)});
+        }
+      }
+      const tableOverflow = [...document.querySelectorAll('.scroll,table,td,td *')]
+        .filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 &&
+          !['auto', 'scroll'].includes(getComputedStyle(e).overflowX))
+        .map(e => ({tag:e.tagName, class:e.className, text:e.textContent.trim().slice(0, 100),
+          client:e.clientWidth, scroll:e.scrollWidth}));
       return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
-        visibleText: document.body.innerText, splitHeaderWords,
+        visibleText: document.body.innerText, splitHeaderWords, splitBodyWords,
+        contrast, unsupportedContrast, tableOverflow,
         fields: [...document.querySelectorAll('.fields dt')].map(e => ({
           label:e.textContent, text:e.nextElementSibling.innerText,
           items:[...e.nextElementSibling.querySelectorAll('dt')].map(d => d.textContent)

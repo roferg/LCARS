@@ -119,9 +119,12 @@ The default template is a single dark LCARS panel. Its palette comes from
 `docs/lcars.css`; one rail variable controls the grid column and both elbow
 strokes. Numbered palette segments retain their varied fixed heights and gaps;
 only a neutral flexible filler extends the desktop rail to the bottom elbow as
-content grows. Headers and nested field labels wrap between words, not within them.
+content grows. Headers, nested field labels, and table body text wrap between
+words, not within them. The blue-grey secondary-text token maintains at least
+4.5:1 contrast on its rendered backgrounds.
 At phone width the rail becomes a horizontal strip and the sweep
-disappears. Tables scroll within their own region, not the page. Display
+disappears. Nested fields stay within their table cells; wide tables scroll
+within their own region, not the page. Display
 fonts use local fallbacks: the page fetches no fonts, scripts or styles.
 
 ## Updates and pictures
@@ -193,7 +196,8 @@ required; `LCARS_PYTHON_BIN` can select the Python executable.
 
 The default scoped suite also requires Node and a local headless Chrome
 binary (`LCARS_TEST_CHROME` overrides the standard macOS location). It measures
-400px layout and file/HTTP image loading through owned CDP pipes, without
+320/400px table wrapping and containment, every rendered text node's composited
+contrast at phone and desktop widths, and file/HTTP image loading through owned CDP pipes, without
 installing a driver or contacting an external service. All mutations run by
 default, including an embedded-image mutation rejected by the 0/1/20-picture
 HTML-size control.
