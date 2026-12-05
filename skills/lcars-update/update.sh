@@ -63,10 +63,21 @@ VERB_MODEL_GIVEN=0
 VERB_GATE_TIMEOUT=""
 VERB_GATE_GIVEN=0
 VERB_OTHER_GIVEN=0
+VERB_STANDUP=""
+VERB_STANDUP_GIVEN=0
+VERB_NON_STANDUP_GIVEN=0
 while [ $# -gt 0 ]; do
+  case "$1" in --standup|--standup=*) : ;; *) VERB_NON_STANDUP_GIVEN=1 ;; esac
   case "$1" in --test-runner|--test-runner=*) : ;; *) VERB_NON_RUNNER_GIVEN=1 ;; esac
   case "$1" in --gate-timeout|--gate-timeout=*) : ;; *) VERB_OTHER_GIVEN=1 ;; esac
   case "$1" in
+    --standup)        VERB="standup"; VERB_STANDUP_GIVEN=$((VERB_STANDUP_GIVEN + 1)); shift
+                      case "${1:-}" in
+                        ''|-*) die "--standup requires off, file, gist, artifact or viewscreen. Nothing was written." ;;
+                      esac
+                      VERB_STANDUP="$1"; shift ;;
+    --standup=*)      VERB="standup"; VERB_STANDUP_GIVEN=$((VERB_STANDUP_GIVEN + 1))
+                      VERB_STANDUP="${1#--standup=}"; shift ;;
     # S319 — `--test-command` READS A FLAG-SHAPED VALUE THE SAME WAY, and it is
     # the one arm S309 left out of its own rule. MEASURED at HEAD:
     # `lcars update --test-command --model` exited 0, printed
@@ -125,9 +136,17 @@ while [ $# -gt 0 ]; do
                       esac ;;
     --model=*)        [ "$VERB" = "engine" ] || VERB="engine"
                       VERB_MODEL="${1#--model=}"; VERB_MODEL_GIVEN=1; shift ;;
-    *) die "unknown option \"$1\" — usage: lcars update [--test-command '<cmd>' | --test-runner <name> | --probe-tests | --fix-tests | --gate-timeout <seconds> | --engine <engine> | --model '<model>']" ;;
+    *) die "unknown option \"$1\" — usage: lcars update [--test-command '<cmd>' | --test-runner <name> | --probe-tests | --fix-tests | --gate-timeout <seconds> | --engine <engine> | --model '<model>' | --standup <off|file|gist|artifact|viewscreen>]" ;;
   esac
 done
+if [ "$VERB_STANDUP_GIVEN" -gt 0 ]; then
+  case "$VERB_STANDUP" in
+    off|file|gist|artifact|viewscreen) : ;;
+    *) die "--standup requires off, file, gist, artifact or viewscreen. Nothing was written." ;;
+  esac
+  [ "$VERB_NON_STANDUP_GIVEN" -eq 0 ] && [ "$VERB_STANDUP_GIVEN" -eq 1 ] \
+    || die "--standup must be used on its own. Nothing was written."
+fi
 if [ "$VERB_RUNNER_GIVEN" -eq 1 ]; then
   [ "$VERB_NON_RUNNER_GIVEN" -eq 0 ] \
     || die "--test-runner must be used on its own. Nothing was written."
@@ -441,6 +460,12 @@ EOF
 
 if [ -n "$VERB" ]; then
   case "$VERB" in
+    standup)
+      lcars_config_set_or_add_string "$CONFIG" standup "$VERB_STANDUP" \
+        || die "could not write standup in .git/lcars/config.json."
+      echo "  ✓ standup destination recorded: $VERB_STANDUP"
+      exit 0
+      ;;
     runner)
       python3 "$SCRIPT_DIR/../lcars-run/failure-report.py" validate "$VERB_RUNNER" \
         || die "--test-runner '$VERB_RUNNER' was refused. Nothing was written."
@@ -878,6 +903,11 @@ if lcars_config_has_key "$CONFIG" testRunner; then
   TEST_RUNNER_LINE="
 testRunner=$(lcars_config_get_raw "$CONFIG" testRunner)"
 fi
+STANDUP_LINE=""
+if lcars_config_has_key "$CONFIG" standup; then
+  STANDUP_LINE="
+standup=$(lcars_config_get_raw "$CONFIG" standup)"
+fi
 
 DESIRED_CONFIG="cloneId=\"$CLONE_ID\"
 model=\"$DEFAULT_MODEL\"$WORKERBIN_LINE
@@ -888,7 +918,7 @@ testCommand=null$TEST_RUNNER_LINE
 worktreeSetupCommand=$WTSETUP_VALUE
 comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE
-numberOne={\"enabled\": false}$VERSION_LINE
+numberOne={\"enabled\": false}$VERSION_LINE$STANDUP_LINE
 created=\"$CREATED\""
 lcars_config_merge "$CONFIG" "$DESIRED_CONFIG" \
   || die "could not merge .git/lcars/config.json; settings were not replaced."

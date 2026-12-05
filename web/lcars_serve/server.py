@@ -73,12 +73,28 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
 from .actions import ActionError as _ActionError
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
 STATIC_DIR = os.path.normpath(STATIC_DIR)
+
+
+def standup_root(adapter):
+    """Resolve this local checkout's state, including linked worktrees."""
+    repo = getattr(adapter, "repo_root", None)
+    if getattr(adapter, "name", None) != "local" or not repo:
+        return None
+    git = Path(repo) / ".git"
+    if git.is_file():
+        marker = git.read_text().strip()
+        if not marker.startswith("gitdir: "):
+            return None
+        git = git.parent / marker[len("gitdir: "):]
+    return (git / "lcars/standups").resolve()
 
 # Where the shared LCARS token stylesheet lives (docs/lcars.css at the repo root,
 # two levels up from this module: web/lcars_serve/ → web/ → repo/). We share it
@@ -286,6 +302,8 @@ def _build_handler(adapter, poll_interval, actions=None, version_provider=None,
         # -- only GET is allowed (read-only board) ---------------------------
         def do_GET(self):
             path = self.path.split("?", 1)[0]
+            if path.startswith("/standup/"):
+                return self._standup(path[len("/standup/"):])
             if path == "/api/board":
                 return self._json(self._board_with_version())
             # GET /api/mission/<id>/log/session — the live Mission-Log authoring
@@ -1093,6 +1111,38 @@ def _build_handler(adapter, poll_interval, actions=None, version_provider=None,
             self.wfile.write(body)
 
         # -- static assets ----------------------------------------------------
+        def _standup(self, relative):
+            root = standup_root(adapter)
+            if root is None:
+                return self._error(404, "no local standup")
+            relative = unquote(relative)
+            if relative.endswith("/"):
+                relative += "index.html"
+            target = (root / relative).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError:
+                return self._error(404, "not found")
+            ext = target.suffix.lower()
+            if ext not in (".html", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+                return self._error(404, "not found")
+            try:
+                body = target.read_bytes()
+            except OSError:
+                return self._error(404, "not found")
+            types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".gif": "image/gif", ".webp": "image/webp"}
+            self.send_response(200)
+            self.send_header("Content-Type", types.get(ext, _CONTENT_TYPES.get(ext)))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+                             "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _static(self, path):
             if path in ("/", ""):
                 path = "/index.html"

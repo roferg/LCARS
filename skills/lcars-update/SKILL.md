@@ -45,6 +45,15 @@ unknown names are refused before writing, naming the rejected value. Use this
 verb on its own. It changes only `testRunner`, without running tests or a worker.
 Plain update and re-running init preserve the declaration.
 
+`--standup <off|file|gist|artifact|viewscreen>` changes only the standup
+destination. Use it on its own; missing/invalid values and combinations with
+other options refuse without writing. Both `--standup gist` and
+`--standup=gist` are accepted. Plain update and re-running init preserve the
+choice; a missing choice defaults to `file`. `off` is enforced by
+`lcars standup` itself. The ECH fires the verb; no scheduling is installed.
+See `lcars-standup` for publisher capabilities and the secret-gist privacy
+limitation.
+
 A unittest run with no genuine passes (zero collected, only skips, or only
 expected failures) is inconclusive, never verified. A genuine pass alongside
 skips or expected failures still qualifies.

@@ -25,6 +25,8 @@ REQUIRED = {
     "disk growth": "disk growth",
     "process count": "overall process count",
     "standup cadence": r"Standup every [^\n:]+:",
+    "standup verb": "run `lcars standup`",
+    "standup record": "every figure comes from the record",
     "standup pictures": "include pictures (screenshots or rendered progress diagrams);",
     "single artifact": "publish to ONE artifact and update it rather than re-create it.",
     "stop and ask": "Stop and ask:",
@@ -233,7 +235,7 @@ def assemble(data):
 
     width = len(graph) - sum(augment(key, set()) for key in sorted(graph))
     hours = text(data.get("working_hours"), "working_hours")
-    cadence = text(data.get("cadence"), "cadence")
+    cadence = text(data.get("cadence", "2 hours"), "cadence")
     engines = data.get("engines")
     if not isinstance(engines, dict):
         raise ValueError("engines must declare orchestrator and workers")
@@ -295,11 +297,12 @@ def assemble(data):
         "(.git/lcars/config.json).".format(
             number_one, "enable the chosen reviewer; then " if number_one == "on" else ""),
         "Headless always.",
-        "Heartbeat: report progress per helper; detect and restart stalled helpers "
+        "Heartbeat every 30 minutes: report progress per helper; detect and restart stalled helpers "
         "after preserving their evidence.",
         "Heartbeat: inspect orphaned processes and temp dirs, disk growth, and "
         "overall process count; reconcile these against this run's owned resources.",
-        "Standup every {}: include pictures (screenshots or rendered progress diagrams); "
+        "Standup every {}: run `lcars standup`; every figure comes from the record, "
+        "never compose a report by hand; include pictures (screenshots or rendered progress diagrams); "
         "publish to ONE artifact and update it rather than re-create it.".format(cadence),
         "Stop and ask: scope changes, ambiguous or missing spec requirements, "
         "data-safety risks, new credentials or unapproved paid services, permission changes, "

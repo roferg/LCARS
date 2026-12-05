@@ -14,6 +14,7 @@ import shutil
 from string import Template
 import subprocess
 import sys
+from publish import destination as standup_destination, publish
 
 
 HERE = Path(__file__).resolve().parent
@@ -586,6 +587,7 @@ def main():
     root = Path(result.stdout.strip()) / "lcars"
     if not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
+    publish_target = standup_destination(root)
     standups = root / "standups"
     standups.mkdir(exist_ok=True)
     with (standups / ".lock").open("a") as lock:
@@ -604,6 +606,7 @@ def main():
         pointer = standups / f".latest-{name}"
         pointer.symlink_to(name)
         os.replace(pointer, standups / "latest")
+        publish(root, args.mission, directory, publish_target)
     print(directory / "index.html")
 
 
