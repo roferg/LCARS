@@ -62,6 +62,28 @@ def bind(mission):
         handle.write(json.dumps(order, indent=2) + "\n")
 
 
+def anonymous(mission):
+    """Only an invocation without recorded assistant context is a captain."""
+    try:
+        record_path = mission.parent.parent / "autopilot.json"
+        record = read(record_path) if record_path.exists() or record_path.is_symlink() else {}
+        drivers = record.get("drivers", {})
+        if not isinstance(drivers, dict):
+            raise ValueError("autopilot.json drivers must contain an object")
+        bound = mission / "work-order.json"
+        bound_present = bound.exists() or bound.is_symlink()
+        if bound_present:
+            read(bound)
+        assistant = "workOrder" in record or bound_present or bool(drivers)
+    except (OSError, ValueError) as exc:
+        raise ValueError("missing caller identity; cannot read assistant context: "
+                         f"{exc}; repair the recorded context before retrying") from exc
+    if assistant:
+        raise ValueError("missing caller identity for recorded assistant context; "
+                         "use lcars-ech exec with its main or delegated seat; "
+                         "nothing was changed")
+
+
 def check(action, mission, caller):
     record, order = active_order(mission)
     path = mission / "work-order.json"
@@ -102,6 +124,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))
+        elif sys.argv[1] == "anonymous":
+            anonymous(Path(sys.argv[2]))
         else:
             check(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
     except WaitPermission as exc:

@@ -17,6 +17,16 @@ FEEDBACK = "skills/lcars-feedback/feedback.sh"
 
 def mutations():
     variants = [
+        ("anonymous identity returns success", "skills/lcars-eeh/work-order.sh",
+         '''  if [ -z "$caller" ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" anonymous "$2"
+    return $?
+  fi''',
+         '  [ -n "$caller" ] || return 0',
+         ("test_anonymous_work_order_normal_approve_refuses_before_mutation",
+          "test_anonymous_work_order_reapprove_refuses_before_mutation",
+          "test_anonymous_work_order_inbox_approve_refuses_before_mutation",
+          "test_anonymous_work_order_web_dispatch_refuses_before_mutation")),
         ("ignore merge_policy", AUTH, 'policy = order["merge_policy"]', "policy = None",
          ("test_merge_permission_lands_without_a_human",
           "test_wait_permission_stops_with_open_pr_and_no_merge")),
@@ -84,8 +94,9 @@ def mutations():
         ))
     count = 0
     started = time.monotonic()
+    Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="mutations-") as tmp:
-        product = Path(tmp) / "product"
+        product = Path(tmp).resolve() / "product"
         shutil.copytree(ROOT / "skills", product / "skills")
         for label, path, old, new, controls in variants:
             target = product / path

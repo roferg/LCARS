@@ -8,6 +8,7 @@ import unittest
 import shutil
 import sys
 import time
+import pty
 
 from importlib.util import module_from_spec, spec_from_file_location
 
@@ -20,9 +21,12 @@ spec.loader.exec_module(brief)
 
 class WorkOrder(unittest.TestCase):
     def setUp(self):
+        Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="order-")
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name).resolve()
+        self.tmp = self.home / "tmp"
+        self.tmp.mkdir()
         self.repo = self.home / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -79,18 +83,178 @@ exec /usr/bin/mktemp "$@"
             ["git", "-C", str(self.repo), *args], text=True,
             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=10).strip()
 
-    def command(self, script, *args, **env):
-        return subprocess.run(
-            ["bash", str(PRODUCT / script), *map(str, args)], cwd=self.repo,
-            env=dict(os.environ, LCARS_ECH_CWD=str(self.repo),
-                     LCARS_GH_BIN=str(self.fake), LCARS_NOTIFY=str(self.fake),
-                     LCARS_XO_SCRIPT=str(self.fake), LCARS_VERSION_CHECK="0",
-                     LCARS_OWNER_ENFORCE="0", LCARS_XO_ENFORCE="0",
-                     LCARS_MERGE_RETRIES="1", LCARS_MERGE_RETRY_SLEEP="0",
-                     PATH=str(self.bins) + ":" + str(ROOT / "tests/lib/shims/deploy-watcher") + ":" + os.environ["PATH"],
-                     LCARS_DRIVE_SHIM_LOG=str(self.shim_log)) | env,
-            text=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=40)
+    def command(self, script, *args, terminal=False, **env):
+        master, slave = pty.openpty() if terminal else (None, subprocess.DEVNULL)
+        try:
+            return subprocess.run(
+                ["bash", str(PRODUCT / script), *map(str, args)], cwd=self.repo,
+                env=dict(os.environ, TMPDIR=str(self.tmp),
+                         LCARS_ECH_CWD=str(self.repo),
+                         LCARS_GH_BIN=str(self.fake), LCARS_NOTIFY=str(self.fake),
+                         LCARS_XO_SCRIPT=str(self.fake), LCARS_VERSION_CHECK="0",
+                         LCARS_OWNER_ENFORCE="0", LCARS_XO_ENFORCE="0",
+                         LCARS_MERGE_RETRIES="1", LCARS_MERGE_RETRY_SLEEP="0",
+                         PATH=str(self.bins) + ":" + str(ROOT / "tests/lib/shims/deploy-watcher") + ":" + os.environ["PATH"],
+                         LCARS_DRIVE_SHIM_LOG=str(self.shim_log)) | env,
+                text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, stdin=slave, timeout=40)
+        finally:
+            if terminal:
+                os.close(slave)
+                os.close(master)
+
+    def test_captain_at_terminal_without_assistant_context_merges_without_identity(self):
+        self.prepare_tip()
+        self.ap.unlink()
+        log = self.home / "forge.jsonl"
+        terminal = self.home / "captain-terminal"
+        terminal.write_text("""#!/usr/bin/env bash
+[ -t 0 ] || exit 99
+printf 'CAPTAIN TERMINAL\\n'
+exec bash "$@"
+""")
+        result = self.command(terminal, PRODUCT / "skills/lcars-approve/approve.sh",
+                              "--mission", "m-order", terminal=True,
+                              LCARS_ECH_AS="", LCARS_ECH_CALLER="",
+                              LCARS_GH_BIN=str(self.forge()), FORGE_LOG=str(log),
+                              LCARS_RUN_SCRIPT=str(self.fake))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("CAPTAIN TERMINAL", result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.tip)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "done")
+        self.assertIn('["pr", "merge"', log.read_text())
+
+    def anonymous_approval(self, route="approve"):
+        log = self.home / "forge.jsonl"
+        env = dict(LCARS_ECH_AS="", LCARS_ECH_CALLER="",
+                   LCARS_GH_BIN=str(self.forge()), FORGE_LOG=str(log),
+                   LCARS_RUN_SCRIPT=str(self.fake),
+                   LCARS_APPROVE_SCRIPT=str(PRODUCT / "skills/lcars-approve/approve.sh"))
+        if route == "inbox":
+            return self.command("skills/lcars-answer/answer.sh", "approve",
+                                "--mission", "m-order", **env)
+        if route == "web":
+            dispatch = self.home / "web-dispatch"
+            dispatch.write_text(f"""#!/usr/bin/env bash
+python3 - <<'PY'
+import os, sys
+sys.path.insert(0, {str(ROOT / "web")!r})
+from lcars_serve.actions import Actions
+class JoinedActions(Actions):
+    def _spawn(self, *args, **kwargs):
+        self.child = super()._spawn(*args, **kwargs)
+        return self.child
+actions = JoinedActions(os.getcwd(),
+                        {{"approve": os.environ["LCARS_APPROVE_SCRIPT"]}},
+                        gh_bin=os.environ["LCARS_GH_BIN"])
+actions.verify("m-order", "approve")
+try:
+    code = actions.child.wait(timeout=35)
+finally:
+    if actions.child.poll() is None:
+        actions.child.kill()
+        actions.child.wait()
+from pathlib import Path
+print(Path(".git/lcars/logs/spawn-approve-m-order.log").read_text())
+raise SystemExit(code)
+PY
+""")
+            return self.command(dispatch, **env)
+        args = ["--mission", "m-order"]
+        if route == "reapprove":
+            args.append("--reapprove")
+        return self.command("skills/lcars-approve/approve.sh", *args, **env)
+
+    def assert_anonymous_refused(self, route="approve"):
+        before = self.state.read_text()
+        order_before = self.ap.read_text() if self.ap.exists() else None
+        result = self.anonymous_approval(route)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing caller identity", result.stdout)
+        self.assertEqual(self.state.read_text(), before)
+        self.assertEqual(self.git("rev-parse", "main"), self.base)
+        self.assertEqual(self.ap.read_text() if self.ap.exists() else None, order_before)
+        log = self.home / "forge.jsonl"
+        calls = [json.loads(row) for row in log.read_text().splitlines()] if log.exists() else []
+        if route == "web":
+            self.assertTrue(all(call[:2] == ["pr", "view"] for call in calls), calls)
+        else:
+            self.assertEqual(calls, [], "anonymous approval reached the forge")
+        return result
+
+    def anonymous_order_route(self, route):
+        self.prepare_tip()
+        if route == "reapprove":
+            data = json.loads(self.state.read_text())
+            data.update(reconcileStatus="awaiting-reapprove", awaitingHuman=True)
+            self.state.write_text(json.dumps(data, indent=2))
+        for policy in ("merge", "wait", "invalid", None, "absent"):
+            with self.subTest(policy=policy):
+                self.order(policy)
+                if policy == "absent":
+                    data = json.loads(self.ap.read_text())
+                    del data["workOrder"]["merge_policy"]
+                    self.ap.write_text(json.dumps(data))
+                    (self.mission / "work-order.json").write_text(
+                        json.dumps(data["workOrder"]))
+                self.assert_anonymous_refused(route)
+
+    def test_anonymous_work_order_normal_approve_refuses_before_mutation(self):
+        self.anonymous_order_route("approve")
+
+    def test_anonymous_work_order_reapprove_refuses_before_mutation(self):
+        self.anonymous_order_route("reapprove")
+
+    def test_anonymous_work_order_inbox_approve_refuses_before_mutation(self):
+        self.anonymous_order_route("inbox")
+
+    def test_anonymous_work_order_web_dispatch_refuses_before_mutation(self):
+        self.anonymous_order_route("web")
+
+    def test_legacy_no_order_noninteractive_captain_approval_still_merges(self):
+        self.prepare_tip()
+        result = self.anonymous_approval()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.tip)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "done")
+
+    def test_anonymous_mission_bound_order_without_active_record_refuses(self):
+        self.order("merge")
+        self.prepare_tip()
+        self.ap.unlink()
+        self.assert_anonymous_refused()
+
+    def test_anonymous_unattended_driver_without_order_refuses(self):
+        self.prepare_tip()
+        data = json.loads(self.ap.read_text())
+        data["drivers"] = {"m-order": {"startedAt": "2026-12-05", "pid": ""}}
+        self.ap.write_text(json.dumps(data))
+        self.assert_anonymous_refused()
+
+    def test_anonymous_malformed_context_fails_closed_with_repair_guidance(self):
+        self.prepare_tip()
+        for record in ("{", "[]", '{"drivers":null}', '{"workOrder":null}',
+                       '{"workOrder":{}}'):
+            with self.subTest(record=record):
+                self.ap.write_text(record)
+                self.assert_anonymous_refused()
+        self.ap.unlink()
+        (self.mission / "work-order.json").write_text("{")
+        result = self.anonymous_approval()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing caller identity", result.stdout)
+        self.assertIn("repair the recorded context", result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.base)
+        self.assertFalse((self.home / "forge.jsonl").exists())
+
+    def test_anonymous_unreadable_context_is_not_treated_as_absent(self):
+        self.prepare_tip()
+        self.ap.unlink()
+        for context in (self.ap, self.mission / "work-order.json"):
+            context.symlink_to("missing-record")
+            result = self.assert_anonymous_refused()
+            self.assertIn("repair the recorded context", result.stdout)
+            context.unlink()
 
     def test_permission_is_explicit_and_job_scoped_not_a_standing_default(self):
         data = brief.fields()
