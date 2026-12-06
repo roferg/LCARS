@@ -49,6 +49,26 @@ The brief opens by announcing itself as the Emergency Engineering Hologram.
 `LCARS_EEH_QUIET=1` turns that one line off (and `LCARS_ECH_QUIET=1` does the
 same for the ECH's); every other value, including `0`, leaves it on.
 
+### Counted probe receipts
+
+Run `lcars-eeh probe <receipt.json>` to check a probe's measured coverage.
+The JSON object must declare non-negative integer `examined` and `failed`,
+and positive integer `expected`; booleans are not counts. `failed` cannot
+exceed `examined`. Count actual records exercised and successful seeds, not
+just containers; verify seed writes before probing.
+
+It prints the outcome and all three counts. Only complete coverage with no
+failures is `PASS` (exit 0). Zero examined is `EMPTY`; incomplete coverage,
+failures, invalid data, or missing counts exit 2, never a successful probe.
+For example, `{"examined":0,"expected":31,"failed":0}` prints
+`EMPTY examined=0 expected=31 failed=0`.
+
+No control proves a live model obeys a written rule: a rule with a recorded
+64-minute cost was broken anyway. Wording is the weakest control; this command
+validates declared measurements, not their truth. A producer can still lie
+about what it examined. Use the existing standup's named wait clock to expose
+the ECH's own attention bottleneck, not another written promise to avoid it.
+
 ## Unattended Copilot setup: no blanket trust is required
 
 **An unattended EEH or ECH run does not require `COPILOT_ALLOW_ALL=true`, and

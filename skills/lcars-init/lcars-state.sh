@@ -433,14 +433,71 @@ lcars_operator_write() { # file command [args]; command receives a private file 
   return "$rc"
 }
 
+_lcars_state_wait_kind() {
+  local stage
+  stage="$(lcars_state_get_raw "$1" stage)"
+  [ "$stage" != '"done"' ] || return 0
+  if [ "$(lcars_state_get_raw "$1" awaitingHuman)" = true ] \
+     || [ "$(lcars_state_get_raw "$1" prdPending)" = true ]; then
+    printf 'decision'
+  elif [ "$stage" = '"verify"' ]; then
+    printf 'landing'
+  fi
+}
+
+# Publish the gate and its clock together, including on the no-Python writer path.
+_lcars_state_wait_put() {
+  local file="$1" tmp before after stamp rc=0
+  before="$(_lcars_state_wait_kind "$file")"
+  if ! tmp="$(mktemp "$(dirname "$file")/.human-wait.XXXXXX")"; then
+    LCARS_STATE_REFUSED="$file (field \"$2\") — no human wait staging file"
+    printf 'LCARS: %s; state left untouched.\n' "$LCARS_STATE_REFUSED" >&2
+    return 1
+  fi
+  if cp -p "$file" "$tmp" && _lcars_state_put "$tmp" "$2" "$3" "${4:-}"; then
+    after="$(_lcars_state_wait_kind "$tmp")"
+    if [ "$before" != "$after" ]; then
+      if [ -n "$after" ]; then
+        stamp="${LCARS_WAIT_NOW:-$(date +%s)}"
+        if [[ "$stamp" =~ ^[0-9]+$ ]]; then
+          _lcars_state_put "$tmp" humanWaitStartedAt raw "$stamp" || rc=1
+        else
+          printf 'LCARS: human wait clock must be non-negative Unix seconds.\n' >&2
+          rc=1
+        fi
+      else
+        _lcars_state_put "$tmp" humanWaitStartedAt del || rc=1
+      fi
+    fi
+  else
+    rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    mv -f "$tmp" "$file" || rc=1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$tmp"
+    LCARS_STATE_REFUSED="$file (field \"$2\") — human wait transition could not be recorded"
+    printf 'LCARS: %s; state left untouched.\n' "$LCARS_STATE_REFUSED" >&2
+  fi
+  return "$rc"
+}
+
 # _lcars_state_put <file> <key> <mode:str|raw|del> [value]
 _lcars_state_put() {
   local file="$1" tmp rc=0
   [ -n "$file" ] && [ -f "$file" ] || return 0
   if [ -n "${_LCARS_OPERATOR_CONTROL:-}" ] && [ "${file##*/}" = state.json ]; then
+    local writer=_lcars_state_put
+    case "$2" in awaitingHuman|prdPending|stage) writer=_lcars_state_wait_put ;; esac
     shift
-    lcars_operator_write "$file" _lcars_state_put "$@"
+    lcars_operator_write "$file" "$writer" "$@"
     return $?
+  fi
+  if [ "${file##*/}" = state.json ]; then
+    case "$2" in
+      awaitingHuman|prdPending|stage) _lcars_state_wait_put "$@"; return $? ;;
+    esac
   fi
   _lcars_state_put_json "$@" && return 0
   if ! _lcars_state_input_ok "$file"; then

@@ -32,6 +32,16 @@ REQUIRED = {
     "stop and ask": "Stop and ask:",
     "cleanup": "Clean up after yourself:",
     "job permission": "this work order only",
+    "seat ownership": "Seats own chunks by default",
+    "delegation carve-out": "Seats are explicitly exempt from the no-delegation rule",
+    "seats not workers": "factory workers do not substitute for seats",
+    "landing ownership": "Delegate landing to an authorized seat",
+    "human wait threshold": "30 minutes (1800 seconds)",
+    "counted probes": "Every probe must report examined, expected, and failed counts",
+    "probe receipt": "lcars-eeh probe",
+    "empty probe": "Zero examined is EMPTY, never PASS",
+    "honest rule limit": "No control proves a live model obeys a written rule",
+    "measured rule cost": "64-minute",
 }
 FORBIDDEN = {
     "branch-per-Mission": r"branch[\s-]+per[\s-]+mission",
@@ -300,6 +310,13 @@ def assemble(data):
             orchestrator, workers),
         "Enforce this split in every actual worker spawn; the recorded engine "
         "table does NOT drive the worker-spawn path. Do not silently substitute engines.",
+        "Seats own chunks by default, including small independent chunks, within the "
+        "dependency cap. Seats are explicitly exempt from the no-delegation rule; "
+        "factory workers do not substitute for seats. Apply this work order's engine "
+        "routing to every seat, not just factory workers.",
+        "Delegate landing to an authorized seat when you cannot attend; if authority "
+        "is missing, escalate to the captain. Never bypass an approval gate or "
+        "leave landing reserved to an unavailable ECH.",
         "Number One {}: {}verify this setting in `config.json`, never from a verb's output "
         "(.git/lcars/config.json).".format(
             number_one, "enable the chosen reviewer; then " if number_one == "on" else ""),
@@ -308,6 +325,20 @@ def assemble(data):
         "after preserving their evidence.",
         "Heartbeat: inspect orphaned processes and temp dirs, disk growth, and "
         "overall process count; reconcile these against this run's owned resources.",
+        "At every heartbeat, run `lcars standup` and read each named Mission's wait "
+        "seconds on ECH / captain, including landing. At 30 minutes (1800 seconds), "
+        "DELEGATE_OR_ESCALATE now; exit 2 is an attention alarm, not a failed render. "
+        "This catches the recorded >=30-minute gaps without alarming on shorter waits. "
+        "An unknown start is unknown, never zero; establish its evidence or escalate.",
+        "Every probe must report examined, expected, and failed counts. Check seed "
+        "writes succeeded and count actual records exercised, not empty containers. "
+        "Use `lcars-eeh probe <receipt.json>` with integer examined, positive expected, "
+        "and integer failed. Zero examined is EMPTY, never PASS; missing counts or "
+        "incomplete coverage cannot pass. A receipt validates declared measurements, "
+        "not their truth.",
+        "No control proves a live model obeys a written rule: a rule with a recorded "
+        "64-minute cost was broken anyway. These wording changes are the weakest "
+        "control; measured wait ages and counted receipts expose omissions, not obedience.",
         "Standup every {}: run `lcars standup`; every figure comes from the record, "
         "never compose a report by hand; include pictures (screenshots or rendered progress diagrams); "
         "publish to ONE artifact and update it rather than re-create it.".format(cadence),

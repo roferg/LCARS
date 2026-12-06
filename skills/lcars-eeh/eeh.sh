@@ -55,6 +55,10 @@ COPILOT_BIN="${LCARS_COPILOT_BIN:-copilot}"
 # the real checkout no matter how it was called. An explicit LCARS_REPO wins.
 SELF="${BASH_SOURCE[0]}"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd -P)"
+if [ "${1:-}" = probe ]; then
+  shift
+  exec "${LCARS_PYTHON_BIN:-python3}" -B "$SCRIPT_DIR/probe.py" "$@"
+fi
 DEFAULT_REPO="$(cd "$SCRIPT_DIR/../.." 2>/dev/null && pwd -P)"
 REPO="${LCARS_REPO:-$DEFAULT_REPO}"
 

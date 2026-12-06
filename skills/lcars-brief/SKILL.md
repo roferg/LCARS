@@ -190,3 +190,16 @@ These are deterministic text contracts, not proof that the model read the
 spec correctly or that a future ECH obeys the prompt. Audit the citations and
 answers before presenting the final work order; do not claim those semantic
 properties were mechanically verified.
+
+Seats own chunks by default and are explicitly carved out of no-delegation
+rules; factory workers are not a substitute for seats. The order also delegates
+landing to an authorized seat or escalates missing authority instead of keeping
+an unavailable ECH as the landing gate. The engine split still applies to seats.
+At each heartbeat it names the existing standup's 1800-second human-wait alarm.
+Every probe must carry examined, expected, and failed counts through
+`lcars-eeh probe <receipt.json>`; zero examined is EMPTY, not PASS.
+
+No control proves a live model obeys a written rule: even a rule with a recorded
+64-minute cost was broken anyway. These wording changes are the weakest control.
+Validation proves the instructions are present, not that seats were launched,
+landing happened, or a probe producer reported truthful measurements.
