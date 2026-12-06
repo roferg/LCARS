@@ -84,8 +84,9 @@ def mutations():
         ))
     count = 0
     started = time.monotonic()
+    Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="mutations-") as tmp:
-        product = Path(tmp) / "product"
+        product = Path(tmp).resolve() / "product"
         shutil.copytree(ROOT / "skills", product / "skills")
         for label, path, old, new, controls in variants:
             target = product / path

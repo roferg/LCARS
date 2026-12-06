@@ -20,9 +20,12 @@ spec.loader.exec_module(brief)
 
 class WorkOrder(unittest.TestCase):
     def setUp(self):
+        Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="order-")
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name).resolve()
+        self.tmp = self.home / "tmp"
+        self.tmp.mkdir()
         self.repo = self.home / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -82,7 +85,8 @@ exec /usr/bin/mktemp "$@"
     def command(self, script, *args, **env):
         return subprocess.run(
             ["bash", str(PRODUCT / script), *map(str, args)], cwd=self.repo,
-            env=dict(os.environ, LCARS_ECH_CWD=str(self.repo),
+            env=dict(os.environ, TMPDIR=str(self.tmp),
+                     LCARS_ECH_CWD=str(self.repo),
                      LCARS_GH_BIN=str(self.fake), LCARS_NOTIFY=str(self.fake),
                      LCARS_XO_SCRIPT=str(self.fake), LCARS_VERSION_CHECK="0",
                      LCARS_OWNER_ENFORCE="0", LCARS_XO_ENFORCE="0",
