@@ -144,6 +144,15 @@ class Wait(unittest.TestCase):
         doc, _, _ = self.snapshot(20000)
         self.assertEqual(doc["rightNow"]["humanWaits"]["value"]["waitingMissions"], 0)
 
+    def test_initial_prd_wait_uses_recorded_creation_not_first_observation(self):
+        self.dump(".git/lcars/missions/slow/state.json",
+                  {"id": "slow", "stage": "align", "prdPending": True,
+                   "created": "1970-01-01T02:46:40Z"})
+        doc, _, _ = self.snapshot(13600, code=2)
+        row = doc["rightNow"]["humanWaits"]["value"]["missions"][0]
+        self.assertEqual(row["startedAt"], 10000)
+        self.assertEqual(row["elapsedSeconds"], 3600)
+
     def test_legacy_or_future_clock_is_unknown_not_a_fabricated_zero(self):
         for started in (None, 20000, True, "old"):
             self.dump(".git/lcars/missions/slow/state.json",
@@ -287,6 +296,10 @@ class Mutations(unittest.TestCase):
             ("landing-excluded", panel,
              'if not decision and value.get("stage") != "verify":', "if not decision:",
              "test_landing_wait_is_measured_until_done", 1),
+            ("initial-wait-unmeasured", panel,
+             'if started is None and value.get("prdPending") is True and recorded_string(value.get("created")):',
+             "if False:",
+             "test_initial_prd_wait_uses_recorded_creation_not_first_observation", 1),
             ("unknown-becomes-zero", panel,
              "elapsed = now - started if known else None",
              "elapsed = now - started if known else 0",

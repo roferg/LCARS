@@ -334,6 +334,11 @@ def collect(root, mission):
         if not decision and value.get("stage") != "verify":
             continue
         started = value.get("humanWaitStartedAt")
+        # A parked pre-PRD Mission starts waiting in its creation write.
+        if started is None and value.get("prdPending") is True and recorded_string(value.get("created")):
+            created = datetime.fromisoformat(value["created"].replace("Z", "+00:00"))
+            if created.tzinfo is not None:
+                started = created.timestamp()
         known = type(started) in (int, float) and math.isfinite(started) and 0 <= started <= now
         elapsed = now - started if known else None
         status = ("unknown" if not known else

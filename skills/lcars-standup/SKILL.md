@@ -54,7 +54,10 @@ Thirty minutes matches the recorded idle-gap boundary and heartbeat, rather than
 crying wolf on every ordinary decision. Verify/landing waits count so finished
 Missions cannot disappear from the attention metric.
 
-Legacy/direct-created waits with no recorded start, invalid timestamps, and
+An initial pre-PRD Mission is parked in its creation write, so its recorded
+timezone-qualified `created` timestamp supplies that wait's start when no
+explicit wait clock exists. It never uses the first standup's observation time.
+Other legacy/direct-created waits with no recorded start, invalid timestamps, and
 future starts are **unknown**, never fabricated zeroes. They remain visible in
 the page and print `RECORD_START_OR_ESCALATE` without an age-based exit alarm.
 Do not stamp the collection time as if it were the historical start.
