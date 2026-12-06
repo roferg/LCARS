@@ -89,9 +89,9 @@ class Rollout(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def command(self, verb, *args):
+    def command(self, verb, *args, cwd=None):
         return subprocess.run(["bash", "skills/lcars-run/run.sh", verb,
-                               "--mission", "rollout", *args], cwd=self.repo,
+                               "--mission", "rollout", *args], cwd=cwd or self.repo,
                               env=self.env, text=True, capture_output=True, timeout=60)
 
     def save(self):
@@ -288,20 +288,27 @@ class Rollout(unittest.TestCase):
         self.call("git", "add", ".")
         self.call("git", "commit", "-qm", "sibling ticket")
         tip = self.call("git", "rev-parse", "HEAD").stdout.strip()
+        self.call("python3", "skills/lcars-run/work-order.py", "reopen",
+                  ".git/lcars/missions/rollout", "t-001", ".")
+        self.assertFalse((self.md / "tickets/t-001/.commit-base").exists())
         # Stop before a hire: the public recovery command still runs its preflight.
         dump(self.repo / ".git/lcars/config.json", {"stack": "js", "testCommand": ""})
         self.command("implement-ticket", "--ticket", "t-001")
         self.assertTrue((self.md / "tickets/t-001/reopen-base").is_file())
         self.assertEqual((self.md / "tickets/t-001/reopen-base").read_text().strip(), tip)
-        self.assertFalse((self.md / "tickets/t-001/.commit-base").exists())
+        self.assertEqual((self.md / "tickets/t-001/.commit-base").read_text().strip(), tip)
         self.assertEqual(self.call("git", "rev-parse", "HEAD").stdout.strip(), tip)
-        write(self.repo / "packages/a/value.js", "module.exports = 3;\n")
+        worktree = self.md / "worktrees/t-001"
+        shutil.copytree(self.repo / "skills", worktree / "skills")
+        write(worktree / "packages/a/value.js", "module.exports = 3;\n")
         self.env["LCARS_TICKET_WORKTREE"] = "."
-        committed = self.command("commit-ticket-test", "--ticket", "t-001")
+        committed = self.command("commit-ticket-test", "--ticket", "t-001", cwd=worktree)
         self.assertIn("CTRC=0", committed.stdout + committed.stderr)
-        self.assertEqual(self.call("git", "rev-parse", "HEAD^").stdout.strip(), tip)
-        self.assertEqual(self.call("git", "diff", "--name-only", tip, "HEAD").stdout.strip(),
+        wt_path = str(worktree.relative_to(self.repo))
+        self.assertEqual(self.call("git", "-C", wt_path, "rev-parse", "HEAD^").stdout.strip(), tip)
+        self.assertEqual(self.call("git", "-C", wt_path, "diff", "--name-only", tip, "HEAD").stdout.strip(),
                          "packages/a/value.js")
+        self.assertEqual(self.call("git", "rev-parse", "HEAD").stdout.strip(), tip)
         write(self.md / "tickets/t-001/.commit-base", self.parent)
         write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
         result = self.command("implement-ticket", "--ticket", "t-001")

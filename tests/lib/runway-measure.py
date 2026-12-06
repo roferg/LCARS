@@ -197,6 +197,21 @@ class Measure(unittest.TestCase):
         self.assertIn("could not measure", output.lower())
         self.assertNotIn("the TIP leg collected ZERO tests", proof["reason"])
 
+    def test_single_package_surface_drift_is_measurement_error(self):
+        self.prepare()
+        outside = "extra.test.js"
+        (self.root / outside).write_text(
+            "import {test} from 'vitest'; test('extra', () => {});\n")
+        self.result["newTests"].append(outside)
+        self.dump(self.td + "/result.json", self.result)
+        output, proof = self.gate()
+        self.assertEqual(proof["outcome"], "error", proof)
+        self.assertIn("declared surface", proof["reason"])
+        self.assertIn(outside, proof["reason"])
+        self.assertNotIn("cross-package", proof["reason"])
+        self.assertIn("could not measure", output.lower())
+        self.assertEqual(proof["tip"]["cmd"], "", proof)
+
     def test_inherited_runner_warning_without_absorber(self):
         self.prepare(runner="playwright")
         output, proof = self.gate()

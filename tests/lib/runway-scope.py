@@ -343,6 +343,19 @@ test('fed runner passes', () => {
         self.assertNotIn("PCRC=0", output)
         self.assertIn("cross-package", output)
 
+    def test_committed_single_package_surface_drift(self):
+        self.prepare()
+        self.add_test()
+        outside = "packages/a/tests/extra.test.js"
+        write(self.repo / outside, "import {test} from 'vitest'; test('extra', () => {});\n")
+        self.result["newTests"].append(outside)
+        output = self.committed_gate()
+        self.assertIn("PCRC=6", output)
+        self.assertIn("declared surface", output)
+        self.assertIn(outside, output)
+        self.assertNotIn("cross-package", output)
+        self.assertFalse((self.repo / ".git/runner-scopes").exists())
+
     def test_committed_fixture(self):
         self.prepare()
         self.add_test(fixture=True)
@@ -365,17 +378,17 @@ def mutations():
     inputs = "lcars-run/proof-inputs.py"
     variants = [
         ("plan-admits-cross-package", "test_cross_package", driver,
-         'plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || _vrc=$?',
-         'plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || true'),
+         'plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?',
+         'plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || true'),
         ("leg-ignores-package-graph", "test_cross_package", driver,
          'if ! scope_error="$(printf', 'if scope_error="$(printf'),
         ("committed-graph-ignored", "test_committed_cross_package", driver,
-         '"$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || return 6',
-         '"$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || true'),
+         '"${5:-${TICKET:-}}" 2>&1 || return 6',
+         '"${5:-${TICKET:-}}" 2>&1 || true'),
         ("committed-fixture-becomes-leg", "test_committed_fixture", driver,
          '| proof_runnable_paths "$(ticket_dir "$1")/result.json"', '| cat'),
         ("refuse-valid-package", "test_single_package", graph,
-         'if len(owners) > 1:', 'if len(owners) > 0:'),
+         'if len(owners) > 1 and not rollout:', 'if len(owners) > 0 and not rollout:'),
         ("fixture-becomes-proof-leg", "test_fixture_input", inputs,
          'if path not in inputs:', 'if True:'),
         ("fixture-not-staged", "test_fixture_input", inputs,

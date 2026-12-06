@@ -62,10 +62,16 @@ rollout is in flight, through either approve or the host adapter. The final
 merge and declaration share a lock, so a racing approval cannot pass the gate.
 Exclusivity ends only when the rollout is Done, not when a worker reports green.
 
+At execution, proof scope checks verify Mission rollout authority, then package
+boundaries, then the ticket's declared file surface. Thus cross-package refusals
+name the package split; single-package surface drift still names the undeclared
+files.
+
 `implement-ticket` re-opens delivered work against the current Mission branch
 tip, drops the prior invocation's wave base, and refuses pending edits outside
-that ticket's declared surface. It never assigns siblings' historical edits to
-the re-opened ticket.
+that ticket's declared surface. Creating the new worker worktree records a fresh
+`.commit-base` at that tip. It never assigns siblings' historical edits to the
+re-opened ticket.
 
 For already-green, landed code, `defer-ticket --bookkeeping --ticket <id>
 --detail "<remaining report or paperwork>"` archives a local, human-only

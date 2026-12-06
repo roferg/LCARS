@@ -100,9 +100,11 @@ def main():
             text=True, capture_output=True, check=True)
         root = Path(repo.stdout.strip()).resolve()
         paths = [path for path in sys.stdin.read().splitlines() if path]
-        rollout = (work_order.ticket_scope(Path(args[0]), args[1], paths)
+        rollout = (work_order.approval(Path(args[0]))
                    if args else None)
         validate(root, paths, membership(root), bool(rollout))
+        if args:
+            work_order.ticket_scope(Path(args[0]), args[1], paths)
         return
     root = Path(directory).resolve()
     graph = membership(root)
@@ -126,9 +128,11 @@ def main():
                     raise Refusal(f"ticket {ticket.get('id')}: {error}") from error
     elif action == "leg":
         paths = [path for path in sys.stdin.read().splitlines() if path]
-        rollout = (work_order.ticket_scope(Path(args[0]), args[1], paths)
+        rollout = (work_order.approval(Path(args[0]))
                    if args else None)
         validate(root, paths, graph, bool(rollout))
+        if args:
+            work_order.ticket_scope(Path(args[0]), args[1], paths)
     else:
         raise Refusal(f"unknown workspace scope action: {action}")
 
