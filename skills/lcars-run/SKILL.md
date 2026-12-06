@@ -852,6 +852,12 @@ around them (see vision.md → *Implement*):
   normal runner output. `testCommand` must invoke that runner directly, or use a
   dispatcher that forwards its trailing arguments; compound commands should
   use such a dispatcher. The gate does not guess the runner from output.
+  Reporter arguments are appended to the **end** of `testCommand`. Readiness
+  parses that same adapted command, not the bare string; a bare `case … esac`
+  must be moved into a dispatcher. A ticket inheriting a runner that disagrees
+  with imports or the package test script gets a loud **TEST RUNNER MISMATCH**
+  warning even if a local reporter plugin absorbs the foreign flags. Declare
+  the ticket's runner explicitly; the gate never silently switches runners.
 
   On a failed TIP invocation, `tip.failureFeedback` records every reported
   failed test's name, file, line and assertion/error, without a line-window
@@ -866,7 +872,22 @@ around them (see vision.md → *Implement*):
   pre-run refusals use explicitly labelled raw feedback:
   **"failures could not be extracted; this is the raw tail."** The reason and
   raw tail accompany that notice; this never claims extraction or "no failures".
-  A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
+  A dead runner yields **ERROR — could not measure**, not a test failure or a
+  pass. `flip-flop.json` adds `outcome: error|failure|pass|skipped`; its legacy
+  `verdict: inconclusive|fail|pass|skipped` remains for existing consumers.
+  Structured records preserve `kind: error|failure` (including JUnit's actual
+  element kind); setup errors and timeouts cannot prove assertion failure.
+  An honest assertion red remains **FAILURE**, including in committed and
+  full-suite checks. A committed red does not prove that code is absent.
+  Both proof legs retain structured feedback when available.
+
+  Playwright result history and Vitest's invocation-local retry reporter record
+  reruns. Jest's reported invocation count is also read, but has not been
+  exercised live here. A green that required a rerun records `outcome: flaky`
+  with its count in the leg's feedback and blocks a clean gate pass. Failure
+  to read requested retry evidence is an error, never a clean pass. These are
+  observed retries, not a flakiness prediction: one green run establishes no
+  timing-sensitive guarantee, and no automatic rerun erases a prior result.
   Reporter files are invocation-local and removed after extraction.
 
   **Playwright webServer isolation (S389).** Declared Playwright scoped legs

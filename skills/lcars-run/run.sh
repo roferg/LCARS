@@ -13697,6 +13697,13 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   PROOF_LEG_IMPORTED=""
   PROOF_LEG_MODULES=""
   PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
+  local runner_warning declared_runner
+  declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+    "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
+  runner_warning="$(python3 "$SKILL_DIR/failure-report.py" warning \
+    "$declared_runner" "${MISSION_DIR:-$root}/approved-plan.json" \
+    "${3:-${TICKET:-}}" "$root" "$rels")"
+  [ -z "$runner_warning" ] || printf '%s\n' "$runner_warning" >&2
   first="$(printf '%s\n' "$rels" | grep . | head -1)"
   local stack; stack="$(resolve_stack)"
   # S133/DEFECT-2: both flip-flop legs run under a PORTABLE hard timeout so a
@@ -13713,6 +13720,7 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   PROOF_LEG_TIMEOUT_NOTE="$GATE_TIMEOUT_NOTE"
   local gof; gof="$(mktemp "${TMPDIR:-/tmp}/lcars-ffleg.XXXXXX" 2>/dev/null)" \
     || gof="${MISSION_DIR:-$root}/.ffleg.$$"
+  gof="$(cd "$(dirname "$gof")" && pwd)/$(basename "$gof")"
   if stack_is_native; then
     # S106 native scoping: cargo test --test <stem> / go test -run '^(funcs)$',
     # built from the staged files AT THIS LEG'S ROOT. A native lane never hands
@@ -13861,9 +13869,7 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     # runner grammar, so an unreadable or mixed-runner leg records NOTHING
     # rather than a partial sum ("" is what `executed.checked:false` is for).
     local ex_sum=0 ex_runner="" ex_bad="" one_out one_exec ex_each=""
-    local declared_runner report_file
-    declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
-      "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
+    local report_file
     t0="$(date +%s 2>/dev/null || echo 0)"
     rc=0
     while IFS= read -r scope; do
@@ -13884,9 +13890,11 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       csep=" && "
       ( cd "$run_dir" && LCARS_TESTS_DIR="$scope" run_with_hard_timeout "$rem" "$gof" bash -c "$observed" ); rc=$?
       one_out="$(cat "$gof" 2>/dev/null)"
-      if [ "$rc" -ne 0 ]; then
-        PROOF_LEG_FAILURE_FEEDBACK="$(python3 "$SKILL_DIR/failure-report.py" feedback \
-          "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      local invocation_feedback
+      invocation_feedback="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+        "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      if [ "$invocation_feedback" != '{}' ]; then
+        PROOF_LEG_FAILURE_FEEDBACK="$invocation_feedback"
       fi
       leg_out="${leg_out}${one_out}
 "
@@ -14558,7 +14566,7 @@ proof_repair_unavailable() { # changed_src → reason on stdout, rc 1 when withd
 
 # flip-flop.json writer + the single finish point (event + verdict rc).
 FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
-FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
+FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
 # S157 provenance: which copy of each test file the parent leg uses, the whole-leg
 # mode, and whether the leg actually executed. ALWAYS written to flip-flop.json —
 # a reader must never have to INFER which copy was run from the verdict wording.
@@ -14633,7 +14641,7 @@ FF_GATE_DECL_WHY=""
 FF_GATE_DECL_EXCLUDED=""
 _ff_reset() {
   FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
-  FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
+  FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
   FF_PAR_SOURCES=""; FF_PAR_MODE="none"; FF_PAR_RAN=false
   FF_PAR_REFUSED=""
   FF_TIP_EXEC=""; FF_PAR_EXEC=""
@@ -14671,6 +14679,9 @@ FFS_EOF
     printf '  "ticketId": "%s",\n'  "$(json_escape "$t")"
     printf '  "parentSha": "%s",\n' "$(json_escape "$p")"
     printf '  "verdict": "%s",\n'   "$(json_escape "$v")"
+    local outcome="$v"
+    case "$v" in inconclusive) outcome=error ;; fail) outcome=failure ;; esac
+    printf '  "outcome": "%s",\n' "$outcome"
     printf '  "reason": "%s",\n'    "$(json_escape "$r")"
     printf '  "testFiles": [%s],\n' "$files"
     # S157 PROVENANCE, ADDITIVE and ALWAYS printed. `source` per file is which
@@ -14774,13 +14785,19 @@ FFDX_EOF
     [ -n "$FF_TIP_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_TIP_FAILURE_FEEDBACK"
     printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s"%s },\n' \
       "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" "$failure_field"
-    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s" }\n' \
-      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")"
+    failure_field=""
+    [ -n "$FF_PAR_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_PAR_FAILURE_FEEDBACK"
+    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s"%s }\n' \
+      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")" "$failure_field"
     echo '}'
   } >"$f"
 }
 _ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
   local t="$1" p="$2" f="$3" v="$4" r="$5" rels="$6"
+  case "$v" in
+    inconclusive) r="ERROR — could not measure: $r" ;;
+    fail) r="FAILURE — $r" ;;
+  esac
   _ff_write_json "$f" "$t" "$p" "$v" "$r" "$rels"
   case "$v" in
     pass)
@@ -14794,8 +14811,8 @@ _ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
       return 1 ;;
     inconclusive)
       emit_event flip_flop_inconclusive implement \
-        "flip-flop INCONCLUSIVE for $t — $r (inconclusive is never a pass)" "ticket=$t"
-      printf '  ✗ flip-flop INCONCLUSIVE — %s\n' "$r" >&2
+        "flip-flop ERROR for $t — $r (legacy verdict: INCONCLUSIVE; never a pass)" "ticket=$t"
+      printf '  ✗ flip-flop ERROR (INCONCLUSIVE) — %s\n' "$r" >&2
       return 2 ;;
     skipped)
       emit_event flip_flop_skipped implement "flip-flop gate skipped for $t — $r" "ticket=$t"
@@ -14893,6 +14910,16 @@ flip_flop_gate() { # ticket parent-sha worktree
   FF_TIP_EXEC="$PROOF_LEG_EXEC"
   FF_GATE_DECL_EXCLUDED="$PROOF_LEG_EXCLUDED"
   local ff_tip_zero="$PROOF_LEG_ZERO_EXEC"
+  local tip_outcome=""
+  if [ -n "$FF_TIP_FAILURE_FEEDBACK" ]; then
+    tip_outcome="$(printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" outcome)"
+  fi
+  if [ "$tip_outcome" = error ] || [ "$tip_outcome" = flaky ]; then
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "the runner reported $tip_outcome, not a clean assertion result; see tip.failureFeedback. A result that required a rerun is not a clean pass" "$rels"
+    return $?
+  fi
   if [ "$PROOF_LEG_RC" = 96 ] || [ "$PROOF_LEG_RC" = 97 ] || [ "$PROOF_LEG_RC" = 98 ]; then
     local tipreason="$PROOF_LEG_OUT"
     [ "$PROOF_LEG_RC" = 98 ] && tipreason="the TIP leg's $PROOF_LEG_OUT"
@@ -14906,7 +14933,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   if { [ -z "$FF_GATE_DECL_EXCLUDED" ] || [ -z "$FF_TIP_EXEC" ] \
        || [ "${FF_TIP_EXEC##* }" -eq 0 ]; } \
      && proof_zero_collected "$PROOF_LEG_OUT" "$rels" "$wt"; then
-    local tipzero="the TIP leg collected ZERO tests — the command produced no executed tests, so it proves nothing (the green-on-nothing trap)"
+    local tipzero="the TIP leg supplied no executed-test evidence; check scope, package selection and runner setup. The gate could not measure the declared tests; the cause is undetermined, not evidence that the implementation is wrong"
     if [ "$FF_GATE_SCOPE_KIND" = files ] && [ -n "$FF_TIP_EXEC" ] \
        && [ "${FF_TIP_EXEC##* }" -gt 0 ]; then
       # One file's zero must remain visible even when its honest sibling ran.
@@ -15161,7 +15188,7 @@ FF_DECL
        && ! printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
          python3 "$SKILL_DIR/failure-report.py" has-failures; then
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
-        "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); a file-process boot failure is not a test method. The gate cannot attribute the non-zero exit to failing tests. The run is INCONCLUSIVE, not RED.
+        "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); the cause is undetermined. The runner may not have started; inspect its command and raw output. The gate cannot attribute the non-zero exit to failing assertions.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
       return $?
     fi
@@ -15255,11 +15282,22 @@ FF_STAGE_EOF
   FF_PAR_CMD="$PROOF_LEG_CMD"
   FF_PAR_TAIL="$(printf '%s' "$PROOF_LEG_OUT" | tail -20)"
   FF_PAR_EXEC="$PROOF_LEG_EXEC"
+  FF_PAR_FAILURE_FEEDBACK="$PROOF_LEG_FAILURE_FEEDBACK"
   local ff_par_zero="$PROOF_LEG_ZERO_EXEC"
   local par_out="$PROOF_LEG_OUT"
   # PRUNE FIRST — on every verdict path (behavior: pruned on success AND failure).
   proof_prune_scratch "$wt" "$scratch"
 
+  local parent_outcome=""
+  if [ -n "$FF_PAR_FAILURE_FEEDBACK" ]; then
+    parent_outcome="$(printf '%s' "$FF_PAR_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" outcome)"
+  fi
+  if [ "$parent_outcome" = error ] || [ "$parent_outcome" = flaky ]; then
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "the PARENT runner reported $parent_outcome; setup errors and results requiring a rerun cannot prove red-on-parent. See parent.failureFeedback" "$rels"
+    return $?
+  fi
   if [ "$FF_PAR_RC" = 96 ] || [ "$FF_PAR_RC" = 97 ] || [ "$FF_PAR_RC" = 98 ]; then
     local parreason="$par_out"
     # On a PARENT-leg timeout the cause clause invites the captain to re-run the
@@ -15337,7 +15375,7 @@ NOTE: the parent scratch worktree has been PRUNED, so the directory this leg's r
         "flip-flop INCONCLUSIVE for $t — the TIP leg's runner executed ZERO tests (parent: $zev_par), so neither leg carries evidence about the ticket" "ticket=$t" || :
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
         "the TIP leg ran GREEN while its own runner reported executing ZERO tests (tip: 0, parent: $zev_par) — so this gate has NO evidence about the ticket in either direction: a green on nothing is not a pass, and the parent leg's colour cannot prove work that was never run. Inconclusive is never a pass.
-Nothing is necessarily wrong with the ticket's code. Either this repo's testCommand cannot SEE a test file at the scope it was handed — a filter or glob that matches nothing hands the runner an EMPTY argument list — or the declared file genuinely contains no test. Hand \"\$LCARS_TESTS_DIR\" to the runner directly (\`lcars update --fix-tests\`), or name the ticket's test files the way the existing selection expects.
+The cause is undetermined. Check scope, package selection, skipped tests and runner setup; this is not evidence that the implementation is wrong.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
       return $?
     fi
@@ -15994,8 +16032,17 @@ post_commit_gate() { # ticket
   fi
   # Session 81: provision the fresh post-commit worktree ONCE, before its testCommand
   # re-runs, so it evaluates in the same dependency-complete environment as the red /
-  # full-suite gates. Best-effort: a failure breadcrumbs but never aborts the gate.
-  provision_worktree "$wt" || :
+  # full-suite gates. A failed install is a measurement error, not a code red.
+  local provision_rc=0
+  provision_worktree "$wt" || provision_rc=$?
+  if [ "$provision_rc" -ne 0 ]; then
+    local pdetail="POST-COMMIT GATE — ERROR: could not measure ticket $t; worktree provisioning exited $provision_rc before tests ran. Check worktreeSetupCommand; no implementation verdict was produced."
+    printf '  ✗ %s\n' "$pdetail" >&2
+    [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$pdetail" >"$POST_COMMIT_SIGNAL"
+    POST_COMMIT_SKIPPED_KIND="error"
+    "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+    return 3
+  fi
 
   # S133 (unified worker): the ticket's tests were authored IN-TREE and committed
   # WITH the source in the ONE ticket commit, so they are already present in this
@@ -16071,7 +16118,7 @@ PC_RELS_EOF
   [ "$tamper" = 1 ] && return 4
 
   if [ "$zero" = 1 ]; then
-    local zdetail="POST-COMMIT GATE — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the proof scope was refused, or the runner collected ZERO tests or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
+    local zdetail="POST-COMMIT GATE — ERROR: could not measure — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the proof scope was refused, or the runner supplied no executed-test evidence or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
 $(printf '%s\n' "$out" | tail -12)"
     POST_COMMIT_SKIPPED_KIND="error"
     printf '  ✗ %s\n' "$zdetail" >&2
@@ -16080,6 +16127,14 @@ $(printf '%s\n' "$out" | tail -12)"
   fi
 
   [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
+    local mdetail="POST-COMMIT GATE — ERROR: could not measure a clean assertion result for ticket $t. The runner reported an error or required a rerun; this is not a clean pass or evidence of missing implementation.
+$out"
+    printf '  ✗ %s\n' "$mdetail" >&2
+    [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$mdetail" >"$POST_COMMIT_SIGNAL"
+    POST_COMMIT_SKIPPED_KIND="error"
+    return 3
+  fi
 
   # S84 (gate-worktree-deps): CLASSIFY a runner-STARTUP failure distinctly from a
   # genuine missing-implementation red. If the test runner ITSELF could not launch
@@ -16094,7 +16149,8 @@ $(printf '%s\n' "$out" | tail -12)"
   # and must keep its existing wording. This is diagnosis only — the attempt STILL
   # fails (never a red flipped to green).
   if red_gate_env_failure "$out"; then
-    local edetail="POST-COMMIT GATE — environment not provisioned — the test runner could not start in the gate worktree (missing node_modules/venv or an absent test binary); set \`worktreeSetupCommand\` in .git/lcars/config.json (see \`lcars update\`). This is NOT a missing implementation. Command run: $cmd."
+    local edetail="POST-COMMIT GATE — ERROR: could not measure — environment not provisioned; the runner output indicates a startup/environment problem. Check \`worktreeSetupCommand\` in .git/lcars/config.json. This is NOT a missing implementation. Command run: $cmd.
+$(printf '%s\n' "$out" | tail -12)"
     printf '  ✗ %s\n' "$edetail" >&2
     [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$edetail" >"$POST_COMMIT_SIGNAL"
     return 3
@@ -16261,7 +16317,7 @@ PCTIP_EOF
   [ -n "$(printf '%s' "$out" | grep . || true)" ] \
     && outtail="
 $(printf '%s\n' "$out" | tail -12)"
-  local detail="POST-COMMIT GATE — ticket $t's suite is RED against the COMMITTED branch state (commit ${ref}). The implementation is NOT present on the committed branch: the Implementer reported green from its OWN scratch worktree, but the change never landed (or only an out-of-scope change was committed). The ticket FAILS this worker session — it must land its change on the committed branch to pass.${bothnote} Command run: $cmd. To re-open this ticket and let a fresh worker land it, run: $(reopen_hint "$t")${outtail}"
+  local detail="POST-COMMIT GATE — FAILURE: ticket $t's suite is RED against the COMMITTED branch state (commit ${ref}). This is a failing test result, not evidence that the implementation is absent; the assertion and runner output below are the evidence.${bothnote} Command run: $cmd. To re-open this ticket, run: $(reopen_hint "$t")${outtail}"
   printf '  ✗ %s\n' "$detail" >&2
   [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$detail" >"$POST_COMMIT_SIGNAL"
   return 1
@@ -16338,10 +16394,10 @@ $(cat "$pcsig")"
         # the gate worktree — the environment is UN-PROVISIONED, NOT a missing
         # implementation. Emit a DISTINCT event and die with the env-grounded reason
         # ($why now carries the worktreeSetupCommand wording). The attempt STILL fails.
-        emit_event ticket_env_unprovisioned implement \
-          "ticket $TICKET — environment not provisioned (the test runner could not start in the gate worktree); set worktreeSetupCommand in .git/lcars/config.json" \
+        emit_event ticket_postcommit_error implement \
+          "ticket $TICKET — ERROR: could not measure a clean assertion result in the gate worktree; inspect the recorded provisioning/runner evidence" \
           "ticket=$TICKET" "iterations=$attempts"
-        die "ticket $TICKET could not be re-verified — the test runner could not start in the gate worktree (environment not provisioned); this is NOT a missing implementation. Set worktreeSetupCommand in .git/lcars/config.json.$why"
+        die "ticket $TICKET — ERROR: could not measure a clean assertion result in the post-commit gate; this is NOT evidence of a missing implementation.$why"
         ;;
       4)
         # S133 (declared-edits-aware drift): a COMMITTED test of this ticket no
@@ -16376,9 +16432,9 @@ $(cat "$pcsig")"
         # failure) and say so in the die text.
         local stray; stray="$(stray_edit_note)"
         emit_event ticket_postcommit_red implement \
-          "ticket $TICKET failed the post-commit check — implementation not present on the committed branch${stray:+ (wrong-tree suspect: uncommitted edits found in the main checkout)}" \
+          "ticket $TICKET — post-commit FAILURE: suite is RED on the committed branch; implementation presence is undetermined" \
           "ticket=$TICKET" "iterations=$attempts"
-        die "ticket $TICKET reported green but its suite is RED against the COMMITTED branch state — the implementation is not present on the committed branch (worktree-only green or out-of-scope commit). Result rejected by the post-commit guardrail.$why$stray"
+        die "ticket $TICKET — post-commit FAILURE: its suite is RED against the COMMITTED branch state; this does not establish that the implementation is absent. Result rejected by the post-commit guardrail.$why$stray"
         ;;
     esac
   fi
@@ -16707,8 +16763,32 @@ intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) → output; rc
   while IFS= read -r sc; do
     [ -n "$sc" ] || continue
     scope_cmd="$(proof_scope_command "$cmd" "$sc")"
-    one="$( cd "$run_dir" && LCARS_TESTS_DIR="$sc" bash -c "$scope_cmd" 2>&1 )" || rc=$?
+    local evidence runner feedback outcome observed
+    evidence="$(mktemp -d "${TMPDIR:-/tmp}/lcars-retest.XXXXXX")" || return 7
+    evidence="$(cd "$evidence" && pwd)"
+    runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+      "$LCARS_CFG" "$MISSION_DIR/approved-plan.json" "${5:-${TICKET:-}}")"
+    observed="$(python3 "$SKILL_DIR/failure-report.py" command \
+      "$runner" "$scope_cmd" "$evidence/report.json")"
+    one="$( cd "$run_dir" && LCARS_TESTS_DIR="$sc" bash -c "$observed" 2>&1 )" || rc=$?
+    printf '%s' "$one" >"$evidence/output"
+    feedback="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+      "$runner" "$evidence/report.json" "$run_dir" "$evidence/output" "$rc")"
+    outcome="$(printf '%s' "$feedback" | python3 "$SKILL_DIR/failure-report.py" outcome)"
+    rm -rf "$evidence"
+    case "$outcome" in
+      error) rc=7 ;;
+      flaky) rc=8 ;;
+      unknown)
+        if [ "$rc" -ne 0 ] && ! proof_assertion_failure "$one"; then
+          local executed; executed="$(proof_executed_count_ext "$one")"
+          if [ -z "$executed" ] || [ "${executed##* }" -eq 0 ] \
+             || proof_node_boot_failure "$one"; then rc=7; fi
+        fi ;;
+    esac
     out="${out}${one}
+"
+    [ "$feedback" = '{}' ] || out="${out}measurement feedback: $feedback
 "
     [ "$rc" -eq 0 ] || break
   done <<EOF
@@ -16719,11 +16799,13 @@ EOF
 }
 
 RETEST_FAILED=""     # space-separated ticket ids that failed the last retest
+RETEST_ERRORS=""     # measurement errors, never attributed as regressions
 RETEST_TAMPERED=""   # S133: ids whose COMMITTED test drifted UNDECLARED from the proof snapshot
 RETEST_CAPTURE=""    # caller may point this at a dir to capture per-ticket output
 retest_ticket_suites() { # run_dir  cmd  ordered ticketId...
   local run_dir="$1" cmd="$2"; shift 2
   RETEST_FAILED=""
+  RETEST_ERRORS=""
   RETEST_TAMPERED=""
   local id rc out pkg_rel trun rels scope undecl
   for id in "$@"; do
@@ -16780,9 +16862,12 @@ RT_RELS_EOF
     intree_scopes_for "$run_dir" "$_rrels" >/dev/null
     scope="$INTREE_SCOPES"
     proof_say_scope_kind "$INTREE_SCOPE_KIND" "$INTREE_SCOPE_WHY"
-    out="$(intree_scoped_run "$trun" "$cmd" "$scope" "$_rrels")" || rc=$?
+    out="$(intree_scoped_run "$trun" "$cmd" "$scope" "$_rrels" "$id")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       RETEST_FAILED="${RETEST_FAILED:+$RETEST_FAILED }$id"
+      if [ "$rc" = 6 ] || [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
+        RETEST_ERRORS="${RETEST_ERRORS:+$RETEST_ERRORS }$id"
+      fi
       [ -n "$RETEST_CAPTURE" ] && { mkdir -p "$RETEST_CAPTURE"; printf '%s\n' "$out" >"$RETEST_CAPTURE/$id.log"; }
     fi
   done
@@ -16859,6 +16944,16 @@ full_suite_gate() { # ordered ticketId...
     # original in-tree behaviour, running each suite from $REPO_ROOT.
     RETEST_CAPTURE="$cap" retest_ticket_suites "$REPO_ROOT" "$cmd" "$@" || regressed="$RETEST_FAILED"
   fi
+  if [ -n "$RETEST_ERRORS" ]; then
+    local mdetail="FULL-SUITE GATE — ERROR: could not measure a clean assertion result for ticket(s): $RETEST_ERRORS. A scope/setup error or a result requiring a rerun is not a regression or a clean pass.
+$(cat "$cap"/*.log 2>/dev/null | tail -20)"
+    FULL_SUITE_ENV_FAULT="measurement"
+    emit_event ticket_measurement_error implement "$mdetail"
+    printf '  ✗ %s\n' "$mdetail" >&2
+    [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$mdetail" >"$FULL_SUITE_SIGNAL"
+    rm -rf "$cap"
+    return 1
+  fi
   if [ -z "$regressed" ]; then rm -rf "$cap" 2>/dev/null; return 0; fi
 
   # S84 (gate-worktree-deps): before attributing a cross-ticket REGRESSION, classify
@@ -16919,7 +17014,7 @@ full_suite_gate() { # ordered ticketId...
   # interaction between two changes each built in isolation, or a later ticket are
   # all consistent with the same evidence — and in the 2026-07-27 mission the
   # confident wrong premise sent a worker to the wrong ticket for 8 sessions.
-  local detail="FULL-SUITE GATE — these ticket suite(s) no longer pass against the fully-built repo: ${regressed}. Each is named because ITS OWN recorded tests were re-run and failed, and each was green when its own ticket was built — so something that landed since has broken it. WHICH change is NOT established by this gate (a later ticket, a same-wave sibling built blind to it, or an interaction between changes are all consistent with this evidence). The Mission is NOT shippable until it is resolved. Command run: $cmd."
+  local detail="FULL-SUITE GATE — FAILURE: these ticket suite(s) no longer pass against the fully-built repo: ${regressed}. Each is named because ITS OWN recorded tests were re-run and failed, and each was green when its own ticket was built. WHICH change caused this is NOT established by this gate; timing sensitivity is also possible, and a single run cannot establish flakiness. The Mission is NOT shippable until it is resolved. Command run: $cmd."
   # Harness-gap detection (BUG-019): if any captured failing-suite output mentions a
   # TypeError / undefined-method surface, this is very likely an INCOMPLETE per-ticket
   # MOCK (an earlier ticket's headless browser/host double lacks a method a later
@@ -19491,6 +19586,7 @@ reconcile_escalate() { # diagnosis-text  [design]
 # convenience). Returns 0 (env-blocked: the runner could not start) or 1 (a genuine
 # red the self-heal path may act on).
 reconcile_retest_env_blocked() { # capture-dir-or-log-or-text → 0 if env-blocked
+  [ -z "${RETEST_ERRORS:-}" ] || return 0
   local p="${1:-}" out=""
   if [ -d "$p" ]; then
     out="$(cat "$p"/*.log 2>/dev/null)"
@@ -19513,7 +19609,7 @@ reconcile_retest_env_blocked() { # capture-dir-or-log-or-text → 0 if env-block
 reconcile_retest_env_escalate() { # failed-ids  captured-output
   local ids="$1" cap_out="$2"
   lcars_state_set_string "$STATE" reconcileStatus "env-blocked"
-  local note="Reconcile with $BASE merged CLEANLY, but the re-test could not RUN — the reconcile merge worktree was not provisioned (no node_modules / the testCommand binary was not found), so the mission's ticket suite(s) errored at startup. This is NOT a code conflict. Set \`worktreeSetupCommand\` in .git/lcars/config.json so the retest environment matches the build, then answer the gate — run: $(respond_hint)"
+  local note="Reconcile with $BASE merged CLEANLY, but the re-test returned ERROR: could not measure a clean assertion result. This is NOT evidence of a code conflict. Inspect the captured runner output for setup, scope or rerun evidence; check \`worktreeSetupCommand\` when provisioning failed, then answer the gate — run: $(respond_hint)"
   local qf; qf="$(mktemp)"
   {
     printf '%s\n\nSuite(s) that could not run: %s\n' "$note" "${ids:-all}"
@@ -24795,7 +24891,7 @@ $(cat "$odir/.worker.out" "$odir/.worker.err" 2>/dev/null | tail -10)"
     ffout="$(flip_flop_gate "$TICKET" "$parent_sha" "$REPO_ROOT" 2>&1)" || ffrc=$?
     [ -n "$ffout" ] && printf '%s\n' "$ffout"
     if [ "$ffrc" -ne 0 ]; then
-      local ffv=FAIL; [ "$ffrc" = 2 ] && ffv=INCONCLUSIVE
+      local ffv=FAILURE; [ "$ffrc" = 2 ] && ffv="ERROR — could not measure"
       _tdd_reject flip-flop "$ffv" \
 "$ffout
 $(cat "$tdir/flip-flop.json" 2>/dev/null)"
@@ -25185,7 +25281,7 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
     local out; out="$( cd "$wt" && bash -c "$cmd" 2>&1 )" || rc=$?
     if [ "$rc" -ne 0 ]; then
       emit_event worktree_provision_failed implement \
-        "worktreeSetupCommand exited $rc in $wt — provisioning is best-effort, the gate continues" \
+        "worktreeSetupCommand exited $rc in $wt — provisioning failed; the caller must distinguish measurement error from assertion failure" \
         "rc=$rc"
     fi
   fi
