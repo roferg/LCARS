@@ -7,6 +7,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import subprocess
 from datetime import datetime, timezone
 
 
@@ -196,16 +197,83 @@ def defer(mission, ticket_id, reason, run_script, respond_script):
                         "--answer", "Origin landed; base is ready"]))
 
 
+def defer_bookkeeping(mission, ticket_id, reason):
+    state = load(mission / "state.json")
+    directory = mission / "tickets" / ticket_id
+    if state.get("stage") != "implement":
+        raise ValueError("bookkeeping deferral applies only in Implement")
+    if not (directory / "result.json").is_file() or load(
+            directory / "result.json").get("passed") is not True:
+        raise ValueError("bookkeeping cannot defer unfinished code: a green result is required")
+    root = Path(subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], check=True,
+        capture_output=True, text=True).stdout.strip())
+    sha = (directory / ".commit-sha").read_text().strip()
+    landed = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", sha, state["branch"]],
+        capture_output=True)
+    dirty = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        check=True, capture_output=True, text=True).stdout
+    if landed.returncode or dirty:
+        raise ValueError("bookkeeping cannot defer pending code: recorded commit must "
+                         "be landed and the working tree clean")
+    if state.get("awaitingHuman") and not state.get(
+            "pendingQuestion", "").startswith(f"Ticket {ticket_id} "):
+        raise ValueError("unrelated human gate: answer it before deferring bookkeeping")
+    archive = mission / "bookkeeping" / ticket_id
+    if archive.exists():
+        raise ValueError("bookkeeping already deferred; inspect its archive")
+    follow_id = f"{state['id']}-bookkeeping-{ticket_id}"
+    follow = mission.parent / follow_id
+    if follow.exists():
+        raise ValueError("bookkeeping follow-on already exists")
+    record = {"kind": "bookkeeping", "ticketId": ticket_id, "reason": reason,
+              "landedCommit": sha, "toMission": follow_id,
+              "at": datetime.now(timezone.utc).isoformat()}
+    question = f"Bookkeeping only for {state['id']}/{ticket_id}: {reason}. No code is deferred."
+    next_state = {
+        "id": follow_id, "title": reason, "missionType": "bookkeeping",
+        "stage": "verify", "awaitingHuman": True, "pendingQuestion": question,
+        "bookkeepingFrom": record,
+    }
+    state.setdefault("deferredBookkeeping", []).append(record)
+    state.pop("awaitingHuman", None)
+    state.pop("pendingQuestion", None)
+    archive.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".bookkeeping-", dir=mission) as tmp:
+        staging = Path(tmp)
+        source = staging / "source"
+        source.mkdir()
+        for name in ("pending.json", "state.json"):
+            if (mission / name).exists():
+                shutil.copy2(mission / name, source / name)
+        (source / "deferral.json").write_bytes(encoded(record))
+        destination = staging / "follow"
+        destination.mkdir()
+        (destination / "state.json").write_bytes(encoded(next_state))
+        (destination / "pending.json").write_bytes(encoded(
+            {"stage": "verify", "questions": [question]}))
+        (staging / "state.json").write_bytes(encoded(state))
+        os.rename(source, archive)
+        os.rename(destination, follow)
+        os.replace(staging / "state.json", mission / "state.json")
+    (mission / "pending.json").unlink(missing_ok=True)
+    print(f"BOOKKEEPING DEFERRED: {ticket_id} -> {follow_id}; code and proof gates unchanged")
+
+
 if __name__ == "__main__":
     checking = sys.argv[1:2] == ["--check"]
     try:
-        if checking:
+        if sys.argv[1:2] == ["--bookkeeping"]:
+            defer_bookkeeping(Path(sys.argv[2]), *sys.argv[3:5])
+        elif checking:
             check_eligible(Path(sys.argv[2]), *sys.argv[3:6])
         else:
             defer(Path(sys.argv[1]), *sys.argv[2:6])
     except ValueError as error:
         print(f"lcars run defer-ticket: {error}", file=sys.stderr)
         sys.exit(3 if checking else 1)
-    except (OSError, KeyError, StopIteration, IndexError) as error:
+    except (OSError, KeyError, StopIteration, IndexError, subprocess.CalledProcessError) as error:
         print(f"lcars run defer-ticket: {error}", file=sys.stderr)
         sys.exit(1)

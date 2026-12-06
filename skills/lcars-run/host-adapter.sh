@@ -702,23 +702,37 @@ github_pr_merge() { # [--number <n>] [--head <branch>] [--method <m>]
   command -v "$GH_BIN" >/dev/null 2>&1 || return 1
   local margs=(--"${method:-merge}")
   local merge_head="$sel"
-  case "$merge_head" in
-    lcars/*) : ;;
-    *) merge_head="$(github_pr_view --number "$sel" --head-ref)" ;;
-  esac
+  if [ -z "$head" ] || [ "$sel" != "$head" ]; then
+    case "$merge_head" in
+      lcars/*) : ;;
+      *) merge_head="$(github_pr_view --number "$sel" --head-ref)" ;;
+    esac
+  fi
   github_mission_merge_guard "$merge_head" || return $?
-  "$GH_BIN" pr merge "$sel" "${margs[@]}" >/dev/null 2>&1
+  local landing_gitdir
+  landing_gitdir="$(git rev-parse --git-common-dir)" || return 1
+  "${LCARS_PYTHON_BIN:-python3}" "$(dirname "${BASH_SOURCE[0]}")/work-order.py" \
+    land "$landing_gitdir/lcars/missions" "${merge_head#lcars/}" \
+    "$GH_BIN" pr merge "$sel" "${margs[@]}"
   return $?
 }
 
 github_mission_merge_guard() (
   local head="${1:-}" gitdir
-  case "$head" in lcars/*) ;; *) return 0 ;; esac
+  gitdir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 0
+  case "$head" in
+    lcars/*) ;;
+    *) "${LCARS_PYTHON_BIN:-python3}" "$(dirname "${BASH_SOURCE[0]}")/work-order.py" \
+         admit "$gitdir/lcars/missions" "$head"; return $? ;;
+  esac
   MISSION_ID="${head#lcars/}"
   case "$MISSION_ID" in ''|*/*|.|..) return 0 ;; esac
-  gitdir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 0
   MISSION_DIR="$gitdir/lcars/missions/$MISSION_ID"
-  [ -d "$MISSION_DIR" ] || return 0
+  if [ ! -d "$MISSION_DIR" ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$(dirname "${BASH_SOURCE[0]}")/work-order.py" \
+      admit "$gitdir/lcars/missions" "$MISSION_ID"
+    return $?
+  fi
   . "$(dirname "${BASH_SOURCE[0]}")/merge-guard.sh" || return 1
   refuse_if_open_logged_children
 )
