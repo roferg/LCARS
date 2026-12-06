@@ -3163,8 +3163,7 @@ $d"
 enter_mission_worktree() { # <ref> <stage-label>
   local ref="$1" stage="${2:-}"
   if [ -z "$ref" ] || ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$ref"; then
-    printf '  ⌂ no branch of its own — this Stage reads the checkout it was run from.\n'
-    return 0
+    die "worker-worktree rule: no resolvable mission branch — REFUSING the primary checkout fallback. Re-file or repair the recorded branch before hiring a worker."
   fi
   local wt; wt="$(front_half_wt_path)"
   if ! mkdir -p "$(dirname "$wt")" 2>/dev/null; then
@@ -7852,36 +7851,10 @@ commit_ticket() { # ticket  summary
   # resulting commit OBJECT is recorded to .commit-sha, and cmd_implement
   # cherry-picks it onto the real mission branch SERIALLY in plan order. The
   # scoped-staging discipline and the commit MESSAGE format below are unchanged.
-  if [ -z "${LCARS_TICKET_WORKTREE:-}" ]; then
-    local cur; cur="$("$GIT_BIN" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-    if [ "$cur" != "$branch" ]; then
-      if "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-        "$GIT_BIN" checkout "$branch" >/dev/null 2>&1 \
-          || { COMMIT_NOTE="  ⚠ could not checkout $branch — commit ticket $1 by hand."; return 0; }
-      else
-        # Defense-in-depth (branch-CREATION contamination): cmd_implement already
-        # created the branch up front from the mission's recorded base under the
-        # lock, so this path should be unreachable. If it IS reached, NEVER use
-        # `checkout -b` (which would root the branch at the ambient $REPO_ROOT
-        # HEAD — under concurrency a SIBLING mission's branch). Create it from the
-        # resolved base ref, atomically under the SAME replay mutex, then check it
-        # out. Falls back to the old behaviour only if the base is unresolvable.
-        acquire_replay_lock
-        if ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-          local _bref; _bref="$(mission_base_ref)"
-          [ -n "$_bref" ] && "$GIT_BIN" branch "$branch" "$_bref" >/dev/null 2>&1 || :
-        fi
-        release_replay_lock
-        if "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-          "$GIT_BIN" checkout "$branch" >/dev/null 2>&1 \
-            || { COMMIT_NOTE="  ⚠ could not checkout $branch — commit ticket $1 by hand."; return 0; }
-        else
-          "$GIT_BIN" checkout -b "$branch" >/dev/null 2>&1 \
-            || { COMMIT_NOTE="  ⚠ could not create $branch — commit ticket $1 by hand."; return 0; }
-        fi
-      fi
-    fi
-  fi
+  [ -n "${LCARS_TICKET_WORKTREE:-}" ] \
+    || die "worker-worktree rule: REFUSING to commit in the primary checkout. Run implement-ticket so the worker and its commit use an isolated worktree."
+  [ "$("$GIT_BIN" rev-parse --git-dir)" != "$("$GIT_BIN" rev-parse --git-common-dir)" ] \
+    || die "worker-worktree rule: REFUSING to commit in the primary checkout; a worktree environment variable is not proof of isolation."
 
   # MULTI-SESSION TICKETS (worktree mode). A bounced ticket re-enters the SAME
   # worktree with the prior session's commit as HEAD — `_tdd_reject` clears
@@ -13682,8 +13655,10 @@ PROOF_LEG_MODULES=""
 PROOF_LEG_ZERO_EXEC=""
 # PROOF_LEG_RUN_DIR / PROOF_LEG_RAW_CMD (S308 fix round 2) — the cwd and the
 # repo's own testCommand this js/py leg used, recorded so the CONTROL RUN below
-# can repeat the identical invocation with a different scope. Empty on the
-# native lane, which hands the runner no repo path and has no scope to control.
+# can repeat the configured invocation with a different scope. RAW deliberately
+# excludes the leg's appended reporter/counting flags (PROOF_LEG_CMD has those).
+# Empty on the native lane, which hands the runner no repo path and has no scope
+# to control.
 PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
 proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   local root="$1" rels="$2" first cmd run_dir rc=0 out
@@ -21346,6 +21321,14 @@ worker_failure_clause() { # stage-subdir
 # context-pack case): the adapter never overwrites an already-set LCARS_WORKER_ROLE.
 worker_spawn() { # role outdir prompt
   local role="$1" outdir="$2" prompt="$3"
+  # Context-pack and standalone worker entry points also need isolation.
+  if [ "$("$GIT_BIN" rev-parse --git-dir)" = "$("$GIT_BIN" rev-parse --git-common-dir)" ]; then
+    (
+      enter_mission_worktree "$(json_str "$STATE" branch)" "$role"
+      worker_spawn "$role" "$outdir" "$prompt"
+    )
+    return $?
+  fi
   # The cli id selects the adapter. It is the basename of the worker binary
   # (`claude` in production) — this indirection is the whole point: a future
   # `copilot` binary routes to a copilot adapter case automatically. $LCARS_WORKER_CLI
@@ -24290,9 +24273,17 @@ cmd_implement_ticket() {
   # mission dir ($MISSION_DIR) stays SHARED (locate_mission uses --git-common-dir),
   # so result.json / events.jsonl / .commit-sha are visible to the parent. The
   # parent reads our exit code from .build-rc (written by the EXIT trap) and
-  # applies the stop/flag rules deterministically in plan order. Direct
-  # invocation (no $LCARS_TICKET_WT_BASE) keeps the original in-tree behaviour.
+  # applies the stop/flag rules deterministically in plan order. A direct call
+  # owns the same lifecycle and lands its own successful commit.
+  local standalone_ticket=0
+  if [ -z "${LCARS_TICKET_WT_BASE:-}" ]; then
+    standalone_ticket=1
+    ensure_mission_branch "$(json_str "$STATE" branch)"
+    LCARS_TICKET_WT_BASE="$MISSION_DIR/worktrees"
+    LCARS_TICKET_BRANCH="$(json_str "$STATE" branch)"
+  fi
   if [ -n "${LCARS_TICKET_WT_BASE:-}" ]; then
+    mkdir -p "$(ticket_dir "$TICKET")" || die "could not create the ticket record."
     # Record this build's exit code for the parent, on EVERY exit path (incl. die).
     trap '__brc=$?; printf "%s" "$__brc" >"$(ticket_dir "$TICKET")/.build-rc" 2>/dev/null || :' EXIT
     local __wt
@@ -24303,6 +24294,9 @@ cmd_implement_ticket() {
       REPO_ROOT="$__wt"
       export LCARS_TICKET_WORKTREE="$__wt"
     fi
+    [ -n "$__wt" ] || die "worker-worktree rule: REFUSING the primary checkout fallback for $TICKET."
+    "$GIT_BIN" rev-parse HEAD >"$(ticket_dir "$TICKET")/.commit-base" \
+      || die "could not record the ticket's worktree base."
   fi
 
   # OUT-OF-WORKTREE INPUT READ GRANTS (session 76). Both halves of the adversarial
@@ -24908,6 +24902,25 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
       --mission "$MISSION_ID" --ticket "$TICKET" --result "$rf" 2>&1)" || src_rc=$?
     [ -n "$srout" ] && printf '%s\n' "$srout"
     if [ "$src_rc" -eq 0 ]; then
+      if [ "$standalone_ticket" -eq 1 ]; then
+        local landed_sha; landed_sha="$(cat "$tdir/.commit-sha" 2>/dev/null || true)"
+        if [ -n "$landed_sha" ]; then
+          if ! replay_ticket_commit "$(json_str "$STATE" branch)" "$landed_sha" "$TICKET"; then
+            local replay_reason="$REPLAY_FAIL_REASON" replay_question
+            record_replay_failure "$TICKET" "$replay_reason"
+            replay_question="$(mktemp)"
+            printf 'Ticket %s is built and green but NOT landed: %s\nRelease the branch or resolve the replay cause, then answer this gate and re-run implement-ticket.\n' \
+              "$TICKET" "$replay_reason" >"$replay_question"
+            write_pending "$replay_question" "implement"
+            lcars_state_set "$STATE" awaitingHuman true
+            lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET is green but not landed: $replay_reason"
+            lcars_state_refusal_die "lcars run"
+            gh_relabel "lcars:awaiting-human" ""
+            rm -f "$replay_question"
+            die "$replay_reason"
+          fi
+        fi
+      fi
       rm -f "$sigfile"
       rm -rf "$odir"
       isolated_line "implement($TICKET)" 1
@@ -25240,16 +25253,7 @@ cmd_implement() {
       [ -z "$hard_fail" ] || die "implement-ticket $hard_fail failed — Stage stopped, no advance.$(implement_failure_tail)"
       [ -z "$escalate" ] || exit 0
     else
-      # SERIAL FALLBACK (no mission branch): the original one-at-a-time in-tree
-      # loop, byte-for-byte unchanged — a flagged ticket parks at the gate, a hard
-      # failure stops the Stage non-zero.
-      for t in $pending; do
-        local irc=0
-        LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" bash "$SELF" implement-ticket \
-          --mission "$MISSION_ID" --ticket "$t" || irc=$?
-        [ "$irc" -eq 0 ] || die "implement-ticket $t failed — Stage stopped, no advance.$(implement_failure_tail)"
-        [ "$(json_raw "$STATE" awaitingHuman)" = "true" ] && exit 0
-      done
+      die "worker-worktree rule: REFUSING the primary checkout fallback — Implement has no resolvable mission branch."
     fi
   done
 }
@@ -25296,17 +25300,13 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
 # Create a detached worktree at the mission-branch tip for ONE ticket's build, so
 # concurrent tickets never collide on the shared working tree. The branch itself
 # stays checked out in the main tree; the worktree is DETACHED at its tip.
-make_ticket_worktree() { # base-dir  branch  ticket → echoes the worktree path (empty ⇒ fall back to in-tree)
+make_ticket_worktree() { # base-dir  branch  ticket → echoes the worktree path
   local base="$1" branch="$2" t="$3"
-  # No branch ref (a branch-less / local-only mission, or an unborn HEAD) ⇒ no
-  # worktree; the caller falls back to the original in-tree path. Echo nothing.
-  # This is the ONLY quiet fallback left: with a REAL branch, every failure below
-  # is LOUD (S111). The old `|| return 0` on a failed `worktree add` silently
-  # dropped the whole build into the SHARED clone-root checkout — the Implementer
-  # then edited whatever branch happened to be checked out there (the S110 002
-  # wrong-tree failure; a stale registration from a manual reset was enough to
-  # trigger it).
-  [ -n "$branch" ] && "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" || return 0
+  # No branch and failed creation are both refusals, never in-tree fallbacks.
+  if [ -z "$branch" ] || ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
+    printf 'lcars run: worker-worktree rule — REFUSING the primary checkout fallback: no resolvable mission branch.\n' >&2
+    return 1
+  fi
   local wt="$base/$t"
   if ! mkdir -p "$base" 2>/dev/null; then
     printf 'lcars run: cannot create the worktree base dir %s (path blocked by a file?) — REFUSING the in-tree fallback: a mission with a real branch must build in an isolated worktree, never the shared checkout.\n' "$base" >&2
@@ -25483,6 +25483,19 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
   local branch="$1" sha="$2" t="$3"
   "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
     || { REPLAY_FAIL_REASON="branch $branch does not exist — nothing to land on"; return 1; }
+  local base revisions revision
+  base="$(cat "$(ticket_dir "$t")/.commit-base" 2>/dev/null || true)"
+  [ -n "$base" ] || base="$("$GIT_BIN" merge-base "$branch" "$sha" 2>/dev/null)" \
+    || { REPLAY_FAIL_REASON="cannot resolve ticket $t's replay base"; return 1; }
+  "$GIT_BIN" merge-base --is-ancestor "$base" "$sha" \
+    || { REPLAY_FAIL_REASON="ticket $t's recorded base is not an ancestor of $sha"; return 1; }
+  revisions="$("$GIT_BIN" rev-list --reverse --topo-order "$sha" "^$base")" \
+    || { REPLAY_FAIL_REASON="cannot enumerate ticket $t's commit chain"; return 1; }
+  local picks=()
+  while IFS= read -r revision; do
+    [ -n "$revision" ] && picks+=("$revision")
+  done <<<"$revisions"
+  [ "${#picks[@]}" -gt 0 ] || return 0
   local land="$MISSION_DIR/landing"
   _landing_cleanup() {
     "$GIT_BIN" worktree remove --force "$land" >/dev/null 2>&1 || rm -rf "$land"
@@ -25514,7 +25527,7 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
   # state still exists (BEFORE --abort wipes it), the list of conflicted paths —
   # so a genuine replay failure records WHY instead of discarding it (BUG-051).
   local cp_err
-  cp_err="$( cd "$land" && "$GIT_BIN" cherry-pick --allow-empty "$sha" 2>&1 >/dev/null )" || {
+  cp_err="$( cd "$land" && "$GIT_BIN" cherry-pick --allow-empty "${picks[@]}" 2>&1 >/dev/null )" || {
     local cp_conflicts
     cp_conflicts="$( cd "$land" && "$GIT_BIN" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' )"
     REPLAY_FAIL_REASON="cherry-pick of $sha failed${cp_conflicts:+; conflicted paths: ${cp_conflicts% }}${cp_err:+; git: $(printf '%s' "$cp_err" | tr '\n' ' ')}"

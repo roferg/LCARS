@@ -33,6 +33,44 @@ sequences the Stages; all the thinking happens in the cold workers each Stage
 spawns. The bundled `run.sh` does the spawning, validation, and mechanical
 persistence so it all stays under test.
 
+### The captain's checkout and shared equipment
+
+Every cold worker runs in a Git worktree, including a direct
+`implement-ticket` call and context-pack generation. LCARS never switches the
+captain's primary checkout to a Mission branch or commits worker edits there.
+An absent/unresolvable Mission branch or an unavailable worktree is a
+**worker-worktree rule refusal**, not an in-tree fallback. Repair the recorded
+branch or re-file the Mission. The adapter independently refuses hires in the
+primary checkout, even if a caller bypasses the Stage driver. If the captain's checkout already holds the
+Mission branch, landing refuses and names its holder; the captain must release
+that branch themselves. LCARS does not switch it for them. A direct ticket that
+is green but cannot land parks awaiting-human rather than advancing. Stage failures
+leave the captain's branch, index, and working files untouched.
+
+Ticket worktree bases are recorded before the worker starts. Landing enumerates
+the full ancestor-to-tip commit chain in parent-first order, rather than picking
+only its tip. Existing cumulative ticket squashing remains supported.
+
+**No-synthetic-load rule:** workers may not reproduce a flake by manufacturing
+CPU load: no `yes` spinners, stress generators, or empty unbounded busy loops.
+Run the real failing test instead. CPU-heavy tests and builds are legitimate.
+The adapter appends this instruction and installs a command-time `PreToolUse`
+hook through Claude's `--settings` or Copilot's `--plugin-dir`; denials name
+`no-synthetic-load`. Hook setup failure refuses the hire.
+
+This is a **mistake fence, not a sandbox**. It catches recognized command shapes,
+not determination. A worker can invoke an unrecognized wrapper or put a spinner
+in a script the hook does not inspect; disabled/unhonored CLI hooks also defeat
+it. The adapter tests exercise the actual emitted hook configuration with CLI
+doubles, not a paid live-model measurement of either host's hook enforcement.
+
+The narrowing control intentionally uses **`PROOF_LEG_RAW_CMD`**, the configured
+test command *before* the leg appends reporter/counting flags.
+`PROOF_LEG_CMD` is the decorated, recorded diagnostic invocation; replaying it
+would carry the original selection/reporting into the control. The control
+changes scope through `LCARS_TESTS_DIR` and runs the raw command in
+`PROOF_LEG_RUN_DIR`. Do not diagnose the difference as a missing flag.
+
 ### Health and automatic recovery
 
 Stage is a position, not a pulse. `run.sh health --mission <id>` derives a

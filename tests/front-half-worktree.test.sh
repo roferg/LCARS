@@ -39,7 +39,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d)"
+mkdir -p .s399/tmp
+TMPROOT="$(mktemp -d .s399/tmp/front-half.XXXXXX)"
+TMPROOT="$(cd "$TMPROOT" && pwd)"
 trap 'rm -rf "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
@@ -580,7 +582,7 @@ check "the context source resolves inside the Mission's own tree" \
   'grep -q "stage-tree/$MID/CONTEXT.md" "$r9.prompts"'
 
 # ============================================================================
-# 10. NO BRANCH OF ITS OWN ⇒ NO WORKTREE, SAID OUT LOUD
+# 10. NO BRANCH OF ITS OWN ⇒ REFUSE, NEVER USE THE PRIMARY CHECKOUT
 # ============================================================================
 printf '\n  -- 10. a branch-less Mission degrades honestly --\n'
 r10="$(new_repo)"; seed_mission "$r10" >/dev/null
@@ -591,8 +593,8 @@ park_checkout "$r10" "$SPIKE"
 set_stage "$r10" "$MID" validate
 stage "$r10" "$MID" validate
 check "it says so rather than pretending" \
-  'printf "%s" "$OUT" | grep -q "no branch of its own"'
-check "it falls back to the ambient checkout" '[ "$(rec "$r10" cwd)" = "$r10" ]'
+  'printf "%s" "$OUT" | grep -q "worker-worktree rule"'
+check "it refuses before hiring a worker" '[ "$RC" -ne 0 ] && [ -z "$(rec "$r10" cwd)" ]'
 check "it does not claim a mission tree it never cut" \
   '! printf "%s" "$OUT" | grep -q "mission tree"'
 check "nothing leaked" '[ "$(wt_count "$r10")" -eq 1 ]'
@@ -720,7 +722,7 @@ sed "s|\"branch\": \"$MBRANCH\"|\"branch\": \"lcars/never-created\"|" "$s12d" >"
 park_checkout "$r12d" "$SPIKE"
 set_stage "$r12d" "$MID" validate
 drive "$r12d" "$MID" --step
-check "branch-less: the drive still advanced the Stage" '[ "$RC" -eq 0 ]'
+check "branch-less: the drive refuses rather than using the primary tree" '[ "$RC" -ne 0 ]'
 check "branch-less: the summary line carries NO tree marker" \
   '[ -z "$(drive_tree validate)" ]'
 check "branch-less: nothing in the drive claims a mission tree" \

@@ -308,6 +308,20 @@ lcars-ech grant reapprove --mission <id> --once  # only on the captain's actual 
    **Durable state is `.git/lcars/autopilot.json`, never the transcript** —
    after a context compaction, re-read it first.
 
+`heartbeat install` returning **11 means the crontab heartbeat was NOT
+installed**. The command starts the timerless watcher instead and prints
+`FALLBACK`; inspect `lcars-ech watch status`. On macOS a crontab write may need
+Full Disk Access for the writing terminal/process. A refusal or timeout is not
+installation success; there is no need to manufacture CPU load to diagnose it.
+
+`lcars-ech record delegates.*` is deliberately refused, including `.pid` and
+`.log`. A seat's lifecycle record and its `OPEN` marker have one writer:
+`delegate` / `delegate close`. There is currently **no supported per-seat
+pid/log metadata setter**. Keep the process/log evidence in the run's own
+artifact and refer to it in the seat's `beat`; do not use a broad record edit
+to bypass lifecycle ownership. This is a documented limitation, not a claim
+that runtime metadata is now writable.
+
 Then loop on `lcars-ech next` and follow the heading it names.
 
 **A grant acts, and is ledgered.** A recorded, scoped `reapprove` grant lets
