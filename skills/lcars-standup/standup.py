@@ -19,6 +19,7 @@ from publish import destination as standup_destination, publish
 
 HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
+HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 
 
 def load(path):
@@ -62,6 +63,9 @@ class Record:
 
 
 def collect(root, mission):
+    now = float(os.environ.get("LCARS_WAIT_NOW", datetime.now(timezone.utc).timestamp()))
+    if not math.isfinite(now) or now < 0:
+        raise ValueError("collection clock must be finite non-negative Unix seconds")
     record = Record(root)
     mdir = root / "missions" / mission
     state_path = f"missions/{mission}/state.json"
@@ -321,6 +325,37 @@ def collect(root, mission):
         "openQuestions": {"label": "Open questions", **fact(
             len(questions) if question_sources else None, question_sources)},
     }
+    waits = []
+    for source in states:
+        value = source["value"]
+        if value.get("stage") == "done":
+            continue
+        decision = value.get("awaitingHuman") is True or value.get("prdPending") is True
+        if not decision and value.get("stage") != "verify":
+            continue
+        started = value.get("humanWaitStartedAt")
+        # A parked pre-PRD Mission starts waiting in its creation write.
+        if started is None and value.get("prdPending") is True and recorded_string(value.get("created")):
+            created = datetime.fromisoformat(value["created"].replace("Z", "+00:00"))
+            if created.tzinfo is not None:
+                started = created.timestamp()
+        known = type(started) in (int, float) and math.isfinite(started) and 0 <= started <= now
+        elapsed = now - started if known else None
+        status = ("unknown" if not known else
+                  "overdue" if elapsed >= HUMAN_WAIT_THRESHOLD_SECONDS else "normal")
+        waits.append({
+            "mission": Path(source["path"]).parent.name, "owner": "ECH / captain",
+            "reason": "decision" if decision else "landing",
+            "startedAt": started, "elapsedSeconds": elapsed,
+            "thresholdSeconds": HUMAN_WAIT_THRESHOLD_SECONDS, "status": status,
+            "requiredAction": ("DELEGATE_OR_ESCALATE" if status == "overdue" else
+                               "RECORD_START_OR_ESCALATE" if status == "unknown" else "none"),
+        })
+    right_now["humanWaits"] = {
+        "label": "Waiting on ECH / captain (seconds at collection)",
+        **fact({"measuredMissions": len(states), "waitingMissions": len(waits),
+                "missions": waits}, states),
+    }
     if state.get("awaitingHuman") is True and not question_sources:
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
@@ -373,7 +408,7 @@ def collect(root, mission):
     return {
         "schemaVersion": 1, "mission": mission,
         "identity": fact(mission, [record.source(state_path)]),
-        "collectedAt": datetime.now(timezone.utc).isoformat(),
+        "collectedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "scope": [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
         "goal": goal, "figures": figures,
         "rightNow": right_now, "flow": flow, "work": work, "stages": stages, "gates": gates,
@@ -608,6 +643,20 @@ def main():
         os.replace(pointer, standups / "latest")
         publish(root, args.mission, directory, publish_target)
     print(directory / "index.html")
+    attention = doc["rightNow"]["humanWaits"]["value"]
+    for row in attention["missions"]:
+        if row["status"] == "unknown":
+            print(f"lcars standup: {row['mission']} waiting on {row['owner']}: clock unknown; "
+                  "RECORD_START_OR_ESCALATE; cannot establish age from the record.",
+                  file=sys.stderr)
+    alerts = [row for row in attention["missions"] if row["status"] == "overdue"]
+    for row in alerts:
+        print(f"lcars standup: {row['mission']} waiting on {row['owner']}: "
+              f"{row['elapsedSeconds']} seconds ({row['status']}); "
+              "DELEGATE_OR_ESCALATE: assign an authorized seat now, or escalate "
+              "to the captain; do not bypass approval.", file=sys.stderr)
+    if alerts:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

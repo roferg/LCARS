@@ -57,6 +57,36 @@ A sub-ECH may never mint a sub-ECH. Read `lcars-eeh docs delegation` and
 `lcars-eeh docs orchestration` before you chunk anything — those are the rules and they
 beat any restatement, including this file.
 
+### Seats, attention, and counted probes
+
+Seats own chunks by default, including small independent chunks, within the
+dependency cap. Seats are explicitly exempt from the no-delegation rule:
+that rule does not prohibit subordinate ECH seats. Pin each seat to the work
+order's engine routing; factory workers do not substitute for seats.
+Delegate landing to an authorized seat when you cannot attend; if authority
+is missing, escalate to the captain rather than bypassing an approval gate.
+Do not reserve landing as your own hard gate and leave finished Missions idle.
+
+Read the named Mission's wait seconds on `lcars standup` at every heartbeat.
+At 30 minutes (1800 seconds), its alarm requires delegation or escalation now,
+not another unowned wait. This threshold catches the recorded gaps of 30 minutes
+or more while leaving normal shorter decision waits alone. Landing counts too.
+An unknown start is explicitly unknown, never a zero.
+
+Every probe must report examined, expected, and failed counts, counting actual
+records exercised and successful seeds, not merely empty containers. Check
+seed writes succeeded before measuring. Use `lcars-eeh probe <receipt.json>`
+with integer `examined`, positive `expected`, and integer `failed`.
+Zero examined is EMPTY, never PASS; missing counts or incomplete coverage
+cannot pass. The receipt checks declared measurements, not their truth.
+
+**Reason and cost.** The ECH was the bottleneck for 11.4 hours, with a 6.4-hour
+wait on an already-answered ticket; two finished Missions waited overnight.
+A probe passed on 31 empty lists because every seeded insert was rejected.
+No control proves a live model obeys a written rule: even a rule with a recorded
+64-minute cost was broken anyway. These wording changes are the weakest control;
+the recorded wait metric and counted receipts make omissions visible, not obedience proven.
+
 **You do not hand-write feature code.** Not to save time, not because the change looks
 small, not because you already know what the diff should be. If you find yourself opening a
 source file to implement something, stop: that work belongs in a Mission.

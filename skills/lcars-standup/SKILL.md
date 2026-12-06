@@ -29,6 +29,46 @@ The ECH calls `lcars standup` on the cadence agreed in the brief (recommended:
 2 hours). LCARS never schedules a standup. The separate liveness heartbeat
 remains every 30 minutes.
 
+### Human attention clock
+
+At every heartbeat, collect this same standup and inspect `rightNow.humanWaits`.
+It reports the number of Missions examined and waiting, then names each waiting
+Mission, the responsible role (`ECH / captain`), decision or landing reason,
+start timestamp, elapsed seconds, and the 1800-second threshold. Scope is the
+selected Mission and directly linked Missions, just like the totals.
+
+The shared state writer records `state.humanWaitStartedAt` as Unix seconds
+**when entering** `awaitingHuman`, `prdPending`, or Verify for landing.
+The gate and clock are published together; repeated writes do not restart the
+clock. Clearing the wait clears its clock; a new wait gets a new start.
+The clock also works on the writer's no-Python and audited operator paths.
+`LCARS_WAIT_NOW` injects Unix seconds for deterministic clock drives without
+overloading other verbs' ISO-valued `LCARS_NOW`.
+
+The age is measured at `collectedAt`, not continuously in an open page.
+At **30 minutes (1800 seconds), inclusive**, the snapshot and page still finish,
+but the command prints a named `DELEGATE_OR_ESCALATE` alarm to stderr and exits
+**2**. Assign an authorized seat now, or escalate to the captain; this never
+grants permission to merge. Normal shorter waits exit zero without that alarm.
+Thirty minutes matches the recorded idle-gap boundary and heartbeat, rather than
+crying wolf on every ordinary decision. Verify/landing waits count so finished
+Missions cannot disappear from the attention metric.
+
+An initial pre-PRD Mission is parked in its creation write, so its recorded
+timezone-qualified `created` timestamp supplies that wait's start when no
+explicit wait clock exists. It never uses the first standup's observation time.
+Other legacy/direct-created waits with no recorded start, invalid timestamps, and
+future starts are **unknown**, never fabricated zeroes. They remain visible in
+the page and print `RECORD_START_OR_ESCALATE` without an age-based exit alarm.
+Do not stamp the collection time as if it were the historical start.
+
+No control proves a live model obeys a written rule: a rule with a recorded
+64-minute cost was broken anyway. The wording is the weakest control.
+This metric and its nonzero alarm make waiting visible when collected; they do
+not schedule collection, summon a seat, or prove that an ECH will act.
+
+### Publishing destination
+
 `lcars init` asks for the destination once and records `config.json.standup`.
 Change it with `lcars update --standup <off|file|gist|artifact|viewscreen>`,
 used on its own:
