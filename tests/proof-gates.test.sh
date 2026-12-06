@@ -2916,11 +2916,11 @@ STUB
       bash "$SCRIPT" impl-advance --mission "$MID" 2>&1 )"
   E2E_EV="$m/events.jsonl"
   # The gate must have named the AUTHOR of each round's failing suite.
-  if printf '%s' "$E2E_OUT" | grep -q 'fully-built repo: t-002' \
-     && printf '%s' "$E2E_OUT" | grep -q 'fully-built repo: t-003'; then
+  if grep -q '"type":"selfheal_attribution".*round 1.*attributed to t-002 (authored-failing-suite)' "$E2E_EV" 2>/dev/null \
+     && grep -q '"type":"selfheal_attribution".*round 2.*attributed to t-003 (authored-failing-suite)' "$E2E_EV" 2>/dev/null; then
     ok "Q8a. the fixture really did change owners between rounds (t-002 then t-003)"
   else
-    bad "Q8a. fixture did not produce two different failing owners: $(printf '%s' "$E2E_OUT" | grep -o 'fully-built repo: t-00[0-9]' | tr '\n' ' ')"
+    bad "Q8a. fixture did not produce two different failing owners: $(grep '"type":"selfheal_attribution"' "$E2E_EV" 2>/dev/null | tr '\n' ' ')"
   fi
   grep -q '"type":"selfheal_attribution".*round 1.*attributed to t-002 (authored-failing-suite)' "$E2E_EV" 2>/dev/null \
     && ok "Q8b. round 1's reconcile went to t-002 — the AUTHOR, not t-003 the last built" \
