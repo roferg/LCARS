@@ -175,6 +175,15 @@ file-creation / file-writing tool) containing your result as JSON:
 - `newTests` — repo-relative paths of every test FILE you created.
 - `testEdits` — every PRE-EXISTING test file you changed or deleted, each with a
   reason. Empty array when none.
+- A file fed to a test runner is an **input**, even when named `*.test.*`.
+  Declare it in `testEdits` (also for a new input) with `"role": "fixture"`,
+  a `reason`, and `consumedBy`: a non-empty array naming its declared runnable
+  consumers in `newTests` or ordinary `testEdits`. Do not also put it in
+  `newTests`. Example:
+  `{"path":"tests/fed.test.js","reason":"runner input","role":"fixture","consumedBy":["tests/value.test.js"]}`.
+  Its edit and hash are audited, but it does not become a separate proof leg
+  or satisfy the quality floor. Both flip-flop legs receive the same input
+  bytes, so a missing fixture cannot manufacture the parent's red.
 - `flipFlop` — `"expected"` normally; `"not-applicable"` ONLY for a ticket with
   no testable behaviour change, and then `flipFlopReason` (a plain-language
   sentence) is REQUIRED.

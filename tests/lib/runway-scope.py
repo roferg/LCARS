@@ -1,0 +1,466 @@
+"""Real workspace membership and runner selection, including default mutations."""
+import json
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path.cwd()
+SKILLS = Path(os.environ.get("LCARS_SCOPE_SKILLS", "skills"))
+SCRATCH = Path(".s396")
+TOOLS = SCRATCH / "tools"
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value)
+
+
+def dump(path, value):
+    write(path, json.dumps(value, indent=2) + "\n")
+
+
+def run(args, cwd=Path("."), env=None):
+    return subprocess.run(args, cwd=cwd, env=env, text=True,
+                          capture_output=True, timeout=90)
+
+
+class Scope(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="scope-", dir=SCRATCH)
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.env = dict(os.environ, CI="1", NO_COLOR="1",
+                        LCARS_GH_BIN="true", LCARS_NOTIFY="true",
+                        LCARS_OWNER_ENFORCE="0", LCARS_USAGE_CAPTURE="0",
+                        PYTHONDONTWRITEBYTECODE="1")
+        for key in ("LCARS_TEST_CMD", "LCARS_TESTS_DIR"):
+            self.env.pop(key, None)
+        self.env["TMPDIR"] = str((SCRATCH / "tmp").resolve())
+        for name, file in (("STATE", "lcars-init/lcars-state.sh"),
+                           ("COMMON", "lcars-init/lcars-common.sh"),
+                           ("RENDER", "lcars-status/render.sh")):
+            self.env[f"LCARS_{name}_LIB"] = os.path.relpath(SKILLS / file, self.repo)
+        self.run = os.path.relpath(SKILLS / "lcars-run/run.sh", self.repo)
+        self.call("git", "init", "-q", "-b", "fixture")
+        self.call("git", "config", "user.name", "Scope test")
+        self.call("git", "config", "user.email", "scope@example.invalid")
+        self.call("git", "config", "commit.gpgsign", "false")
+        self.call("git", "config", "core.hooksPath", ".git/hooks")
+        write(self.repo / ".gitignore", ".s396\nnode_modules\nbin\n")
+        for engine in ("claude", "copilot"):
+            path = self.repo / "bin" / engine
+            write(path, '#!/bin/sh\nprintf "%s\\n" "$*" >> .git/worker-calls\nexit 91\n')
+            path.chmod(0o755)
+        self.env["PATH"] = str((self.repo / "bin").resolve()) + ":" + self.env["PATH"]
+        self.addCleanup(lambda: self.assertFalse(
+            (self.repo / ".git/worker-calls").exists(), "unexpected paid worker"))
+        self.md = self.repo / ".git/lcars/missions/m-001"
+        self.env["LCARS_SCOPE_TRACE"] = str((self.repo / ".git/runner-scopes").resolve())
+
+    def call(self, *args):
+        result = run(list(args), self.repo, self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def prepare(self, workspace=True):
+        dump(self.repo / "package.json", {"name": "root", "private": True,
+                                         "packageManager": "pnpm@10.24.0"})
+        if workspace:
+            write(self.repo / "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
+        for name in (("a", "b") if workspace else ("",)):
+            directory = f"packages/{name}/" if name else ""
+            dump(self.repo / (directory + "package.json"), {
+                "name": name or "root", "version": "1.0.0", "private": True,
+                "dependencies": {"a": "workspace:*"} if name == "b" else {},
+            })
+            write(self.repo / (directory + "value.js"), "module.exports = 1;\n")
+            write(self.repo / (directory + "vitest.config.mjs"),
+                  "export default {test: {include: ['tests/*.test.js']}};\n")
+            write(self.repo / (directory + "tests/unrelated.test.js"),
+                  "throw new Error('unrelated file must not run');\n")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "parent")
+        self.parent = self.call("git", "rev-parse", "HEAD").strip()
+        (self.repo / "node_modules").symlink_to(
+            os.path.relpath(TOOLS / "node_modules", self.repo), target_is_directory=True)
+        # This is the real F4 command: removing the package prefix is a no-op
+        # for a sibling's absolute path. Vitest then exits green on no files.
+        modules = "../../node_modules" if workspace else "node_modules"
+        self.cmd = ('printf \'%s\\n\' "$LCARS_TESTS_DIR" >> "$LCARS_SCOPE_TRACE"; '
+                    f'node {modules}/vitest/vitest.mjs run --maxWorkers=1 '
+                    '--no-file-parallelism --passWithNoTests '
+                    '"${LCARS_TESTS_DIR#"$PWD"/}"')
+        dump(self.repo / ".git/lcars/config.json", {
+            "stack": "js", "testRunner": "vitest", "testCommand": self.cmd,
+            "gateTimeout": 30,
+            "worktreeSetupCommand": 'ln -s "$(git rev-parse --git-common-dir)/../node_modules" node_modules',
+        })
+        dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                      "branch": "fixture", "type": "feature"})
+        self.plan = [{
+            "id": "t-001", "title": "Value is two", "description": "Value is two",
+            "acceptanceCriteria": ["Value is two"], "dependencies": [],
+            "estimatedReadLoc": 10, "estimatedTestLoc": 10, "estimatedNewLoc": 1,
+            "rationale": "One behavior", "testFiles": ["packages/a/tests/value.test.js"],
+        }]
+        self.result = {
+            "ticketId": "t-001", "passed": True, "attempts": 1, "summary": "Value",
+            "newTests": ["packages/a/tests/value.test.js"], "testEdits": [],
+            "flipFlop": "expected",
+        }
+
+    def add_test(self, package="a", fixture=False):
+        directory = f"packages/{package}/" if package else ""
+        path = directory + "tests/value.test.js"
+        source = ("import {test, expect} from 'vitest';\n"
+                  "test('value is two', () => expect(require('../value.js')).toBe(2));\n")
+        if fixture:
+            # The outer suite feeds a test-named file to a DIFFERENT real runner.
+            write(self.repo / (directory + "tests/fed.test.js"),
+                  "const {test} = require('node:test');\n"
+                  "const assert = require('node:assert/strict');\n"
+                  "test('fed behavior', () => assert.equal(require('../value.js'), 2));\n")
+            source = """import {test, expect} from 'vitest';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+test('fed runner passes', () => {
+  const child = spawnSync(process.execPath,
+    ['--test', fileURLToPath(new URL('./fed.test.js', import.meta.url))],
+    {encoding: 'utf8'});
+  expect(child.stdout).toContain('fed behavior');
+  expect(child.status).toBe(0);
+});
+"""
+        write(self.repo / path, source)
+        write(self.repo / (directory + "value.js"), "module.exports = 2;\n")
+        return path
+
+    def plan_save(self):
+        dump(self.repo / ".s396/plan.json", self.plan)
+        return run(["bash", self.run, "plan-save", "--mission", "m-001",
+                    "--plan", ".s396/plan.json"],
+                   self.repo, self.env)
+
+    def gate(self):
+        dump(self.md / "approved-plan.json", self.plan)
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        out = self.call("bash", self.run, "flip-flop-gate-test", "--mission",
+                        "m-001", "--ticket", "t-001", "--sha", self.parent)
+        proof = json.loads((self.md / "tickets/t-001/flip-flop.json").read_text())
+        return proof, out
+
+    def committed_gate(self):
+        dump(self.md / "approved-plan.json", self.plan)
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        paths = self.result["newTests"] + [
+            entry["path"] for entry in self.result["testEdits"]]
+        write(self.md / "tickets/t-001/proof-tests.sha256", "".join(
+            hashlib.sha256((self.repo / path).read_bytes()).hexdigest()
+            + "  " + path + "\n" for path in paths))
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "committed proof fixture")
+        return self.call("bash", self.run, "post-commit-gate-test",
+                         "--mission", "m-001", "--ticket", "t-001")
+
+    def test_cross_package(self):
+        self.prepare()
+        self.add_test()
+        sibling = self.add_test("b")
+        self.plan[0]["testFiles"].append(sibling)
+        self.result["newTests"].append(sibling)
+        # Negative control: the actual old invocation is exit 0 on NOTHING.
+        old_env = dict(self.env, LCARS_TESTS_DIR=str((self.repo / sibling).resolve()))
+        old = run(["bash", "-c", self.cmd], self.repo / "packages/a", old_env)
+        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        self.assertIn("No test files found", old.stdout + old.stderr)
+        print("CONTROL old package-a command + package-b path: "
+              "exit 0, No test files found", flush=True)
+        admitted = self.plan_save()
+        self.assertNotEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("cross-package", admitted.stdout + admitted.stderr)
+        self.assertIn("b -> a", admitted.stdout + admitted.stderr)
+        self.assertFalse((self.md / "approved-plan.json").exists())
+        proof, out = self.gate()
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertIn("cross-package", proof["reason"])
+        self.assertNotEqual(proof["tip"]["rc"], 0, proof)
+        self.assertIn("FFRC=2", out)
+
+    def test_single_package(self):
+        self.prepare()
+        self.add_test()
+        # A failing sibling in the same workspace must not enter this proof.
+        # prepare() commits failing unrelated tests in BOTH packages.
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        proof, out = self.gate()
+        self.assertEqual(proof["verdict"], "pass", proof)
+        self.assertEqual(proof["testFiles"], self.result["newTests"])
+        self.assertEqual(proof["executed"]["tip"], "1", proof)
+        self.assertIn("FFRC=0", out)
+
+    def test_fixture_input(self):
+        self.prepare()
+        self.add_test(fixture=True)
+        fixture = "packages/a/tests/fed.test.js"
+        self.result["testEdits"] = [{
+            "path": fixture, "reason": "Input read by the value test",
+            "role": "fixture", "consumedBy": ["packages/a/tests/value.test.js"],
+        }]
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        validated = self.call("bash", self.run, "proof-validate-result-test",
+                              "--result", ".git/lcars/missions/m-001/tickets/t-001/result.json",
+                              "--ticket", "t-001")
+        self.assertIn("PVRC=0", validated)
+        declared = self.call("bash", self.run, "declared-edits-guard-test",
+                             "--mission", "m-001", "--ticket", "t-001",
+                             "--sha", self.parent)
+        self.assertIn("DERC=0", declared)
+        edits = json.loads((self.md / "tickets/t-001/test-edits.json").read_text())
+        self.assertEqual(edits, self.result["testEdits"])
+        proof, out = self.gate()
+        self.assertEqual(proof["verdict"], "pass", proof)
+        self.assertEqual(proof["testFiles"], self.result["newTests"])
+        self.assertEqual(proof["executed"]["tip"], "1", proof)
+        self.assertIn("- 0\n+ 1", proof["parent"]["tail"])
+        self.assertNotIn("ENOENT", proof["parent"]["tail"])
+        invocations = (self.repo / ".git/runner-scopes").read_text().splitlines()
+        self.assertFalse(any(path.endswith("/fed.test.js") for path in invocations),
+                         invocations)
+        self.assertIn("FFRC=0", out)
+
+    def test_no_workspace(self):
+        self.prepare(workspace=False)
+        self.result["newTests"] = [self.add_test(package="")]
+        self.plan[0].pop("testFiles")
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        proof, out = self.gate()
+        self.assertEqual(proof["verdict"], "pass", proof)
+        self.assertEqual(proof["executed"]["tip"], "1", proof)
+        self.assertIn("FFRC=0", out)
+
+    def test_unknown_workspace(self):
+        self.prepare()
+        self.add_test()
+        (self.repo / "pnpm-workspace.yaml").unlink()
+        dump(self.repo / "nx.json", {})
+        admitted = self.plan_save()
+        self.assertNotEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("unrecognised workspace tool", admitted.stdout + admitted.stderr)
+        proof, _ = self.gate()
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertIn("unrecognised workspace tool", proof["reason"])
+        self.assertNotEqual(proof["tip"]["rc"], 0, proof)
+        self.assertEqual(proof["tip"]["cmd"], "", proof)
+
+    def test_unavailable_graph(self):
+        self.prepare()
+        self.add_test()
+        path = self.repo / "bin/pnpm"
+        write(path, "#!/bin/sh\necho 'graph unavailable for this control' >&2\nexit 23\n")
+        path.chmod(0o755)
+        admitted = self.plan_save()
+        self.assertNotEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("pnpm workspace graph failed", admitted.stdout + admitted.stderr)
+        proof, _ = self.gate()
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertIn("graph unavailable for this control", proof["reason"])
+        self.assertEqual(proof["tip"]["cmd"], "", proof)
+
+    def test_plan_requires_scope(self):
+        self.prepare()
+        self.plan[0].pop("testFiles")
+        admitted = self.plan_save()
+        self.assertNotEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("require non-empty testFiles", admitted.stdout + admitted.stderr)
+
+    def test_explicit_no_test_waiver(self):
+        self.prepare()
+        self.plan[0].update(testFiles=[], flipFlop="not-applicable",
+                            flipFlopReason="Documentation only; no testable behavior")
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.result.update(newTests=[], flipFlop="not-applicable",
+                           flipFlopReason=self.plan[0]["flipFlopReason"])
+        proof, out = self.gate()
+        self.assertEqual(proof["verdict"], "skipped", proof)
+        self.assertIn("FFRC=0", out)
+
+    def test_workspace_excludes_package(self):
+        self.prepare()
+        write(self.repo / "pnpm-workspace.yaml", "packages:\n  - packages/a\n")
+        self.plan[0]["testFiles"] = ["packages/b/tests/value.test.js"]
+        admitted = self.plan_save()
+        self.assertNotEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("outside the pnpm workspace graph", admitted.stdout + admitted.stderr)
+        # A nearby package.json alone is not evidence of graph membership.
+        self.add_test("b")
+        self.result["newTests"] = self.plan[0]["testFiles"]
+        proof, _ = self.gate()
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertIn("outside the pnpm workspace graph", proof["reason"])
+
+    def test_fixture_requires_consumer(self):
+        self.prepare()
+        self.result["testEdits"] = [{
+            "path": "packages/a/tests/fed.test.js", "reason": "Input", "role": "fixture",
+        }]
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        output = self.call("bash", self.run, "proof-validate-result-test",
+                           "--result", ".git/lcars/missions/m-001/tickets/t-001/result.json",
+                           "--ticket", "t-001")
+        self.assertIn("PVRC=1", output)
+        self.assertIn("consumedBy", output)
+
+    def test_fixture_alone_not_proof(self):
+        self.prepare()
+        fixture = "packages/a/tests/fed.test.js"
+        write(self.repo / fixture, "assert(true);\n")
+        self.result["testEdits"] = [{
+            "path": fixture, "reason": "Input", "role": "fixture",
+            "consumedBy": self.result["newTests"],
+        }]
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        output = self.call("bash", self.run, "proof-quality-floor-test",
+                           "--mission", "m-001", "--ticket", "t-001",
+                           "--sha", self.parent)
+        self.assertIn("QFRC=1", output)
+
+    def test_committed_cross_package(self):
+        self.prepare()
+        self.add_test()
+        sibling = self.add_test("b")
+        self.result["newTests"].append(sibling)
+        output = self.committed_gate()
+        self.assertNotIn("PCRC=0", output)
+        self.assertIn("cross-package", output)
+
+    def test_committed_fixture(self):
+        self.prepare()
+        self.add_test(fixture=True)
+        fixture = "packages/a/tests/fed.test.js"
+        self.result["testEdits"] = [{
+            "path": fixture, "reason": "Input read by the value test",
+            "role": "fixture", "consumedBy": self.result["newTests"],
+        }]
+        output = self.committed_gate()
+        self.assertIn("PCRC=0", output)
+        invocations = (self.repo / ".git/runner-scopes").read_text().splitlines()
+        self.assertEqual(len(invocations), 1, invocations)
+        self.assertTrue(invocations[0].endswith("/tests/value.test.js"), invocations)
+
+
+def mutations():
+    global SKILLS
+    driver = "lcars-run/run.sh"
+    graph = "lcars-run/workspace-scope.py"
+    inputs = "lcars-run/proof-inputs.py"
+    variants = [
+        ("plan-admits-cross-package", "test_cross_package", driver,
+         'plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || _vrc=$?',
+         'plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || true'),
+        ("leg-ignores-package-graph", "test_cross_package", driver,
+         'if ! scope_error="$(printf', 'if scope_error="$(printf'),
+        ("committed-graph-ignored", "test_committed_cross_package", driver,
+         '"$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || return 6',
+         '"$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || true'),
+        ("committed-fixture-becomes-leg", "test_committed_fixture", driver,
+         '| proof_runnable_paths "$(ticket_dir "$1")/result.json"', '| cat'),
+        ("refuse-valid-package", "test_single_package", graph,
+         'if len(owners) > 1:', 'if len(owners) > 0:'),
+        ("fixture-becomes-proof-leg", "test_fixture_input", inputs,
+         'if path not in inputs:', 'if True:'),
+        ("fixture-not-staged", "test_fixture_input", inputs,
+         'shutil.copy2(tip / path, destination)', 'pass'),
+        ("no-tool-refused", "test_no_workspace", graph,
+         'if not workspace:\n        return None',
+         'if not workspace:\n        raise Refusal("no tool")'),
+        ("unknown-tool-silently-accepted", "test_unknown_workspace", graph,
+         'if not pnpm:', 'if not pnpm:\n        return None\n    if False:'),
+        ("missing-graph-silently-accepted", "test_unavailable_graph", graph,
+         'if result.returncode:', 'if result.returncode:\n        return None\n    if False:'),
+        ("plan-missing-scope-accepted", "test_plan_requires_scope", graph,
+         'if graph is not None or paths is not None:', 'if paths is not None:'),
+        ("honest-no-test-work-refused", "test_explicit_no_test_waiver", graph,
+         'if waived:', 'if False:'),
+        ("nonmember-accepted", "test_workspace_excludes_package", graph,
+         'if missing:', 'if False:'),
+        ("fixture-without-consumer", "test_fixture_requires_consumer", inputs,
+         'raise ValueError(f"fixture {path}: consumedBy must name declared runnable tests")',
+         'pass'),
+        ("fixture-satisfies-quality-floor", "test_fixture_alone_not_proof", inputs,
+         'if path not in inputs:', 'if True:'),
+    ]
+    original = SKILLS
+    with tempfile.TemporaryDirectory(prefix="mutants-", dir=SCRATCH) as tmp:
+        tree = Path(tmp) / "skills"
+        tree.mkdir()
+        for source in original.iterdir():
+            target = tree / source.name
+            if source.name == "lcars-run":
+                shutil.copytree(source, target)
+            else:
+                target.symlink_to(os.path.relpath(source, target.parent),
+                                  target_is_directory=source.is_dir())
+        SKILLS = tree
+        try:
+            control = unittest.TestResult()
+            Scope("test_single_package").run(control)
+            if not control.wasSuccessful():
+                raise RuntimeError(f"unmutated copied tree failed: {control.errors} {control.failures}")
+            print("PASS unmutated copied-tree proof control", flush=True)
+            for name, test, file, old, new in variants:
+                path = tree / file
+                source = path.read_text()
+                if source.count(old) != 1:
+                    raise RuntimeError(f"{name}: mutation target count {source.count(old)}")
+                path.write_text(source.replace(old, new))
+                tick = time.monotonic()
+                result = unittest.TestResult()
+                try:
+                    Scope(test).run(result)
+                finally:
+                    path.write_text(source)
+                if result.testsRun != 1 or len(result.failures) != 1 or result.errors:
+                    raise RuntimeError(f"{name}: survived or equipment broke: "
+                                       f"{result.errors} {result.failures}")
+                print(f"CAUGHT {name} ELAPSED {time.monotonic() - tick:.2f}s", flush=True)
+        finally:
+            SKILLS = original
+    return len(variants)
+
+
+def main():
+    (SCRATCH / "tmp").mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str((SCRATCH / "tmp").resolve())
+    TOOLS.mkdir(exist_ok=True)
+    dump(TOOLS / "package.json", {"private": True, "dependencies": {
+        "vitest": "3.2.4", "pnpm": "10.24.0"}})
+    installed = run(["npm", "install", "--no-audit", "--no-fund", "--silent"], TOOLS)
+    if installed.returncode:
+        raise RuntimeError(installed.stdout + installed.stderr)
+    os.environ["PATH"] = str((TOOLS / "node_modules/.bin").resolve()) + ":" + os.environ["PATH"]
+    suite = (unittest.defaultTestLoader.loadTestsFromNames(
+        sys.argv[1:], module=sys.modules[__name__]) if sys.argv[1:]
+        else unittest.defaultTestLoader.loadTestsFromTestCase(Scope))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        return 1
+    if sys.argv[1:]:
+        return 0
+    count = mutations()
+    print(f"PASS {result.testsRun} behavior controls, {count} mutations, "
+          "1 copied-tree control; workers=0, --model=0", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

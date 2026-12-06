@@ -788,6 +788,18 @@ sequential-wave rule. Two outcomes:
 
 ### STEP 2 — Build each pending ticket (the unified TDD worker + proof gates)
 
+In a pnpm workspace, Plan requires package-local `testFiles` and validates
+membership using the workspace's own package graph. Cross-package declarations
+are refused before execution with a split-ticket reason; old plans and committed
+retests are checked again at their proof boundary. Unknown workspace tools or an
+unavailable graph refuse explicitly. A repo without a workspace tool retains
+its existing single-package narrowing (`testFiles` is optional there).
+
+Runner-fed files can be declared in `testEdits` with `role: "fixture"`,
+`reason`, and `consumedBy` naming declared runnable consumers. They remain in the
+edit/drift audit, but not the runnable proof set or quality floor. The parent
+leg receives the same fixture bytes as the tip, without renaming the input.
+
 For each pending ticket the current wave lists, run the **implement-ticket**
 driver. **Do not write tests or implement anything yourself** — the driver
 spawns ONE cold **unified TDD worker** (fed the ticket from
@@ -840,6 +852,12 @@ around them (see vision.md → *Implement*):
   normal runner output. `testCommand` must invoke that runner directly, or use a
   dispatcher that forwards its trailing arguments; compound commands should
   use such a dispatcher. The gate does not guess the runner from output.
+  Reporter arguments are appended to the **end** of `testCommand`. Readiness
+  parses that same adapted command, not the bare string; a bare `case … esac`
+  must be moved into a dispatcher. A ticket inheriting a runner that disagrees
+  with imports or the package test script gets a loud **TEST RUNNER MISMATCH**
+  warning even if a local reporter plugin absorbs the foreign flags. Declare
+  the ticket's runner explicitly; the gate never silently switches runners.
 
   On a failed TIP invocation, `tip.failureFeedback` records every reported
   failed test's name, file, line and assertion/error, without a line-window
@@ -854,7 +872,22 @@ around them (see vision.md → *Implement*):
   pre-run refusals use explicitly labelled raw feedback:
   **"failures could not be extracted; this is the raw tail."** The reason and
   raw tail accompany that notice; this never claims extraction or "no failures".
-  A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
+  A dead runner yields **ERROR — could not measure**, not a test failure or a
+  pass. `flip-flop.json` adds `outcome: error|failure|pass|skipped`; its legacy
+  `verdict: inconclusive|fail|pass|skipped` remains for existing consumers.
+  Structured records preserve `kind: error|failure` (including JUnit's actual
+  element kind); setup errors and timeouts cannot prove assertion failure.
+  An honest assertion red remains **FAILURE**, including in committed and
+  full-suite checks. A committed red does not prove that code is absent.
+  Both proof legs retain structured feedback when available.
+
+  Playwright result history and Vitest's invocation-local retry reporter record
+  reruns. Jest's reported invocation count is also read, but has not been
+  exercised live here. A green that required a rerun records `outcome: flaky`
+  with its count in the leg's feedback and blocks a clean gate pass. Failure
+  to read requested retry evidence is an error, never a clean pass. These are
+  observed retries, not a flakiness prediction: one green run establishes no
+  timing-sensitive guarantee, and no automatic rerun erases a prior result.
   Reporter files are invocation-local and removed after extraction.
 
   **Playwright webServer isolation (S389).** Declared Playwright scoped legs
