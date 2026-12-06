@@ -788,6 +788,18 @@ sequential-wave rule. Two outcomes:
 
 ### STEP 2 — Build each pending ticket (the unified TDD worker + proof gates)
 
+In a pnpm workspace, Plan requires package-local `testFiles` and validates
+membership using the workspace's own package graph. Cross-package declarations
+are refused before execution with a split-ticket reason; old plans and committed
+retests are checked again at their proof boundary. Unknown workspace tools or an
+unavailable graph refuse explicitly. A repo without a workspace tool retains
+its existing single-package narrowing (`testFiles` is optional there).
+
+Runner-fed files can be declared in `testEdits` with `role: "fixture"`,
+`reason`, and `consumedBy` naming declared runnable consumers. They remain in the
+edit/drift audit, but not the runnable proof set or quality floor. The parent
+leg receives the same fixture bytes as the tip, without renaming the input.
+
 For each pending ticket the current wave lists, run the **implement-ticket**
 driver. **Do not write tests or implement anything yourself** — the driver
 spawns ONE cold **unified TDD worker** (fed the ticket from

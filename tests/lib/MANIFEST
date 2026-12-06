@@ -61,6 +61,7 @@
 100755 tests/lib/real-worker.sh                     exercised  real-worker-resolution
 100644 tests/lib/runway-behaviour.py                exercised  runway-behaviour — real Playwright, pnpm and dispatcher gate controls
 100644 tests/lib/runway-postmortem.py               exercised  runway-postmortem — structured failure handoff and default broken variants
+100644 tests/lib/runway-scope.py                    exercised  runway-scope — real workspace scope, fixture roles and default mutations
 100644 tests/lib/test-runner-declaration.py          exercised  test-runner-declaration — supported declaration and merge-time inference controls
 100644 tests/lib/webserver-isolation.py             exercised  webserver-isolation — real parallel worktrees and default port-collision mutations
 100755 tests/lib/shims/align-heal-faultinj/copilot  exercised  lcars-worker-guard

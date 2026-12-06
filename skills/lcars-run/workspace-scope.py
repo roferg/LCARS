@@ -1,0 +1,131 @@
+"""Validate the single-package proof contract against workspace membership."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+class Refusal(ValueError):
+    pass
+
+
+def safe_path(value):
+    if (not isinstance(value, str) or not value or value.startswith(("/", "~"))
+            or "\\" in value or any(ord(c) < 32 for c in value)
+            or any(part in ("", ".", "..", ".git") for part in value.split("/"))):
+        raise Refusal(f"unsafe test path {value!r}")
+    return value
+
+
+def membership(root):
+    manifest = root / "package.json"
+    package = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    pnpm = (root / "pnpm-workspace.yaml").is_file()
+    workspace = (pnpm or "workspaces" in package
+                 or any((root / name).exists() for name in
+                        ("nx.json", "lerna.json", "rush.json", "turbo.json")))
+    if not workspace:
+        return None
+    if not pnpm:
+        raise Refusal("unrecognised workspace tool: no pnpm-workspace.yaml; "
+                      "LCARS cannot validate this package graph. No proof ran. "
+                      "Use a supported pnpm workspace or add a graph adapter.")
+    try:
+        result = subprocess.run(
+            ["pnpm", "--recursive", "list", "--depth", "-1", "--json"],
+            cwd=root, text=True, capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refusal(f"pnpm workspace graph unavailable: {error}") from error
+    if result.returncode:
+        raise Refusal(f"pnpm workspace graph failed: {result.stderr.strip()}")
+    nodes = json.loads(result.stdout)
+    if not isinstance(nodes, list) or not nodes:
+        raise Refusal("pnpm workspace graph returned no packages")
+    graph = {}
+    for node in nodes:
+        directory = Path(node["path"]).resolve()
+        if not directory.is_relative_to(root):
+            raise Refusal(f"workspace package outside repository: {directory}")
+        data = json.loads((directory / "package.json").read_text())
+        name = data.get("name")
+        if not isinstance(name, str) or not name or name in graph:
+            raise Refusal("workspace graph requires unique non-empty package names")
+        dependencies = set()
+        for field in ("dependencies", "devDependencies", "optionalDependencies",
+                      "peerDependencies"):
+            dependencies.update(data.get(field, {}))
+        graph[name] = (directory.relative_to(root).as_posix(), dependencies)
+    return graph
+
+
+def owner(root, path):
+    directory = (root / safe_path(path)).parent
+    while directory != root:
+        if (directory / "package.json").is_file():
+            return directory.relative_to(root).as_posix()
+        directory = directory.parent
+    return "."
+
+
+def validate(root, paths, graph):
+    if not isinstance(paths, list) or not paths:
+        raise Refusal("workspace tickets require non-empty testFiles at Plan time; "
+                      "declare runnable tests, not fixtures")
+    owners = {owner(root, path) for path in paths}
+    if graph is not None:
+        members = {value[0] for value in graph.values()} | {"."}
+        missing = owners - members
+        if missing:
+            raise Refusal("testFiles name packages outside the pnpm workspace graph: "
+                          + ", ".join(sorted(missing)))
+    if len(owners) > 1:
+        edges = [] if graph is None else [
+            f"{name} -> {dep}" for name, (_, deps) in graph.items()
+            for dep in sorted(deps) if dep in graph]
+        raise Refusal("cross-package test declaration cannot run from one package root: "
+                      + ", ".join(sorted(owners))
+                      + ". Split the proof into package-local tickets; LCARS will not "
+                      "strip a sibling path and accept an empty run."
+                      + (" Workspace dependency edges: " + ", ".join(edges) if edges else ""))
+
+
+def main():
+    action, directory, *args = sys.argv[1:]
+    if action == "committed":
+        repo = subprocess.run(
+            [os.environ.get("LCARS_GIT_BIN", "git"), "-C", directory,
+             "rev-parse", "--show-toplevel"],
+            text=True, capture_output=True, check=True)
+        root = Path(repo.stdout.strip()).resolve()
+        validate(root, [path for path in sys.stdin.read().splitlines() if path],
+                 membership(root))
+        return
+    root = Path(directory).resolve()
+    graph = membership(root)
+    if action == "plan":
+        plan = json.loads(Path(args[0]).read_text())
+        for ticket in plan:
+            paths = ticket.get("testFiles")
+            reason = ticket.get("flipFlopReason")
+            waived = (paths == [] and ticket.get("flipFlop") == "not-applicable"
+                      and isinstance(reason, str) and bool(reason.strip()))
+            if waived:
+                continue
+            if graph is not None or paths is not None:
+                try:
+                    validate(root, paths, graph)
+                except Refusal as error:
+                    raise Refusal(f"ticket {ticket.get('id')}: {error}") from error
+    elif action == "leg":
+        validate(root, [path for path in sys.stdin.read().splitlines() if path], graph)
+    else:
+        raise Refusal(f"unknown workspace scope action: {action}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"proof scope refused: {error}", file=sys.stderr)
+        sys.exit(1)

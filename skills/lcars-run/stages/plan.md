@@ -23,6 +23,20 @@ tickets. **Every ticket must be:**
   criterion that an independent test suite can fully specify.
 - **Titled in the imperative** — "Add XP trigger for video completions".
 
+**Workspace proof scope.** In a pnpm workspace, every ticket must declare
+`testFiles`: a non-empty array of repo-relative runnable test paths (including
+planned new tests). Plan admission checks these paths against the package graph
+returned by `pnpm --recursive list --depth -1 --json`. The current proof runner
+uses one package root: a declaration spanning graph nodes is refused with its
+package roots and dependency edges. Split that proof into package-local tickets;
+do not try to filter a sibling's test from the first package. Fixture inputs are
+not runnable tests and do not belong in `testFiles`. An unrecognised workspace
+tool or unavailable graph is an explicit refusal, not permission to guess.
+Without a workspace tool, `testFiles` remains optional and existing
+single-package proofs keep their current narrowing. For work with no testable
+behavior, `testFiles: []` is legal only beside `flipFlop: "not-applicable"` and
+a non-blank `flipFlopReason`; the existing audited no-test waiver still applies.
+
 **Acceptance criteria must be OBJECTIVE — split out human judgment.** Write
 each criterion so a machine can check it: placement in a named container,
 visibility rules, state transitions, persistence, stated properties

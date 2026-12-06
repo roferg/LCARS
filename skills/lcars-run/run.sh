@@ -5511,6 +5511,10 @@ cmd_plan_save() {
       "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
   fi
   if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
+      plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
     # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
     # half-formed plan is never failed twice for the same thing, and so a
     # missing-field message is never buried under a page of seam advice.
@@ -10936,7 +10940,12 @@ proof_snapshot_tests() { # ticketId  tree
 proof_snapshot_rels() { # ticketId → relpaths (newline)
   local snap h rel; snap="$(ticket_dir "$1")/proof-tests.sha256"
   [ -f "$snap" ] || return 0
-  while read -r h rel; do [ -n "$rel" ] && printf '%s\n' "$rel"; done <"$snap"
+  while read -r h rel; do [ -n "$rel" ] && printf '%s\n' "$rel"; done <"$snap" \
+    | proof_runnable_paths "$(ticket_dir "$1")/result.json"
+}
+
+proof_runnable_paths() { # result-file; stdin paths → runnable paths only
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" filter "$1"
 }
 
 # Echo every recorded test relpath of <ticket> whose content under <tree> no
@@ -13729,6 +13738,15 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
     # js/py: the S87 scoped run — LCARS_TESTS_DIR points at the single declared
     # file, their exact common-ancestor directory, or (S308) each declared file
     # in turn, invoked from the tests' own package.
+    local scope_error
+    if ! scope_error="$(printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
+      "$SKILL_DIR/workspace-scope.py" leg "$root" 2>&1)"; then
+      rm -f "$gof"
+      PROOF_LEG_RC=96
+      proof_leg_refused_scope "$rels" workspace "$scope_error"
+      PROOF_LEG_OUT="$scope_error"
+      return 0
+    fi
     cmd="$(resolve_test_cmd)"
     if [ -z "$cmd" ]; then
       rm -f "$gof"
@@ -14805,7 +14823,8 @@ flip_flop_gate() { # ticket parent-sha worktree
     return $?
   fi
 
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing)"
+  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
+    | proof_runnable_paths "$resf")"
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
       "no new/changed test file in the diff vs $parent — there is nothing to flip, so fail-first cannot be proven" ""
@@ -15219,6 +15238,14 @@ ${PROOF_DECL_FIX:-$PROOF_DECL_FIX_RENAME}" "$rels"
   done <<FF_STAGE_EOF
 $FF_PAR_SOURCES
 FF_STAGE_EOF
+  # Feed the SAME fixture bytes to both legs; an absent input is not a red.
+  if ! "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" \
+    stage "$resf" "$wt" "$scratch"; then
+    proof_prune_scratch "$wt" "$scratch"
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "could not stage declared fixture inputs for the parent leg" "$rels"
+    return $?
+  fi
   proof_scoped_leg_run "$scratch" "$rels"
   # `ran` is the honest fact, not "we got this far": 96/97 are the sentinels for
   # "the run could not even be CONSTRUCTED" (no testCommand, no native target, a
@@ -15501,7 +15528,8 @@ except Exception:
     d = {}
 edits = [e for e in (d.get("testEdits") or []) if isinstance(e, dict) and e.get("path")]
 with open(sys.argv[2], "w") as f:
-    json.dump([{"path": e.get("path"), "reason": e.get("reason", "")} for e in edits], f, indent=2)
+    json.dump([{k: e[k] for k in ("path", "reason", "role", "consumedBy") if k in e}
+               for e in edits], f, indent=2)
     f.write("\n")
 ' "$1" "$2" 2>/dev/null
 }
@@ -15699,6 +15727,7 @@ def bad(e):
 if not isinstance(te, list) or any(bad(e) for e in te):
     print("proof-gate: result.json REJECTED — \"testEdits\" must be an array of {path, reason} objects (both non-empty strings)."); sys.exit(1)
 ' "$f" 2>&1)" || { printf '%s\n' "$structerr" >&2; return 1; }
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" validate "$f" || return 1
   return 0
 }
 
@@ -15713,7 +15742,8 @@ proof_quality_floor() { # ticket parent-sha worktree → 0 ok/waived, 1 fail
   if [ "$ffv" = "not-applicable" ]; then
     return 0
   fi
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing)"
+  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
+    | proof_runnable_paths "$resf")"
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     printf 'proof-gate: QUALITY FLOOR — ticket %s has NO new/changed test file in its diff vs %s; at least one is required unless the result declares flipFlop "not-applicable" (with a reason).\n' \
       "$t" "$parent" >&2
@@ -16021,8 +16051,8 @@ PC_RELS_EOF
           out="$(proof_committed_python_run "$wt" "$_pcrels")" || rc=$?
           [ "$rc" = 6 ] && zero=1
         else
-          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope")" || rc=$?
-          if proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
+          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope" "$_pcrels")" || rc=$?
+          if [ "$rc" = 6 ] || proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
         fi
         if printf '%s\n' "$out" | grep -q '^ImportError: Start directory is not importable:'; then
           zero=1
@@ -16041,7 +16071,7 @@ PC_RELS_EOF
   [ "$tamper" = 1 ] && return 4
 
   if [ "$zero" = 1 ]; then
-    local zdetail="POST-COMMIT GATE — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the runner collected ZERO tests or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
+    local zdetail="POST-COMMIT GATE — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the proof scope was refused, or the runner collected ZERO tests or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
 $(printf '%s\n' "$out" | tail -12)"
     POST_COMMIT_SKIPPED_KIND="error"
     printf '  ✗ %s\n' "$zdetail" >&2
@@ -16179,7 +16209,7 @@ PCTIP_EOF
           if [ "$(proof_python_command "$cmd" "")" != "$cmd" ]; then
             tout="$(proof_committed_python_run "$twt" "$tpresent")" || trc=$?
           else
-            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope")" || trc=$?
+            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope" "$tpresent")" || trc=$?
           fi
           # GREEN ON NOTHING: the same guard every other proof leg applies. A
           # tip run that SELECTED nothing is not evidence that anything landed.
@@ -16669,8 +16699,11 @@ intree_scope_for() { # tree  rels(newline) → one scope
 # Run <cmd> once per SCOPE from <run_dir>, `&&`-style: stop at the first failing
 # scope and return its rc. Echoes the combined output of the invocations that
 # ran. Directory scopes keep the original command byte-identical.
-intree_scoped_run() { # run_dir cmd scopes(newline) → output; rc = first failure
+intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) → output; rc = first failure
   local run_dir="$1" cmd="$2" scopes="$3" out="" one sc scope_cmd rc=0
+  # Old proof snapshots and later edits must obey the same package boundary.
+  printf '%s\n' "$4" | "${LCARS_PYTHON_BIN:-python3}" \
+    "$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || return 6
   while IFS= read -r sc; do
     [ -n "$sc" ] || continue
     scope_cmd="$(proof_scope_command "$cmd" "$sc")"
@@ -16747,7 +16780,7 @@ RT_RELS_EOF
     intree_scopes_for "$run_dir" "$_rrels" >/dev/null
     scope="$INTREE_SCOPES"
     proof_say_scope_kind "$INTREE_SCOPE_KIND" "$INTREE_SCOPE_WHY"
-    out="$(intree_scoped_run "$trun" "$cmd" "$scope")" || rc=$?
+    out="$(intree_scoped_run "$trun" "$cmd" "$scope" "$_rrels")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       RETEST_FAILED="${RETEST_FAILED:+$RETEST_FAILED }$id"
       [ -n "$RETEST_CAPTURE" ] && { mkdir -p "$RETEST_CAPTURE"; printf '%s\n' "$out" >"$RETEST_CAPTURE/$id.log"; }
