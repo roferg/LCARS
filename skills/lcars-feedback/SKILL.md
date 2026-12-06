@@ -1,12 +1,12 @@
 ---
 name: lcars-feedback
 description: >-
-  Send an LCARS Mission back to Align with the captain's feedback — the
+  Send an LCARS Mission back to Research with the captain's feedback — the
   Verify feedback loop. Appends the note to the Mission's feedback.md (a
-  durable, accumulating history), resets the stage to `align`, and moves the
-  GitHub label to `lcars:align`, keeping prior planning artifacts
+  durable, accumulating history), appends the correction to the PRD, resets the
+  stage to `research`, and moves the GitHub label to `lcars:research`, keeping prior planning artifacts
   (PRD, research, validated/approved plans) but clearing implement results so the next `lcars run`
-  re-enters Align with the full history. Use when the captain runs `lcars
+  re-enters Research headlessly with the full history. Use when the captain runs `lcars
   feedback <mission-id> "<feedback>"`, or asks to send a Mission back /
   reject it with changes / re-align it after reviewing it in Verify.
 ---
@@ -32,10 +32,10 @@ bash ~/.claude/skills/lcars-feedback/feedback.sh \
 1. **Appends the note to `feedback.md`** — a growing, stamped history, never
    overwritten, so a Mission bounced back more than once keeps every note in
    order.
-2. **Resets the stage to `align`** in `state.json`.
-3. **Moves the GitHub label to `lcars:align`** — removes whatever stage label
+2. **Appends the correction to `prd.md` and resets the stage to `research`** in `state.json`.
+3. **Moves the GitHub label to `lcars:research`** — removes whatever stage label
    the card carried (and any `lcars:awaiting-human` overlay) and adds
-   `lcars:align`, so the card returns to the Align column.
+   `lcars:research`, so the card returns to the Research column.
 4. **Mirrors the history to the issue as ONE living comment** — a
    `## Verify feedback` comment, created on the FIRST send-back and edited in
    place on every one after, carrying `feedback.md` verbatim. So the issue shows
@@ -53,18 +53,14 @@ Implement cannot advance to Verify, and a new PR cannot open, until that tip
 changes. Refusals name the rejected SHA, its commit age, and the remedy:
 implement the feedback and commit new work on the mission branch. An absent
 `rejectedTip` means no measurement and adds no gate to a first-time mission.
-Logged-bug send-back retains its existing Plan reset and does not record this key.
+Logged-bug send-back re-enters grounding Research and does not record this key.
 
-## Re-entering Align with the full history
+## Re-entering Research with the full history
 
-When the next `lcars run <id>` finds the Mission at `align` **with a
-`feedback.md` present**, that is the signal to **re-enter Align** (not jump
-straight to Research): re-grill against the existing `prd.md` *and* the
-accumulated `feedback.md`, fold the captain's notes in, rewrite `prd.md`, and
-only then carry on to Research. The whole point of keeping the prior artifacts
-is that Align resumes with the full context rather than starting cold. (See the
-`lcars-run` skill's dispatch for how `align` + `feedback.md` routes back to
-Align.)
+The next `lcars run <id>` advances Research without another interview. The
+captain or authorised ECH has already supplied the correction, and Research
+reads it in `prd.md`; `feedback.md` retains every stamped note. Sending work
+back is not a new permission question or an interactive Align session.
 
 ## Guards & failure modes
 
@@ -76,8 +72,8 @@ Align.)
 
 ## Report
 
-Tell the captain the note is recorded, that the Mission is back at **Align**
-with its full history intact, and that `lcars run <id>` will re-enter Align.
+Tell the captain the note is recorded and the Mission is back at **Research**
+with its full history intact, ready to advance headlessly.
 
 ## Implementation
 

@@ -14,6 +14,29 @@ reading the spec, one alignment round, briefs, answering grills, judging live
 checks, writing bug PRDs and the merge call. Everything sequenceable is
 `lcars-ech`, which spends nothing.
 
+**Receive the captain's authority, do not ask for it twice.** `lcars brief`
+already asks whether to merge or wait. Start with its structured record:
+`lcars-ech init --spec <saved-spec> --work-order <fields.work-order.json>`.
+Record each selected Mission with `record missions.<milestone>.id <mission-id>`
+before driving it. The grant covers those scoped Missions and their logged
+children, not unrelated work merely because another job is active.
+Permission is for **this work order only**; a run can last days, so one yes
+can cover a week, but it ends with this job and is never a standing repo default.
+`merge` authorises the ECH to answer the stage gates a human would, approve
+finished work, land it when checks are green, reapprove a green reconciliation
+on its recorded live evidence, and send work back for changes. `wait` opens the
+PR and stops for the captain; it does not authorise merging through another verb.
+Money, making anything public, and a spec deviation an ADR cannot cover still
+stop and ask. Send-back re-enters Research with the correction appended to the
+PRD, not a new Align interview.
+
+The factory binds that record to Missions as it drives them. Its child calls
+carry `LCARS_ECH_CALLER=main`, or the delegate's `LCARS_ECH_AS` identity;
+`approve`, `answer`, `respond` and `feedback` check the actual caller and the
+matching live job before deciding. Do not strip those variables from child
+calls. `record` cannot mint or change this permission; a new `init` replaces
+the job, and an old Mission cannot borrow the new job's grant.
+
 > This is **not** a fix loop. The ECH never edits the LCARS source. If it
 > hits an LCARS bug it works around it with another verb and ledgers it, or it
 > stops and asks. Fixing LCARS is `lcars eeh` § 2, under `ORCHESTRATION.md`.
@@ -413,15 +436,17 @@ captain can answer in a word:
 3. **Where it deploys**, and what "live" means for this product. Record it —
    there is a key for it: `lcars-ech record deploy '{"where":"…","liveMeans":"…"}'`.
 4. **What to do if LCARS itself breaks** — the default is *stop and report*.
-5. **The pre-authorisations** (§ 7): may `land` give the specific
-   `--reapprove` sign-off after LCARS reconciles green? Record an actual grant
-   with `lcars-ech grant reapprove`; never infer one from general encouragement.
-   May live checks write to the product repo? Both default to **no**.
+5. **The work-order authority** (§ 7): read Brief's existing `merge_policy`;
+   do not ask the same permission again. `merge` includes green `--reapprove`;
+   `wait` opens the PR and stops. This permission is for this work order only;
+   a run can last days, and the next job never inherits it. Permission for live
+   checks to write to the product repo remains separate and defaults to **no**.
 
 Then write it all down and start:
 
 ```bash
 lcars-ech init --spec <path-or-url> --scope M0,M1,M2 --engine copilot \
+  --work-order <fields.work-order.json> \
                   --deadline 2026-10-01T07:00:00-07:00
 lcars-ech record latitude.allowed '[ … ]'     # his words, not the defaults
 lcars-ech record liveTargets '{"host":"…","owners":["…"]}'
@@ -1252,7 +1277,7 @@ So `land` re-reads the Mission's own `state.json` and claims it landed only when
 the stage is really `done`.
 
 **A grant acts, and is ledgered.** At `verify` with
-`reconcileStatus=awaiting-reapprove`, a matching recorded `reapprove` grant
+`reconcileStatus=awaiting-reapprove`, this live work order's `merge` permission
 lets `land` run **only** `approve.sh --mission <id> --reapprove`, without
 re-asking. The hologram must have recorded its own live-check pass with an
 existing evidence path first. The attempt writes a `decisions.jsonl` line
@@ -1260,22 +1285,21 @@ with its grant id, mission, exact command and argv, output, exit code,
 command-output evidence path and live-evidence path. It continues to hygiene
 only if LCARS actually records `done`.
 
-**An ungranted refusal raises one pre-staged question and stops that milestone.**
-Without a matching grant, the existing behaviour stays: **no** hygiene,
-**no** `merged` ledger line, the four-field question naming `--reapprove`,
-and exit **10**. Reapprove is still the captain's sign-off; a recorded grant
-is how he authorises the hologram to give that specific sign-off for him.
+**No second permission question.** The job's `merge` grant covers reapproval,
+but not missing live evidence or a merits refusal. Those refusals still stop
+that milestone without hygiene or a `merged` ledger line. `wait` leaves the PR
+open; a missing, mismatched or ended work order cannot authorise landing.
 
 ### Record the authority, not a promise to ask faster
 
-Only record a grant the captain actually gave. Never mint one for yourself,
+Receive the saved work order with `init --work-order`. Only record a grant the
+captain actually gave. Never mint one for yourself,
 infer one from Number One's recommendation, or confuse a grant with engine
 tool permissions.
 
-```bash
-lcars-ech grant reapprove --mission <mission-id> --once
-lcars-ech land <mission-id>
-```
+`lcars-ech land <mission-id>` uses that job's permission. The legacy
+`grant reapprove` record cannot replace a missing work order, override `wait`,
+or carry permission into another job.
 
 `reapprove` is the named action, **not prose or an arbitrary shell command**.
 `autopilot.json.grants` records its id, action, scope, mission, duration, who
@@ -1299,7 +1323,7 @@ question and **stop that milestone**. Other milestones carry on.
 
 The legacy `preauthorised.manualMergeWhenApproveHitsKnownBug` boolean is
 **not a scoped grant** and cannot authorise a command. Record the exact named
-authority above instead. A grant authorises the LCARS sign-off, not a manual
+work-order authority above instead. A grant authorises the LCARS sign-off, not a manual
 merge around LCARS.
 
 Pushing is also not yours to hand-roll:
@@ -1526,7 +1550,7 @@ asked, milestones shipped. Then:
 ```
 lcars eeh                                     # read the brief
 the EEH> run it for me <spec>                     # ONE question round
-  lcars-ech init --spec … --scope …       # record every answer
+  lcars-ech init --spec … --scope … --work-order …  # receive this job's permission
   lcars-ech heartbeat install
 loop:
   lcars-ech next                          # the ONE next step + its heading here

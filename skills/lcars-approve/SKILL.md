@@ -71,6 +71,17 @@ Proof gates consume this record; they never re-infer the runner.
 
 ## Guards & failure modes
 
+The deciding script resolves `LCARS_ECH_AS` (a delegate seat) or
+`LCARS_ECH_CALLER` (set by the factory for its main seat). With neither set,
+the caller is the captain and existing human approval is unchanged. An ECH
+must have a Mission-bound `work-order.json` matching this job's
+`autopilot.json.workOrder`, with `merge_policy: merge`. `wait`, a closed or
+unknown seat, or a different job refuses before reconcile, push or merge.
+Permission is for this work order only; a run can last days, but the next
+run never inherits it. ECH approval also reads the PR's current checks and
+refuses failing, pending or unreadable checks. Money, public actions and
+uncovered spec deviations remain stop-and-ask gates.
+
 - **Verify only.** `approve.sh` refuses to run on any stage other than `verify`
   and changes nothing.
 - **No merge ⇒ no Done — the Mission stays at `verify`.** This is the core

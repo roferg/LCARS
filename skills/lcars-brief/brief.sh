@@ -31,6 +31,7 @@ REQUIRED = {
     "single artifact": "publish to ONE artifact and update it rather than re-create it.",
     "stop and ask": "Stop and ask:",
     "cleanup": "Clean up after yourself:",
+    "job permission": "this work order only",
 }
 FORBIDDEN = {
     "branch-per-Mission": r"branch[\s-]+per[\s-]+mission",
@@ -125,16 +126,20 @@ def check_defaults(answers):
     if not isinstance(answers, dict):
         raise ValueError("standing answers must be a JSON object")
     for key, value in answers.items():
-        if key not in ("projects_dir", "working_hours", "merge_policy", "cadence"):
+        if key not in ("projects_dir", "working_hours", "cadence"):
             raise ValueError("unknown standing answer: " + key)
         text(value, key)
-        if key == "merge_policy":
-            choice(value, ("merge", "wait"), key)
     return answers
 
 
 def load_defaults(path):
-    return check_defaults(read_json(path)) if path.exists() else {}
+    answers = read_json(path) if path.exists() else {}
+    if isinstance(answers, dict) and "merge_policy" in answers:
+        answers = dict(answers)
+        del answers["merge_policy"]
+        print("lcars brief: legacy merge_policy ignored; permission must be "
+              "granted for this work order only.", file=sys.stderr)
+    return check_defaults(answers)
 
 
 def save_defaults(path, answers):
@@ -258,6 +263,8 @@ def assemble(data):
                         "report decisions as they arise; captain is present."),
         "Merge policy: {} [captain]".format(
             "merge as work passes" if merge == "merge" else "open PRs and wait"),
+        "Permission: {} for this work order only; a run can last days. "
+        "It ends with this job and is never inherited by another run.".format(merge),
         "Working hours: {} [captain / standing answer]".format(hours),
         "Throttle machine load during these working hours; defer heavy parallel work "
         "outside them. Never exceed the natural concurrency cap.",
@@ -304,7 +311,8 @@ def assemble(data):
         "Standup every {}: run `lcars standup`; every figure comes from the record, "
         "never compose a report by hand; include pictures (screenshots or rendered progress diagrams); "
         "publish to ONE artifact and update it rather than re-create it.".format(cadence),
-        "Stop and ask: scope changes, ambiguous or missing spec requirements, "
+        "Stop and ask: spending money, making anything public, a spec deviation "
+        "an ADR cannot cover, ambiguous or missing spec requirements, "
         "data-safety risks, new credentials or unapproved paid services, permission changes, "
         "irrecoverable stalls, or resource limits that cannot be respected. "
         "When away, park blocked work and report; do not guess approval.",
@@ -328,8 +336,14 @@ setting.add_argument("answers", type=Path)
 args = parser.parse_args()
 try:
     if args.command == "assemble":
-        prompt = assemble(with_defaults(read_json(args.fields), load_defaults(defaults_path())))
+        fields = with_defaults(read_json(args.fields), load_defaults(defaults_path()))
+        order = args.fields.with_suffix(".work-order.json")
+        prompt = assemble(fields)
+        prompt += ("Work order record: " + str(order.resolve()) +
+                   "; start this job with `lcars-ech init --spec <saved-spec> "
+                   "--work-order <this-record>`.\n")
         validate(prompt)
+        order.write_text(json.dumps(fields, indent=2) + "\n", encoding="utf-8")
         sys.stdout.write(prompt)
     elif args.command == "validate":
         validate(args.prompt.read_text(encoding="utf-8"))

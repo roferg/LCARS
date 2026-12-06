@@ -116,7 +116,11 @@ cat >"$scratch/age-git" <<'SH'
 if [ "${GIT_FAIL_TIP_READ:-0}" = 1 ]; then
   case "$*" in 'rev-parse --verify refs/heads/'*) exit 98 ;; esac
 fi
-case "$*" in 'show -s --format=%ar '*) exit 97 ;; esac
+case "$*" in 'show -s --format=%ar '*)
+  [ -n "${GIT_TEST_AGE:-}" ] || exit 97
+  printf '%s\n' "$GIT_TEST_AGE"
+  exit 0 ;;
+esac
 exec /usr/bin/git "$@"
 SH
 chmod +x "$scratch/age-git"
@@ -222,8 +226,10 @@ tip="$(git -C "$repo" rev-parse lcars/m-001)"
 feedback
 check '1. top-level send-back clears only implement results' \
   "[ '$feedback_rc' -eq 0 ] && [ ! -e '$m/tickets' ] && [ ! -e '$m/manifests' ] && [ ! -e '$m/waves.json' ]"
-check '1. S178 history survives byte-for-byte' \
-  "cmp -s '$scratch/prd.md' '$m/prd.md' && cmp -s '$scratch/plan.json' '$m/plan.json' && cmp -s '$scratch/approved-plan.json' '$m/approved-plan.json' && [ -f '$m/research/s345-history.txt' ] && [ -f '$m/feedback.md' ]"
+check '1. planning history survives and Research receives the correction' \
+  "head -n '$(wc -l <"$scratch/prd.md" | tr -d ' ')' '$m/prd.md' | cmp -s '$scratch/prd.md' -"
+check '1. the correction and prior planning artifacts survive' \
+  "grep -Fq 'S345: reject the existing tip' '$m/prd.md' && cmp -s '$scratch/plan.json' '$m/plan.json' && cmp -s '$scratch/approved-plan.json' '$m/approved-plan.json' && [ -f '$m/research/s345-history.txt' ] && [ -f '$m/feedback.md' ]"
 reschedule
 implement_rc=0
 in_repo skills/lcars-run/run.sh implement --mission m-001 \
@@ -246,12 +252,13 @@ reschedule
 mkdir -p "$m/tickets/t-001"
 cp "$scratch/result.json" "$m/tickets/t-001/result.json"
 advance_rc=0
-in_repo skills/lcars-run/run.sh impl-advance --mission m-001 \
+GIT_TEST_AGE='5 minutes ago' LCARS_GIT_BIN="$scratch/age-git" \
+  in_repo skills/lcars-run/run.sh impl-advance --mission m-001 \
   >"$scratch/advance.out" 2>&1 || advance_rc=$?
 check '2. unchanged rejected tip cannot leave Implement' \
   "[ '$advance_rc' -eq 1 ] && [ '$(state stage)' = implement ]"
 check '2. refusal names the SHA, its age, and one remedy' \
-  "grep -Fxq \"lcars run: tip $tip (committed $(git -C "$repo" show -s --format=%ar "$tip")) is unchanged since send-back — implement the feedback and commit new work on 'lcars/m-001'. Mission stays at implement.\" '$scratch/advance.out'"
+  "grep -Fxq \"lcars run: tip $tip (committed 5 minutes ago) is unchanged since send-back — implement the feedback and commit new work on 'lcars/m-001'. Mission stays at implement.\" '$scratch/advance.out'"
 printf 'EVIDENCE 2: feedback rc=%s; recorded=%s; tip=%s; advance rc=%s stage=%s; dispatches=%s\n' \
   "$feedback_rc" "$(state rejectedTip)" "$(git -C "$repo" rev-parse lcars/m-001)" \
   "$advance_rc" "$(state stage)" "$(wc -l <"$WORKER_LOG" | tr -d ' ')"
@@ -376,8 +383,8 @@ prepare
 lcars_state_set_string "$m/state.json" type bug
 lcars_state_set_string "$m/state.json" parentMission m-parent
 feedback
-check '6. logged-bug send-back keeps its Plan reset and artifact invalidation' \
-  "[ '$feedback_rc' -eq 0 ] && [ '$(state stage)' = plan ] && [ ! -e '$m/tickets' ] && [ ! -e '$m/manifests' ] && [ ! -e '$m/waves.json' ] && [ ! -e '$m/plan.json' ] && [ ! -e '$m/approved-plan.json' ] && grep -q 'S345: reject' '$m/prd.md' && [ -z '$(state rejectedTip)' ] && ! grep -q 'pr close' '$GH_LOG'"
+check '6. logged-bug send-back resets to Research and invalidates stale artifacts' \
+  "[ '$feedback_rc' -eq 0 ] && [ '$(state stage)' = research ] && [ ! -e '$m/tickets' ] && [ ! -e '$m/manifests' ] && [ ! -e '$m/waves.json' ] && [ ! -e '$m/plan.json' ] && [ ! -e '$m/approved-plan.json' ] && grep -q 'S345: reject' '$m/prd.md' && [ -z '$(state rejectedTip)' ] && ! grep -q 'pr close' '$GH_LOG'"
 reschedule
 cp "$scratch/approved-plan.json" "$m/approved-plan.json"
 mkdir -p "$m/tickets/t-001"
@@ -390,7 +397,7 @@ in_repo skills/lcars-run/run.sh open-pr --mission m-001 \
   >"$scratch/bug-pr.out" 2>&1 || bug_pr_rc=$?
 check '6. logged bug gains no unchanged-tip refusal or per-bug PR' \
   "[ '$bug_rc' -eq 0 ] && [ '$(state stage)' = verify ] && [ '$bug_pr_rc' -eq 0 ] && grep -q 'OPEN-PR: skipped' '$scratch/bug-pr.out' && ! grep -q 'pr create' '$GH_LOG'"
-printf 'EVIDENCE 6: feedback rc=%s -> plan; advance rc=%s -> %s; open-pr rc=%s skipped; rejectedTip absent; tip=%s\n' \
+printf 'EVIDENCE 6: feedback rc=%s -> research; advance rc=%s -> %s; open-pr rc=%s skipped; rejectedTip absent; tip=%s\n' \
   "$feedback_rc" "$bug_rc" "$(state stage)" "$bug_pr_rc" "$(git -C "$repo" rev-parse lcars/m-001)"
 
 echo

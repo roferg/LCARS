@@ -438,6 +438,10 @@ cmd_show() {
 # drop the awaiting-human label.
 cmd_answer() {
   locate_mission "$MISSION_ID"
+  . "$SELF_DIR/../lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+  lcars_ech_authorize respond "$MISSION_DIR" || exit 1
+  local ech_caller; ech_caller="$(lcars_ech_caller)"
+  [ -z "$ech_caller" ] || export LCARS_ANSWERED_BY="ECH $ech_caller"
   # S189: the light lock. ANSWERING is a write (it clears the gate and resumes
   # the drive), so it is locked; `respond list` and `respond show` are READS and
   # are never blocked — a captain must always be able to SEE what a teammate's
