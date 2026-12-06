@@ -256,6 +256,8 @@ refuse_if_open_logged_children() {
     fi
     exit 1
   fi
+  "${LCARS_PYTHON_BIN:-python3}" "$MERGE_GUARD_DIR/work-order.py" \
+    admit "$(dirname "$MISSION_DIR")" "$MISSION_ID" || return 1
 
   # Not an obstacle (see stateless_mission_dirs) — but said out loud, once. Both
   # call sites ask this gate, so STATELESS_WARNED is deliberately NOT local: it is

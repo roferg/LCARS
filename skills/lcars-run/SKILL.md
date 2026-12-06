@@ -33,6 +33,51 @@ sequences the Stages; all the thinking happens in the cold workers each Stage
 spawns. The bundled `run.sh` does the spawning, validation, and mechanical
 persistence so it all stays under test.
 
+### Rule rollouts and repository-wide work
+
+Treat a rule-introducing or repo-wide change as a **Large-Scale Change**, not an
+ordinary chunk competing with the work it governs. The captain explicitly
+approves its whole sharded plan once:
+
+```bash
+bash skills/lcars-run/run.sh declare-rollout --mission <id> \
+  --plan <sharded-plan.json> --detail "<change and impact>"
+```
+
+The plan must contain at least two uniquely named tickets with explicit
+`relevantFiles` and `testFiles`. This records the Mission category
+`missionType: "large-scale-change"` and a plan-bound `rollout-approval.json`.
+Plan changes require renewed approval. This is a captain command: workers must
+not declare their own Mission a rollout. A ticket's `missionType`, `rollout`,
+or result fields grant no authority, nor does a forged Mission-local approval:
+the matching receipt lives in the repository's `rollout-approvals` store, outside
+the worker's Mission input grant. Worker and delegated-seat invocations of the
+approval command are refused. No per-package approval is required, but
+local owners should see the impact statement.
+
+Each shard can edit its approved files across packages; proofs still execute
+from each test's package root. Ordinary tickets retain their declared surface
+and the single-package proof contract. No other chunk may merge while the
+rollout is in flight, through either approve or the host adapter. The final
+merge and declaration share a lock, so a racing approval cannot pass the gate.
+Exclusivity ends only when the rollout is Done, not when a worker reports green.
+
+`implement-ticket` re-opens delivered work against the current Mission branch
+tip, drops the prior invocation's wave base, and refuses pending edits outside
+that ticket's declared surface. It never assigns siblings' historical edits to
+the re-opened ticket.
+
+For already-green, landed code, `defer-ticket --bookkeeping --ticket <id>
+--detail "<remaining report or paperwork>"` archives a local, human-only
+bookkeeping follow-on. It re-verifies committed tests, requires a clean tree,
+leaves the code ticket and its plan/proofs in place, and clears only that
+ticket's human gate. Ordinary code deferral still refuses delivered code.
+Neither mode waives the final suite or undeclared-edit gates.
+
+When a full-suite run fails without establishing the cause, its report names
+the selected test **files**, includes raw failure output, and says it cannot
+attribute the break to a ticket or change. File ownership is not causal blame.
+
 ### Health and automatic recovery
 
 Stage is a position, not a pulse. `run.sh health --mission <id>` derives a

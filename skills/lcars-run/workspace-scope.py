@@ -4,6 +4,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from importlib.util import module_from_spec, spec_from_file_location
+
+spec = spec_from_file_location("work_order", Path(__file__).with_name("work-order.py"))
+work_order = module_from_spec(spec)
+spec.loader.exec_module(work_order)
 
 
 class Refusal(ValueError):
@@ -11,11 +16,7 @@ class Refusal(ValueError):
 
 
 def safe_path(value):
-    if (not isinstance(value, str) or not value or value.startswith(("/", "~"))
-            or "\\" in value or any(ord(c) < 32 for c in value)
-            or any(part in ("", ".", "..", ".git") for part in value.split("/"))):
-        raise Refusal(f"unsafe test path {value!r}")
-    return value
+    return work_order.safe_path(value)
 
 
 def membership(root):
@@ -68,7 +69,7 @@ def owner(root, path):
     return "."
 
 
-def validate(root, paths, graph):
+def validate(root, paths, graph, rollout=False):
     if not isinstance(paths, list) or not paths:
         raise Refusal("workspace tickets require non-empty testFiles at Plan time; "
                       "declare runnable tests, not fixtures")
@@ -79,7 +80,7 @@ def validate(root, paths, graph):
         if missing:
             raise Refusal("testFiles name packages outside the pnpm workspace graph: "
                           + ", ".join(sorted(missing)))
-    if len(owners) > 1:
+    if len(owners) > 1 and not rollout:
         edges = [] if graph is None else [
             f"{name} -> {dep}" for name, (_, deps) in graph.items()
             for dep in sorted(deps) if dep in graph]
@@ -98,13 +99,17 @@ def main():
              "rev-parse", "--show-toplevel"],
             text=True, capture_output=True, check=True)
         root = Path(repo.stdout.strip()).resolve()
-        validate(root, [path for path in sys.stdin.read().splitlines() if path],
-                 membership(root))
+        paths = [path for path in sys.stdin.read().splitlines() if path]
+        rollout = (work_order.ticket_scope(Path(args[0]), args[1], paths)
+                   if args else None)
+        validate(root, paths, membership(root), bool(rollout))
         return
     root = Path(directory).resolve()
     graph = membership(root)
     if action == "plan":
         plan = json.loads(Path(args[0]).read_text())
+        mission = Path(args[1]) if len(args) > 1 else None
+        rollout = work_order.approval(mission, plan) if mission else None
         for ticket in plan:
             paths = ticket.get("testFiles")
             reason = ticket.get("flipFlopReason")
@@ -114,11 +119,16 @@ def main():
                 continue
             if graph is not None or paths is not None:
                 try:
-                    validate(root, paths, graph)
+                    if rollout:
+                        work_order.ticket_scope(mission, ticket["id"], paths, plan)
+                    validate(root, paths, graph, bool(rollout))
                 except Refusal as error:
                     raise Refusal(f"ticket {ticket.get('id')}: {error}") from error
     elif action == "leg":
-        validate(root, [path for path in sys.stdin.read().splitlines() if path], graph)
+        paths = [path for path in sys.stdin.read().splitlines() if path]
+        rollout = (work_order.ticket_scope(Path(args[0]), args[1], paths)
+                   if args else None)
+        validate(root, paths, graph, bool(rollout))
     else:
         raise Refusal(f"unknown workspace scope action: {action}")
 

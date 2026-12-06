@@ -5512,7 +5512,7 @@ cmd_plan_save() {
   fi
   if [ "$_vrc" -eq 0 ]; then
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
-      plan "$REPO_ROOT" "$PLAN" 2>>"$_verr" || _vrc=$?
+      plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?
   fi
   if [ "$_vrc" -eq 0 ]; then
     # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
@@ -12805,6 +12805,8 @@ proof_scope_control_exec() { # run_dir cmd [secs] [runner]
     d="$(mktemp -d "${TMPDIR:-/tmp}/lcars-ctlscope.XXXXXX" 2>/dev/null)" || return 0
   fi
   of="$(mktemp "${TMPDIR:-/tmp}/lcars-ctlout.XXXXXX" 2>/dev/null)" || { rm -rf "$d"; return 0; }
+  d="$(cd "$d" && pwd)"
+  of="$(cd "$(dirname "$of")" && pwd)/$(basename "$of")"
   ( cd "$rd" 2>/dev/null || exit 0
     LCARS_TESTS_DIR="$d" run_with_hard_timeout "$secs" "$of" bash -c "$cmd" ) || rc=$?
   # 124 = the control never settled; it tells us nothing and must not decide.
@@ -13748,7 +13750,7 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
     # in turn, invoked from the tests' own package.
     local scope_error
     if ! scope_error="$(printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
-      "$SKILL_DIR/workspace-scope.py" leg "$root" 2>&1)"; then
+      "$SKILL_DIR/workspace-scope.py" leg "$root" "$MISSION_DIR" "${3:-${TICKET:-}}" 2>&1)"; then
       rm -f "$gof"
       PROOF_LEG_RC=96
       proof_leg_refused_scope "$rels" workspace "$scope_error"
@@ -13808,6 +13810,10 @@ SCOPE_GLOB_EOF
     local selnothing="" selexpr="" scope2
     while IFS= read -r scope2; do
       [ -n "$scope2" ] || continue
+      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+        pkg="$(package_of_relpath "${scope2#"$root"/}" "$root")"
+        run_dir="$root${pkg:+/$pkg}"
+      fi
       if proof_scope_selects_nothing "$run_dir" "$cmd" "$scope2" "$gsecs"; then
         selnothing="$scope2"; selexpr="$PROOF_SCOPE_SELECT_EXPR"; break
       fi
@@ -13874,6 +13880,10 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     rc=0
     while IFS= read -r scope; do
       [ -n "$scope" ] || continue
+      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+        pkg="$(package_of_relpath "${scope#"$root"/}" "$root")"
+        run_dir="$root${pkg:+/$pkg}"
+      fi
       local one_rec scope_cmd observed evidence observed_exec observed_imports
       scope_cmd="$(proof_scope_command "$cmd" "$scope")"
       used=$(( $(date +%s 2>/dev/null || echo 0) - t0 ))
@@ -15584,6 +15594,8 @@ declared_edits_guard() { # ticket parent-sha worktree
     printf 'proof-gate: declared-edits guard — no result.json for %s, so declarations cannot be verified.\n' "$t" >&2
     return 1
   fi
+  proof_diff_paths "$parent" "$wt" | "${LCARS_PYTHON_BIN:-python3}" \
+    "$SKILL_DIR/work-order.py" scope "$MISSION_DIR" "$t" || return 1
   local rels declared undeclared="" absent="" p
   rels="$(proof_test_rels_in_diff "$parent" "$wt")"     # all — deletions included
   declared="$(proof_result_declared_paths "$resf")"
@@ -16694,6 +16706,16 @@ intree_scopes_for() { # tree  rels(newline) → one ABSOLUTE scope per line
     # LCARS owns — what it handed over — and names the part it has not verified.
     INTREE_SCOPE_WHY="one declared test file, handed to this repo's testCommand as \$LCARS_TESTS_DIR; whether the command's own file selection narrowed the run to that file is NOT verified by this record"
     INTREE_SCOPES="$tree/$first"
+  elif [ -n "${STATE:-}" ] && [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+    INTREE_SCOPE_KIND=files
+    INTREE_SCOPE_WHY="approved rollout: one package-local invocation per declared test file"
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      INTREE_SCOPES="${INTREE_SCOPES:+$INTREE_SCOPES
+}$tree/$rel"
+    done <<ITS_ROLLOUT_EOF
+$rels
+ITS_ROLLOUT_EOF
   else
     ca="$(common_ancestor_dir "$rels")"
     extra=1
@@ -16759,9 +16781,17 @@ intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) → output; rc
   local run_dir="$1" cmd="$2" scopes="$3" out="" one sc scope_cmd rc=0
   # Old proof snapshots and later edits must obey the same package boundary.
   printf '%s\n' "$4" | "${LCARS_PYTHON_BIN:-python3}" \
-    "$SKILL_DIR/workspace-scope.py" committed "$run_dir" 2>&1 || return 6
+    "$SKILL_DIR/workspace-scope.py" committed "$run_dir" "$MISSION_DIR" \
+    "${5:-${TICKET:-}}" 2>&1 || return 6
+  local rollout_root
+  rollout_root="$("$GIT_BIN" -C "$run_dir" rev-parse --show-toplevel)" || return 6
   while IFS= read -r sc; do
     [ -n "$sc" ] || continue
+    if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+      local rollout_pkg
+      rollout_pkg="$(package_of_relpath "${sc#"$rollout_root"/}" "$rollout_root")"
+      run_dir="$rollout_root${rollout_pkg:+/$rollout_pkg}"
+    fi
     scope_cmd="$(proof_scope_command "$cmd" "$sc")"
     local evidence runner feedback outcome observed
     evidence="$(mktemp -d "${TMPDIR:-/tmp}/lcars-retest.XXXXXX")" || return 7
@@ -16888,9 +16918,11 @@ FULL_SUITE_REGRESSED=""
 # and that case must still reach self-heal on its `unresolved-last-built` basis.
 # This flag is the FACT; the empty list is its consequence.
 FULL_SUITE_ENV_FAULT=""
+FULL_SUITE_FILES=""
 full_suite_gate() { # ordered ticketId...
   FULL_SUITE_REGRESSED=""
   FULL_SUITE_ENV_FAULT=""
+  FULL_SUITE_FILES=""
   local cmd; cmd="$(resolve_test_cmd)"
   FULL_SUITE_STALE_ENV=""   # reset per call — never inherit a prior gate's verdict
   if [ -z "$cmd" ]; then
@@ -17003,10 +17035,14 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
     return 1
   fi
 
-  # S157: the ids are recorded for attribution BEFORE the prose is built, so the
-  # consumer reads a list, not a sentence. (The reason string still carries them
-  # in the same phrase — escalate_full_suite_regression's sed still matches.)
+  # Keep suite ownership internal; the human report names files, not culprits.
   FULL_SUITE_REGRESSED="$regressed"
+  local failed_id
+  for failed_id in $regressed; do
+    FULL_SUITE_FILES="${FULL_SUITE_FILES}
+$(proof_snapshot_rels "$failed_id")"
+  done
+  FULL_SUITE_FILES="$(printf '%s\n' "$FULL_SUITE_FILES" | grep . | LC_ALL=C sort -u)"
   # S157 — THE PREMISE HAD TO GO. The old copy asserted "a LATER ticket's produced
   # code REGRESSED its locked contract". This gate does not prove that: it proves
   # each named ticket's OWN tests, green when that ticket was built, no longer
@@ -17014,7 +17050,11 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
   # interaction between two changes each built in isolation, or a later ticket are
   # all consistent with the same evidence — and in the 2026-07-27 mission the
   # confident wrong premise sent a worker to the wrong ticket for 8 sessions.
-  local detail="FULL-SUITE GATE — FAILURE: these ticket suite(s) no longer pass against the fully-built repo: ${regressed}. Each is named because ITS OWN recorded tests were re-run and failed, and each was green when its own ticket was built. WHICH change caused this is NOT established by this gate; timing sensitivity is also possible, and a single run cannot establish flakiness. The Mission is NOT shippable until it is resolved. Command run: $cmd."
+  local detail="FULL-SUITE GATE — FAILURE: failing runs selected these FILES:
+$FULL_SUITE_FILES
+The gate cannot attribute the break to a ticket or change. These are the selected test files, not a list of culpable tickets; the cause may be elsewhere, and a single run cannot establish flakiness. The Mission is NOT shippable until it is resolved. Command run: $cmd.
+Raw failure output:
+$(cat "$cap"/*.log 2>/dev/null | tail -30)"
   # Harness-gap detection (BUG-019): if any captured failing-suite output mentions a
   # TypeError / undefined-method surface, this is very likely an INCOMPLETE per-ticket
   # MOCK (an earlier ticket's headless browser/host double lacks a method a later
@@ -17176,8 +17216,7 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
     pick="$(selfheal_regressor "${FULL_SUITE_REGRESSED:-}" "$ordered")"
     regressor="${pick%%$'\t'*}"; basis="${pick#*$'\t'}"; basis="${basis%%$'\n'*}"
   fi
-  local regressed_ids; regressed_ids="$(printf '%s\n' "$reason" \
-    | sed -n 's/.*no longer pass against the fully-built repo: \([^.]*\)\..*/\1/p' | head -1)"
+  local regressed_ids="${FULL_SUITE_REGRESSED:-}"
   local victims; victims="$(tickets_to_issues $regressed_ids)"
   local culprit; culprit="$(tickets_to_issues "$regressor")"
   local summary
@@ -17237,6 +17276,9 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
     summary="A test that was green when it was built no longer passes on the branch — $victims. The harness could not work out which ticket owns the failing test, and its reconcile attempts did not clear it. Reply with how to reconcile, send the mission back to re-fix, or drop one."
   else
     summary="A change conflicts with the rest of the branch and the harness could not auto-reconcile it. Reply with how to reconcile, or send the mission back to re-fix."
+  fi
+  if [ -n "${FULL_SUITE_FILES:-}" ] && [ -z "${FULL_SUITE_ENV_FAULT:-}" ]; then
+    summary="Failing runs selected these files: $(printf '%s\n' "$FULL_SUITE_FILES" | tr '\n' ' '). The gate cannot attribute the break to a ticket or change; the cause may be elsewhere. ${dispatched} reconcile worker(s) were dispatched. Diagnose from the file-level failure output below before choosing a repair."
   fi
 
   # "0" is a SET value, so a `:+` expansion of the counter would print this
@@ -24240,6 +24282,19 @@ $cqhint"
   die "the Plan Review worker produced a verdict that failed validation after $MAX_WORKER_TRIES attempt(s) — Stage stopped, no advance."
 }
 
+cmd_declare_rollout() {
+  locate_mission "$MISSION_ID"
+  [ -z "${TICKET:-}" ] || die "rollout approval belongs to a Mission, not a ticket."
+  [ -z "${LCARS_WORKER_ROLE:-}" ] || die "rollout approval requires the captain, not a worker self-grant."
+  case "${LCARS_ECH_AS:-${LCARS_ECH_CALLER:-}}" in
+    ''|main) ;;
+    *) die "rollout approval requires the captain, not a delegated seat." ;;
+  esac
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "declare-rollout requires --plan <sharded-plan.json>."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+    declare "$MISSION_DIR" "$PLAN" "$EV_DETAIL" || exit 1
+}
+
 cmd_defer_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
@@ -24250,6 +24305,15 @@ cmd_defer_ticket() {
   acquire_driver_lock || die "a driver is running for $MISSION_ID — run $pause_cmd and wait for it to stop before deferring."
   if mission_is_initialization && init_is_scaffold_ticket "$TICKET"; then
     die "cannot defer the initialization scaffold: later tickets need its runner."
+  fi
+  if [ "${BOOKKEEPING:-0}" = 1 ]; then
+    # A deferred report is not a code waiver: prove the committed tests first.
+    post_commit_gate "$TICKET" || die "bookkeeping deferral cannot bypass a code proof failure."
+    [ -z "${POST_COMMIT_SKIPPED:-}" ] || die "bookkeeping requires verified committed code, not a skipped gate."
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
+      --bookkeeping "$MISSION_DIR" "$TICKET" "$EV_DETAIL" || exit 1
+    gh_relabel "lcars:implement" "lcars:awaiting-human"
+    return 0
   fi
   "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
     "$MISSION_DIR" "$TICKET" "$EV_DETAIL" "$SELF" "$RESPOND_SCRIPT" || rc=$?
@@ -24280,6 +24344,11 @@ cmd_implement_ticket() {
   require_worker
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -f "$MISSION_DIR/approved-plan.json" ] || die "no approved-plan.json — Schedule has not run."
+  if [ -f "$(ticket_dir "$TICKET")/.commit-sha" ] \
+      || [ -f "$(ticket_dir "$TICKET")/.commit-base" ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+      reopen "$MISSION_DIR" "$TICKET" "$REPO_ROOT" || exit 1
+  fi
 
   # --- PER-TICKET WORKTREE ISOLATION (Session 37) ------------------------------
   # When cmd_implement dispatches this ticket as one of a wave's CONCURRENT builds
@@ -27453,8 +27522,10 @@ EV_TYPE=""; EV_STAGE=""; EV_DETAIL=""; EV_DATA=(); MANIFESTS=""; POSARG=""; SURF
 XO_MODE=""; XO_OUTDIR=""    # S202 — Number One's spawn (see spawn-number-one)
 FINAL_ATTEMPT=0   # S178: plan-save --final-attempt (guard goes advisory)
 RC_BRANCH=""; RC_SHA=""
+BOOKKEEPING=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --bookkeeping) BOOKKEEPING=1; shift ;;
     --step)        STEP=1; shift ;;
     --surface)     SURFACE="${2:-}"; shift 2 ;;
     --surface=*)   SURFACE="${1#--surface=}"; shift ;;
@@ -27512,7 +27583,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|drive|emit-event)
+  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|declare-rollout|drive|emit-event)
     [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
 esac
 
@@ -27551,6 +27622,7 @@ case "$SUB" in
   plan-review)      cmd_plan_review ;;
   implement)        cmd_implement ;;
   implement-ticket) cmd_implement_ticket ;;
+  declare-rollout)  cmd_declare_rollout ;;
   defer-ticket)     cmd_defer_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one

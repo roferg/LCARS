@@ -3,6 +3,21 @@
 ## Mission
 The canonical unit of work moving through the LCARS harness. A Mission encapsulates a single human intent — a new feature, an improvement, or a bug fix — from initial idea through merged PR. Missions are independent, branch-isolated, and can run concurrently. Each Mission is represented as a GitHub issue and a card on the kanban board.
 
+### Large-Scale Change
+A rule-introducing or repository-wide Mission is declared as
+`missionType: "large-scale-change"` by `run.sh declare-rollout`. The captain
+approves one complete sharded plan and a short change/impact statement. The
+Mission's `rollout-approval.json` binds that approval to the plan, not to a
+package or a worker's result. A matching repository-owned receipt lives outside
+the worker's Mission input grant. Each shard retains its own explicit file surface;
+cross-package tests run separately from their owning package roots.
+
+A declared rollout is exclusive until Done: other chunks cannot land, including
+through the host adapter. Approval and the final merge share a repository-local
+landing lock. Ordinary tickets cannot grant themselves rollout authority through
+ticket or result fields. Bookkeeping-only deferral preserves delivered code and
+its proof gates; it is not deferral of the code ticket.
+
 A Mission is filed via the **Entry Skill**. Bugs discovered against an active Mission (pre-merge) are logged via the **Mission Log** skill.
 
 ## Harness

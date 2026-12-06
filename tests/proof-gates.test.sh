@@ -2823,7 +2823,7 @@ else
   case "$OUT" in
     *"a LATER ticket's produced code REGRESSED"*)
       bad "Q7d. the regression detail still asserts an unproven premise: $OUT" ;;
-    *"WHICH change is NOT established by this gate"*)
+    *"The gate cannot attribute the break to a ticket or change"*)
       ok "Q7d. the human-facing detail states what is proven, and what is not" ;;
     *) bad "Q7d. the regression detail's premise copy is missing: $OUT" ;;
   esac
@@ -3062,8 +3062,8 @@ else
   case "$SEAM_SIG" in
     *"STALE DEPENDENCY ENVIRONMENT"*)
       bad "V2c. a genuine regression was misreported as a toolchain fault" ;;
-    *"no longer pass against the fully-built repo: t-002"*)
-      ok "V2c. and the detail is the ordinary regression wording, naming t-002" ;;
+    *"failing runs selected these FILES:"*"The gate cannot attribute"*)
+      ok "V2c. and the detail names files without attributing the cause to a ticket" ;;
     *) bad "V2c. unexpected detail: $(printf '%s' "$SEAM_SIG" | cut -c1-140)" ;;
   esac
 
