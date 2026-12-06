@@ -11,7 +11,7 @@ import time
 import unittest
 
 
-SCRATCH = Path(".s398")
+SCRATCH = Path(".s398b")
 SKILLS = Path(os.environ.get("LCARS_LSC_SKILLS", "skills"))
 
 
@@ -34,17 +34,17 @@ class Rollout(unittest.TestCase):
         self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                         LCARS_GH_BIN="true", LCARS_NOTIFY="true",
                         LCARS_USAGE_CAPTURE="0", LCARS_OWNER_ENFORCE="0",
-                        TMPDIR=".s398/tmp", CI="1", NO_COLOR="1")
+                        TMPDIR=".s398b/tmp", CI="1", NO_COLOR="1")
         for key in ("LCARS_TEST_CMD", "LCARS_TESTS_DIR", "LCARS_TICKET_WORKTREE",
                     "LCARS_TICKET_WT_BASE"):
             self.env.pop(key, None)
-        (self.repo / ".s398/tmp").mkdir(parents=True)
+        (self.repo / ".s398b/tmp").mkdir(parents=True)
         self.call("git", "init", "-q", "-b", "lcars/rollout")
         self.call("git", "config", "user.name", "Work order test")
         self.call("git", "config", "user.email", "test@example.invalid")
         self.call("git", "config", "commit.gpgsign", "false")
         self.call("git", "config", "core.hooksPath", ".git/hooks")
-        write(self.repo / ".gitignore", "skills\n.s398\n__pycache__\n")
+        write(self.repo / ".gitignore", "skills\n.s398b\n__pycache__\n")
         dump(self.repo / "package.json", {"name": "root", "private": True})
         write(self.repo / "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
         self.paths = []
@@ -101,10 +101,10 @@ class Rollout(unittest.TestCase):
         dump(self.md / "waves.json", [
             {"wave": 1, "tickets": [{"id": "t-001", "issue": None}]},
             {"wave": 2, "tickets": [{"id": "t-002", "issue": None}]}])
-        dump(self.repo / ".s398/plan.json", self.plan)
+        dump(self.repo / ".s398b/plan.json", self.plan)
 
     def approve(self):
-        result = self.command("declare-rollout", "--plan", ".s398/plan.json",
+        result = self.command("declare-rollout", "--plan", ".s398b/plan.json",
                               "--detail", "Introduce value-two rule; all packages must comply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.state = json.loads((self.md / "state.json").read_text())
@@ -120,6 +120,116 @@ class Rollout(unittest.TestCase):
             "ticketId": ticket, "passed": True, "attempts": 1, "summary": "Rule rollout",
             "newTests": [], "testEdits": [{"path": path, "reason": "Approved rule rollout"}
                                          for path in paths], "flipFlop": "expected"})
+
+    def ordinary_workspace(self):
+        self.call("git", "rm", "-qr", "packages/c")
+        for name in ("a", "b"):
+            prefix = f"packages/{name}"
+            self.call("git", "rm", "-q", f"{prefix}/value.js")
+            write(self.repo / prefix / "src/value.js", "exports.add = (a, b) => a + b;\n")
+            write(self.repo / prefix / "tests/value.test.js",
+                  "const {test} = require('node:test');\n"
+                  "const assert = require('node:assert/strict');\n"
+                  "test('addition', () => assert.equal(require('../src/value.js').add(1, 1), 2));\n")
+        path = "packages/a/tests/double.test.js"
+        self.plan = [{
+            "id": "t-001", "title": "Add doubling", "description": "Double a value",
+            "acceptanceCriteria": ["double(3) equals 6"], "dependencies": [],
+            "testFiles": [path], "rationale": "Ordinary package feature",
+        }]
+        self.save()
+        dump(self.md / "waves.json", [
+            {"wave": 1, "tickets": [{"id": "t-001", "issue": None}]}])
+        dump(self.repo / ".git/lcars/config.json", {
+            "stack": "js", "testRunner": "node:test", "workerBin": "claude",
+            "testCommand": 'if [ -d "$LCARS_TESTS_DIR" ]; then '
+                           'node --test "$LCARS_TESTS_DIR"/*.test.js; else '
+                           'node --test "$LCARS_TESTS_DIR"; fi',
+            "gateTimeout": 15})
+        write(self.repo / "CONTEXT.md", "Two packages; implement the ordinary package feature.\n")
+        write(self.repo / "fixture-bin/worker.py",
+              "import json, os\n"
+              "from pathlib import Path\n"
+              "assert os.environ.get('LCARS_WORKER_ROLE') == 'implement-tdd'\n"
+              "out = Path(os.environ['LCARS_WORK_OUT'])\n"
+              "Path('packages/a/src/value.js').write_text("
+              "'exports.add = (a, b) => a + b;\\nexports.double = a => a * 2;\\n')\n"
+              f"Path({path!r}).write_text("
+              "\"const {test} = require('node:test');\\n\""
+              "\"const assert = require('node:assert/strict');\\n\""
+              "\"test('doubling', () => assert.equal(require('../src/value.js').double(3), 6));\\n\")\n"
+              "(out / 'result.json').write_text(json.dumps({"
+              "'ticketId': 't-001', 'passed': True, 'attempts': 1,"
+              "'summary': 'Add doubling',"
+              f"'newTests': [{path!r}], 'testEdits': [], 'flipFlop': 'expected'"
+              "}))\n")
+        for engine in ("claude", "copilot"):
+            shim = self.repo / "fixture-bin" / engine
+            write(shim, 'exec python3 fixture-bin/worker.py "$@"\n')
+            shim.chmod(0o755)
+        self.env.update(PATH="fixture-bin:" + self.env["PATH"],
+                        LCARS_WORKER_BIN="claude", LCARS_WORKER_CLI="claude",
+                        LCARS_CLAUDE_BIN="claude", LCARS_COPILOT_BIN="copilot")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "ordinary two-package workspace")
+        self.parent = self.call("git", "rev-parse", "HEAD").stdout.strip()
+        self.call("git", "checkout", "-q", "--detach")
+        return path
+
+    def test_ordinary_testfiles_ticket_reaches_verify(self):
+        path = self.ordinary_workspace()
+        built = self.command("implement-ticket", "--ticket", "t-001")
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        self.assertTrue((self.md / "tickets/t-001/flip-flop.json").is_file(),
+                        built.stdout + built.stderr)
+        proof = json.loads((self.md / "tickets/t-001/flip-flop.json").read_text())
+        self.assertEqual(proof["verdict"], "pass", proof["reason"])
+        self.call("git", "checkout", "-q", "lcars/rollout")
+        self.assertEqual(set(self.call("git", "diff", "--name-only",
+                                      self.parent, "HEAD").stdout.splitlines()),
+                         {"packages/a/src/value.js", path})
+        advanced = self.command("impl-advance")
+        self.assertEqual(advanced.returncode, 0, advanced.stdout + advanced.stderr)
+        self.assertEqual(json.loads((self.md / "state.json").read_text())["stage"], "verify")
+
+    def test_rollout_remains_confined_to_approved_shard(self):
+        self.plan[0]["relevantFiles"] = ["packages/a/value.js"]
+        self.plan[0]["testFiles"] = self.paths[:1]
+        self.save()
+        self.approve()
+        self.change(self.paths[:1])
+        self.result(self.paths[:1])
+        allowed = self.command("declared-edits-guard-test", "--ticket", "t-001",
+                               "--sha", self.parent)
+        self.assertIn("DERC=0", allowed.stdout + allowed.stderr)
+        write(self.repo / "packages/b/value.js", "module.exports = 2;\n")
+        refused = self.command("declared-edits-guard-test", "--ticket", "t-001",
+                               "--sha", self.parent)
+        self.assertIn("DERC=1", refused.stdout + refused.stderr)
+        self.assertIn("declared surface: packages/b/value.js", refused.stdout + refused.stderr)
+
+    def test_ordinary_testfiles_ticket_keeps_declared_drift_gate(self):
+        path = self.ordinary_workspace()
+        write(self.repo / "packages/a/src/value.js",
+              "exports.add = (a, b) => a + b;\nexports.double = a => a * 2;\n")
+        write(self.repo / path,
+              "const {test} = require('node:test');\n"
+              "const assert = require('node:assert/strict');\n"
+              "test('doubling', () => assert.equal(require('../src/value.js').double(3), 6));\n")
+        dump(self.md / "tickets/t-001/result.json", {
+            "ticketId": "t-001", "passed": True, "attempts": 1, "summary": "Add doubling",
+            "newTests": [path], "testEdits": [], "flipFlop": "expected"})
+        clean = self.command("declared-edits-guard-test", "--ticket", "t-001",
+                             "--sha", self.parent)
+        self.assertIn("DERC=0", clean.stdout + clean.stderr)
+        existing = "packages/a/tests/value.test.js"
+        write(self.repo / existing,
+              (self.repo / existing).read_text().replace("), 2)", "), 200)"))
+        drift = self.command("declared-edits-guard-test", "--ticket", "t-001",
+                             "--sha", self.parent)
+        self.assertIn("DERC=1", drift.stdout + drift.stderr)
+        self.assertIn("UNDECLARED test edit", drift.stdout + drift.stderr)
+        self.assertIn(existing, drift.stdout + drift.stderr)
 
     def test_rollout_gate_all_packages(self):
         self.approve()
@@ -155,11 +265,11 @@ class Rollout(unittest.TestCase):
 
     def test_ordinary_cannot_claim_rollout(self):
         result = self.command("declare-rollout", "--ticket", "t-001",
-                              "--plan", ".s398/plan.json", "--detail", "Ticket override")
+                              "--plan", ".s398b/plan.json", "--detail", "Ticket override")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Mission, not a ticket", result.stdout + result.stderr)
         self.env["LCARS_WORKER_ROLE"] = "implement-tdd"
-        result = self.command("declare-rollout", "--plan", ".s398/plan.json",
+        result = self.command("declare-rollout", "--plan", ".s398b/plan.json",
                               "--detail", "Worker override")
         self.env.pop("LCARS_WORKER_ROLE")
         self.assertNotEqual(result.returncode, 0)
@@ -170,11 +280,11 @@ class Rollout(unittest.TestCase):
         self.plan[0]["rollout"] = {"approved": True, "impact": "Anything"}
         self.save()
         self.change(self.paths[:2])
-        self.result(self.paths[:2])
+        self.result(self.paths[:1])
         result = self.command("declared-edits-guard-test", "--ticket", "t-001",
                               "--sha", self.parent)
         self.assertIn("DERC=1", result.stdout + result.stderr)
-        self.assertIn("declared surface", result.stdout + result.stderr)
+        self.assertIn("UNDECLARED test edit", result.stdout + result.stderr)
         self.result(self.paths[:1])
         write(self.repo / self.paths[1],
               (self.repo / self.paths[1]).read_text().replace("), 2)", "), 1)"))
@@ -236,10 +346,10 @@ class Rollout(unittest.TestCase):
     def merge(self, head="lcars/ordinary"):
         dump(self.repo / ".git/lcars/missions/ordinary/state.json", {
             "id": "ordinary", "stage": "verify", "branch": head})
-        write(self.repo / ".s398/gh",
+        write(self.repo / ".s398b/gh",
               '#!/bin/sh\nprintf "%s\\n" "$*" >> .git/merge-calls\n')
-        (self.repo / ".s398/gh").chmod(0o755)
-        env = dict(self.env, LCARS_GH_BIN=".s398/gh")
+        (self.repo / ".s398b/gh").chmod(0o755)
+        env = dict(self.env, LCARS_GH_BIN=".s398b/gh")
         return subprocess.run(["bash", "skills/lcars-run/host-adapter.sh", "pr-merge",
                                "--head", head], cwd=self.repo, env=env,
                               text=True, capture_output=True, timeout=15)
@@ -264,7 +374,7 @@ class Rollout(unittest.TestCase):
         lock_file = self.repo / ".git/lcars/rollout-landing.lock"
         with lock_file.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = self.command("declare-rollout", "--plan", ".s398/plan.json",
+            result = self.command("declare-rollout", "--plan", ".s398b/plan.json",
                                   "--detail", "New rule")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("already in flight", result.stdout + result.stderr)
@@ -278,6 +388,7 @@ class Rollout(unittest.TestCase):
         self.plan[0]["testFiles"] = self.paths[:1]
         self.plan[0]["relevantFiles"] = ["packages/a/value.js"]
         self.save()
+        self.approve()
         self.change(self.paths[:1])
         self.call("git", "add", ".")
         self.call("git", "commit", "-qm", "ticket one")
@@ -391,9 +502,16 @@ if __name__ == "__main__":
         ("rollout-cross-package", "lcars-run/workspace-scope.py",
          "if len(owners) > 1 and not rollout:", "if len(owners) > 1:",
          "test_rollout_gate_all_packages"),
-        ("ordinary-surface", "lcars-run/work-order.py",
-         'if record or "relevantFiles" in ticket or "testFiles" in ticket:',
-         "if record:", "test_ordinary_cannot_claim_rollout"),
+        ("ordinary-testfiles-fence", "lcars-run/work-order.py",
+         "    if record:\n        outside",
+         '    if record or "relevantFiles" in ticket or "testFiles" in ticket:\n        outside',
+         "test_ordinary_testfiles_ticket_reaches_verify"),
+        ("rollout-shard-fence", "lcars-run/work-order.py",
+         "    if record:\n        outside", "    if False:\n        outside",
+         "test_rollout_remains_confined_to_approved_shard"),
+        ("ordinary-declared-drift", "lcars-run/run.sh",
+         'if [ -n "$undeclared" ] || [ -n "$absent" ]; then',
+         "if false; then", "test_ordinary_testfiles_ticket_keeps_declared_drift_gate"),
         ("ticket-approval-override", "lcars-run/run.sh",
          '[ -z "${TICKET:-}" ] || die "rollout approval belongs to a Mission, not a ticket."',
          ":", "test_ordinary_cannot_claim_rollout"),

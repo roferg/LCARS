@@ -74,7 +74,7 @@ def ticket_scope(mission, ticket_id, paths, plan=None):
     if ticket is None:
         raise Refusal(f"ticket {ticket_id} is absent from the Mission plan")
     declared = surface(ticket)
-    if record or "relevantFiles" in ticket or "testFiles" in ticket:
+    if record:
         outside = {safe_path(path) for path in paths} - declared
         if outside:
             raise Refusal(f"ticket {ticket_id} exceeds its own declared surface: "

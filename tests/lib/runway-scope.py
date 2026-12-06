@@ -345,6 +345,16 @@ test('fed runner passes', () => {
 
     def test_committed_single_package_surface_drift(self):
         self.prepare()
+        self.plan[0]["relevantFiles"] = ["packages/a/value.js"]
+        self.plan.append({
+            **self.plan[0], "id": "t-002", "dependencies": ["t-001"],
+            "relevantFiles": ["packages/b/value.js"],
+            "testFiles": ["packages/b/tests/value.test.js"],
+        })
+        dump(self.md / "approved-plan.json", self.plan)
+        self.call("bash", self.run, "declare-rollout", "--mission", "m-001",
+                  "--plan", ".git/lcars/missions/m-001/approved-plan.json",
+                  "--detail", "Roll out value two across packages a and b")
         self.add_test()
         outside = "packages/a/tests/extra.test.js"
         write(self.repo / outside, "import {test} from 'vitest'; test('extra', () => {});\n")

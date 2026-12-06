@@ -199,6 +199,15 @@ class Measure(unittest.TestCase):
 
     def test_single_package_surface_drift_is_measurement_error(self):
         self.prepare()
+        self.dump(self.md + "/approved-plan.json", [
+            {"id": "t-001", "relevantFiles": ["value.js"],
+             "testFiles": ["value.test.js"]},
+            {"id": "t-002", "dependencies": ["t-001"],
+             "relevantFiles": ["other.js"], "testFiles": ["other.test.js"]},
+        ])
+        self.call("bash", "skills/lcars-run/run.sh", "declare-rollout",
+                  "--mission", "m-001", "--plan", self.md + "/approved-plan.json",
+                  "--detail", "Roll out value two across two shards")
         outside = "extra.test.js"
         (self.root / outside).write_text(
             "import {test} from 'vitest'; test('extra', () => {});\n")
