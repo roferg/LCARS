@@ -61,9 +61,16 @@ stall after successful delivery.
 
 The writable local viewscreen also discovers previously dispatched missions
 whose drive was already lost before it started. It never starts merely filed
-missions; a read-only viewscreen never recovers anything. If the machine or
-both supervisors are stopped, recovery resumes when the writable viewscreen
-starts again. No separate system service is installed.
+missions; a read-only viewscreen never recovers anything. If all runtime
+processes are gone, a later ordinary `lcars`, `lcars answer` list, or
+`lcars status` snapshot offers a single opportunistic recovery tick. This
+uses the supervisor's same lock, persisted three-attempt budget, back-off and
+notification deduplication, not a second retry path. It does not wait for a
+retry deadline or install a service: further invocations offer further ticks,
+and starting the writable viewscreen restores periodic recovery. With no
+driver or supervisor, status and the viewscreen visibly report
+**stalled / unsupervised**, not working. With no later invocation or running
+supervisor/daemon, nothing can run recovery.
 
 Timing seams are `LCARS_HEALTH_GRACE`, `LCARS_RECOVERY_INTERVAL`,
 `LCARS_RECOVERY_BACKOFF` and `LCARS_RECOVERY_BACKOFF_MAX` (seconds, defaults

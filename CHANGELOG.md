@@ -21,6 +21,12 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 - Default controls kill a real drive mid-Implement with an answer already
   recorded, prove automatic completion to Verify, exercise recovery over HTTP,
   and mutation-test both the health answer and recovery policy.
+- All-dead recovery also gets an opportunistic tick on later ordinary routing,
+  inbox lists and status snapshots, sharing the same persisted budget. Status
+  and passive viewscreen cards visibly identify stalled / unsupervised work.
+  The self-contained suite has 16 behavioral controls and two mutation methods
+  (the original suite had 14 controls, not 16); all 15 original policy mutations
+  remain, plus a trigger-budget bypass killed by repeated ordinary verbs.
 
 ## 2026.12.7 — 2026-12-05
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# lcars status — read-only command-and-control view of active Missions.
+# lcars status — command-and-control view of active Missions.
 #
 # Scans .git/lcars/missions/, loads each state.json, and renders the active
 # Missions as a table: id, GitHub issue, stage, a status glyph (paused /
@@ -9,7 +9,8 @@
 # respond to. Newest Missions are listed first.
 #
 # This is the whole skill — `lcars status` is purely mechanical, so unlike the
-# conversational skills there's no Claude-driven half. It writes nothing.
+# conversational skills there's no Claude-driven half. After observing the
+# snapshot it offers abandoned drives one shared-policy recovery tick.
 #
 # A glance at the two empty states:
 #   .git/lcars/ missing      -> "Not initialised. Run `lcars init`."
@@ -455,6 +456,7 @@ for s in "${states[@]}"; do
     --mission-dir "$(dirname "$s")" --summary \
     || { printf 'lcars status: could not derive mission health.\n' >&2; exit 1; }
 done
+bash "$(dirname "$0")/../lcars-run/opportunistic.sh" || true
 # Only show the glyph legend when a row actually carries a glyph — otherwise a
 # clean board (no paused / awaiting mission) prints a trailing "paused / awaiting"
 # line that reads as if a mission has that status. "Legend:" makes it unmistakably

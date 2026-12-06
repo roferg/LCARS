@@ -3878,6 +3878,14 @@ function cardNode(m) {
   }
   card.appendChild(el("div", "ttl", m.title || m.id));
 
+  if (m.health && m.health.condition === "stopped") {
+    card.className += " failed";
+    card.appendChild(el("div", "no stage-failed",
+      m.health.supervised ? "STOPPED · RECOVERY SUPERVISED" : "STALLED / UNSUPERVISED"));
+  } else if (m.health && m.health.condition === "unknown") {
+    card.appendChild(el("div", "no stage-failed", "PROGRESS UNKNOWN"));
+  }
+
   // S218 fix round 1 (F1): a Stage that FAILED says so here, on the card where
   // it already sits (the column stays the label's — S191). One whole sentence;
   // the recorded sentence itself and the log path are in the detail.

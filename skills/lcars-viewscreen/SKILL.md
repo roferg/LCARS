@@ -310,7 +310,11 @@ recovery supervisor as `lcars run`. Recorded answers are consumed without
 another human action. New, never-started Missions, live owners, human gates,
 pauses and Verify/Done are left alone. Read-only and GitHub-adapter daemons
 never launch recovery. See `lcars-run/SKILL.md` for grace, retry and escalation
-rules.
+rules. Cards derive their health from that same reader; an ownerless Mission
+without supervision visibly reads **STALLED / UNSUPERVISED**, even on a
+passive read-only board. Ordinary `lcars`, inbox list and status snapshot
+invocations can also offer one shared-policy recovery tick after an all-dead
+period; a passive HTTP read never does.
 
 ## Screenshots of the board (headless)
 

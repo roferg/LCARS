@@ -13,8 +13,9 @@ description: >-
 
 `lcars status` is the text stand-in for the future **Kanban Board**: one glance
 at every active Mission in this repo, the Stage each sits at, and any pending
-human action. It is **read-only** — it scans `.git/lcars/missions/`, loads each
-`state.json`, and renders a table. It writes nothing and changes no state.
+human action. It scans `.git/lcars/missions/`, loads each `state.json`, and
+renders a table. After the snapshot, it offers previously dispatched,
+abandoned Missions one bounded recovery tick (see below).
 For unfinished Missions with a recorded PR, it also makes a bounded,
 read-only forge query. A merged PR with an unfinished record prints
 **MERGE BYPASS**, names the Mission and the stranded-bug risk, and says what
@@ -25,8 +26,13 @@ Below the table, each Mission has a separately derived `health:` condition:
 working, stopped, unknown, waiting-human, paused, review or complete. A dead
 owner is stopped immediately; live ownership without recent progress expires
 to unknown after the grace period. Stale pending questions cannot manufacture
-a human wait. Status itself remains read-only; the auto-drive supervisor and
-writable viewscreen own recovery.
+a human wait. An ownerless Mission without a recovery supervisor visibly reads
+**stalled / unsupervised**. After printing the snapshot, status offers one
+non-waiting tick of the same locked recovery policy used by the auto-drive
+supervisor and writable viewscreen. It shares their persisted retry budget,
+back-off and notification deduplication; repeating status cannot buy retries.
+Merely filed Missions are never started. Read-only viewscreen requests remain
+passive.
 
 Unlike the conversational skills, there's no Claude-driven half — the whole
 thing is the bundled `status.sh`. Just run it and show the captain its output

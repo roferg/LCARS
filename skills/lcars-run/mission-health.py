@@ -120,6 +120,18 @@ def health(mission):
         condition = "waiting-human"
     elif stage not in DRIVABLE_STAGES:
         condition = "unknown"
+    supervised = False
+    try:
+        with (mission / "recovery.lock").open() as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                supervised = True
+    except FileNotFoundError:
+        pass
+    reason = evidence_error or state.get("failedReason")
+    if condition == "stopped" and not supervised:
+        reason = "stalled / unsupervised" + (f": {reason}" if reason else "")
     return {
         "stage": stage,
         "condition": condition,
@@ -127,7 +139,8 @@ def health(mission):
         "driverPid": pid,
         "lastProgressAt": latest or None,
         "graceSeconds": grace,
-        "reason": evidence_error or state.get("failedReason"),
+        "supervised": supervised,
+        "reason": reason,
     }
 
 
@@ -191,7 +204,7 @@ def notify(mission, repo, record, reason):
     save_record(mission, record)
 
 
-def supervise(mission, repo, run_bin):
+def supervise(mission, repo, run_bin, once=False):
     interval = float(os.environ.get("LCARS_RECOVERY_INTERVAL", "15"))
     base = float(os.environ.get("LCARS_RECOVERY_BACKOFF", "120"))
     maximum = float(os.environ.get("LCARS_RECOVERY_BACKOFF_MAX", "3600"))
@@ -237,7 +250,21 @@ def supervise(mission, repo, run_bin):
                 notify(mission, repo, record, answer.get("reason") or
                        "Progress evidence expired or the stage is unsupported; "
                        "a live owner is never interrupted. Inspect the mission.")
+            if once:
+                return
             time.sleep(interval)
+
+
+def recover(missions, repo, run_bin):
+    """One cheap opportunity to use the supervisor's locked, durable policy."""
+    for state in missions.glob("*/state.json"):
+        mission = state.parent
+        if health(mission)["condition"] not in {"stopped", "unknown"}:
+            continue
+        if not any((mission / name).exists()
+                   for name in ("events.jsonl", "answers.json", "drive.pid")):
+            continue  # Merely filed Missions are not permission to hire.
+        supervise(mission, repo, run_bin, once=True)
 
 
 def watch(missions, repo, run_bin, stop):
@@ -295,7 +322,7 @@ def run_stage(mission, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["health", "supervise", "stage"])
+    parser.add_argument("command", choices=["health", "supervise", "recover", "stage"])
     parser.add_argument("--mission-dir", type=Path, required=True)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--run-bin", type=Path, default=Path(__file__).with_name("run.sh"))
@@ -316,6 +343,8 @@ def main():
             print(json.dumps(answer))
     elif args.command == "supervise":
         supervise(args.mission_dir, args.repo, args.run_bin)
+    elif args.command == "recover":
+        recover(args.mission_dir, args.repo, args.run_bin)
     else:
         if not command:
             parser.error("stage requires a command after --")

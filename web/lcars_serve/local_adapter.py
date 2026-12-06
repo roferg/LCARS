@@ -18,6 +18,7 @@ import hashlib
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -30,6 +31,22 @@ from . import board
 # string over this project's life, and the two readers must normalise
 # issue numbers identically or a verdict silently misses its card.
 from . import remote as _remote_mod
+
+
+_HEALTH_MODULES = {}
+
+
+def _mission_health(directory):
+    run_script = os.environ.get("LCARS_RUN_SCRIPT")
+    script = Path(run_script).with_name("mission-health.py") if run_script else Path()
+    if not script.is_file():
+        script = Path(__file__).resolve().parents[2] / "skills/lcars-run/mission-health.py"
+    if script not in _HEALTH_MODULES:
+        spec = importlib.util.spec_from_file_location("lcars_mission_health", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _HEALTH_MODULES[script] = module
+    return _HEALTH_MODULES[script].health(Path(directory))
 
 
 # --- S146-D2: the bounded detection-marker set ------------------------------
@@ -2001,6 +2018,7 @@ class LocalAdapter(object):
             "awaiting": awaiting,
             "paused": paused,
             "running": running,
+            "health": _mission_health(d),
             # BUG-062: was a run actually launched? (events emitted OR a live
             # driver lock). A filed-but-held mission — parked at estimate-review
             # with only estimate.json — reads False, so its card shows Start, not

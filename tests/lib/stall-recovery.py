@@ -162,6 +162,7 @@ class Recovery(unittest.TestCase):
         (self.mission / "events.jsonl").write_text(
             json.dumps({"type": "stage_start", "ts": time.time()}) + "\n")
         self.assertEqual(self.health()["condition"], "working")
+        self.ordinary_verb()
         self.supervise()
         time.sleep(0.15)
         self.assertEqual(self.attempts(), 0)
@@ -184,6 +185,7 @@ class Recovery(unittest.TestCase):
             "s=json.loads(p.read_text()); s[\"stage\"]=\"done\"; "
             "p.write_text(json.dumps(s))'\n")
         self.assertEqual(self.health()["condition"], "waiting-human")
+        self.ordinary_verb()
         process = self.supervise()
         time.sleep(0.15)
         self.assertEqual(self.attempts(), 0)
@@ -204,6 +206,7 @@ class Recovery(unittest.TestCase):
     def test_finished_review_is_not_relaunched(self):
         self.write_state(stage="verify")
         self.assertEqual(self.health()["condition"], "review")
+        self.ordinary_verb()
         for _ in range(3):
             self.supervise().wait(timeout=5)
         self.assertEqual(self.attempts(), 0)
@@ -217,6 +220,42 @@ class Recovery(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("implement", result.stdout)
         self.assertIn("health: stopped", result.stdout)
+        self.assertIn("stalled / unsupervised", result.stdout)
+
+    def ordinary_verb(self, verb="status"):
+        if not (self.repo / ".git/HEAD").exists():
+            subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        script = {"status": "lcars-status/status.sh",
+                  "answer": "lcars-answer/answer.sh",
+                  "lcars": "lcars/lcars.sh"}[verb]
+        result = subprocess.run(
+            ["bash", str(SKILLS / script)], cwd=self.repo,
+            env=dict(self.env, LCARS_RUN_SCRIPT=str(self.driver),
+                     LCARS_GH_BIN="false", LCARS_VERSION_CHECK="0"),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_later_ordinary_verbs_share_persisted_retry_budget(self):
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        (self.mission / "events.jsonl").write_text(
+            json.dumps({"type": "stage_start", "ts": 1}) + "\n")
+        # Every verb is a new process; none may mint a fresh recovery budget.
+        self.env.update(LCARS_RECOVERY_BACKOFF="0.5",
+                        LCARS_RECOVERY_BACKOFF_MAX="0.7")
+        self.ordinary_verb()
+        self.until(lambda: self.attempts() == 1)
+        for verb in ("answer", "status", "lcars") * 7:
+            self.ordinary_verb(verb)
+            time.sleep(0.1)
+        self.assertEqual(self.attempts(), 3)
+        record = json.loads((self.mission / "recovery.json").read_text())
+        self.assertEqual(record["attempts"], 3)
+        self.assertTrue(record["notified"])
+        attempts = list(map(float, (self.repo / "attempts").read_text().splitlines()))
+        self.assertGreaterEqual(attempts[1] - attempts[0], 0.45)
+        self.assertGreaterEqual(attempts[2] - attempts[1], 0.65)
+        self.assertEqual(len((self.repo / "notifications").read_text().splitlines()), 1)
 
     def test_unknown_live_owner_is_not_killed_and_notifies_once(self):
         (self.mission / "drive.pid").write_text(f"{os.getpid()}\n")
@@ -234,6 +273,7 @@ class Recovery(unittest.TestCase):
         (parent / "xo-stop").touch()
         self.write_state(stage="implement", parentMission="parent")
         self.assertEqual(self.health()["condition"], "paused")
+        self.ordinary_verb()
         self.supervise().wait(timeout=5)
         self.assertEqual(self.attempts(), 0)
 
@@ -290,6 +330,18 @@ class Recovery(unittest.TestCase):
             with urllib.request.urlopen(url, timeout=5) as response:
                 self.assertEqual(response.status, 200)
             if read_only:
+                with urllib.request.urlopen(url + "api/board", timeout=5) as response:
+                    cards = json.load(response)["missions"]
+                card = next(card for card in cards if card["id"] == "m-001")
+                self.assertEqual(card["health"]["condition"], "stopped")
+                self.assertIn("stalled / unsupervised", card["health"]["reason"])
+                self.assertFalse(card["running"])
+                payload = self.repo / "card.json"
+                payload.write_text(json.dumps(card))
+                rendered = subprocess.check_output([
+                    "node", str(ROOT / "web/tests/board_card_harness.js"),
+                    str(payload), "readonly"], text=True, timeout=10)
+                self.assertIn("STALLED / UNSUPERVISED", rendered)
                 time.sleep(0.15)
                 self.assertEqual(self.attempts(), 0)
             else:
@@ -302,6 +354,12 @@ class Recovery(unittest.TestCase):
             server.wait(timeout=5)
 
     def test_killed_real_drive_with_recorded_answer_resumes_to_verify(self):
+        self.real_drive_recovery()
+
+    def test_all_dead_later_status_recovers_real_drive_to_verify(self):
+        self.real_drive_recovery(all_dead=True)
+
+    def real_drive_recovery(self, all_dead=False):
         run = SKILLS / "lcars-run/run.sh"
         for args in (("init", "-q", "-b", "lcars/m-001"),
                      ("config", "user.name", "Fixture"),
@@ -359,18 +417,29 @@ class Recovery(unittest.TestCase):
         self.addCleanup(self.cleanup_stage, owner, stage)
         self.assertEqual(self.ppid(drive.pid), os.getpid())
         self.assertEqual(self.ppid(stage), owner)
-        os.kill(stage, signal.SIGSTOP)
-        os.kill(drive.pid, signal.SIGKILL)
-        drive.wait(timeout=5)
-        self.assertEqual(self.health()["condition"], "working")  # orphan stage is owned
-        self.kill_descendants(stage)
-        os.kill(stage, signal.SIGKILL)
+        if all_dead:
+            self.kill_descendants(drive.pid)
+            drive.kill()
+            drive.wait(timeout=5)
+            self.assertEqual(self.health()["condition"], "stopped")
+            self.driver = run
+            self.env.update(env)
+            self.assertIn("stalled / unsupervised", self.ordinary_verb())
+        else:
+            os.kill(stage, signal.SIGSTOP)
+            os.kill(drive.pid, signal.SIGKILL)
+            drive.wait(timeout=5)
+            self.assertEqual(self.health()["condition"], "working")  # orphan stage is owned
+            self.kill_descendants(stage)
+            os.kill(stage, signal.SIGKILL)
         self.until(lambda: json.loads((self.mission / "state.json").read_text())
                    .get("stage") == "verify", seconds=25)
         self.until(lambda: '"type":"stage_done"' in
                    (self.mission / "events.jsonl").read_text())
+        if all_dead:
+            self.ordinary_verb()
         record = json.loads((self.mission / "recovery.json").read_text())
-        self.assertEqual(record["attempts"], 0)  # real stage progress reset the budget
+        self.assertEqual(record["attempts"], 1 if all_dead else 0)
         events = [json.loads(line) for line in
                   (self.mission / "events.jsonl").read_text().splitlines()]
         self.assertGreaterEqual(sum(e["type"] == "stage_start" for e in events), 2)
@@ -411,16 +480,18 @@ class Recovery(unittest.TestCase):
 
 class MutationProof(unittest.TestCase):
     def tree(self):
+        Path(".s394/tmp").mkdir(parents=True, exist_ok=True)
         tmp = tempfile.TemporaryDirectory(dir=".s394/tmp", prefix="mutant-")
         self.addCleanup(tmp.cleanup)
         tree = Path(tmp.name).resolve() / "skills"
         tree.mkdir()
         for directory in (ROOT / "skills").iterdir():
             target = tree / directory.name
-            if directory.name in {"lcars-run", "lcars-status"}:
+            if directory.name in {"lcars-run", "lcars-status", "lcars-answer", "lcars"}:
                 target.mkdir()
                 for source in directory.iterdir():
-                    if source.name in {"run.sh", "mission-health.py", "status.sh"}:
+                    if source.name in {"run.sh", "mission-health.py", "status.sh",
+                                       "answer.sh", "lcars.sh"}:
                         shutil.copy2(source, target / source.name)
                     else:
                         (target / source.name).symlink_to(source)
@@ -511,6 +582,11 @@ class MutationProof(unittest.TestCase):
              "except ValueError as error:\n        reason =",
              "except ValueError as error:\n        return {}\n        reason =",
              "test_corrupt_retry_budget_escalates_instead_of_resetting"),
+            ("ordinary trigger bypasses persisted budget", "lcars-run/mission-health.py",
+             "        supervise(mission, repo, run_bin, once=True)",
+             '        (mission / "recovery.json").unlink(missing_ok=True)\n'
+             "        supervise(mission, repo, run_bin, once=True)",
+             "test_later_ordinary_verbs_share_persisted_retry_budget"),
         ]
         for name, path, before, after, control in variants:
             with self.subTest(mutation=name):

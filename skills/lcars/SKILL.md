@@ -29,6 +29,14 @@ and then either delegates (drive / inbox) or hands the file flow back to you:
 bash ~/.claude/skills/lcars/lcars.sh "$@"
 ```
 
+Before routing, it offers previously dispatched, abandoned Missions one
+opportunistic tick of the existing recovery policy. This shares the
+supervisor's lock, persisted retry budget and back-off; it installs no service
+and never starts merely filed Missions. For a Mission already managed by that
+retry journal, bare routing reports `ROUTE: recovery <id>` instead of issuing
+an additional, unbudgeted drive. An explicit selector remains a deliberate
+captain-requested re-drive.
+
 It infers the route from state, in this precedence:
 
 | State | Announcement | `ROUTE:` | What happens |

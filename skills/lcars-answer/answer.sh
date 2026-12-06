@@ -12,7 +12,8 @@
 #     back with a note (delegate: feedback.sh).
 #
 # Subcommands:
-#   list                          Read-only. Every pending decision + its actions.
+#   list                          Every pending decision + its actions, followed
+#                                 by one shared-policy abandoned-drive tick.
 #                                 (the default — bare `lcars answer` lists.)
 #   respond  [--mission <sel>] --answer "<text>"
 #                                 Record the captain's answer to an escalation.
@@ -232,7 +233,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  list)             cmd_list ;;
+  list)
+    cmd_list
+    bash "$SKILL_DIR/../lcars-run/opportunistic.sh" || true ;;
   respond)          cmd_respond ;;
   approve)          cmd_approve ;;
   send-back|sendback) cmd_send_back ;;
