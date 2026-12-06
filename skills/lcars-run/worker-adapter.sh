@@ -348,6 +348,7 @@ adapter_argv() { # cli role outdir
       # when the caller enabled capture (LCARS_WORKER_SESSION_ID non-empty). Off ⇒
       # this line emits nothing, so the argv is byte-for-byte the pre-112 lines.
       [ -n "${LCARS_WORKER_SESSION_ID:-}" ] && printf '%s\n' '--session-id' "$LCARS_WORKER_SESSION_ID"
+      printf '%s\n' '--settings' "$outdir/.load-policy/settings.json"
       ;;
     copilot)
       # Copilot cold-worker call (the FLAGS were verified live against copilot
@@ -375,6 +376,7 @@ adapter_argv() { # cli role outdir
         '--no-ask-user' \
         '--disable-builtin-mcps' \
         '--no-custom-instructions' \
+        '--plugin-dir' "$outdir/.load-policy" \
         '--add-dir' "$outdir"
       # READ grants for the ticket's out-of-worktree inputs (session 76). One
       # extra --add-dir per supplied dir; none supplied ⇒ exactly the old argv.
@@ -418,6 +420,10 @@ adapter_argv() { # cli role outdir
 adapter_spawn() { # cli role outdir prompt
   local cli="$1" role="$2" outdir="$3" prompt="$4"
   local bin="${LCARS_WORKER_BIN:-$cli}"
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] \
+      || [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then
+    die "worker-worktree rule: REFUSING to hire in the primary checkout (or outside a Git worktree). The caller must create and enter an isolated worktree first."
+  fi
   # Read argv flags into an array.
   local flags=() line
   # S218 — the argv builder's own warnings (e.g. "NOT granting <file> …") are
@@ -425,6 +431,14 @@ adapter_spawn() { # cli role outdir prompt
   # failed attempt's record keeps them too instead of losing them to a stream
   # nobody captured.
   mkdir -p "$outdir"
+  python3 "$(dirname "${BASH_SOURCE[0]}")/worker-load-policy.py" install "$cli" "$outdir/.load-policy" \
+    || die "no-synthetic-load rule: REFUSING to spawn without the command-time hook."
+  prompt="$prompt
+
+NO-SYNTHETIC-LOAD RULE: never manufacture CPU load to reproduce a flake.
+No spinners, stress generators, or empty unbounded busy loops. Run the real
+failing test instead. Genuinely CPU-heavy test suites and builds are allowed.
+This command-time mistake fence is not isolation against a determined worker."
   local warn="$outdir/.worker.warn"
   while IFS= read -r line; do flags+=("$line"); done < <(adapter_argv "$cli" "$role" "$outdir" 2>"$warn")
   if [ -s "$warn" ]; then cat "$warn" >&2; else rm -f "$warn"; fi

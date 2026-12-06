@@ -26,6 +26,8 @@
 100644 tests/lib/MANIFEST                           doc        this file — the allow-list itself
 100644 tests/lib/README.md                          doc        what lives here, and the equipment-vs-rig line
 100644 tests/lib/cage.py                            exercised  harness, lcars-eeh, lcars-xo-observe/-press/-phone/-evidence/-render-gate
+100644 tests/lib/runway-hygiene.py                  exercised  runway-hygiene — checkout, replay, and load-policy controls with default mutations
+100644 tests/lib/runway-hygiene-mutations.py        exercised  runway-hygiene — default-on known-broken checkout, chain, and two-way load controls
 100644 tests/lib/chunk-handoff-mutations.py         exercised  chunk-handoff — broken variants for the hand-off controls
 100644 tests/lib/chunk-handoff.test.py              exercised  chunk-handoff — the suite body
 100644 tests/lib/chunking-decision-mutations.py     exercised  chunking-decision — broken variants, one designated control each

@@ -22,7 +22,9 @@ ADAPTER="${LCARS_WORKER_ADAPTER:-$REPO_ROOT/skills/lcars-run/worker-adapter.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+mkdir -p .s399/tmp
+TMPROOT="$(mktemp -d .s399/tmp/adapter.XXXXXX)"
+TMPROOT="$(cd "$TMPROOT" && pwd)"
 trap 'rm -rf "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
@@ -62,7 +64,10 @@ Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
 --dangerously-skip-permissions'
-check "1. argv claude repo-read → exact 8 lines in order" \
+EXPECT_1="$EXPECT_1
+--settings
+$d1/.load-policy/settings.json"
+check "1. argv claude repo-read → exact 10 lines in order" \
   "[ \"\$A1\" = \"\$EXPECT_1\" ]"
 
 # --- 2. each role yields TODAY's Claude tool list (regression lock) ------------
@@ -77,8 +82,8 @@ check "2d. default       → Read (the old \`*\` case)" \
   "[ \"\$(tool_line default)\" = 'Read' ]"
 
 # argv never emits the prompt — purely flags.
-check "2e. argv emits exactly 8 lines (no prompt)" \
-  "[ \"\$(bash \"$ADAPTER\" argv claude repo-read \"$d1\" | wc -l | tr -d ' ')\" = '8' ]"
+check "2e. argv emits exactly 10 lines (no prompt)" \
+  "[ \"\$(bash \"$ADAPTER\" argv claude repo-read \"$d1\" | wc -l | tr -d ' ')\" = '10' ]"
 
 # --- 3. spawn runs the (stubbed) claude with -p <prompt> + flags, captures -----
 d3="$(mktemp -d "$TMPROOT/d.XXXX")"
@@ -87,15 +92,23 @@ export CLAUDE_ARGV="$d3/argv.log" CLAUDE_ENV="$d3/env.log"
 LCARS_WORKER_BIN="$d3/claude" bash "$ADAPTER" spawn claude repo-read "$d3/out" "THE PROMPT BODY"
 # Byte-for-byte the call: -p <prompt> --allowedTools <list> --output-format text
 # --dangerously-skip-permissions (headless auto-approve; see adapter claude case).
-EXPECT_ARGV='-p
-THE PROMPT BODY
+EXPECT_PROMPT='THE PROMPT BODY
+
+NO-SYNTHETIC-LOAD RULE: never manufacture CPU load to reproduce a flake.
+No spinners, stress generators, or empty unbounded busy loops. Run the real
+failing test instead. Genuinely CPU-heavy test suites and builds are allowed.
+This command-time mistake fence is not isolation against a determined worker.'
+EXPECT_ARGV="-p
+$EXPECT_PROMPT
 --allowedTools
 Read,Grep,Glob,Write
 --disallowedTools
 Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
---dangerously-skip-permissions'
+--dangerously-skip-permissions
+--settings
+$d3/out/.load-policy/settings.json"
 check "3a. spawn argv = -p <prompt> --allowedTools <list> --output-format text --dangerously-skip-permissions" \
   "[ \"\$(cat \"$d3/argv.log\")\" = \"\$EXPECT_ARGV\" ]"
 check "3b. spawn sets LCARS_WORKER_ROLE + LCARS_WORK_OUT" \
@@ -244,6 +257,8 @@ view,rg,glob,create
 --no-ask-user
 --disable-builtin-mcps
 --no-custom-instructions
+--plugin-dir
+$d1/.load-policy
 --add-dir
 $d1"
 check "C5. argv copilot repo-read → exact lines in order (byte-for-byte lock)" \
@@ -260,8 +275,8 @@ make_copilot_stub "$dc7/copilot"
 export COPILOT_ARGV="$dc7/argv.log" COPILOT_ENV="$dc7/env.log"
 LCARS_WORKER_MODEL= LCARS_WORKER_BIN="$dc7/copilot" \
   bash "$ADAPTER" spawn copilot repo-read "$dc7/out" "THE PROMPT BODY"
-EXPECT_C7='-p
-THE PROMPT BODY
+EXPECT_C7="-p
+$EXPECT_PROMPT
 -s
 --available-tools
 view,rg,glob,create
@@ -269,8 +284,10 @@ view,rg,glob,create
 --no-ask-user
 --disable-builtin-mcps
 --no-custom-instructions
+--plugin-dir
+$dc7/out/.load-policy
 --add-dir
-'"$dc7/out"
+$dc7/out"
 check "C7a. spawn copilot argv = -p <prompt> then the role flags (order-locked)" \
   "[ \"\$(cat \"$dc7/argv.log\")\" = \"\$EXPECT_C7\" ]"
 check "C7b. spawn copilot sets LCARS_WORKER_ROLE + LCARS_WORK_OUT" \
@@ -332,6 +349,9 @@ NotebookEdit
 --output-format
 text
 --dangerously-skip-permissions'
+EXPECT_I2="$EXPECT_I2
+--settings
+$dI/.load-policy/settings.json"
 check "I2. claude argv UNCHANGED with input dirs (no per-path flags, no regression)" \
   "[ \"\$AI2\" = \"\$EXPECT_I2\" ]"
 
@@ -425,7 +445,10 @@ Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
 --dangerously-skip-permissions'
-check "N1. argv claude number-one → the exact 8 read+author lines, in order" \
+EXPECT_NO_CLAUDE="$EXPECT_NO_CLAUDE
+--settings
+$nd/.load-policy/settings.json"
+check "N1. argv claude number-one → the exact 10 read+author lines, in order" \
   "[ \"\$NO_CLAUDE\" = \"\$EXPECT_NO_CLAUDE\" ]"
 check "N2. claude number-one tool list has NO Bash and NO Edit" \
   "[ -z \"\$(tool_line number-one | tr ',' '\n' | grep -xE 'Bash|Edit')\" ]"
