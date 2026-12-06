@@ -71,6 +71,7 @@
 100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
 100644 tests/lib/standup-browser.cjs               exercised  lcars-standup — headless file/HTTP and phone measurements
 100644 tests/lib/standup-publish.test.py           exercised  lcars-standup-publish — destination, public hop and default mutation controls
+100644 tests/lib/stall-recovery.py                exercised  stall-recovery — derived health, real killed drive, recovery and default mutations
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
 100644 tests/lib/test_doc_claims.py                 exercised  doc-claims — the reader's own unit tests
 100644 tests/lib/ticket-park.py                     exercised  ticket-park — public parks, answer ledger and broken variants

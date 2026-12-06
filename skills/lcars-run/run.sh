@@ -26946,6 +26946,15 @@ cmd_drive() {
     return 0
   fi
 
+  # Independent of the drive's lifetime: an answered gate must not need another
+  # human merely because this process dies. flock in the supervisor elects one
+  # owner; resumed children reuse it. An explicit single step stays single.
+  if [ "$STEP" != 1 ] && [ "${LCARS_RECOVERY_CHILD:-0}" != 1 ]; then
+    python3 "$SKILL_DIR/mission-health.py" supervise \
+      --mission-dir "$MISSION_DIR" --repo "$REPO_ROOT" --run-bin "$SELF" \
+      </dev/null >>"$MISSION_DIR/recovery.log" 2>&1 &
+  fi
+
   local mode="auto"; [ "$STEP" = 1 ] && mode="step"
   printf '%s  %s-advance\n%s\n' "$MISSION_ID" "$mode" "$SEP"
 
@@ -27110,6 +27119,7 @@ cmd_drive() {
     local out rc=0 stage_timeout="${LCARS_STAGE_TIMEOUT:-0}"
     local outf; outf="$(mktemp)"
     run_with_watchdog "$stage_timeout" \
+      python3 "$SKILL_DIR/mission-health.py" stage --mission-dir "$MISSION_DIR" -- \
       env LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
         bash "$SELF" "$action" --mission "$MISSION_ID" >"$outf" 2>&1 || rc=$?
     out="$(cat "$outf")"; rm -f "$outf"
@@ -27375,6 +27385,10 @@ case "$SUB" in
                       research_agent_worker "${LCARS_RA_DIR:-}" "${LCARS_RA_Q:-}" ;;
   # Auto-advance driver — sequences the per-Stage advances above (token-free).
   drive)            cmd_drive ;;
+  health)
+    locate_mission "$MISSION_ID"
+    python3 "$SKILL_DIR/mission-health.py" health --mission-dir "$MISSION_DIR"
+    ;;
   # Repo-level context resolver (no mission) — prints the durable context source
   # path, generating the one-time pack lazily. Reused by lcars-file's Align flow.
   context-source)   cmd_context_source ;;

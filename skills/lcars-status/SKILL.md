@@ -21,6 +21,13 @@ read-only forge query. A merged PR with an unfinished record prints
 to inspect. It never silently marks the Mission Done; an unavailable forge
 check is reported as unavailable, not as evidence of a merge.
 
+Below the table, each Mission has a separately derived `health:` condition:
+working, stopped, unknown, waiting-human, paused, review or complete. A dead
+owner is stopped immediately; live ownership without recent progress expires
+to unknown after the grace period. Stale pending questions cannot manufacture
+a human wait. Status itself remains read-only; the auto-drive supervisor and
+writable viewscreen own recovery.
+
 Unlike the conversational skills, there's no Claude-driven half — the whole
 thing is the bundled `status.sh`. Just run it and show the captain its output
 verbatim:

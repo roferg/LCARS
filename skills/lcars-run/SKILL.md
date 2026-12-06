@@ -34,6 +34,41 @@ sequences the Stages; all the thinking happens in the cold workers each Stage
 spawns. The bundled `run.sh` does the spawning, validation, and mechanical
 persistence so it all stays under test.
 
+### Health and automatic recovery
+
+Stage is a position, not a pulse. `run.sh health --mission <id>` derives a
+separate condition on every read; `lcars status` prints it too. It trusts
+`state.json.awaitingHuman`, just as `respond.sh list` does, not the mere
+existence of `pending.json`. Live driver/stage ownership, stage and ticket
+completion events, and the worker's last output supply the other evidence.
+An ownerless mission reads **stopped** immediately. A live owner without fresh
+evidence reads **unknown** after a 300-second grace, never indefinitely healthy.
+
+An ordinary auto-drive starts an independent, single-instance supervisor.
+Every 15 seconds it resumes an eligible ownerless mission, including one whose
+answer is already recorded. A surviving stage or child still owns the work;
+recovery never interrupts it. Human gates still wait, pauses and stand-down
+markers still stop, and Verify/Done never trigger another hire. Explicit
+`--step` remains a single step and does not start supervision.
+
+`recovery.json` is a durable retry journal, **not a health assertion**. With no
+new stage/ticket outcome or answer, recovery gets at most three attempts:
+immediate, then 120 and 240 seconds apart. Exponential delays are capped at
+3600 seconds. Starts, heartbeats, failure rewrites and stale pending questions
+do not reset this budget. Unknown progress and exhausted/unreadable retry
+budgets escalate through the existing `$LCARS_NOTIFY` hook, once per unchanged
+stall after successful delivery.
+
+The writable local viewscreen also discovers previously dispatched missions
+whose drive was already lost before it started. It never starts merely filed
+missions; a read-only viewscreen never recovers anything. If the machine or
+both supervisors are stopped, recovery resumes when the writable viewscreen
+starts again. No separate system service is installed.
+
+Timing seams are `LCARS_HEALTH_GRACE`, `LCARS_RECOVERY_INTERVAL`,
+`LCARS_RECOVERY_BACKOFF` and `LCARS_RECOVERY_BACKOFF_MAX` (seconds, defaults
+300/15/120/3600). Retry attempts remain capped at three.
+
 ### Stage isolation: headless Stages are cold workers, not inline reasoning
 
 The reason the LLM work is a subprocess and not something you do inline is

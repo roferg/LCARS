@@ -20,8 +20,10 @@ power alias for the same launcher; the `LCARS_SERVE_*` env names are unchanged.)
 Stdlib only; no pip/npm/build step.
 """
 import argparse
+import importlib.util
 import json
 import os
+from pathlib import Path
 import sys
 import threading
 import webbrowser
@@ -268,11 +270,27 @@ def main(argv=None):
                 pass
         threading.Timer(0.3, _open).start()
 
+    recovery_stop = threading.Event()
+    if writes_active and actions is not None:
+        run_script = Path(actions.scripts["run"])
+        health_script = run_script.with_name("mission-health.py")
+        if not health_script.is_file():
+            health_script = Path(__file__).resolve().parents[2] / "skills/lcars-run/mission-health.py"
+        spec = importlib.util.spec_from_file_location(
+            "lcars_mission_health", health_script)
+        recovery = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(recovery)
+        threading.Thread(
+            target=recovery.watch,
+            args=(Path(adapter.missions_dir), Path(adapter.repo_root),
+                  run_script, recovery_stop), daemon=True).start()
+
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         sys.stderr.write("\nLCARS viewscreen stopped.\n")
     finally:
+        recovery_stop.set()
         httpd.shutdown()
         httpd.server_close()
         if snapshots is not None and snapshots.parent.is_dir():

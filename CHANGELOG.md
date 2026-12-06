@@ -4,6 +4,24 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.8 — 2026-12-05
+
+### S394: an abandoned drive resumes, or its stall reaches the captain
+
+- Health is derived separately from Stage, using the response writer's
+  authoritative human-wait flag, live driver/stage owners and expiring progress
+  evidence. Stale pending questions no longer count as a human wait.
+- Auto-drives start a single-instance recovery supervisor. The writable local
+  viewscreen also discovers previously abandoned dispatched Missions.
+  Ownerless work resumes automatically; live owners, genuine human gates,
+  pauses, stand-down markers and Verify/Done are protected.
+- A durable three-attempt budget backs off exponentially without treating
+  launches or heartbeats as progress. Exhausted retries and unknown health
+  notify through the existing hook, deduplicated per unchanged stall.
+- Default controls kill a real drive mid-Implement with an answer already
+  recorded, prove automatic completion to Verify, exercise recovery over HTTP,
+  and mutation-test both the health answer and recovery policy.
+
 ## 2026.12.7 — 2026-12-05
 
 ### The factory writes its own progress report

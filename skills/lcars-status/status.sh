@@ -450,6 +450,11 @@ while IFS="$RS" read -r _created _sortid id issue stage glyph title; do
   printf '%-27s%-9s%-19s%s%s\n' "$id" "$issue" "$stage" "$(glyph_cell "$glyph")" "$title"
 done <<<"$sorted"
 echo "$RULE"
+for s in "${states[@]}"; do
+  python3 "$(dirname "$0")/../lcars-run/mission-health.py" health \
+    --mission-dir "$(dirname "$s")" --summary \
+    || { printf 'lcars status: could not derive mission health.\n' >&2; exit 1; }
+done
 # Only show the glyph legend when a row actually carries a glyph — otherwise a
 # clean board (no paused / awaiting mission) prints a trailing "paused / awaiting"
 # line that reads as if a mission has that status. "Legend:" makes it unmistakably
