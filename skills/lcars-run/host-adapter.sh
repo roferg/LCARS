@@ -762,6 +762,36 @@ github_pr_view() { # [--number <n>] [--head <branch>] [--head-ref]
   return 0
 }
 
+github_pr_checks() {
+  local sel=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --number|--head) sel="${2:-}"; shift 2 ;;
+      *) die "pr-checks: unknown flag: $1" ;;
+    esac
+  done
+  [ -n "$sel" ] || die "pr-checks: need --number or --head."
+  local out
+  out="$("$GH_BIN" pr view "$sel" --json statusCheckRollup)" || return 1
+  printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    checks = json.load(sys.stdin)["statusCheckRollup"]
+    if not isinstance(checks, list):
+        raise ValueError("checks are unavailable")
+    for check in checks:
+        if not isinstance(check, dict):
+            raise ValueError("check record is unreadable")
+        if check.get("status") not in (None, "COMPLETED"):
+            raise ValueError("checks are pending")
+        if check.get("conclusion") not in ("SUCCESS", "NEUTRAL", "SKIPPED") and check.get("state") != "SUCCESS":
+            raise ValueError("checks are failing or pending")
+except (KeyError, TypeError, ValueError) as exc:
+    print("LCARS PR checks: " + str(exc), file=sys.stderr)
+    sys.exit(1)
+'
+}
+
 # github_pr_close — close (without merging) an open PR. Identify it by --number
 # or --head. Best-effort like issue-close: never `die`, PROPAGATE gh's rc so the
 # caller (feedback's send-back) can note a close-by-hand. gh absent → non-zero.
@@ -842,6 +872,7 @@ case "$OP" in
   pr-request-review) github_pr_request_review "$@" ;;
   pr-merge)      github_pr_merge      "$@" ;;
   pr-view|pr-status) github_pr_view   "$@" ;;
+  pr-checks)        github_pr_checks "$@" ;;
   pr-close)      github_pr_close      "$@" ;;
   gh-host)       gh_hostname; exit 0 ;;
   *) die "unknown op '$OP'." ;;

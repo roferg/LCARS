@@ -37,6 +37,8 @@
 100644 tests/lib/drive-reanchor.py                  exercised  drive-reanchor — real drive boundary with local git and fake workers
 100755 tests/lib/drive-rig.sh                       exercised  establish-vision, foundation-gate
 100644 tests/lib/evaluate_prompt_guard.py           exercised  lcars-xo-drives, lcars-xo-eyes
+100644 tests/lib/ech-work-order.test.py             exercised  ech-work-order — job authority and default mutation controls
+100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls
 100644 tests/lib/front-door-findings.test.py        exercised  front-door-findings
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
 100644 tests/lib/home_marks_guard.py                exercised  lcars-xo-selfrun

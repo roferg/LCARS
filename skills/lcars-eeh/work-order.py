@@ -1,0 +1,112 @@
+"""The job's permission, never a repo preference or an inferred prose grant."""
+import json
+from pathlib import Path
+import sys
+
+
+class WaitPermission(Exception):
+    pass
+
+
+def read(path):
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain an object")
+    return data
+
+
+def active_order(mission):
+    record = read(mission.parent.parent / "autopilot.json")
+    order = record.get("workOrder")
+    if not isinstance(order, dict) or not order.get("id"):
+        raise ValueError("no work order permission recorded for this job")
+    if order.get("endedAt"):
+        raise ValueError("this job has ended; its work order permission has expired")
+    if order.get("merge_policy") not in ("merge", "wait"):
+        raise ValueError("this work order must declare merge_policy: merge or wait")
+    return record, order
+
+
+def in_mission_tree(mission, roots):
+    current, seen = mission.name, set()
+    while current and current not in seen and current not in roots:
+        seen.add(current)
+        current = read(mission.parent / current / "state.json").get("parentMission")
+    return current in roots
+
+
+def require_job_scope(record, mission):
+    missions, scope = record.get("missions"), record.get("scope")
+    if not isinstance(missions, dict) or not isinstance(scope, list):
+        raise ValueError("work order scope and Mission records are unavailable")
+    roots = {value["id"] for key, value in missions.items()
+             if key in scope and isinstance(value, dict)
+             and isinstance(value.get("id"), str)}
+    if not in_mission_tree(mission, roots):
+        raise ValueError("Mission is outside this work order's scoped work; "
+                         "record its scoped milestone before driving it")
+
+
+def bind(mission):
+    record_path = mission.parent.parent / "autopilot.json"
+    if not record_path.exists() or not read(record_path).get("workOrder"):
+        return  # A legacy run may drive, but cannot claim authority at a gate.
+    record, order = active_order(mission)
+    require_job_scope(record, mission)
+    path = mission / "work-order.json"
+    if path.exists():
+        if read(path) != order:
+            raise ValueError("Mission belongs to a different work order; no permission inherited")
+        return
+    with path.open("x") as handle:
+        handle.write(json.dumps(order, indent=2) + "\n")
+
+
+def check(action, mission, caller):
+    record, order = active_order(mission)
+    path = mission / "work-order.json"
+    if not path.exists() or read(path) != order:
+        raise ValueError("Mission has no matching live work order; no permission inherited")
+    require_job_scope(record, mission)
+    state = read(mission / "state.json")
+    if state.get("stage") == "done":
+        raise ValueError("this Mission is done; its job permission has ended")
+    if caller != "main":
+        seat = (record.get("delegates") or {}).get(caller)
+        root = seat.get("mission") if isinstance(seat, dict) else None
+        if not isinstance(root, str) or not in_mission_tree(mission, {root}):
+            raise ValueError(f"seat {caller} does not own Mission {mission.name}")
+    if action == "respond" or state.get("awaitingHuman"):
+        pending_path = mission / "pending.json"
+        if not pending_path.exists():
+            if state.get("reconcileStatus") != "awaiting-reapprove":
+                raise ValueError("unclassified human gate; stop and ask")
+        else:
+            pending = read(pending_path)
+            kind = pending.get("escalationType")
+            if kind in ("money", "spend", "public", "scope", "permission"):
+                raise ValueError(f"{kind} is outside this work order's authority; stop and ask")
+            if not kind and pending.get("stage") == "validate":
+                raise ValueError("unclassified spec deviation; stop and ask")
+            if kind == "freshness":
+                raise ValueError("stale base must be fixed before the gate can be answered")
+    policy = order["merge_policy"]
+    print(f"ECH {caller}, work order {order['id']}: {policy} (this work order only)")
+    if action == "policy" and policy == "wait":
+        raise WaitPermission("merge_policy is wait; PR remains open for the captain")
+    if action in ("approve", "reapprove") and policy != "merge":
+        raise ValueError("merge_policy is wait; PR remains open, no approval or merge")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "bind":
+            bind(Path(sys.argv[2]))
+        else:
+            check(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
+    except WaitPermission as exc:
+        print(str(exc))
+        sys.exit(10)
+    except (OSError, ValueError) as exc:
+        print("ECH authority: " + str(exc), file=sys.stderr)
+        sys.exit(1)

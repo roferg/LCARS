@@ -7,11 +7,10 @@ description: >-
   Implement), each spawned as a cold isolated worker, and stops only at a
   human gate, firing a walk-away notification. It halts when a Stage
   escalates a question (awaiting-human), at the Verify review gate, at an
-  `align` feedback re-entry (an interactive re-grill), or on an error;
+  stale base, or on an error;
   `lcars run <id> --step` advances exactly one Stage (the old one-at-a-time
-  behaviour, for debugging). It also handles the Align re-entry after `lcars
-  feedback` bounces a Mission back from Verify — re-grilling against the PRD
-  plus the accumulated feedback before Research. Use when the user runs
+  behaviour, for debugging). After `lcars feedback`, Research advances
+  headlessly with the correction already appended to the PRD. Use when the user runs
   `lcars run <mission-id>`, asks to advance / progress / continue / auto-run
   a mission, or to run a single Research, Validate, Plan, Plan Review,
   Schedule, Implement, or Verify stage.
@@ -122,9 +121,9 @@ defer the ticket **only when the real `defer-ticket` eligibility check accepts
 it**, or re-file a revised scope without it. Respond records the statement in
 the answer ledger. This adds information, not a lifetime cap or a new answer gate.
 
-**Schedule** is mechanical (no worker), and the two **interactive** Stages —
-Align's re-grill and the Verify gate — stay on the host CLI (your session), not a
-cold worker. The driver subcommands sit on top of the mechanical persistence
+**Schedule** is mechanical (no worker). Initial Align stays on the host CLI;
+Verify decisions are made by the captain or the ECH under this job's work order,
+not a cold Stage worker. The driver subcommands sit on top of the mechanical persistence
 subcommands (`gate` / `save` / `validate-*` / `plan-save` / `review-save` /
 `impl-*`), which they reuse to record results.
 
@@ -148,8 +147,8 @@ ready for **Plan**; when Plan finishes it parks at `plan-review`, ready for
 **Verify**. Verify is a human gate: `lcars run` prints the pre-ship summary and
 stops, and the captain ships with **`lcars approve`** or bounces it back with
 **`lcars feedback`** (each its own skill). A feedback bounce resets the Mission
-to `align` with `feedback.md` on disk, so the next `lcars run` re-enters Align
-rather than running Research cold.
+to `research` with the correction appended to `prd.md` and the accumulated
+`feedback.md` on disk, so the next `lcars run` advances without another interview.
 
 ## When to use
 
@@ -197,9 +196,11 @@ the Mission was filed: **is the base branch still current?** Filing and starting
 are different moments, and a Mission driven the next morning otherwise reasons
 about last night's tree.
 
-The check runs once per drive, after the driver lock and *before* any Stage
+The check runs after the driver lock and again at each Stage boundary, *before* any Stage
 worker is spawned, through the same `ensure_base_current` guard `lcars file`
-uses. The freshness verdict **never blocks the drive** and the check holds the captain's clone sacred: it
+uses. A measured **stale** base blocks before a worker; a current or safely
+updated base does not. This is not a merge queue and changes no GitHub configuration.
+The check holds the captain's clone sacred: it
 may fast-forward the base only when that branch is checked out and the tree is
 clean, and it never resets, forces, stashes, cleans, rebases, or checks anything
 out. What it does, it prints:
@@ -287,7 +288,7 @@ Each pass:
    looping) **or** a terminal halt (stop — see *Halt conditions* below).
 3. **If it stepped to a new non-terminal stage, loop** — run the next foreground
    `--step`. **If it reported a halt** (an awaiting-human gate, `verify`, an
-   `align` feedback re-entry, `done`, or `⚠ NOT ISOLATED`/error), **stop the
+   legacy `align` feedback re-entry, `done`, or `⚠ NOT ISOLATED`/error), **stop the
    loop**, relay the driver's **final summary byte-for-byte**, and **fire/echo
    the notification exactly as today** at the two human gates.
 
@@ -318,7 +319,7 @@ after one Stage — run it blocking and report what it printed.
 |---|---|---|
 | `awaitingHuman === true` | a Stage escalated (Research >20 Qs, Validate scope change, Plan Review round-3, Implement 3-worker-session cap) | prints the pending question(s) + the runnable `respond.sh answer --mission <id>` hint, **fires the notification** |
 | `stage === "verify"` | the human review gate — never auto-passed | prints the ship-or-send-back next moves, **fires the notification** |
-| `stage === "align"` **with** `feedback.md` | a Verify feedback re-entry needs an interactive Align re-grill | stops and tells you to re-grill (see below) — **no notification** |
+| `stage === "align"` **with** `feedback.md` | a legacy send-back remains parked for an interactive Align re-grill | stops and tells you to re-grill (see below) — **no notification** |
 | `stage === "done"` | terminal — the PR is open | reports it is shipped |
 | a Stage errors | malformed worker output, missing worker, etc. | stops, surfaces the error, does **not** continue — **no notification** |
 
@@ -334,20 +335,13 @@ surprising Stage result starts with. A line with **no** `⌂` means that Mission
 has no branch of its own and the Stage read the ambient checkout — say that
 plainly rather than filling in a branch name.
 
-### The one thing you do *before* the driver: the interactive Align re-entry
+### Feedback re-entry needs no new interview
 
-The driver cannot run Align — it is a human grilling session, not automatable.
-So when you start a `lcars run` you must first check: is this an **`align`
-Mission with a `feedback.md`** (a bounce-back from Verify via `lcars feedback`)?
-
-- **No `feedback.md`** (a freshly filed `align` Mission, or any later stage) →
-  just run the **foreground per-Stage loop** above. It auto-advances from Research.
-- **`feedback.md` present** → do the **Align re-entry** in *your* session first
-  (read `prd.md` + the full `feedback.md`, re-grill, and **rewrite `prd.md`** —
-  see *The Align re-entry* below). Then run `run.sh research --mission <id>` once
-  to leave `align`, and finally auto-advance the rest with the foreground
-  per-Stage loop. (Driving straight on an un-regrilled feedback Mission just halts
-  at the align gate — that is the safety net, not the normal path.)
+`feedback.sh` records the supplied correction in the PRD and re-enters Research.
+Run the foreground per-Stage loop; the existing artifacts and every feedback
+note remain available. Initial Align is still the human grilling session.
+Legacy Missions already parked at `align` with feedback retain their explicit
+re-grill gate; new send-backs never take that route.
 
 If the mission dir or `state.json` is missing, tell the captain the id is wrong
 / the mission isn't filed, and stop.
@@ -1100,7 +1094,7 @@ skill — neither is part of `lcars run`:
 - **`lcars approve <id>`** (the `lcars-approve` skill) — ship it: open the PR,
   mark the Mission `done`.
 - **`lcars feedback <id> "<feedback>"`** (the `lcars-feedback` skill) — send it
-  back: append the note to `feedback.md` and reset the Mission to `align`.
+  back: append the note to `feedback.md` and the PRD, and reset to `research`.
 
 Do not call `verify-summary` again on a loop and do not try to advance the
 Mission — Verify only moves when the captain approves or sends feedback.
@@ -1129,35 +1123,14 @@ like `$LCARS_GH_BIN` so the test suite asserts the call without sending anything
 and the push uses `$LCARS_CURL_BIN` so the network call is stubbable too. The
 driver fires it; you just relay the summary the driver printed.
 
-## The Align re-entry (after feedback)
+## The Research re-entry (after feedback)
 
-When `lcars feedback` bounces a Mission back, it resets the stage to `align`,
-writes `feedback.md`, and **keeps every prior artifact** (PRD, research,
-validated/approved plans). So an `align` Mission falls into one of two cases,
-and the dispatch tells them apart by whether `feedback.md` exists:
-
-- **No `feedback.md`** → a freshly filed Mission. Run **Research** as usual (the
-  `research` driver).
-- **`feedback.md` present** → a re-entry from Verify. The re-grill is
-  **interactive**, so it stays on the host CLI (your session), not a cold worker:
-  read `prd.md` *and* the full `feedback.md` (every stamped note, in order) plus
-  any other artifacts you need, re-grill the same way `lcars file` did, and
-  **rewrite `prd.md`** to fold in the captain's feedback. Once the PRD reflects
-  the feedback, carry on into the **Research stage** in the same run — run the
-  `research` driver, which reads the now-updated `prd.md`. Leave `feedback.md` in
-  place as the durable history; it accumulates across rounds, and the `research`
-  driver does not treat its presence as a blocker (the re-grill already ran).
-
-This is what makes the Verify → Align loop pick up with the full context instead
-of starting cold.
-
-**Rewriting `prd.md` is not enough on its own — run the `research` driver.**
-Reaching Research is what tells LCARS the re-grill has finished, and that is one
-of the **two** moments the GitHub issue body is rebuilt from the current PRD (the
-other is Verify entry). Skip it and the issue keeps the OLD spec, so anyone
-picking the Mission up from GitHub — a reviewer, or another machine — builds the
-thing the captain just sent back. Bodies in between those two points are stale by
-design; see the header of `skills/lcars-run/issue-body.sh`.
+`lcars feedback` appends the correction to the PRD, preserves the accumulated
+history and re-enters `research`. There is no new Align interview or permission
+question: the captain or authorised ECH has already supplied what to fix.
+Research reads the corrected PRD, then Validate and the remaining Stages run
+normally. Logged bugs re-enter grounding Research and still ride the parent's PR.
+Research and Verify entry refresh the GitHub issue body from the current PRD.
 
 ## One source of truth: stage and label always agree
 
@@ -1191,12 +1164,12 @@ the Stage `lcars run` will execute next:
   `implement` and the additive `lcars:awaiting-human` label overlays it — the
   card stays in the Implement column, flagged as awaiting input, until the
   captain resolves it.
-- At **`verify`** the Mission waits on the captain. `lcars run` only prints the
-  summary; the move out of Verify is the captain's: **`lcars approve`** advances
+- At **`verify`** the Mission waits on the captain or an authorised ECH.
+  `lcars run` opens the PR and prints the summary; **`lcars approve`** advances
   both stage and label to **`done`** (the card lands in the Done column once the
-  PR is open), while **`lcars feedback`** resets both back to **`align`** and
-  drops a `feedback.md` so the card returns to the Align column for a re-grill
-  with the full prior history.
+  PR is merged), while **`lcars feedback`** resets both back to **`research`**
+  and appends the correction to `feedback.md` and the PRD. Research advances
+  headlessly with the prior history; no new Align interview is needed.
 
 GitHub labels are the board's source of truth; `.git/lcars/` is the run-time
 store. Keeping them in lockstep is what lets you call `lcars run` repeatedly and
@@ -1223,8 +1196,9 @@ trust the board to show exactly where every Mission is.
       proof-tests.sha256  ← proof-time hashes of the ticket's tests (the drift baseline)
       gate-signal.txt     ← the last gate rejection fed to the next session (bounce loop)
   pending.json          ← scope/objection/flagged-ticket questions, while paused at the human gate only
-  feedback.md           ← the captain's Verify feedback, accumulated (written by `lcars feedback`; read by the Align re-entry)
-  state.json            ← stage pointer + branch/base; baseFreshness (refreshed each drive); + planReviewRound, awaitingHuman/pendingQuestion while paused
+  feedback.md           ← accumulated Verify feedback, also appended to the PRD for Research re-entry
+  work-order.json       ← this Mission's exact job-scoped ECH permission record, when driven by the factory
+  state.json            ← stage pointer + branch/base; baseFreshness (refreshed before Stage work); + planReviewRound, awaitingHuman/pendingQuestion while paused
 ```
 
 All LCARS state stays inside `.git/`. Implement writes to the git history proper
@@ -1242,7 +1216,7 @@ below describes — fast-forwards of a clean tree, never anything else.
   found no worker binary — set `$LCARS_WORKER_BIN` (e.g. `claude`); do **not**
   substitute your own session for the worker.
 - **Wrong stage for the Stage** → `run.sh` exits non-zero and changes nothing.
-  Research only runs on an `align` mission; Validate only on a `validate` one;
+  Research runs on an `align` or `research` mission; Validate only on a `validate` one;
   Plan only on a `plan` one; Plan Review only on a `plan-review` one; Schedule
   only on a `schedule` one; Implement only on an `implement` one.
 - **No GitHub issue on file** (`githubIssue: null`) → the stage still advances;
@@ -1331,11 +1305,10 @@ below describes — fast-forwards of a clean tree, never anything else.
   misreported as new output. A genuine no-op keeps the existing no-changes note.
 - **Verify is a human gate — `lcars run` never advances it.** `verify-summary`
   is read-only; the Mission only leaves Verify when the captain runs
-  `lcars approve` (→ `done`) or `lcars feedback` (→ `align`). Don't try to ship
+  `lcars approve` (→ `done`) or `lcars feedback` (→ `research`). Don't try to ship
   or bounce a Mission from inside `lcars run`.
-- **An `align` Mission with a `feedback.md` is a re-entry, not a fresh file.**
-  Re-run Align (re-grill against the PRD + feedback and rewrite `prd.md`) before
-  Research; only a `feedback.md`-free `align` Mission goes straight to Research.
+- **Send-back advances headlessly from Research.** The PRD already contains the
+  correction; the presence of `feedback.md` does not require another interview.
 
 ## Implementation
 

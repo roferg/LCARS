@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 #
-# lcars feedback — send a verified Mission back to Align with the captain's note.
+# lcars feedback — send a verified Mission back to Research with the captain's note.
 #
 # This is the Verify feedback loop (vision.md → Verify can send a Mission back).
 # It is purely mechanical — no LLM — and does three things:
 #   1. appends the feedback to feedback.md, a durable, accumulating history (so
 #      a Mission bounced back more than once keeps every note), each entry
-#      stamped so Align can see the order,
-#   2. resets state.json's stage to "align",
-#   3. moves the GitHub label to lcars:align (kept in step with the stage).
+#      stamped so Research can see the order, and appended to the PRD,
+#   2. resets state.json's stage to "research",
+#   3. moves the GitHub label to lcars:research (kept in step with the stage).
 #
 # The PRD, research findings, validated and approved plans all stay on disk;
-# stale implement results are cleared. So the next `lcars run <id>` re-enters Align
+# stale implement results are cleared. So the next `lcars run <id>` re-enters Research
 # with the FULL prior history — the spec, the artifacts, and every feedback note
 # — rather than starting cold.
 #
@@ -127,7 +127,7 @@ set_stage() {
     && mv "$tmp" "$STATE"
 }
 
-# Close the Mission's open PR (S75): send-back returns the Mission to Align, so
+# Close the Mission's open PR (S75): send-back returns the Mission to Research, so
 # the in-flight PR must not linger open. Best-effort — gh absent / a forge error
 # leaves a note but never blocks the send-back (the stage reset is the contract).
 close_open_pr() {
@@ -190,6 +190,8 @@ done
 [ -n "$FEEDBACK" ]   || die "no feedback — pass --feedback \"<text>\" with what to fix."
 
 locate_mission "$MISSION_ID"
+. "$SELF_DIR/../lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+lcars_ech_authorize feedback "$MISSION_DIR" || exit 1
 
 # S189: the light lock. BEFORE the feedback.md append — a refusal must leave
 # no trace on a mission that is not ours.
@@ -204,32 +206,29 @@ PREV_STAGE="$(json_str "$STATE" stage)"
   printf '## Feedback — %s (from %s)\n\n' "$NOW" "${PREV_STAGE:-unknown}"
   printf '%s\n\n' "$FEEDBACK"
 } >>"$MISSION_DIR/feedback.md"
+{
+  printf '\n\n## Re-verify correction — %s\n\n' "$NOW"
+  printf '%s\n' "$FEEDBACK"
+} >>"$MISSION_DIR/prd.md"
+lcars_state_unset "$STATE" awaitingHuman
+lcars_state_unset "$STATE" pendingQuestion
+rm -f "$MISSION_DIR/pending.json"
 
 # 1a. Mirror the accumulated history to the issue as ONE living comment (S188).
 # Done right after the append, so the comment always reflects the file — created
 # on the FIRST send-back, PATCHed in place on every one after. Both send-back
-# lanes below (ordinary → Align, logged bug → Plan) share this single call.
+# lanes below (ordinary and logged bug) share this single call.
 if command -v cm_mirror_verify_feedback >/dev/null 2>&1; then
   cm_mirror_verify_feedback >/dev/null 2>&1 || true
 fi
 
-# A logged bug (S76): type==bug AND a non-empty parentMission. It was fast-tracked
-# straight to Plan and has NO Align stage — its Align re-entry would be an
-# INTERACTIVE re-grill that a headless resolve-logs batch cannot clear, and no
-# headless stage reads feedback.md. So a logged-bug send-back goes back to PLAN,
-# with the correction folded into prd.md (the artifact the cold Plan worker reads).
+# A logged bug has no PR of its own; its Research re-entry uses grounding.
 TYPE="$(json_str "$STATE" type)"
 PARENT="$(json_str "$STATE" parentMission)"
 
 if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
   # Do NOT touch any PR: a logged bug has no PR of its own (its fix rides the
   # PARENT's PR), so close_open_pr is skipped here explicitly.
-
-  # Fold the note into prd.md as a clearly-marked correction the Plan worker reads.
-  {
-    printf '\n\n## Re-verify correction — %s\n\n' "$NOW"
-    printf '%s\n' "$FEEDBACK"
-  } >>"$MISSION_DIR/prd.md"
 
   # Clear the stale downstream artifacts so the re-plan regenerates cleanly
   # against the corrected PRD. Plan overwrites plan.json fresh; Plan Review writes
@@ -248,19 +247,19 @@ if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
   rm -rf "$MISSION_DIR/tickets"            2>/dev/null || true
   rm -rf "$MISSION_DIR/manifests"          2>/dev/null || true
 
-  set_stage "plan"
-  gh_relabel "lcars:plan" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
+  set_stage "research"
+  gh_relabel "lcars:research" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
 
   # S207 fix round 1 (D2): the state writer now REFUSES a state.json it will
   # not touch, and returns non-zero. Ask before announcing anything — a verb
   # that prints success over a refused write is the `lcars pause` lie the
   # captain ruled on.
   lcars_state_refusal_die "lcars feedback"
-  echo "FEEDBACK: logged bug re-staged to Plan with your correction folded into the PRD"
+  echo "FEEDBACK: logged bug re-staged to Research with your correction folded into the PRD"
   echo "  Appended your note to feedback.md and folded it into prd.md."
-  echo "  Stage:  plan (was ${PREV_STAGE:-unknown})"
-  echo "  Cleared the stale plan/schedule/implement artifacts so Plan re-runs against the corrected PRD."
-  echo "  Its fix rides the parent's PR — no PR was touched. \`lcars run $MISSION_ID\` re-plans headlessly."
+  echo "  Stage:  research (was ${PREV_STAGE:-unknown})"
+  echo "  Cleared the stale plan/schedule/implement artifacts so Research re-runs against the corrected PRD."
+  echo "  Its fix rides the parent's PR — no PR was touched. \`lcars run $MISSION_ID\` re-enters Research headlessly."
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
   exit 0
 fi
@@ -294,20 +293,19 @@ if [ -n "$BRANCH" ]; then
   fi
 fi
 
-# 2 + 3. Reset to Align and move the label in step. Remove whatever stage label
-# the card carried (plus any awaiting-human overlay) and add lcars:align.
-set_stage "align"
-gh_relabel "lcars:align" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
+# Reset to Research and move the label in step.
+set_stage "research"
+gh_relabel "lcars:research" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
 
 # S207 fix round 1 (D2): the state writer now REFUSES a state.json it will
 # not touch, and returns non-zero. Ask before announcing anything — a verb
 # that prints success over a refused write is the `lcars pause` lie the
 # captain ruled on.
 lcars_state_refusal_die "lcars feedback"
-echo "FEEDBACK: sent back to Align"
+echo "FEEDBACK: sent back to Research"
 echo "  Appended your note to feedback.md."
-echo "  Stage:  align (was ${PREV_STAGE:-unknown})"
-echo "  The prior PRD and planning history are kept; implement results are cleared — \`lcars run $MISSION_ID\` re-enters Align with the full history."
+echo "  Stage:  research (was ${PREV_STAGE:-unknown})"
+echo "  The feedback is appended to the PRD; planning history is kept and implement results are cleared — \`lcars run $MISSION_ID\` re-enters Research headlessly."
 [ -n "$PR_NOTE" ] && echo "$PR_NOTE"
 [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
 exit 0

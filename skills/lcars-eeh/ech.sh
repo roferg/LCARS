@@ -169,6 +169,7 @@ usage() {
   cat >&2 <<'USAGE'
 
   init --spec <path|url> [--scope M0,M1] [--engine <e>] [--deadline <iso>] [--force]
+       [--work-order <fields.work-order.json>]
                        write .git/lcars/autopilot.json (refuses to overwrite without --force)
                        ...and then runs `preflight`, below, while you are still here
   preflight            the ONE round of setup questions, each with a RECOMMENDED
@@ -349,6 +350,7 @@ LOCKDIR="$LCARS_DIR/autopilot.json.lock"
 # a sub-ECH is handed states the export, so the obligation travels with the
 # hand-off instead of living only in this file.
 ECH_AS="${LCARS_ECH_AS:-}"
+. "$SELF_DIR/work-order.sh" || die "the work order authority library is missing."
 
 # THE ONE READER AND WRITER OF SUB-ECH BUG OWNERSHIP. Shared with
 # `skills/lcars-approve/approve.sh` so the ECH's accept pre-check and the
@@ -3800,7 +3802,7 @@ cmd_preflight() {
 # init
 # ==========================================================================
 cmd_init() {
-  local spec="" scope="" engine="" deadline="" force=0
+  local spec="" scope="" engine="" deadline="" force=0 work_order=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --spec)       spec="${2:-}"; shift 2 ;;
@@ -3812,10 +3814,28 @@ cmd_init() {
       --deadline)   deadline="${2:-}"; shift 2 ;;
       --deadline=*) deadline="${1#--deadline=}"; shift ;;
       --force)      force=1; shift ;;
+      --work-order) work_order="${2:-}"; shift 2 ;;
+      --work-order=*) work_order="${1#--work-order=}"; shift ;;
       *)            die "init: unknown argument: $1" ;;
     esac
   done
   [ -n "$spec" ] || die "init: --spec <path|url> is required (the spec is the source of truth for scope)."
+  local order_record=""
+  if [ -n "$work_order" ]; then
+    order_record="$("$PY" - "$work_order" <<'PYORDER'
+import json, sys, uuid
+try:
+    fields = json.load(open(sys.argv[1]))
+    if not isinstance(fields, dict) or fields.get("merge_policy") not in ("merge", "wait"):
+        raise ValueError("work order must explicitly declare merge_policy: merge or wait")
+    print(json.dumps({"id": str(uuid.uuid4()), "merge_policy": fields["merge_policy"],
+                      "fields": fields}))
+except (OSError, ValueError) as exc:
+    print("lcars ech: " + str(exc), file=sys.stderr)
+    sys.exit(1)
+PYORDER
+)" || return 1
+  fi
 
   if [ -f "$APJSON" ] && [ "$force" != 1 ]; then
     die "autopilot.json already exists at $APJSON — a run is already configured.
@@ -3896,7 +3916,7 @@ PYDROP
   local eng="${engine:-$(jfile "$CFG" engine)}"
   [ -n "$eng" ] || eng="copilot"
 
-  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" <<'PY'
+  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" <<'PY'
 import glob, json, os, sys
 f, spec, scope, engine, deadline, testcmd, started, missions = sys.argv[1:9]
 d = {
@@ -3953,6 +3973,8 @@ d = {
   "startedAt": int(started),
   "lastForecast": ""
 }
+if sys.argv[9]:
+    d["workOrder"] = json.loads(sys.argv[9])
 tmp = f + ".tmp.%d" % os.getpid()
 with open(tmp, "w") as fh:
     json.dump(d, fh, indent=2)
@@ -3961,6 +3983,9 @@ os.replace(tmp, f)
 PY
 
   say "wrote $APJSON"
+  if [ -n "$order_record" ]; then
+    say "Permission is for this work order only; a run can last days. It ends with this job, never the next run."
+  fi
   cat "$APJSON"
   say ""
   say "Next: answer the alignment round, then record the answers with"
@@ -4025,6 +4050,16 @@ PY
 
 # Claim before executing: a crashed seat must not spend a one-shot grant twice.
 grant_claim_reapprove() {
+  local order_id; order_id="$(ap_j workOrder.id)"
+  if [ -n "$order_id" ]; then
+    LCARS_ECH_CALLER=main lcars_ech_authorize reapprove "$MISSIONS/$1" >/dev/null \
+      || return 1
+    local live_evidence; live_evidence="$(ap_j "liveChecks.$1.evidence")"
+    [ "$(ap_j "liveChecks.$1.verdict")" = pass ] && [ -e "$live_evidence" ] \
+      || return 12
+    printf 'work-order:%s\n' "$order_id"
+    return 0
+  fi
   ap_lock
   "$PY" - "$APJSON" "$1" "$(now)" <<'PY'
 import json, os, sys
@@ -4077,6 +4112,9 @@ cmd_record() {
   require_state
   local r=""   # S352 — the role named inside an `engines.<role>.…` key
   case "$1" in
+    workOrder|workOrder.*)
+      die "record: work order permission is supplied only by init --work-order; it is never a repo default or a self-grant."
+      ;;
     chunking|chunking.*|chunkingLedger|chunkingLedger.*)
       die "record: the decision and its ledger have one writer: \`$SELF_CMD chunking --chunks <n> --trigger <axis|none> --why \"<reason>\"\`. Nothing was written."
       ;;
@@ -4336,6 +4374,10 @@ cmd_next() {
   IFS="$(printf '\t')" read -r action arg why <<EOF
 $(printf '%s\n' "$plan" | head -1)
 EOF
+  if [ "$action" = done ] && [ -n "$(ap_j workOrder.id)" ] \
+     && [ -z "$(ap_j workOrder.endedAt)" ]; then
+    ap_set workOrder.endedAt "$(now)" || die "next: could not end the completed job's permission."
+  fi
   if [ "$action" = "file" ]; then
     say "IF $arg has screens (judge its own spec/brief):"
     say "NEXT: holodeck $arg"
@@ -4798,6 +4840,7 @@ cmd_drive() {
   # S365: A SUB-ECH DRIVES ITS OWN FIXES — inside its own chunk, and nowhere
   # else. Silent for the main ECH.
   subech_scope_or_die drive "$m"
+  lcars_ech_bind_order "$MISSIONS/$m" || return 1
   budget_check worker "$m" || return $?
   if driver_live "$m"; then
     die "drive: a driver for $m is already live (pid $(ap_j "drivers.$m.pid")) — one driver per mission." 11
@@ -4825,7 +4868,7 @@ cmd_drive() {
   # any mission. So the seat does not travel into it: `drive` has already been
   # scope-checked against this seat's chunk, and the waiter is bookkeeping on a
   # mission that check already authorised.
-  LCARS_ECH_AS= bash "$SELF" _waiter "$m" "$log" >>"$APDIR/waiter-$m.log" 2>&1 </dev/null &
+  LCARS_ECH_AS= LCARS_ECH_CALLER="${ECH_AS:-main}" bash "$SELF" _waiter "$m" "$log" >>"$APDIR/waiter-$m.log" 2>&1 </dev/null &
   local wpid=$!
   ap_set "drivers.$m.pid" "$wpid"
   ap_set "drivers.$m.log" "$log"
@@ -5497,6 +5540,15 @@ cmd_land() {
   # refuses it in the dispatcher, with this verb's own reason. No check here.
   require_state
   mexists "$m" || die "land: no mission $m in $MISSIONS"
+  local permission permission_rc=0
+  permission="$(LCARS_ECH_CALLER=main lcars_ech_authorize policy "$MISSIONS/$m")" \
+    || permission_rc=$?
+  say "$permission"
+  if [ "$permission_rc" = 10 ]; then
+    say "STOP: no merge attempted."
+    return 0
+  fi
+  [ "$permission_rc" = 0 ] || return 1
 
   # Pre-check 1: nothing is landed while its own driver is still in flight.
   if driver_live "$m"; then
@@ -5575,7 +5627,7 @@ cmd_land() {
 
   say "landing $m — calling the real approve verb (the mode never merges itself)"
   local out rc
-  out="$(bash "$APPROVE_SCRIPT" --mission "$m" 2>&1)"; rc=$?
+  out="$(LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" 2>&1)"; rc=$?
   printf '%s\n' "$out" | sed 's/^/  | /'
 
   if [ "$rc" -ne 0 ]; then
@@ -5621,7 +5673,7 @@ cmd_land() {
     evidence="$(mktemp "$APDIR/granted-action.XXXXXX")" || die "land: could not create the command evidence."
     live_evidence="$(ap_j "liveChecks.$m.evidence")"
     say "grant $grant acts: approve --mission $m --reapprove (no second question)."
-    out="$(cd "$CWD" && bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 2>&1)"; rc=$?
     printf '%s\n' "$out" >"$evidence" || die "land: command ran but its evidence could not be written."
     printf '%s\n' "$out" | sed 's/^/  | /'
     entry="$("$PY" - "$grant" "$m" "$APPROVE_SCRIPT" "$out" "$rc" "$evidence" "$live_evidence" <<'PY'
@@ -7173,6 +7225,19 @@ cmd_policy() {
     [ -e "$ev" ] || die "policy: the --evidence path does not exist: $evidence. Write the live check that justifies the override first (that is the whole point of recording it)."
   fi
 
+  if [ -n "$mission" ] && [ "$action" != send-back ]; then
+    local permission permission_rc=0
+    permission="$(LCARS_ECH_CALLER=main lcars_ech_authorize policy "$MISSIONS/$mission")" \
+      || permission_rc=$?
+    say "$permission"
+    if [ "$permission_rc" = 10 ]; then
+      say "ACTION: wait"
+      say "WHY: this work order withholds merging; open the PR and stop for the captain."
+      return 0
+    fi
+    [ "$permission_rc" = 0 ] || return 1
+  fi
+
   # THE NO-MISSION CAVEAT (S353), AND IT IS SAID BEFORE THE ACTION. With no
   # `--mission` there is nothing to look up, so the action below is a reading of
   # the table and NOT a checked answer — and a reading that is silent about what
@@ -7618,6 +7683,10 @@ cmd_exec() {
     [ -z "$xseat" ] || validator_exec_reach_or_die "$script" "$xseat" \
       "$([ "$mission" = "-" ] || printf '%s' "$mission")" "$xmcount" "$xparent" "$xpcount"
   fi
+  if [ "$mission" != "-" ] && mexists "$mission"; then
+    lcars_ech_bind_order "$MISSIONS/$mission" || return 1
+  fi
+  export LCARS_ECH_CALLER="${ECH_AS:-main}"
 
   # S370: each filing invocation gets its own receipt. The producer records
   # only the ids IT created; a directory diff also saw a concurrent seat's

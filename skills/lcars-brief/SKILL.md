@@ -54,8 +54,14 @@ Honor answers already supplied in the request; do not ask them again.
 5. **Working hours, only if missing:** ask hours **and timezone**, or an explicit
    no-working-hours answer. Recommend protecting the captain's working day by
    reducing machine load then; never invent their schedule.
-6. **Merge:** merge as work passes or open PRs and wait? Recommend the remembered
-   policy, otherwise wait for a first run because it preserves human review.
+6. **Merge:** merge as work passes or open PRs and wait? Recommend wait for a
+   first run because it preserves human review. Ask on every work order, never
+   from a remembered answer: permission is for **this work order only**.
+   Say plainly that a run can last days, so one yes can cover a week, but it ends
+   with this job and never follows the captain to another one. `merge` lets the
+   ECH answer in-work stage gates, approve and land green work, and send it back.
+   Money, making anything public, and a spec deviation an ADR cannot cover still
+   stop and ask.
 7. **Engines, explicitly:** which CLI runs the orchestrator and which runs
    **everything beneath it**, including helper and validation work? Offer
    Claude-only, Copilot-only, or a mix. Explain plainly: Claude is billed;
@@ -69,7 +75,7 @@ Honor answers already supplied in the request; do not ask them again.
    robot reviewer is redundant there. This is not a rule: honor ON; someone
    driving without an ECH may want that reviewer.
 
-Save accepted projects directory, working hours, merge policy and cadence
+Save accepted projects directory, working hours and cadence
 immediately using `brief.sh defaults set answers.json`. Pass only these keys;
 partial updates preserve the others. Do not save an unaccepted recommendation.
 Do not remember engines or Number One as hidden defaults.
@@ -142,7 +148,8 @@ use commas or `and`), or use `all other subordinate roles` for the remainder.
 Any additional named role must also name its engine.
 `number_one`: `on` or `off`, always supplied by the captain.
 
-Omit `working_hours`, `merge_policy`, or `cadence` to reuse a standing answer.
+Omit `working_hours` or `cadence` to reuse a standing answer.
+`merge_policy` is mandatory for every work order; it is never a standing answer.
 Omit `repo.path` to derive it from remembered `projects_dir` and `repo.name`.
 No missing preference is silently invented.
 
@@ -154,6 +161,10 @@ bash <this-skill-directory>/brief.sh validate prompt.txt
 ```
 
 Assembly emits only the finished text on stdout, **after** both contracts pass.
+It also writes the validated fields to `<fields>.work-order.json` beside the
+input. Hand that record to `lcars-ech init --spec <saved-spec> --work-order
+<record>`; the factory, not prose or repo config, carries its permission to
+this job's Missions.
 Refusals go to stderr, name the missing item or forbidden phrase, and exit
 non-zero without emitting a partial prompt. `validate` applies the same
 contracts to an edited prompt and is silent on success. Never bypass a refusal:

@@ -521,7 +521,7 @@ check "2. the drive is byte-identical to a guard-off drive (bar the ⟳ line)" \
 check "2. both drives reached the same stage" \
   "[ \"\$(sf '$M2/state.json' stage)\" = \"\$(sf '$M2B/state.json' stage)\" ]"
 
-# --- Behaviour 3: a DIRTY tree at drive time → no pull, drive proceeds ------
+# --- Dirty stale base: no pull and no Stage worker -------------------------
 r3="$(make_fixture d3)"; prd3="$TMPROOT/prd3.md"; write_prd "$prd3"; file_mission "$r3" --prd "$prd3"
 M3="$(mdir "$r3")"
 advance_origin d3 2
@@ -531,9 +531,9 @@ BEFORE_STATUS3="$(git -C "$r3" status --porcelain)"
 BEFORE_README3="$(cksum <"$r3/README.md")"
 BEFORE_MAIN3="$(sha "$r3" refs/heads/main)"
 drive "$r3" "$MID" --step
-check "3. the drive STILL exits 0 on a dirty tree" "[ \"\$(cat '$r3.drive.rc')\" = '0' ]"
-check "3. the drive still advanced the Stage" \
-  "[ \"\$(sf '$M3/state.json' stage)\" = 'validate' ]"
+check "3. the drive parks cleanly on a dirty stale base" "[ \"\$(cat '$r3.drive.rc')\" = '0' ]"
+check "3. the stale base blocks before a Stage worker" \
+  "[ \"\$(sf '$M3/state.json' stage)\" = 'align' ] && [ \"\$(sf '$M3/state.json' awaitingHuman)\" = 'True' ] && [ ! -e '$r3.record' ]"
 check "3. NO pull happened (local main untouched)" \
   "[ \"\$(sha '$r3' refs/heads/main)\" = '$BEFORE_MAIN3' ]"
 check "3. the dirty file is byte-identical afterwards" \
@@ -739,9 +739,9 @@ BEFORE_MB8="$(sha "$r8" "refs/heads/$MB8")"
 advance_origin d8 2
 ORIGIN_TIP8="$(sha "$TMPROOT/d8.git" refs/heads/main)"
 drive "$r8" "$MID" --step
-check "12. the drive exits 0 (a refusal never blocks)" "[ \"\$(cat '$r8.drive.rc')\" = '0' ]"
-check "12. the drive still advanced the Stage" \
-  "[ \"\$(sf '$M8/state.json' stage)\" = 'validate' ]"
+check "12. the drive parks cleanly on the refused branch update" "[ \"\$(cat '$r8.drive.rc')\" = '0' ]"
+check "12. the refused update blocks before a Stage worker" \
+  "[ \"\$(sf '$M8/state.json' stage)\" = 'align' ] && [ \"\$(sf '$M8/state.json' awaitingHuman)\" = 'True' ] && [ ! -e '$r8.record' ]"
 check "12. the base itself WAS fast-forwarded (the ambient tree is clean)" \
   "[ \"\$(sha '$r8' refs/heads/main)\" = '$ORIGIN_TIP8' ]"
 check "12. the mission branch was NOT moved" \

@@ -1,0 +1,519 @@
+"""Job authority through the shipped CLI, with real git and local forge equipment."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import shutil
+import sys
+import time
+
+from importlib.util import module_from_spec, spec_from_file_location
+
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCT = Path(os.environ.get("LCARS_AUTH_PRODUCT", ROOT))
+spec = spec_from_file_location("brief_equipment", ROOT / "tests/lib/lcars-brief.test.py")
+brief = module_from_spec(spec)
+spec.loader.exec_module(brief)
+
+
+class WorkOrder(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="order-")
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name).resolve()
+        self.repo = self.home / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Authority test")
+        self.git("config", "user.email", "test@example.invalid")
+        (self.repo / "seed").write_text("base\n")
+        self.git("add", "seed")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("branch", "lcars/m-order")
+        self.lcars = self.repo / ".git/lcars"
+        self.mission = self.lcars / "missions/m-order"
+        self.mission.mkdir(parents=True)
+        self.state = self.mission / "state.json"
+        self.state.write_text(json.dumps({
+            "id": "m-order", "title": "Deliver notes", "type": "feature",
+            "stage": "verify", "branch": "lcars/m-order", "base": "main",
+            "prUrl": "https://example.invalid/pull/1", "prNumber": 1,
+        }, indent=2))
+        (self.mission / "prd.md").write_text("# Notes\nPersist notes.\n")
+        self.config = self.lcars / "config.json"
+        self.config.write_text('{"testCommand":"true","prReviewers":[],"numberOne":{"enabled":false}}')
+        self.ap = self.lcars / "autopilot.json"
+        self.ap.write_text(json.dumps({
+            "scope": ["M0"], "missions": {"M0": {"id": "m-order"}}, "drivers": {},
+            "testCommand": "true", "liveChecks": {"m-order": {"verdict": "pass"}},
+        }))
+        self.fake = self.home / "fake"
+        self.fake.write_text("#!/usr/bin/env bash\nexit 0\n")
+        self.fake.chmod(0o755)
+        self.bins = self.home / "bin"
+        self.bins.mkdir()
+        mktemp = self.bins / "mktemp"
+        mktemp.write_text("""#!/usr/bin/env bash
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = -d ]; }; then
+  exec /usr/bin/mktemp "$@" "${TMPDIR:?}/tmp.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+""")
+        mktemp.chmod(0o755)
+        self.shim_log = self.home / "engine-shims.log"
+        self.addCleanup(self.count_shims)
+
+    engine_calls = 0
+    model_calls = 0
+
+    def count_shims(self):
+        rows = self.shim_log.read_text().splitlines() if self.shim_log.exists() else []
+        WorkOrder.engine_calls += len(rows)
+        WorkOrder.model_calls += sum("--model" in row for row in rows)
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(self.repo), *args], text=True,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=10).strip()
+
+    def command(self, script, *args, **env):
+        return subprocess.run(
+            ["bash", str(PRODUCT / script), *map(str, args)], cwd=self.repo,
+            env=dict(os.environ, LCARS_ECH_CWD=str(self.repo),
+                     LCARS_GH_BIN=str(self.fake), LCARS_NOTIFY=str(self.fake),
+                     LCARS_XO_SCRIPT=str(self.fake), LCARS_VERSION_CHECK="0",
+                     LCARS_OWNER_ENFORCE="0", LCARS_XO_ENFORCE="0",
+                     LCARS_MERGE_RETRIES="1", LCARS_MERGE_RETRY_SLEEP="0",
+                     PATH=str(self.bins) + ":" + str(ROOT / "tests/lib/shims/deploy-watcher") + ":" + os.environ["PATH"],
+                     LCARS_DRIVE_SHIM_LOG=str(self.shim_log)) | env,
+            text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=40)
+
+    def test_permission_is_explicit_and_job_scoped_not_a_standing_default(self):
+        data = brief.fields()
+        fields = self.home / "fields.json"
+        fields.write_text(json.dumps(data))
+        result = self.command("skills/lcars-brief/brief.sh", "assemble", fields)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("this work order only", result.stdout)
+        self.assertIn("a run can last days", result.stdout)
+        order = fields.with_suffix(".work-order.json")
+        self.assertEqual(json.loads(order.read_text())["merge_policy"], "wait")
+
+        answers = self.home / "answers.json"
+        answers.write_text('{"merge_policy":"merge"}')
+        refused = self.command("skills/lcars-brief/brief.sh", "defaults", "set", answers)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        del data["merge_policy"]
+        fields.write_text(json.dumps(data))
+        refused = self.command("skills/lcars-brief/brief.sh", "assemble", fields)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("merge_policy", refused.stdout)
+
+    def order(self, policy):
+        data = json.loads(self.ap.read_text())
+        data["workOrder"] = {"id": "job-one", "merge_policy": policy}
+        self.ap.write_text(json.dumps(data))
+        (self.mission / "work-order.json").write_text(json.dumps(data["workOrder"]))
+        return data
+
+    def forge(self):
+        script = self.home / "gh"
+        script.write_text("""#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ["FORGE_LOG"], "a") as f:
+    f.write(json.dumps(args) + "\\n")
+if args[:2] == ["pr", "view"]:
+    if "statusCheckRollup" in " ".join(args):
+        print(json.dumps({"statusCheckRollup": [{"status": "COMPLETED",
+              "conclusion": os.environ.get("CHECK_CONCLUSION", "SUCCESS")}]}))
+    elif "headRefName" in " ".join(args):
+        print("lcars/m-order")
+    else:
+        print(json.dumps({"state":"OPEN","mergedAt":None}))
+elif args[:2] == ["pr", "merge"]:
+    subprocess.run(["git", "merge", "--ff-only", "lcars/m-order"],
+                   check=True, stdout=subprocess.DEVNULL)
+elif args[:2] == ["pr", "create"]:
+    print("https://example.invalid/pull/1")
+""")
+        script.chmod(0o755)
+        return script
+
+    def prepare_tip(self):
+        self.git("checkout", "-q", "lcars/m-order")
+        (self.repo / "notes").write_text("delivered\n")
+        self.git("add", "notes")
+        self.git("commit", "-qm", "deliver")
+        self.tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+
+    def land(self, policy):
+        self.order(policy)
+        self.prepare_tip()
+        self.log = self.home / "forge.jsonl"
+        self.gh = self.forge()
+        self.origin()
+        data = json.loads(self.state.read_text())
+        del data["prUrl"]
+        del data["prNumber"]
+        self.state.write_text(json.dumps(data, indent=2))
+        result = self.command("skills/lcars-eeh/ech.sh", "exec", "lcars-run/run.sh",
+                              "drive", "--mission", "m-order", "--step",
+                              LCARS_GH_BIN=str(self.gh), FORGE_LOG=str(self.log))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('["pr", "create"', self.log.read_text())
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "verify")
+        self.assertEqual(json.loads(self.state.read_text())["prUrl"],
+                         "https://example.invalid/pull/1")
+        self.open_trace = self.log.read_text()
+        self.log.unlink()
+        # This is the real ECH landing verb, calling the real approval script.
+        return self.command("skills/lcars-eeh/ech.sh", "land", "m-order",
+                            LCARS_GH_BIN=str(self.gh), FORGE_LOG=str(self.log),
+                            LCARS_RUN_SCRIPT=str(self.fake))
+
+    def test_merge_permission_lands_without_a_human(self):
+        result = self.land("merge")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.tip)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "done")
+        self.assertIn("work order job-one: merge", result.stdout)
+        self.assertIn('["pr", "merge"', self.log.read_text())
+
+    def test_wait_permission_stops_with_open_pr_and_no_merge(self):
+        result = self.land("wait")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.base)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "verify")
+        self.assertIn("work order job-one: wait", result.stdout)
+        self.assertIn("PR remains open", result.stdout)
+        self.assertFalse(self.log.exists(), "wait reached the forge after opening")
+
+    def test_factory_policy_uses_the_jobs_merge_permission(self):
+        for policy, action in (("merge", "merge"), ("wait", "wait")):
+            with self.subTest(policy=policy):
+                self.order(policy)
+                result = self.command("skills/lcars-eeh/ech.sh", "policy",
+                                      "--mission", "m-order", "--verdict", "off",
+                                      "--live-check", "pass")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("ACTION: " + action + "\n", result.stdout)
+
+    def test_direct_approval_cannot_bypass_wait_or_claim_an_unknown_seat(self):
+        self.order("wait")
+        self.prepare_tip()
+        gh = self.forge()
+        log = self.home / "forge.jsonl"
+        before = self.state.read_text()
+        for caller in ("main", "unknown-seat"):
+            with self.subTest(caller=caller):
+                result = self.command("skills/lcars-approve/approve.sh",
+                                      "--mission", "m-order", LCARS_ECH_AS=caller,
+                                      LCARS_GH_BIN=str(gh), FORGE_LOG=str(log),
+                                      LCARS_RUN_SCRIPT=str(self.fake))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.state.read_text(), before)
+
+    def pending(self, kind):
+        data = json.loads(self.state.read_text())
+        data.update(stage="plan-review", awaitingHuman=True)
+        self.state.write_text(json.dumps(data, indent=2))
+        (self.mission / "pending.json").write_text(json.dumps({
+            "stage": "plan-review", "escalationType": kind,
+            "questions": ["Decide this gate."],
+        }, indent=2))
+
+    def test_in_work_gate_is_answered_and_resumes_without_a_human(self):
+        self.order("merge")
+        self.pending("cap")
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-respond/respond.sh", "answer", "--mission",
+                              "m-order", "--answer", "Use the existing plan.",
+                              LCARS_RUN_SCRIPT=str(self.fake))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(json.loads(self.state.read_text()).get("awaitingHuman"))
+        self.assertEqual(json.loads((self.mission / "answers.json").read_text())
+                         ["answers"][-1].get("answeredBy"), "ECH main")
+
+    def test_money_public_and_spec_deviation_still_stop_with_merge_permission(self):
+        self.order("merge")
+        for kind in ("money", "public", "scope"):
+            with self.subTest(kind=kind):
+                self.pending(kind)
+                before = self.state.read_text()
+                result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                                      "lcars-respond/respond.sh", "answer",
+                                      "--mission", "m-order", "--answer", "Yes",
+                                      LCARS_RUN_SCRIPT=str(self.fake))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("stop and ask", result.stdout)
+                self.assertEqual(self.state.read_text(), before)
+                self.assertFalse((self.mission / "answers.json").exists())
+
+    def test_send_back_enters_research_and_advances_with_feedback(self):
+        self.order("merge")
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-feedback/feedback.sh", "--mission", "m-order",
+                              "--feedback", "Persist notes on reload.")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "research")
+        self.assertIn("Persist notes on reload.", (self.mission / "prd.md").read_text())
+        worker = self.home / "worker"
+        worker.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+out = Path(os.environ["LCARS_WORK_OUT"])
+(out / "questions.txt").write_text("")
+with open(os.environ["WORKER_LOG"], "a") as f:
+    f.write(os.environ["LCARS_WORKER_ROLE"] + "\\n")
+""")
+        worker.chmod(0o755)
+        result = self.command("skills/lcars-run/run.sh", "drive", "--mission",
+                              "m-order", "--step", LCARS_WORKER_BIN=str(worker),
+                              LCARS_WORKER_CLI="claude", LCARS_WORKER_HANG_SECS="0",
+                              WORKER_LOG=str(self.home / "workers.log"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "validate")
+        self.assertIn("research-questions", (self.home / "workers.log").read_text())
+
+    def research_worker(self):
+        worker = self.home / "research-worker"
+        worker.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+(Path(os.environ["LCARS_WORK_OUT"]) / "questions.txt").write_text("")
+with open(os.environ["WORKER_LOG"], "a") as f:
+    f.write(os.environ["LCARS_WORKER_ROLE"] + "\\n")
+""")
+        worker.chmod(0o755)
+        (self.mission / "prd.md").write_text("# Notes\nPersist notes.\n")
+        data = json.loads(self.state.read_text())
+        data["stage"] = "research"
+        self.state.write_text(json.dumps(data, indent=2))
+        return worker
+
+    def drive_research(self, subcommand="drive"):
+        worker = self.research_worker()
+        return self.command("skills/lcars-run/run.sh", subcommand, "--mission",
+                            "m-order", "--step", LCARS_WORKER_BIN=str(worker),
+                            LCARS_WORKER_CLI="claude", LCARS_WORKER_HANG_SECS="0",
+                            WORKER_LOG=str(self.home / "workers.log"))
+
+    def origin(self):
+        remote = self.home / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True,
+                       stdin=subprocess.DEVNULL, timeout=10)
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "origin", "main")
+        return remote
+
+    def stale_origin(self):
+        remote = self.origin()
+        self.git("checkout", "-qb", "incoming")
+        (self.repo / "incoming").write_text("new merged chunk\n")
+        self.git("add", "incoming")
+        self.git("commit", "-qm", "incoming chunk")
+        self.git("push", "-q", str(remote), "incoming:main")
+        self.git("checkout", "-q", "main")
+        (self.repo / "seed").write_text("captain's uncommitted work\n")
+
+    def test_stale_base_blocks_before_any_stage_worker(self):
+        self.stale_origin()
+        result = self.drive_research()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(json.loads(self.state.read_text()).get("awaitingHuman"))
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "research")
+        self.assertFalse((self.home / "workers.log").exists(), result.stdout)
+        self.assertIn("stale base", result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.base)
+
+    def test_direct_stage_cannot_bypass_the_stale_base_block(self):
+        self.stale_origin()
+        result = self.drive_research("research")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.home / "workers.log").exists(), result.stdout)
+        self.assertIn("stale base", result.stdout)
+
+    def test_fixing_the_base_clears_only_its_gate_and_advances(self):
+        self.stale_origin()
+        first = self.drive_research()
+        self.assertEqual(first.returncode, 0, first.stdout)
+        self.assertTrue(json.loads(self.state.read_text()).get("awaitingHuman"))
+        (self.repo / "seed").write_text("base\n")
+        result = self.drive_research()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "validate")
+        self.assertFalse(json.loads(self.state.read_text()).get("awaitingHuman"))
+        self.assertIn("research-questions", (self.home / "workers.log").read_text())
+
+    def test_fresh_base_does_not_block_the_stage(self):
+        self.origin()
+        result = self.drive_research()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "validate")
+        self.assertFalse(json.loads(self.state.read_text()).get("awaitingHuman"))
+        self.assertIn("research-questions", (self.home / "workers.log").read_text())
+
+    def test_failing_or_pending_checks_block_ech_merge(self):
+        self.order("merge")
+        self.prepare_tip()
+        log = self.home / "forge.jsonl"
+        gh = self.forge()
+        for conclusion in ("FAILURE", ""):
+            with self.subTest(conclusion=conclusion):
+                result = self.command("skills/lcars-approve/approve.sh",
+                                      "--mission", "m-order", LCARS_ECH_AS="main",
+                                      LCARS_GH_BIN=str(gh), FORGE_LOG=str(log),
+                                      CHECK_CONCLUSION=conclusion,
+                                      LCARS_RUN_SCRIPT=str(self.fake))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.git("rev-parse", "main"), self.base)
+                self.assertNotIn('["pr", "merge"', log.read_text())
+
+    def test_new_job_cannot_inherit_the_previous_jobs_permission(self):
+        self.order("merge")
+        self.prepare_tip()
+        prior = json.loads(self.ap.read_text())
+        prior["workOrder"]["id"] = "job-two"
+        self.ap.write_text(json.dumps(prior))
+        before = self.state.read_text()
+        result = self.command("skills/lcars-approve/approve.sh", "--mission",
+                              "m-order", LCARS_ECH_AS="main",
+                              LCARS_GH_BIN=str(self.forge()),
+                              FORGE_LOG=str(self.home / "forge.jsonl"),
+                              LCARS_RUN_SCRIPT=str(self.fake))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("matching live work order", result.stdout)
+        self.assertEqual(self.state.read_text(), before)
+
+    def test_an_unrelated_mission_cannot_borrow_the_active_jobs_permission(self):
+        self.order("merge")
+        unrelated = self.mission.parent / "m-unrelated"
+        unrelated.mkdir()
+        (unrelated / "state.json").write_text(self.state.read_text())
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-approve/approve.sh", "--mission", "m-unrelated")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("outside this work order", result.stdout)
+        self.assertFalse((unrelated / "work-order.json").exists())
+        (unrelated / "work-order.json").write_text(
+            (self.mission / "work-order.json").read_text())
+        result = self.command("skills/lcars-approve/approve.sh", "--mission",
+                              "m-unrelated", LCARS_ECH_CALLER="main")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("outside this work order", result.stdout)
+        child = json.loads((unrelated / "state.json").read_text())
+        child.update(type="bug", parentMission="m-order")
+        (unrelated / "state.json").write_text(json.dumps(child, indent=2))
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-feedback/feedback.sh", "--mission", "m-unrelated",
+                              "--feedback", "Correct the existing parent work.")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads((unrelated / "state.json").read_text())["stage"],
+                         "research")
+
+    def test_factory_admits_and_binds_only_the_explicit_work_order(self):
+        fields = self.home / "fields.json"
+        fields.write_text(json.dumps(brief.fields() | {"merge_policy": "merge"}))
+        result = self.command("skills/lcars-brief/brief.sh", "assemble", fields)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        config_before = self.config.read_text()
+        result = self.command("skills/lcars-eeh/ech.sh", "init", "--force",
+                              "--spec", str(fields), "--scope", "M0",
+                              "--work-order", fields.with_suffix(".work-order.json"))
+        self.assertIn(result.returncode, (0, 10), result.stdout)
+        self.assertEqual(self.config.read_text(), config_before)
+        admitted = json.loads(self.ap.read_text())["workOrder"]
+        self.assertEqual(admitted["merge_policy"], "merge")
+        self.assertIn("this work order only", result.stdout)
+        result = self.command("skills/lcars-eeh/ech.sh", "record",
+                              "missions.M0.id", "m-order")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.pending("cap")
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-respond/respond.sh", "show", "--mission", "m-order")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.mission / "work-order.json").is_file(),
+                        "the factory did not bind this work order to its Mission")
+        self.assertEqual(json.loads((self.mission / "work-order.json").read_text()), admitted)
+        # A new job without a work order must not recover the old permission.
+        result = self.command("skills/lcars-eeh/ech.sh", "init", "--force",
+                              "--spec", str(fields), "--scope", "M0")
+        self.assertIn(result.returncode, (0, 10), result.stdout)
+        self.assertNotIn("workOrder", json.loads(self.ap.read_text()))
+        result = self.command("skills/lcars-approve/approve.sh", "--mission",
+                              "m-order", LCARS_ECH_AS="main")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.config.read_text(), config_before)
+
+    def test_permission_cannot_be_self_granted_with_record(self):
+        self.order("wait")
+        before = self.ap.read_text()
+        result = self.command("skills/lcars-eeh/ech.sh", "record",
+                              "workOrder.merge_policy", "merge")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.ap.read_text(), before)
+
+    def test_finished_work_order_cannot_authorise_later_work(self):
+        result = self.land("merge")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.command("skills/lcars-eeh/ech.sh", "next")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("NEXT: done", result.stdout)
+        self.pending("cap")
+        result = self.command("skills/lcars-eeh/ech.sh", "exec",
+                              "lcars-respond/respond.sh", "answer", "--mission",
+                              "m-order", "--answer", "Reuse the old yes.",
+                              LCARS_RUN_SCRIPT=str(self.fake))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("job has ended", result.stdout)
+        self.assertFalse((self.mission / "answers.json").exists())
+
+    def test_job_permission_covers_green_reapproval_without_a_second_question(self):
+        self.order("merge")
+        self.prepare_tip()
+        evidence = self.home / "live-evidence"
+        evidence.write_text("Live target pass; known-fail control failed.\n")
+        data = json.loads(self.ap.read_text())
+        data["liveChecks"]["m-order"]["evidence"] = str(evidence)
+        self.ap.write_text(json.dumps(data))
+        reconcile = self.home / "reconcile"
+        reconcile.write_text("""#!/usr/bin/env bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+p = Path(".git/lcars/missions/m-order/state.json")
+d = json.loads(p.read_text())
+d.update(reconcileStatus="awaiting-reapprove", awaitingHuman=True)
+p.write_text(json.dumps(d, indent=2))
+raise SystemExit(30)
+PY
+""")
+        reconcile.chmod(0o755)
+        result = self.command("skills/lcars-eeh/ech.sh", "land", "m-order",
+                              LCARS_GH_BIN=str(self.forge()),
+                              FORGE_LOG=str(self.home / "forge.jsonl"),
+                              LCARS_RUN_SCRIPT=str(reconcile))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.git("rev-parse", "main"), self.tip)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "done")
+        self.assertFalse((self.lcars / "autopilot.pending").exists())
+
+
+if __name__ == "__main__":
+    if not all((ROOT / "tests/lib/shims/deploy-watcher" / name).is_file()
+               for name in ("claude", "copilot")):
+        raise SystemExit("SPEND FUSE: both engine shims must exist")
+    started = time.monotonic()
+    program = unittest.main(exit=False)
+    print(f"ENGINE SHIMS: {WorkOrder.engine_calls} invocations, "
+          f"{WorkOrder.model_calls} with --model")
+    print(f"CONTROLS: {program.result.testsRun} tests; "
+          f"ELAPSED {time.monotonic() - started:.1f}s")
+    sys.exit(not program.result.wasSuccessful())

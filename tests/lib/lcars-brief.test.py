@@ -30,6 +30,7 @@ REQUIRED = (
     ("single artifact", "publish to ONE artifact and update it rather than re-create it."),
     ("stop and ask", "Stop and ask:"),
     ("cleanup", "Clean up after yourself:"),
+    ("job permission", "this work order only"),
 )
 FORBIDDEN = (
     "branch-per-Mission", "PR-per-chunk", "merge only when CI is green",
@@ -306,12 +307,12 @@ class Brief(unittest.TestCase):
     def test_standing_answers_survive_second_run_without_reasking_hours(self):
         self.assertEqual(self.run_script("defaults", "show").stdout, "{}\n")
         answers = {"projects_dir": "~/Work", "working_hours": "10-16 UTC",
-                   "merge_policy": "merge", "cadence": "45 minutes"}
+                   "cadence": "45 minutes"}
         saved = self.remember(answers)
         self.assertEqual(saved.returncode, 0, saved.stderr)
         self.assertEqual(json.loads(self.run_script("defaults", "show").stdout), answers)
         data = fields()
-        for key in ("working_hours", "merge_policy", "cadence"):
+        for key in ("working_hours", "cadence"):
             del data[key]
         del data["repo"]["path"]
         first = self.assemble(data)
@@ -319,7 +320,7 @@ class Brief(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(first.stdout, second.stdout)
-        for phrase in ("10-16 UTC", "merge as work passes", "45 minutes",
+        for phrase in ("10-16 UTC", "open PRs and wait", "45 minutes",
                        "local path: ~/Work/notes"):
             self.assertIn(phrase, second.stdout)
         self.assertEqual(self.remember({"cadence": "60 minutes"}).returncode, 0)
@@ -409,8 +410,8 @@ def mutations():
          "Heartbeat every 2 hours:",
          "test_ech_runs_recorded_standup_with_two_hour_default", {}),
         ("standing-answer persistence",
-         "return check_defaults(read_json(path)) if path.exists() else {}",
-         "return {}", "test_standing_answers_survive_second_run_without_reasking_hours", {}),
+         "    return check_defaults(answers)",
+         "    return {}", "test_standing_answers_survive_second_run_without_reasking_hours", {}),
         ("assembly checks before stdout", "        validate(prompt)\n", "",
          "test_assembly_validates_before_publishing_any_text", {}),
         ("engine choice", 'orchestrator, workers),', '"Claude", "Copilot"),',

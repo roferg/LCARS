@@ -485,6 +485,8 @@ done
 
 locate_mission "$MISSION_ID"
 require_stage verify
+. "$SELF_DIR/../lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+lcars_ech_authorize approve "$MISSION_DIR" || exit 1
 
 # S189: the light lock. Checked BEFORE the merge gate does any work —
 # reconcile, push, `gh pr merge` — so a mission that is not ours is never
@@ -629,6 +631,10 @@ do_merge() {
   local merge_tries="${LCARS_MERGE_RETRIES:-6}"        # up to ~6 attempts …
   local merge_sleep="${LCARS_MERGE_RETRY_SLEEP:-5}"    # … ~5s apart (~30s total)
   local attempt=1 merged_ok=0
+  if [ -n "$(lcars_ech_caller)" ]; then
+    host pr-checks "${MERGE_ARGS[@]}" \
+      || die "checks are not green or could not be read; ECH will not merge $PR_URL."
+  fi
   while [ "$attempt" -le "$merge_tries" ]; do
     if host pr-merge "${MERGE_ARGS[@]}"; then
       merged_ok=1; break

@@ -3597,7 +3597,7 @@ cmd_validate_pause() {
   local n; n="$(grep -cve '^[[:space:]]*$' "$QFILE")"
   [ "$n" -gt 0 ] || die "no scope questions in $QFILE — use validate-advance when there are none."
 
-  write_pending "$QFILE" "validate"
+  LCARS_PENDING_ESCALATION_TYPE=scope write_pending "$QFILE" "validate"
 
   # Mark the awaiting-human gate. pendingQuestion is what `lcars status` (the
   # board) prints, so surface the first question there; the full set lives in
@@ -25752,7 +25752,7 @@ drive_emit_base_stale() { # stage-at-drive-start
     behindBy="$n" verdict="$v" base="$b" key="$key"
 }
 
-# The whole re-check, in caller order. Runs ONCE per drive.
+# The shared re-check before a drive or a direct Stage, and at Stage boundaries.
 # Returns 1 only when working-branch recovery parked an awaiting-human gate.
 drive_base_recheck() {
   drive_load_base_lib || return 0
@@ -25764,6 +25764,10 @@ drive_base_recheck() {
   # substitution S158 refuses everywhere else in this record.
   [ -n "$base" ] || return 0
   ensure_base_current "$base"
+  if [ "${LCARS_BASE_VERDICT:-}" = stale ]; then
+    drive_block_stale_base "$branch" "$stage" "${LCARS_BASE_REASON:-base is behind origin}" "${LCARS_BASE_FIX:-}"
+    return 1
+  fi
   # THE MISSION'S OWN BRANCH IS THE ONE THAT DECIDES WHAT A STAGE READS, and it is
   # a separate fact from the BASE's freshness. `mission_branch_block` (this file,
   # ~line 574) pins every Research / Validate / Plan / Plan Review worker to
@@ -25842,7 +25846,32 @@ INTEGRATION HANDOFF: MAIN ECH owns cross-chunk integration. Send ONE BLOCKED: be
   # really is now — never a move that did not happen.
   drive_persist_base_freshness "$branch"
   drive_emit_base_stale "$stage"
+  if [ "${LCARS_MB_BEHIND:-0}" -gt 0 ] && [ "${LCARS_MB_MOVE:-}" = refused ]; then
+    drive_block_stale_base "$branch" "$stage" "${LCARS_MB_REASON:-Mission branch is behind its base}" "${LCARS_MB_FIX:-}"
+    return 1
+  fi
+  if [ -f "$MISSION_DIR/pending.json" ] \
+     && [ "$(json_str "$MISSION_DIR/pending.json" escalationType)" = freshness ]; then
+    lcars_state_unset "$STATE" awaitingHuman
+    lcars_state_unset "$STATE" pendingQuestion
+    rm -f "$MISSION_DIR/pending.json"
+    gh_relabel "" "lcars:awaiting-human"
+  fi
   return 0
+}
+
+drive_block_stale_base() { # branch stage reason fix
+  local question="stale base blocks $2 before any Stage worker: $3 ${4:+Fix: $4}"
+  printf '%s\n' "$question" >"$MISSION_DIR/freshness-question.txt"
+  LCARS_PENDING_ESCALATION_TYPE=freshness write_pending "$MISSION_DIR/freshness-question.txt" "$2"
+  lcars_state_set "$STATE" awaitingHuman true
+  lcars_state_set_string "$STATE" pendingQuestion "$question"
+  lcars_state_refusal_die "lcars run"
+  drive_persist_base_freshness "$1"
+  drive_emit_base_stale "$2"
+  gh_relabel "lcars:$2 lcars:awaiting-human" ""
+  emit_event gate "$2" "$question"
+  printf '%s\n' "$question"
 }
 
 # === S312 — "FAILED AND IDLE" IS A STATE YOU CAN SEE ========================
@@ -26972,11 +27001,12 @@ cmd_drive() {
   local version_check="${LCARS_VERSION_CHECK_BIN:-$SKILL_DIR/../lcars-version/check.sh}"
   [ -f "$version_check" ] && bash "$version_check" warn </dev/null || true
 
-  # BASE FRESHNESS (S159) — re-ask the question S158 asked at filing time, ONCE,
+  # BASE FRESHNESS — re-ask the question S158 asked at filing time,
   # here: after the driver lock (so two drives can never fetch/fast-forward the
   # same base at once) and BEFORE the stage loop (so it is once per drive, not
   # once per Stage, and so the first Stage worker is spawned into the tree it
-  # produced). A refused working-branch recovery parks before any worker runs.
+  # produced). Later Stage boundaries recheck it too. A refused working-branch
+  # recovery or a stale base parks before any worker runs.
   if ! drive_base_recheck; then
     drive_halt_awaiting "$(json_str "$STATE" stage)"
     return 0
@@ -26987,7 +27017,8 @@ cmd_drive() {
   # before anything is spawned). Same gate, same refusal; only earlier.
   drive_early_drift_check
 
-  local summary=""
+  local summary="" checked_stage
+  checked_stage="$(json_str "$STATE" stage)"
   while :; do
     # Re-read the live state each pass (a Stage subprocess just rewrote it).
     local stage awaiting paused
@@ -27036,6 +27067,13 @@ cmd_drive() {
       emit_event gate "$stage" "awaiting your answer — run: $(respond_hint)"
       mirror_comments || true
       drive_print_summary "$summary"; drive_halt_awaiting "$stage"; return 0
+    fi
+    if [ "$stage" != "$checked_stage" ]; then
+      if ! drive_base_recheck; then
+        drive_halt_awaiting "$stage"
+        return 0
+      fi
+      checked_stage="$stage"
     fi
     case "$stage" in
       verify) # Verify opens the PR and parks; an outside merge is a refusal,
@@ -27121,6 +27159,7 @@ cmd_drive() {
     run_with_watchdog "$stage_timeout" \
       python3 "$SKILL_DIR/mission-health.py" stage --mission-dir "$MISSION_DIR" -- \
       env LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
+        LCARS_STAGE_BASE_CHECKED=1 \
         bash "$SELF" "$action" --mission "$MISSION_ID" >"$outf" 2>&1 || rc=$?
     out="$(cat "$outf")"; rm -f "$outf"
 
@@ -27346,6 +27385,15 @@ done
 case "$SUB" in
   gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|drive|emit-event)
     [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
+esac
+
+case "$SUB" in
+  research|validate|plan|plan-review|schedule|implement|implement-ticket)
+    if [ "${LCARS_STAGE_BASE_CHECKED:-0}" != 1 ]; then
+      locate_mission "$MISSION_ID"
+      drive_base_recheck || exit 1
+      export LCARS_STAGE_BASE_CHECKED=1
+    fi ;;
 esac
 
 case "$SUB" in
