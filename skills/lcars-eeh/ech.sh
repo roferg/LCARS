@@ -3831,7 +3831,8 @@ try:
     fields = json.load(open(sys.argv[1]))
     if not isinstance(fields, dict) or fields.get("merge_policy") not in ("merge", "wait"):
         raise ValueError("work order must explicitly declare merge_policy: merge or wait")
-    print(json.dumps({"id": str(uuid.uuid4()), "merge_policy": fields["merge_policy"],
+    print(json.dumps({"id": str(uuid.uuid4()), "schema": "lcars-work-order-v1",
+                      "merge_policy": fields["merge_policy"],
                       "fields": fields}))
 except (OSError, ValueError) as exc:
     print("lcars ech: " + str(exc), file=sys.stderr)

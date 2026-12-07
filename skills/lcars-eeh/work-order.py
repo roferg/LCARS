@@ -4,6 +4,9 @@ from pathlib import Path
 import sys
 
 
+WORK_ORDER_SCHEMA = "lcars-work-order-v1"
+
+
 class WaitPermission(Exception):
     pass
 
@@ -18,12 +21,28 @@ def read(path):
 def active_order(mission):
     record = read(mission.parent.parent / "autopilot.json")
     order = record.get("workOrder")
+    marker = (json.dumps(order["schema"]) if isinstance(order, dict) and "schema" in order
+              else "<missing>")
+    recovery = (f'Expected workOrder.schema="{WORK_ORDER_SCHEMA}"; found {marker}. '
+                "Record permission with `lcars-ech init --spec <spec> --work-order <record> "
+                "--force`. Re-minting resets the job record; take a backup first.")
+    if "workOrder" not in record:
+        raise ValueError("no workOrder key; no work order permission recorded for this job. "
+                         + recovery)
+    if isinstance(order, dict) and order and "id" not in order:
+        raise ValueError("workOrder has no id; this record predates this authority check "
+                         "and was valid for the build that wrote it. This is not a missing "
+                         "grant; nothing in the record is lost. Use the captain's own saved "
+                         "answers from `lcars brief` as <record> to re-mint through init. "
+                         + recovery)
     if not isinstance(order, dict) or not order.get("id"):
         raise ValueError("no work order permission recorded for this job")
     if order.get("endedAt"):
         raise ValueError("this job has ended; its work order permission has expired")
     if order.get("merge_policy") not in ("merge", "wait"):
-        raise ValueError("this work order must declare merge_policy: merge or wait")
+        policy = json.dumps(order["merge_policy"]) if "merge_policy" in order else "<missing>"
+        raise ValueError("this work order must declare merge_policy: merge or wait; "
+                         f"found {policy}. " + recovery)
     return record, order
 
 

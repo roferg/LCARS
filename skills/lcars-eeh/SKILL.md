@@ -312,6 +312,15 @@ lcars-ech grant reapprove --mission <id> --once  # only on the captain's actual 
 
 ### The first 20 minutes
 
+`init` stamps minted permission with `workOrder.schema: lcars-work-order-v1`.
+The marker is diagnostic, not an additional permission gate: an otherwise valid
+markerless record keeps its authority. A pre-authority record without an `id`
+still refuses; this is not a missing grant, and the refusal does not change or
+lose the saved record. Back up the job record before re-minting: use the captain's
+own saved `lcars brief` answers as `<record>` with
+`lcars-ech init --spec <spec> --work-order <record> --force`.
+This resets the job record; it is not an in-place migration.
+
 1. Run § 1's collector and read the brief — where LCARS lives, whether the
    install is in sync, what is already in this repo.
 2. **Repeat the ask back** in plain terms and get it confirmed before acting.

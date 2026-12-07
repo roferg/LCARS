@@ -284,6 +284,140 @@ PY
         (self.mission / "work-order.json").write_text(json.dumps(data["workOrder"]))
         return data
 
+    def authority(self, mode="check", action="drive"):
+        wrapper = self.home / "authority"
+        wrapper.write_text("""#!/usr/bin/env bash
+. "$LCARS_AUTH_PRODUCT/skills/lcars-eeh/work-order.sh"
+if [ "$1" = bind ]; then
+  lcars_ech_bind_order .git/lcars/missions/m-order
+else
+  lcars_ech_authorize "$2" .git/lcars/missions/m-order
+fi
+""")
+        return self.command(wrapper, mode, action, LCARS_ECH_AS="main",
+                            LCARS_AUTH_PRODUCT=str(PRODUCT))
+
+    def test_absent_permission_has_actionable_schema_diagnostic_through_wrapper(self):
+        before = self.ap.read_bytes(), self.state.read_bytes()
+        result = self.authority()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("ECH authority: no workOrder key; no work order permission "
+                      "recorded for this job.", result.stdout)
+        self.assertIn('Expected workOrder.schema="lcars-work-order-v1"; '
+                      'found <missing>.', result.stdout)
+        self.assertIn("lcars-ech init --spec <spec> --work-order <record> --force",
+                      result.stdout)
+        self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+        self.assertFalse((self.mission / "work-order.json").exists())
+
+    def test_pre_authority_permission_explains_safe_remint_without_losing_answers(self):
+        for order, marker in (
+                ({"mergePolicy": "merge", "scopeOfGrant": "M0"}, "<missing>"),
+                ({"scopeOfGrant": "M0", "source": "captain"}, "<missing>"),
+                ({"mergePolicy": "wait", "schema": "older"}, '"older"')):
+            with self.subTest(order=order):
+                data = json.loads(self.ap.read_text())
+                data["workOrder"] = order
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                for mode in ("check", "bind"):
+                    result = self.authority(mode)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("ECH authority: workOrder has no id; this record predates "
+                                  "this authority check and was valid for the build that "
+                                  "wrote it.", result.stdout)
+                    self.assertIn("This is not a missing grant; nothing in the record "
+                                  "is lost.", result.stdout)
+                    self.assertIn("Use the captain's own saved answers from `lcars brief` "
+                                  "as <record> to re-mint through init.", result.stdout)
+                    self.assertIn('Expected workOrder.schema="lcars-work-order-v1"; '
+                                  f'found {marker}.', result.stdout)
+                    self.assertIn("lcars-ech init --spec <spec> --work-order <record> --force",
+                                  result.stdout)
+                    self.assertIn("Re-minting resets the job record; take a backup first.",
+                                  result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+                self.assertFalse((self.mission / "work-order.json").exists())
+
+    def test_invalid_merge_policy_names_found_value_schema_and_remedy(self):
+        for policy in (None, "auto", "", [], {"merge": True}):
+            with self.subTest(policy=policy):
+                data = self.order(policy)
+                data["workOrder"]["schema"] = "future-v9"
+                if policy is None:
+                    del data["workOrder"]["merge_policy"]
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                for mode in ("check", "bind"):
+                    result = self.authority(mode)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    found = "<missing>" if policy is None else json.dumps(policy)
+                    self.assertIn("ECH authority: this work order must declare "
+                                  "merge_policy: merge or wait; "
+                                  f"found {found}.", result.stdout)
+                    self.assertIn('Expected workOrder.schema="lcars-work-order-v1"; '
+                                  'found "future-v9".', result.stdout)
+                    self.assertIn("lcars-ech init --spec <spec> --work-order <record> --force",
+                                  result.stdout)
+                    self.assertNotIn("predates", result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+
+    def test_schema_marker_is_diagnostic_only_and_current_orders_are_unchanged(self):
+        bound = self.mission / "work-order.json"
+        for marker in (None, "lcars-work-order-v1", "future-v9", 7):
+            for policy in ("merge", "wait"):
+                with self.subTest(marker=marker, policy=policy):
+                    data = self.order(policy)
+                    if marker is not None:
+                        data["workOrder"]["schema"] = marker
+                    self.ap.write_text(json.dumps(data))
+                    bound.unlink()
+                    before = self.ap.read_bytes(), self.state.read_bytes()
+                    result = self.authority("bind")
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertEqual(json.loads(bound.read_text()), data["workOrder"])
+                    bound_before = bound.read_bytes()
+                    result = self.authority(action="approve")
+                    self.assertEqual(result.returncode, 0 if policy == "merge" else 1,
+                                     result.stdout)
+                    self.assertIn(f"work order job-one: {policy}", result.stdout)
+                    result = self.authority(action="policy")
+                    self.assertEqual(result.returncode, 0 if policy == "merge" else 10,
+                                     result.stdout)
+                    self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+                    self.assertEqual(bound.read_bytes(), bound_before)
+
+    def test_malformed_orders_remain_denied_without_claiming_a_legacy_grant(self):
+        for order in (None, False, [], "merge", {}, {"id": ""},
+                      {"id": None, "mergePolicy": "merge"}):
+            with self.subTest(order=order):
+                data = json.loads(self.ap.read_text())
+                data["workOrder"] = order
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                result = self.authority()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("ECH authority:", result.stdout)
+                self.assertNotIn("was valid", result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+                self.assertFalse((self.mission / "work-order.json").exists())
+
+    def test_ended_orders_stay_refused_regardless_of_schema_marker(self):
+        for marker in (None, "lcars-work-order-v1", "future-v9"):
+            with self.subTest(marker=marker):
+                data = self.order("merge")
+                data["workOrder"]["endedAt"] = 123
+                if marker is not None:
+                    data["workOrder"]["schema"] = marker
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                for mode in ("bind", "check"):
+                    result = self.authority(mode)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertEqual(result.stdout, "ECH authority: this job has ended; "
+                                     "its work order permission has expired\n")
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+
     def forge(self):
         script = self.home / "gh"
         script.write_text("""#!/usr/bin/env python3
@@ -595,6 +729,10 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertEqual(self.config.read_text(), config_before)
         admitted = json.loads(self.ap.read_text())["workOrder"]
         self.assertEqual(admitted["merge_policy"], "merge")
+        self.assertEqual(admitted["schema"], "lcars-work-order-v1")
+        self.assertTrue(admitted["id"])
+        self.assertEqual(admitted["fields"],
+                         json.loads(fields.with_suffix(".work-order.json").read_text()))
         self.assertIn("this work order only", result.stdout)
         result = self.command("skills/lcars-eeh/ech.sh", "record",
                               "missions.M0.id", "m-order")
