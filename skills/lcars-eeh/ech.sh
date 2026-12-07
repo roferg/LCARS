@@ -30,6 +30,7 @@
 #   ech.sh init --spec <path|url> [--scope M0,M1] [--engine copilot]
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
+#   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
 #   ech.sh await [--limit <secs>]
@@ -56,6 +57,7 @@
 #
 # EXIT CODES that mean something:
 #   0   done
+#   2   landing queue needs the main ECH's attention
 #   10  a question for the CAPTAIN was recorded in autopilot.json.questions and the
 #       milestone stopped. This is the ONLY response to a refused merge.
 #   11  the driver refused a mechanical pre-check (e.g. a live drive on the same
@@ -178,6 +180,7 @@ usage() {
                        proceeds on, or stops deliberately (exit 10) on the one
                        prerequisite nobody can default — nowhere to push
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
+  landing              list missions waiting on the main ECH; exit 2 until empty
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
                        only this Mission's chunk claim; never delete or merge
@@ -317,7 +320,7 @@ USAGE
   lcars-approve/approve.sh      --mission <id>
   lcars-xo/xo.sh                on | off <mission> | status | report
 
-EXIT CODES: 0 ok | 10 a question for the captain was recorded in .questions | 11 pre-check
+EXIT CODES: 0 ok | 2 landing queue needs attention | 10 a question for the captain was recorded in .questions | 11 pre-check
             refused (not a captain question) | 1 usage.
 USAGE
   exit 1
@@ -4671,6 +4674,117 @@ $plan"
 # ==========================================================================
 # status — one screen, no log grepping
 # ==========================================================================
+# The gate owned by the main ECH, shared by status and the hand-back alarm.
+hologram_gate() {
+  case "$1" in verify) printf '%s' "$1" ;; esac
+}
+
+job_missions() {
+  "$PY" - "$APJSON" "$MISSIONS" "${1:-job}" <<'PY'
+import json, pathlib, sys
+job = json.load(open(sys.argv[1]))
+labels = {}
+for chunk, record in (job.get("missions") or {}).items():
+    if isinstance(record, dict) and record.get("id"):
+        labels.setdefault(record["id"], chunk)
+for mid in job.get("drivers") or {}:
+    labels.setdefault(mid, "-")
+states = {}
+for path in pathlib.Path(sys.argv[2]).glob("*/state.json"):
+    try:
+        states[path.parent.name] = json.loads(path.read_text())
+    except (OSError, ValueError):
+        continue
+# Logged fixes belong to the same ask even when only a sub-ECH drove them.
+changed = True
+while changed:
+    changed = False
+    for mid, state in states.items():
+        parent = state.get("parentMission")
+        if mid not in labels and parent in labels:
+            labels[mid] = labels[parent]
+            changed = True
+if sys.argv[3] == "outside-job":
+    for mid in sorted(states.keys() - labels.keys()):
+        print("%s\t-" % mid)
+else:
+    for mid, chunk in sorted(labels.items()):
+        print("%s\t%s" % (mid, chunk))
+PY
+}
+
+mission_silence() {
+  "$PY" - "$APJSON" "$MISSIONS/$1/events.jsonl" "$1" "$(now)" <<'PY'
+import json, sys
+job = json.load(open(sys.argv[1]))
+times = []
+def activity(value):
+    try:
+        if not isinstance(value, bool) and int(value) > 0:
+            times.append(int(value))
+    except (TypeError, ValueError, OverflowError):
+        pass
+driver = (job.get("drivers") or {}).get(sys.argv[3]) or {}
+for key in ("startedAt", "exitedAt", "pickedUpAt"):
+    activity(driver.get(key))
+try:
+    with open(sys.argv[2]) as events:
+        for line in events:
+            try:
+                event = json.loads(line)
+                if isinstance(event, dict):
+                    activity(event.get("ts"))
+            except ValueError:
+                continue
+except OSError:
+    pass
+if not times:
+    print("unknown (no recorded activity)")
+elif max(times) > int(sys.argv[4]):
+    print("unknown (recorded activity is in the future)")
+else:
+    print("%ss" % (int(sys.argv[4]) - max(times)))
+PY
+}
+
+landing_rows() {
+  local ms id stage
+  while IFS="$(printf '\t')" read -r id ms; do
+    [ -n "$id" ] || continue
+    stage="$(mstate "$id" stage)"
+    [ -n "$(hologram_gate "$stage")" ] || continue
+    printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`\n' \
+      "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id"
+  done <<EOF
+$(job_missions "${1:-job}")
+EOF
+}
+
+cmd_landing() {
+  require_state
+  local rows stranded
+  rows="$(landing_rows)"
+  stranded="$(landing_rows outside-job)"
+  say "landing queue — this job"
+  if [ -n "$rows" ]; then
+    printf '%s\n' "$rows"
+  elif [ -z "$(job_missions)" ]; then
+    say "landing queue: EMPTY — this job has no missions at all"
+  else
+    say "landing queue: EMPTY"
+  fi
+  say ""
+  say "also stranded in this repository — NOT this job's missions"
+  say "  These are not this job's work; this alarm does not grant ownership or landing authority."
+  if [ -n "$stranded" ]; then
+    printf '%s\n' "$stranded"
+  else
+    say "  EMPTY"
+  fi
+  [ -z "$rows$stranded" ] || return 2
+  return 0
+}
+
 cmd_status() {
   require_state
   local used; used="$(slots_in_use)"
@@ -4695,7 +4809,8 @@ cmd_status() {
     verified="$(ap_j "missions.$ms.verified")"
     local gate="-"
     [ "$(mstate "$id" awaitingHuman)" = "true" ] && gate="awaiting-human"
-    [ "$stage" = "verify" ] && gate="verify"
+    local hgate; hgate="$(hologram_gate "$stage")"
+    [ -z "$hgate" ] || gate="$hgate"
     # S312 — AND SAY SO WHEN THE LAST ATTEMPT FAILED. This screen read
     # `stage=implement gate=- driver=-` for the mission that sat dead for 4h49m,
     # which is byte-identical to a mission between stages. The gate cell now
@@ -4713,6 +4828,13 @@ cmd_status() {
   done
   say ""
   say "  parallel slots in use: $used/$MAX_SLOTS"
+  local landing; landing="$(landing_rows)"
+  if [ -n "$landing" ]; then
+    local waiting; waiting="$(printf '%s\n' "$landing" | grep -c '.' | tr -d ' ')"
+    say "  landing queue: $waiting waiting on you"
+  else
+    say "  landing queue: empty"
+  fi
   # EVERY open question, with its id. The old screen said "1" and printed the
   # single `.pending` slot, which is the surface that silently lost one.
   local qs; qs="$(open_questions)"
@@ -11500,6 +11622,7 @@ case "$SUB" in
   init)        cmd_init "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
+  landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;
   await)       cmd_await "$@" ;;

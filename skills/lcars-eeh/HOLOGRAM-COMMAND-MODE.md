@@ -973,6 +973,19 @@ one action. If it permits landing, run `lcars-ech land <mission-id>`; otherwise
 follow the send-back loop. Then run `lcars-ech next` again. Continue until the
 scope is done or a recorded captain-only condition actually blocks the work.
 
+**Before reporting completion or handing back for any reason, run
+`lcars-ech landing`.** It reports this job's landing queue separately from
+missions also stranded in this repository that are **not this job's work**.
+If either section is non-empty it exits 2: you are not done — clear each item through
+the Verify/live-check/policy sequence above, or escalate it to the captain by
+name with the reason and the clearing command printed for that mission
+(`lcars-ech land <mission-id>`). The repository-wide alarm does not grant ownership or landing authority;
+another job's missions still require their own work-order permission, otherwise
+escalate them rather than adopting them. Both sections must be empty or each
+remaining item explicitly escalated before hand-back.
+A hand-back with work stranded at a gate looks
+like success in every record while shipping nothing.
+
 For test commands and evidence capture, follow
 [the repository-root/downward rule](#unattended-copilot-commands-start-at-the-repository-root-and-write-downward)
 above; do not redirect upward from the live-check worktree.
