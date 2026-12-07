@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Collect a ledger snapshot, then render that document without reading the run."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import fcntl
 import hashlib
 from html import escape
 import json
 import math
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -20,6 +22,7 @@ from publish import destination as standup_destination, publish
 HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
+IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
 
 
 def load(path):
@@ -152,9 +155,66 @@ def collect(root, mission):
             "pictures": pictures,
         }, "sources": [source, *evidence]})
 
+    def evidence_moment(original, source, mission_dir, title, detail, path):
+        if original is None:
+            feed.append({"record": {"kind": "screen_changed", "ts": None,
+                                   "title": title, "detail": detail + " — evidence not recorded",
+                                   "pictures": []}, "sources": [source]})
+            return
+        if not original.resolve().is_relative_to(mission_dir.resolve()):
+            raise ValueError(f"{source['path']}: evidence escapes the Mission")
+        mime = mimetypes.guess_type(original.name)[0]
+        pictures = []
+        modified = None
+        if mime and mime.startswith("image/"):
+            picture = {"path": path, "src": None, "role": "new",
+                       "alt": title, "caption": detail}
+            try:
+                digest = hashlib.sha256(original.read_bytes()).hexdigest()
+                modified = original.stat().st_mtime
+            except OSError:
+                picture["unavailable"] = "image unavailable, not recorded"
+            else:
+                target = f"img/{digest}{original.suffix.lower()}"
+                assets[target] = original.resolve().relative_to(root.resolve()).as_posix()
+                picture["src"] = target
+            pictures.append(picture)
+        else:
+            detail += f" — Local path (will not open remotely): {path}"
+        entry = {"kind": "screen_changed", "ts": None, "title": title,
+                 "detail": detail, "pictures": pictures}
+        if modified is not None:
+            entry["evidenceModifiedAt"] = modified
+        feed.append({"record": entry, "sources": [source]})
+
     for source in states:
         mid = Path(source["path"]).parent.name
         prefix = f"missions/{mid}"
+        for i, attachment in enumerate(source["value"].get("attachments", [])):
+            if not isinstance(attachment, str) or Path(attachment).is_absolute():
+                raise ValueError(f"{source['path']}: attachment must be a Mission-relative path")
+            evidence_moment(
+                root / prefix / attachment,
+                record.source(source["path"], f"/attachments/{i}"),
+                root / prefix, f"Mission {mid} attachment", attachment, attachment)
+        checks_path = f"{prefix}/live-check/checks.json"
+        if (root / checks_path).is_file():
+            checks = record.source(checks_path)["value"]
+            if not isinstance(checks, list):
+                raise ValueError(f"{checks_path}: expected target/control rows")
+            for i, check in enumerate(checks):
+                for role in ("target", "control"):
+                    result = check.get(role, {})
+                    path = result.get("evidence")
+                    original = Path(path) if recorded_string(path) else None
+                    if original is not None and not original.is_absolute():
+                        original = root / Path(checks_path).parent / original
+                    evidence_moment(
+                        original, record.source(checks_path, f"/{i}/{role}"),
+                        root / prefix,
+                        f"Live check {check.get('id', 'not recorded')} — {role}",
+                        f"{role}: {result.get('verdict') or 'not recorded'} — "
+                        f"{result.get('observation') or 'not recorded'}", path)
         events_path = f"{prefix}/events.jsonl"
         events = []
         events_source = None
@@ -455,8 +515,13 @@ def collect(root, mission):
                             record.source(previous, f"/figures/{key}/value")],
             }
         break
-    feed.sort(key=lambda item: (
-        item["record"]["ts"] is not None, item["record"]["ts"] or 0), reverse=True)
+    def feed_time(item):
+        entry = item["record"]
+        if entry["ts"] is not None:
+            return datetime.fromisoformat(entry["ts"]).timestamp()
+        return entry.get("evidenceModifiedAt", 0)
+
+    feed.sort(key=feed_time, reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
         "identity": fact("Repository run", states) if run_mode else
@@ -600,8 +665,11 @@ def render(document, output):
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
                              for key, item in doc["rightNow"].items() if "label" in item),
-        "links": "".join(fragment("link", href=text(link["href"]), label=text(link["label"]))
-                         for link in doc["goal"]["links"]),
+        "links": "".join(
+            "<p>Local path (will not open remotely): " + text(link["label"]) + "</p>"
+            if str(link.get("href", "")).startswith("file:") else
+            fragment("link", href=text(link["href"]), label=text(link["label"]))
+            for link in doc["goal"]["links"]),
         "flow": rows(doc["flow"], ("id", "title", "wave", "state",
                                    "workerSessions", "dependencies")),
         "waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values()),
@@ -618,6 +686,60 @@ def render(document, output):
     kinds = {"shipped": "ship", "screen_changed": "screen",
              "bug_fixed": "bug", "decided_alone": "call"}
     feed = doc.get("feed", [])
+    embedded_pictures = {}
+    used = 0
+    omissions = {}
+    budget_full = False
+    for item in feed:
+        candidates = []
+        pictures = item["record"].get("pictures", [])
+        pair = [p.get("role") for p in pictures] == ["before", "after"]
+        for picture in pictures:
+            if picture.get("unavailable") or not picture.get("src"):
+                omissions[id(picture)] = "image unavailable, not recorded"
+                continue
+            asset = document.parent / picture["src"]
+            if not asset.resolve().is_relative_to(document.parent.resolve()):
+                raise ValueError("stored picture escapes the standup")
+            mime = mimetypes.guess_type(asset.name)[0]
+            if not mime or not mime.startswith("image/"):
+                raise ValueError("stored picture is not an image")
+            prefix = f"data:{mime};base64,"
+            try:
+                size = len(prefix) + 4 * ((asset.stat().st_size + 2) // 3)
+                with asset.open("rb"):
+                    pass
+            except OSError:
+                omissions[id(picture)] = "image unavailable, not recorded"
+                continue
+            candidates.append((picture, asset, prefix, size))
+        if pair and any(id(picture) in omissions for picture in pictures):
+            omissions.update((id(picture), "image unavailable, not recorded (pair incomplete)")
+                             for picture in pictures)
+            continue
+        groups = [candidates] if pair else [[candidate] for candidate in candidates]
+        for group in groups:
+            cost = sum(candidate[3] for candidate in group)
+            if group and (budget_full or used + cost > IMAGE_BUDGET_BYTES):
+                budget_full = True
+                omissions.update((id(candidate[0]), "embedded-image budget")
+                                 for candidate in group)
+                continue
+            try:
+                carried = {id(picture): prefix + base64.b64encode(asset.read_bytes()).decode()
+                           for picture, asset, prefix, _ in group}
+            except OSError:
+                omissions.update((id(candidate[0]), "image unavailable, not recorded")
+                                 for candidate in group)
+                continue
+            used += cost
+            embedded_pictures.update(carried)
+    unavailable = sum(reason.startswith("image unavailable")
+                      for reason in omissions.values())
+    image_notice = (f"<p>Pictures: {len(embedded_pictures)} embedded; {len(omissions)} omitted "
+                    f"({unavailable} unavailable, not recorded; "
+                    f"{len(omissions) - unavailable} beyond the 4 MiB embedded-image budget). "
+                    "Newest available pictures first; recorded pairs stay together.</p>")
     page_size = 20
     for offset in range(0, max(1, len(feed)), page_size):
         posts = []
@@ -628,14 +750,32 @@ def render(document, output):
             pictures = entry.get("pictures", [])
             pair = [p.get("role") for p in pictures] == ["before", "after"]
             shots = []
+            omitted_here = []
             for picture in pictures:
+                if id(picture) not in embedded_pictures:
+                    omitted_here.append(
+                        "<p>1 omitted: " + text(picture["path"]) + " — " +
+                        text(omissions[id(picture)]) + " — Sources: " +
+                        text("; ".join(source["path"] + " " + source.get("pointer", "")
+                                       for source in item.get("sources", [])) or None) + "</p>")
+                    continue
                 role = picture.get("role")
+                embedded = embedded_pictures[id(picture)]
+                provenance = "; ".join(
+                    source["path"] + " " + source.get("pointer", "")
+                    for source in item.get("sources", []))
                 shots.append(fragment(
                     "picture", status="was" if role == "before" else "now",
-                    src=text(picture["src"]), alt=text(picture["alt"]),
-                    width=text(picture["width"]), height=text(picture["height"]),
-                    caption=fragment("before" if role == "before" else "after")
-                    if pair else text(picture["caption"])))
+                    src=embedded, alt=text(picture["alt"]),
+                    dimensions=(f'width="{picture["width"]}" height="{picture["height"]}"'
+                                if all(type(picture.get(d)) is int and picture[d] > 0
+                                       for d in ("width", "height")) else ""),
+                    caption=(fragment("before" if role == "before" else "after") + " — "
+                             if pair else "") + text(picture["caption"]) +
+                    " — " + text(picture["path"]) + " — Sources: " +
+                    text(provenance or None) +
+                    (" — Ordering: file modification time; observation time not recorded"
+                     if entry.get("evidenceModifiedAt") is not None else "")))
             posts.append(fragment(
                 "post", status=style, caption=caption, ts=field_value(entry.get("ts"), "ts"),
                 title=text(entry.get("title")) if entry.get("title") is not None else caption,
@@ -647,10 +787,10 @@ def render(document, output):
                     and "detail" in source["value"]
                     and any(key not in ("ts", "type", "title", "detail", "pictures")
                             for key in source["value"])),
-                pictures=fragment(
+                pictures=(fragment(
                     "shots", status="pair" if pair else "row", pictures="".join(shots))
-                if shots else ""))
-        values["feed"] = "".join(posts)
+                if shots else "<p>no pictures</p>") + "".join(omitted_here)))
+        values["feed"] = image_notice + ("".join(posts) if posts else "<p>no pictures</p>")
         next_page = offset // page_size + 2
         values["older"] = fragment("older", href=f"feed-{next_page}.html") \
             if offset + page_size < len(feed) else ""

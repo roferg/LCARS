@@ -111,9 +111,9 @@ update that identity, including after switching away and back; a failed update
 does not create a replacement. The collector lock also serializes publishing.
 
 Gists are text-file destinations, not HTML hosting. The stable `index.html`
-entry and named snapshot/archive HTML files can be downloaded together. Only
-the upload copy embeds pictures and rewrites sibling HTML links; local HTML
-and sibling pictures remain unchanged.
+entry and named snapshot/archive HTML files can be downloaded together.
+Pictures are already embedded in the rendered HTML; the upload copy rewrites
+sibling HTML links without modifying the local snapshot.
 
 ### Claude artifact plug-in contract
 
@@ -294,8 +294,10 @@ Do not record an explicit update for a moment already represented by a merge
 or decision record. Nothing is inferred from processes or screenshots.
 
 Events use finite Unix seconds in `ts`; the collector stores their UTC display
-timestamp with the original event as evidence. Missing timestamps sort last
-and say **not recorded**. Optional `title` and `detail` are recorded text;
+timestamp with the original event as evidence. Missing observation timestamps
+say **not recorded**. Evidence images without an observation timestamp sort
+by their captured file modification time, explicitly labelled as such in the
+figure; other untimed moments sort last. Optional `title` and `detail` are recorded text;
 without them the template supplies a fixed kind caption and displays the
 original record. Every moment carries the source event/decision and, for
 events, the Mission state.
@@ -327,11 +329,41 @@ provenance and an `assets` copy manifest. The command copies those files
 beside the page before advancing `latest`. Invalid or missing pictures fail
 explicitly and leave `latest` unchanged.
 
-Images are never embedded. The template uses relative `src` and full-size
-plain links, `loading="lazy"`, and explicit dimensions. Identical bytes share
-one sibling file. A completed folder works unchanged as `file://` or served
-HTTP. Re-rendering needs no live Mission or original picture files; it reuses
-the frozen sibling images. There is no lightbox. This command never captures screenshots.
+Images are embedded inline as `data:image/...;base64,...`, with lazy loading
+and recorded dimensions when available. They are not links: Chromium blocks
+top-level navigation to data URIs, so no full-size navigation is offered.
+The **total encoded image payload across all HTML pages in one snapshot is
+limited to 4 MiB**, counting each encoded URI once. This leaves 12 MiB of a
+16 MiB published-artifact ceiling for markup and other content; it is an image
+budget, not a guarantee that an arbitrarily large text record fits that ceiling.
+The newest available prefix is carried, stopping at the first group that does
+not fit. Explicit before/after pairs are indivisible. Each page reports the
+embedded count and omitted count, distinguishing budget exclusions from
+unavailable images; every exclusion also names its path and source. A missing
+half excludes the pair rather than implying an intact comparison. No pictures
+means **no pictures**, never an empty grid.
+
+Pictures also come from the existing `missions/<id>/live-check/checks.json`
+list, specifically each row's `target.evidence` and `control.evidence`.
+Evidence paths resolve relative to `live-check/`, as in the live-check validator;
+absolute paths are accepted only inside the same Mission, including symlinks.
+Each figure cites the row/role JSON pointer and the evidence path and retains
+the recorded verdict and observation, or **not recorded**. A target/control
+pair is **not** a before/after comparison. No image is discovered by scanning
+unrecorded files or inferring roles from filenames.
+
+Mission-relative `state.json.attachments[]` images are carried in both Mission
+and run readouts. Nonimage attachments/evidence are plain local-path labels
+that explicitly say they will not open remotely, not `file://` hyperlinks.
+Missing/unreadable evidence images are counted as unavailable and **not
+recorded**; absent evidence fields remain explicit unrecorded check moments.
+The existing strict validation of explicit event pictures is unchanged.
+
+Identical bytes share one archived sibling file. Re-rendering needs no live
+Mission or original picture files; it reads those frozen sibling images and
+applies the same budget. The local archive still retains the complete image
+manifest/files; the size budget applies to portable rendered HTML, not the
+local evidence archive. There is no lightbox or new screenshot capture.
 
 Re-render a stored snapshot without reading Mission state:
 
@@ -349,8 +381,9 @@ binary (`LCARS_TEST_CHROME` overrides the standard macOS location). It measures
 320/400px table wrapping and containment, every rendered text node's composited
 contrast at phone and desktop widths, and file/HTTP image loading through owned CDP pipes, without
 installing a driver or contacting an external service. All mutations run by
-default, including an embedded-image mutation rejected by the 0/1/20-picture
-HTML-size control.
+default. Image controls decode the carried bytes, check bounded encoded payload
+growth, frozen archive re-rendering, provenance, and file/HTTP loading. Contrast
+equipment measures every wrapped text rectangle, including figure captions.
 
 `bash tests/lcars-standup-publish.test.sh` exercises destination configuration,
 private-gist transport, Claude-only degradation, three-call identity reuse,
@@ -359,5 +392,8 @@ scheduling. Its mutations run by default and use no external service.
 
 `bash tests/lcars-standup-run.test.sh` drives run collection and stored rendering
 against on-disk Git fixtures, including carried work, missing readings, question
-filtering and chunk evidence. Its frozen per-Mission JSON fixture was captured
+filtering and chunk evidence. It also decodes carried PNG bytes from actual
+rendered HTML, checks explicit pairs, source provenance, attachment labels,
+missing evidence, newest-prefix budgeting across archive pages, and frozen
+re-rendering. Its frozen per-Mission JSON fixture was captured
 before adding run mode and is compared byte-for-byte at a fixed collection clock.

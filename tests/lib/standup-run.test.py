@@ -1,4 +1,6 @@
 """Run-wide standups through the real CLI, repository ledgers, JSON and HTML."""
+import base64
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,22 @@ import uuid
 
 
 BASELINE = Path("tests/fixtures/standup-mission-baseline.json")
+
+
+class Pictures(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.images, self.figures, self.links = [], [], []
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "img":
+            self.images.append(attrs)
+        elif tag == "figure":
+            self.figures.append(attrs)
+        elif tag == "a":
+            self.links.append(attrs.get("href", ""))
 
 
 class RunStandup(unittest.TestCase):
@@ -103,6 +121,220 @@ class RunStandup(unittest.TestCase):
         self.assertEqual(doc["scope"], ["active"])
         self.assertEqual(doc["figures"]["missionsShipped"]["value"], 0)
         self.assertEqual(raw, BASELINE.read_bytes())
+
+    def image(self, name="screens/one.png", padding=0):
+        path = self.data / "missions/active" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+            "/x8AAwMCAO+aX1sAAAAASUVORK5CYII=") + b"x" * padding
+        path.write_bytes(png)
+        return png
+
+    def screen_event(self, pictures, ts=1796590100):
+        return {"type": "screen_changed", "ts": ts, "title": "Recorded view",
+                "detail": "Observed screen", "pictures": [
+                    {"path": name, "role": role, "alt": name, "caption": name,
+                     "width": 1, "height": 1} for name, role in pictures]}
+
+    def test_recorded_png_is_embedded_with_figure_provenance_and_frozen_rerender(self):
+        png = self.image()
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("screens/one.png", "new")])])
+        _, _, page = self.snapshot("--mission", "active")
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.images), 1)
+        self.assertTrue(parsed.images[0]["src"].startswith("data:image/png;base64,"))
+        self.assertEqual(base64.b64decode(parsed.images[0]["src"].split(",", 1)[1]), png)
+        self.assertNotIn("file://", page)
+        self.assertIn("missions/active/events.jsonl /0", page)
+        self.assertIn("screens/one.png", page)
+        shutil.rmtree(self.data / "missions")
+        self.cli("--render", ".git/lcars/standups/latest/standup.json")
+        self.assertEqual((self.data / "standups/latest/index.html").read_text(), page)
+
+    def test_explicit_before_after_pair_preserves_both_recorded_captions(self):
+        self.image("screens/earlier.png")
+        self.image("screens/later.png")
+        event = self.screen_event([
+            ("screens/earlier.png", "before"), ("screens/later.png", "after")])
+        event["pictures"][0]["caption"] = "Measured earlier screen"
+        event["pictures"][1]["caption"] = "Measured later screen"
+        self.events("missions/active/events.jsonl", [event])
+        _, _, page = self.snapshot("--mission", "active")
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.images), 2)
+        self.assertEqual([p["class"] for p in parsed.figures], ["was", "now"])
+        self.assertIn('class="shots pair"', page)
+        captions = page.split("<figcaption>")[1:]
+        self.assertTrue(captions[0].startswith("Before — Measured earlier screen"))
+        self.assertTrue(captions[1].startswith("After — Measured later screen"))
+
+    def test_embedded_picture_offers_no_blocked_full_size_navigation(self):
+        self.image()
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("screens/one.png", "new")])])
+        _, _, page = self.snapshot("--mission", "active")
+        self.assertEqual(len(Pictures(page).images), 1)
+        self.assertNotRegex(page, r'<a\b[^>]*>\s*<img\b')
+        self.assertFalse(any(link.startswith("data:") for link in Pictures(page).links))
+
+    def test_no_images_says_no_pictures_without_an_empty_grid(self):
+        for mode in ("--run", "--mission"):
+            with self.subTest(mode=mode):
+                args = (mode, "active") if mode == "--mission" else (mode,)
+                _, _, page = self.snapshot(*args)
+                self.assertTrue("no pictures" in page)
+                self.assertEqual(Pictures(page).images, [])
+                self.assertNotIn('<div class="shots ', page)
+
+    def test_live_check_target_and_control_embed_without_inventing_a_comparison(self):
+        target = self.image("live-check/10-product.png")
+        control = self.image("live-check/10-login.png")
+        self.save("missions/active/live-check/checks.json", [{
+            "id": "web:10", "check": "Inspect product", "detector": "look",
+            "target": {"verdict": "pass", "evidence": "10-product.png",
+                       "observation": "Product visible"},
+            "control": {"verdict": "fail", "evidence": "10-login.png",
+                        "observation": "Login wall visible",
+                        "knownFailure": "Signed out"},
+        }])
+        _, _, page = self.snapshot("--run")
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.images), 2)
+        self.assertEqual([base64.b64decode(p["src"].split(",", 1)[1])
+                          for p in parsed.images], [target, control])
+        self.assertNotIn('class="shots pair"', page)
+        self.assertNotIn('class="was"', page)
+        for role, observation in (("target", "Product visible"),
+                                  ("control", "Login wall visible")):
+            self.assertTrue(f"missions/active/live-check/checks.json /0/{role}" in page)
+            self.assertTrue(observation in page)
+        self.assertNotIn("file://", page)
+
+    def test_budget_keeps_newest_prefix_and_counts_omissions_across_pages(self):
+        payloads = {}
+        events = []
+        for i in range(3):
+            name = f"screens/view-{i}.png"
+            payloads[name] = self.image(name, padding=1700000)
+            events.append(self.screen_event([(name, "new")], ts=1796590100 + i))
+        events += [{"type": "screen_changed", "ts": 1796590000 - i,
+                    "title": f"Older {i}"} for i in range(21)]
+        self.events("missions/active/events.jsonl", events)
+        _, _, page = self.snapshot("--mission", "active")
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.images), 1)
+        carried = base64.b64decode(parsed.images[0]["src"].split(",", 1)[1])
+        self.assertEqual(carried, payloads["screens/view-2.png"])
+        self.assertTrue("2 omitted" in page)
+        self.assertTrue("4 MiB" in page)
+        self.assertTrue("budget" in page)
+        pages = list((self.data / "standups/latest").glob("*.html"))
+        self.assertEqual(sum(len(Pictures(p.read_text()).images) for p in pages), 1)
+        self.assertLess(sum(p.stat().st_size for p in pages), 4 * 1024 * 1024)
+
+    def test_missing_evidence_is_counted_and_not_recorded_not_silently_dropped(self):
+        self.save("missions/active/live-check/checks.json", [{
+            "id": "web:10", "check": "Inspect", "detector": "",
+            "target": {"verdict": None, "evidence": "10-missing.png", "observation": ""},
+            "control": {"verdict": None, "evidence": "", "observation": ""},
+        }])
+        _, _, page = self.snapshot("--run")
+        self.assertTrue("1 omitted" in page)
+        self.assertTrue("unavailable" in page)
+        self.assertTrue("not recorded" in page)
+        self.assertTrue("10-missing.png" in page)
+        self.assertTrue("Live check web:10 — control" in page)
+        self.assertTrue("evidence not recorded" in page)
+        self.assertEqual(Pictures(page).images, [])
+        self.assertNotIn('<div class="shots ', page)
+
+    def test_attachments_embed_images_and_label_nonimages_local_in_both_modes(self):
+        png = self.image("attachments/example.png")
+        (self.data / "missions/active/attachments/notes.txt").write_text("Local notes")
+        state = json.loads((self.data / "missions/active/state.json").read_text())
+        state["attachments"] = ["attachments/example.png", "attachments/notes.txt"]
+        self.save("missions/active/state.json", state)
+        for args in (("--mission", "active"), ("--run",)):
+            with self.subTest(args=args):
+                _, _, page = self.snapshot(*args)
+                parsed = Pictures(page)
+                self.assertEqual(len(parsed.images), 1)
+                self.assertEqual(base64.b64decode(
+                    parsed.images[0]["src"].split(",", 1)[1]), png)
+                self.assertNotIn("file://", page)
+                self.assertTrue("Local path (will not open remotely)" in page)
+                self.assertTrue("attachments/notes.txt" in page)
+                self.assertTrue("missions/active/state.json /attachments/0" in page)
+                self.assertFalse(any("notes.txt" in href for href in parsed.links))
+
+    def test_unavailable_half_of_recorded_pair_omits_both_with_an_explicit_reason(self):
+        self.image("screens/before.png")
+        self.image("screens/after.png", padding=1)
+        self.events("missions/active/events.jsonl", [self.screen_event([
+            ("screens/before.png", "before"), ("screens/after.png", "after")])])
+        self.snapshot("--mission", "active")
+        next((self.data / "standups/latest/img").glob("*.png")).unlink()
+        self.cli("--render", ".git/lcars/standups/latest/standup.json")
+        page = (self.data / "standups/latest/index.html").read_text()
+        self.assertEqual(len(Pictures(page).images), 0)
+        self.assertTrue("2 omitted" in page)
+        self.assertTrue("unavailable" in page)
+        self.assertTrue("not recorded" in page)
+        self.assertTrue("pair" in page)
+        self.assertNotIn('<div class="shots ', page)
+
+    def test_newest_evidence_uses_file_time_only_when_observation_time_is_unrecorded(self):
+        newest = self.image("live-check/10-new.png", padding=1700000)
+        self.image("screens/old.png", padding=1700001)
+        os.utime(self.data / "missions/active/live-check/10-new.png",
+                 (1796590200, 1796590200))
+        self.save("missions/active/live-check/checks.json", [{
+            "id": "web:10", "target": {"evidence": "10-new.png", "verdict": "pass",
+                                     "observation": "Latest recorded evidence"},
+            "control": {"evidence": "", "verdict": None, "observation": ""}}])
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("screens/old.png", "new")], ts=1796590100)])
+        _, _, page = self.snapshot("--run")
+        images = Pictures(page).images
+        self.assertEqual(len(images), 1)
+        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), newest)
+        self.assertTrue("file modification time" in page)
+        self.assertTrue("observation time not recorded" in page)
+
+    def test_budget_carries_a_prefix_of_a_large_row_but_never_splits_a_pair(self):
+        first = self.image("screens/first.png", padding=1700000)
+        self.image("screens/second.png", padding=1700001)
+        self.image("screens/third.png", padding=1700002)
+        self.events("missions/active/events.jsonl", [self.screen_event([
+            ("screens/first.png", "new"), ("screens/second.png", "new"),
+            ("screens/third.png", "new")])])
+        _, _, page = self.snapshot("--mission", "active")
+        images = Pictures(page).images
+        self.assertEqual(len(images), 1)
+        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), first)
+        self.assertTrue("2 omitted" in page)
+        shutil.rmtree(self.data / "standups")
+        self.events("missions/active/events.jsonl", [self.screen_event([
+            ("screens/first.png", "before"), ("screens/second.png", "after")])])
+        _, _, page = self.snapshot("--mission", "active")
+        self.assertEqual(Pictures(page).images, [])
+        self.assertTrue("2 omitted" in page)
+        self.assertTrue("no pictures" in page)
+        self.assertNotIn('<div class="shots ', page)
+
+    def test_live_check_normalized_evidence_path_stays_inside_the_mission(self):
+        png = self.image("live-check/10-normalized.png")
+        evidence = str((self.data / "missions/active/live-check/10-normalized.png").resolve())
+        self.save("missions/active/live-check/checks.json", [{
+            "id": "web:10", "target": {"evidence": evidence, "verdict": "pass",
+                                     "observation": "Normalized evidence"},
+            "control": {"evidence": "", "verdict": None, "observation": ""}}])
+        _, _, page = self.snapshot("--run")
+        images = Pictures(page).images
+        self.assertEqual(len(images), 1)
+        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), png)
 
     def test_run_counts_all_missions_including_carried_and_done_bug(self):
         mission, _, _ = self.snapshot("--mission", "active")

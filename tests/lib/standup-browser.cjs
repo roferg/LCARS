@@ -156,6 +156,9 @@ async function evaluate(expression) {
           const background = painted(false), foreground = painted(true);
           const a = luminance(background), b = luminance(foreground);
           contrast.push({text:node.textContent.trim(), tag:element.tagName,
+            captionIndex:element.tagName === 'FIGCAPTION'
+              ? [...document.querySelectorAll('figcaption')].indexOf(element) : null,
+            rect:{x:r.x, y:r.y, width:r.width, height:r.height},
             foreground:foreground.slice(0, 3), background:background.slice(0, 3),
             ratio:(Math.max(a, b) + .05) / (Math.min(a, b) + .05)});
         }
