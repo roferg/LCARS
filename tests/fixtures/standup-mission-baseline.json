@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "mission": "active",
+  "identity": {
+    "value": "active",
+    "sources": [
+      {
+        "path": "missions/active/state.json",
+        "pointer": "",
+        "kind": "json",
+        "value": {
+          "id": "active",
+          "type": "feature",
+          "stage": "implement",
+          "awaitingHuman": false,
+          "created": "2026-12-01T00:00:00Z"
+        }
+      }
+    ]
+  },
+  "collectedAt": "2026-12-06T23:33:20+00:00",
+  "scope": [
+    "active"
+  ],
+  "goal": {
+    "text": "# Goal\n\nBuild a local instrument.\n",
+    "sources": [
+      {
+        "path": "missions/active/prd.md",
+        "pointer": "",
+        "kind": "text",
+        "value": "# Goal\n\nBuild a local instrument.\n"
+      }
+    ],
+    "links": []
+  },
+  "figures": {
+    "missionsShipped": {
+      "label": "Missions shipped (recorded done)",
+      "value": 0,
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "",
+          "kind": "json",
+          "value": {
+            "id": "active",
+            "type": "feature",
+            "stage": "implement",
+            "awaitingHuman": false,
+            "created": "2026-12-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "bugsFixed": {
+      "label": "Bugs fixed (recorded done)",
+      "value": 0,
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "",
+          "kind": "json",
+          "value": {
+            "id": "active",
+            "type": "feature",
+            "stage": "implement",
+            "awaitingHuman": false,
+            "created": "2026-12-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "ticketsMerged": {
+      "label": "Tickets merged",
+      "value": 0,
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "",
+          "kind": "json",
+          "value": {
+            "id": "active",
+            "type": "feature",
+            "stage": "implement",
+            "awaitingHuman": false,
+            "created": "2026-12-01T00:00:00Z"
+          }
+        },
+        {
+          "path": "missions/active/events.jsonl",
+          "pointer": "",
+          "kind": "jsonl",
+          "value": [
+            {
+              "ts": 1796590100,
+              "type": "ticket_green",
+              "ticket": "a"
+            }
+          ]
+        }
+      ]
+    },
+    "recordedElapsedSeconds": {
+      "label": "Recorded elapsed seconds (not a live clock)",
+      "value": 506900.0,
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "/created",
+          "kind": "json",
+          "value": "2026-12-01T00:00:00Z"
+        },
+        {
+          "path": "missions/active/events.jsonl",
+          "pointer": "/0/ts",
+          "kind": "jsonl",
+          "value": 1796590100
+        }
+      ]
+    }
+  },
+  "rightNow": {
+    "stage": {
+      "value": "implement",
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "/stage",
+          "kind": "json",
+          "value": "implement"
+        }
+      ]
+    },
+    "openQuestions": {
+      "label": "Open questions",
+      "value": 0,
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "/awaitingHuman",
+          "kind": "json",
+          "value": false
+        }
+      ]
+    },
+    "humanWaits": {
+      "label": "Waiting on ECH / captain (seconds at collection)",
+      "value": {
+        "measuredMissions": 1,
+        "waitingMissions": 0,
+        "missions": []
+      },
+      "sources": [
+        {
+          "path": "missions/active/state.json",
+          "pointer": "",
+          "kind": "json",
+          "value": {
+            "id": "active",
+            "type": "feature",
+            "stage": "implement",
+            "awaitingHuman": false,
+            "created": "2026-12-01T00:00:00Z"
+          }
+        }
+      ]
+    },
+    "harnessVersion": {
+      "label": "Harness version",
+      "value": "2026.12.4",
+      "sources": [
+        {
+          "path": "config.json",
+          "pointer": "/lcarsVersion",
+          "kind": "json",
+          "value": "2026.12.4"
+        }
+      ]
+    }
+  },
+  "flow": [],
+  "work": [],
+  "stages": [],
+  "gates": [],
+  "suites": [],
+  "decisions": [],
+  "answers": [],
+  "questions": [],
+  "previous": null,
+  "previousStandup": {
+    "value": null,
+    "sources": []
+  },
+  "feed": [],
+  "assets": {}
+}

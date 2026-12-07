@@ -99,7 +99,7 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
 <div class="shell"><div class="frame">
   <header class="cap">
     <div class="bar">LCARS standup</div>
-    <h1 class="title">Mission $mission</h1>
+    <h1 class="title">$heading</h1>
   </header>
   <div class="rail" aria-hidden="true">
     <i class="t" style="--c:var(--amber)">1701</i>
@@ -178,6 +178,8 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
 <!-- template:reading -->
 <li data-reading="$key">$label: <strong>$value</strong></li>
 <!-- /template:reading -->
+<!-- template:label_scope -->Scope (all repository Mission directories)<!-- /template:label_scope -->
+<!-- template:label_chunksMerged -->Chunks merged (scoped recorded landings since run start)<!-- /template:label_chunksMerged -->
 <!-- template:link -->
 <li><a href="$href">$label</a></li>
 <!-- /template:link -->

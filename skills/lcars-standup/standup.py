@@ -63,16 +63,17 @@ class Record:
 
 
 def collect(root, mission):
+    run_mode = mission is None
     now = float(os.environ.get("LCARS_WAIT_NOW", datetime.now(timezone.utc).timestamp()))
     if not math.isfinite(now) or now < 0:
         raise ValueError("collection clock must be finite non-negative Unix seconds")
     record = Record(root)
-    mdir = root / "missions" / mission
+    mdir = root / "missions" / mission if not run_mode else None
     state_path = f"missions/{mission}/state.json"
-    state = record.source(state_path)["value"]
+    state = record.source(state_path)["value"] if not run_mode else {}
     prd_path = f"missions/{mission}/prd.md"
     goal = {"text": None, "sources": [], "links": []}
-    if (root / prd_path).is_file():
+    if not run_mode and (root / prd_path).is_file():
         source = record.source(prd_path, kind="text")
         goal.update(text=source["value"], sources=[source])
     for i, attachment in enumerate(state.get("attachments", [])):
@@ -87,13 +88,17 @@ def collect(root, mission):
             "sources": [record.source(state_path, f"/attachments/{i}")],
         })
     states = []
+    run_scope = sorted(path.name for path in (root / "missions").glob("*")
+                       if path.is_dir()) if run_mode else []
     for path in sorted((root / "missions").glob("*/state.json")):
         source = record.source(path.relative_to(root).as_posix())
         value = source["value"]
-        if path.parent.name == mission or value.get("parentMission") == mission:
+        if run_mode or path.parent.name == mission or value.get("parentMission") == mission:
             states.append(source)
     shipped = [s for s in states if s["value"].get("stage") == "done"]
     stages_complete = all(recorded_string(s["value"].get("stage")) for s in states)
+    if run_mode:
+        stages_complete = stages_complete and bool(states) and len(states) == len(run_scope)
     bug_types_complete = stages_complete and all(
         recorded_string(s["value"].get("type")) for s in shipped)
     merged_sources = list(states)
@@ -325,6 +330,53 @@ def collect(root, mission):
         "openQuestions": {"label": "Open questions", **fact(
             len(questions) if question_sources else None, question_sources)},
     }
+    if run_mode:
+        right_now["scope"] = {
+            "label": "Scope (all repository Mission directories)", **fact(run_scope, states)}
+        if (root / "autopilot.json").is_file():
+            autopilot = record.source("autopilot.json")["value"]
+            if "questions" in autopilot:
+                ledger = autopilot["questions"]
+                if not isinstance(ledger, dict):
+                    raise ValueError("autopilot.json: expected the questions object")
+                for qid, question in ledger.items():
+                    if not isinstance(question, dict):
+                        raise ValueError("autopilot.json: expected a question object")
+                    if "answer" in question or question.get("answeredAt") is not None:
+                        continue
+                    pointer = qid.replace("~", "~0").replace("/", "~1")
+                    lines = question.get("what")
+                    first_line = (lines.splitlines()[0] if lines.splitlines() else "") \
+                        if isinstance(lines, str) else None
+                    questions.append(fact(
+                        {"id": question.get("id", qid), "firstLine": first_line},
+                        [record.source("autopilot.json", f"/questions/{pointer}")]))
+                right_now["openQuestions"] = {
+                    "label": "Open questions", **fact(
+                        len(questions), [record.source("autopilot.json", "/questions")])}
+            start = autopilot.get("startedAt")
+            if (type(start) in (int, float) and math.isfinite(start) and 0 <= start <= now
+                    and (root / "decisions.jsonl").is_file()):
+                source = record.source("decisions.jsonl", kind="jsonl")
+                entries = source["value"]
+                typed = all(isinstance(entry, dict) and recorded_string(entry.get("what"))
+                            for entry in entries)
+                landings = [entry for entry in entries
+                            if isinstance(entry, dict) and entry.get("what") == "merged"]
+                complete = typed and all(
+                    entry.get("via") == "approve.sh"
+                    and recorded_string(entry.get("mission"))
+                    and type(entry.get("ts")) in (int, float)
+                    and math.isfinite(entry["ts"]) and 0 <= entry["ts"] <= now
+                    for entry in landings)
+                if complete:
+                    # Folded bug Missions are Done, but only the parent's landing is a chunk.
+                    chunks = {entry["mission"] for entry in landings
+                              if entry["ts"] >= start and entry["mission"] in run_scope}
+                    figures["chunksMerged"] = {
+                        "label": "Chunks merged (scoped recorded landings since run start)",
+                        **fact(len(chunks), [
+                            record.source("autopilot.json", "/startedAt"), source])}
     waits = []
     for source in states:
         value = source["value"]
@@ -360,7 +412,7 @@ def collect(root, mission):
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
                                              [record.source(state_path, "/awaitingHuman")])}
-    if (root / f"missions/{mission}/waves.json").is_file():
+    if not run_mode and (root / f"missions/{mission}/waves.json").is_file():
         activity_sources = [selected_events_source] if lifecycle_complete else []
         session_sources = [selected_events_source] if attempts_complete and all(
             n["workerSessions"]["value"] is not None for n in flow) else []
@@ -407,9 +459,11 @@ def collect(root, mission):
         item["record"]["ts"] is not None, item["record"]["ts"] or 0), reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
-        "identity": fact(mission, [record.source(state_path)]),
+        "identity": fact("Repository run", states) if run_mode else
+                    fact(mission, [record.source(state_path)]),
         "collectedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
-        "scope": [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
+        "scope": run_scope if run_mode else
+                 [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
         "goal": goal, "figures": figures,
         "rightNow": right_now, "flow": flow, "work": work, "stages": stages, "gates": gates,
         "suites": suites, "decisions": decisions, "answers": answers,
@@ -538,7 +592,8 @@ def render(document, output):
         waves.setdefault(wave, []).append(fragment(
             "node", status=status, id=text(node["id"]["value"]), state=text(state)))
     values = {
-        "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
+        "heading": ("Mission " if doc["mission"] is not None else "") +
+                   text(doc.get("identity", {"value": doc["mission"]})["value"]),
         "goal": goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
@@ -609,18 +664,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--mission")
+    modes.add_argument("--run", action="store_true",
+                       help="cover all repository Mission directories, including carried work")
     modes.add_argument("--render", type=Path, metavar="STANDUP_JSON")
     args = parser.parse_args()
     if args.render is not None:
         render(args.render, args.render.with_name("index.html"))
         print(args.render.with_name("index.html"))
         return
-    if args.mission in (".", "..") or "/" in args.mission or "\\" in args.mission:
+    if args.mission is not None and (
+            args.mission in (".", "..") or "/" in args.mission or "\\" in args.mission):
         parser.error("mission must be a single mission directory name")
     result = subprocess.run(["git", "rev-parse", "--git-dir"], check=True,
                             text=True, stdout=subprocess.PIPE)
     root = Path(result.stdout.strip()) / "lcars"
-    if not (root / "missions" / args.mission / "state.json").is_file():
+    if args.mission is not None and not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
     publish_target = standup_destination(root)
     standups = root / "standups"
@@ -641,7 +699,7 @@ def main():
         pointer = standups / f".latest-{name}"
         pointer.symlink_to(name)
         os.replace(pointer, standups / "latest")
-        publish(root, args.mission, directory, publish_target)
+        publish(root, args.mission or "run", directory, publish_target)
     print(directory / "index.html")
     attention = doc["rightNow"]["humanWaits"]["value"]
     for row in attention["missions"]:

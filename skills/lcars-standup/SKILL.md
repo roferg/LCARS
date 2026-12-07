@@ -1,13 +1,19 @@
 ---
 name: lcars-standup
 description: >-
-  Render a local standup for one LCARS Mission directly from its recorded
-  state. Use when the captain runs lcars standup or asks for a Mission standup.
+  Render a local standup for a repository run or one LCARS Mission directly
+  from recorded state. Use when the captain runs lcars standup.
 ---
 
 # lcars standup
 
-Run the bundled script with the selected Mission directory ID:
+For the captain's run-wide report, use the bundled script:
+
+```bash
+bash skills/lcars-standup/standup.sh --run
+```
+
+For the existing per-Mission report, select its directory ID:
 
 ```bash
 bash ~/.claude/skills/lcars-standup/standup.sh --mission <id>
@@ -35,7 +41,8 @@ At every heartbeat, collect this same standup and inspect `rightNow.humanWaits`.
 It reports the number of Missions examined and waiting, then names each waiting
 Mission, the responsible role (`ECH / captain`), decision or landing reason,
 start timestamp, elapsed seconds, and the 1800-second threshold. Scope is the
-selected Mission and directly linked Missions, just like the totals.
+selected Mission and directly linked Missions in `--mission` mode; `--run`
+examines all recorded Missions, just like its totals.
 
 The shared state writer records `state.humanWaitStartedAt` as Unix seconds
 **when entering** `awaitingHuman`, `prdPending`, or Verify for landing.
@@ -142,6 +149,44 @@ Readings have `{value, sources}`. Each source stores a path relative to
 `.git/lcars/`, a JSON Pointer, a format (`json`, `jsonl`, or `text`), and the
 exact source value. For JSONL, the pointer addresses the parsed nonblank lines
 as an array. This freezes the evidence even when the live run advances.
+
+### Run-wide mode
+
+`--run`, `--mission`, and `--render` are mutually exclusive. Run snapshots use
+`mission: null` as their baseline selector; per-Mission JSON is unchanged.
+Run `scope` lists **all Mission directory names**, not just the autopilot scope
+map: carried work and logged bugs outside that map must not disappear. The page
+repeats this scope in Right now. These are repository-ledger totals, not a claim
+that every Mission was created or completed during the current run.
+
+Run shipped, bug-fixed and merged-ticket totals follow the same evidence rules
+as per-Mission totals below. No Missions, a missing state, or an incomplete stage
+record yields unknown totals, never invented zeroes. Run-wide human waits and
+shipment feed use all recorded states; Mission-specific goal, plan and flow are
+not synthesized into one fictional Mission.
+
+Run questions come from `autopilot.json.questions`, an object keyed by question
+ID. The count is sourced to that ledger; each question carries its ID and the
+first line of `what`, sourced to its original entry. Any entry carrying `answer`
+or a non-null `answeredAt` is excluded. An explicitly empty ledger supports zero;
+a missing ledger leaves the reading `null`. Full question text stays in source
+evidence rather than appearing on the page.
+
+**Chunks merged (scoped recorded landings since run start)** counts distinct
+Mission IDs **within the declared repository Mission-directory scope** in
+`decisions.jsonl` entries with `what: merged`, `via: approve.sh`, and
+timestamps on or after numeric `autopilot.json.startedAt`, through collection.
+Carried Mission directories count even outside the autopilot scope map;
+unknown or deleted Mission directories are outside this scope and do not count.
+ECH's landing verb records these after approval; folded bug Missions therefore
+do not inflate the chunk count. Duplicate landing entries count once.
+The label deliberately describes recorded landings, not a Git topology count:
+no trunk is guessed, and squash/rebase merges need no merge commit. The figure
+is omitted without the run start or decision ledger, or when landing evidence
+is incomplete. It cannot count unrecorded/manual landings; an explicit empty
+ledger supports a sourced zero. Other run totals remain repository-wide.
+
+### Per-Mission mode
 
 - Totals cover the selected Mission and its directly linked bug Missions
   (`parentMission`). Shipped/fixed means the record's `stage` is `done`.
@@ -311,3 +356,8 @@ HTML-size control.
 private-gist transport, Claude-only degradation, three-call identity reuse,
 the existing daemon route, engine-independent rendering and absence of
 scheduling. Its mutations run by default and use no external service.
+
+`bash tests/lcars-standup-run.test.sh` drives run collection and stored rendering
+against on-disk Git fixtures, including carried work, missing readings, question
+filtering and chunk evidence. Its frozen per-Mission JSON fixture was captured
+before adding run mode and is compared byte-for-byte at a fixed collection clock.
