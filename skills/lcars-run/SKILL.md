@@ -1409,6 +1409,20 @@ below describes — fast-forwards of a clean tree, never anything else.
   the awaiting-human gate with the last gate verdict quoted (stage stays
   `implement`, `lcars:awaiting-human` overlays the card). Don't keep re-running
   a flagged ticket — wait for `lcars respond`.
+- **Worker signal crashes are not transient CLI misses.** The adapter's raw
+  exit status names signals such as SIGILL, SIGSEGV, SIGABRT and SIGKILL;
+  timeout/watchdog stops and interrupt/termination cancellation are not counted
+  as crashes. Each ticket records signal/engine/executable-content counts in
+  `tickets/<id>/worker-crashes.json` across drives. The first crash gets one
+  retry within the ordinary session budget; the second identical crash uses the
+  existing awaiting-human ticket gate. Re-driving that binary hires no further
+  workers, including context generation. Status and the driver name the engine,
+  signal and count rather than blaming the code. Repair the executable or select
+  a different worker binary before answering; unchanged binaries keep their cap
+  even after a human answer. Executable identity is a local SHA-256 of the
+  resolved CLI file, not a paid version probe. Switching back to previous
+  executable contents retains their historical counts.
+  Normal-exit empty output retains its existing classification and message.
 - **Implement commits each green ticket to the Mission's branch.** The files
   the unified worker produces are committed to `lcars/<id>` (recorded
   by `lcars file`) the moment a ticket goes green, so the eventual PR has

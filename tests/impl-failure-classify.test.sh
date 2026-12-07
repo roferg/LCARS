@@ -12,7 +12,7 @@
 #   • red-gate-compile-detect-test → red_gate_compile_failure    (regression)
 #   • red-gate-resolution-detect-test → red_gate_resolution_failure (regression)
 #
-# OFFLINE + FREE: no workers, no network, no runner — pure string classification.
+# OFFLINE + FREE: both worker CLIs are PATH shims; no models or network.
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,6 +40,38 @@ compile_detect() { printf '%s' "$1" | ( cd "$REPO_ROOT" && bash "$SCRIPT" red-ga
 reso_detect()    { printf '%s' "$1" | ( cd "$REPO_ROOT" && bash "$SCRIPT" red-gate-resolution-detect-test ); }
 
 echo "S96 classify_impl_failure — categories + precedence"
+
+# S407: the process status, not empty output, distinguishes a CLI crash.
+classify_rc() {
+  printf '%s' "${2:-}" | ( cd "$REPO_ROOT" \
+    && LCARS_CLASSIFY_WORKER_RC="$1" LCARS_CLASSIFY_PHRASE="${3:-}" \
+       bash "$SCRIPT" classify-impl-failure-test )
+}
+expect_cat "S407. SIGILL is a crash, not empty-worker-output" \
+  "worker-signal-crash" "$(classify_rc 132)"
+crash_phrase="$(classify_rc 132 "" 1)"
+case "$crash_phrase" in
+  *SIGILL*"not transient"*"retrying will reproduce it"*)
+    case "$crash_phrase" in
+      *"likely a transient CLI failure"*) bad "S407. crash message must not invite transient retry" ;;
+      *) ok "S407. crash message names SIGILL and warns retry reproduces it" ;;
+    esac ;;
+  *) bad "S407. crash message names SIGILL, is not transient and warns about retry ($crash_phrase)" ;;
+esac
+expect_cat "S407. rc0 empty-output message remains byte-for-byte unchanged" \
+  "empty worker output (the worker produced no file and no output — likely a transient CLI failure, not a code problem)" \
+  "$(classify_rc 0 "" 1)"
+for pair in "134 SIGABRT" "139 SIGSEGV" "137 SIGKILL"; do
+  set -- $pair
+  case "$(classify_rc "$1" "" 1)" in
+    *"$2"*"not transient"*) ok "S407. raw CLI rc $1 names $2" ;;
+    *) bad "S407. raw CLI rc $1 must name $2" ;;
+  esac
+done
+for rc in 0 124 127 130 143; do
+  expect_cat "S407. normal/timeout/provision/cancel rc $rc is not a signal crash" \
+    empty-worker-output "$(classify_rc "$rc")"
+done
 
 # 1. resolution failure for a ticket-CREATED path (a stub was written) → missing-new-module
 RUNNER_MISSING='Error: Failed to resolve import "../src/state/themeStore" from "themeStore.test.ts". Does the file exist?'
@@ -206,7 +238,8 @@ compile_detect 'IndentationError: unexpected indent' && ok "6. compile: Python I
 echo
 echo "S192 — make's own runner-absent diagnostics are ENV failures (REAL make, captured here)"
 
-MKROOT="$(mktemp -d)"
+MKROOT="$REPO_ROOT/.s407/classify-make-$$"
+mkdir -p "$MKROOT"
 trap 'rm -rf "$MKROOT"' EXIT
 
 mk_run() { # make-bin  case-name  makefile-content ('' = no Makefile) → REAL bytes
@@ -316,6 +349,196 @@ env_detect "$(printf 'make: *** [Makefile:2: test] Error 1\n')" \
 env_detect "$(printf 'make: *** [test] Error 2\n')" \
   && bad "M13. make's bare 'Error 2' line was treated as an env failure" \
   || ok "M13. make's bare 'Error 2' line alone is NOT an env failure"
+
+echo
+echo "S407 — real Implement invocation, retry and park (offline CLI shims)"
+FIXTURE="$REPO_ROOT/.s407/classify-fixture-$$"
+mkdir -p "$FIXTURE/bin" "$FIXTURE/scratch"
+trap 'rm -rf "$FIXTURE" "$MKROOT"' EXIT
+cat >"$FIXTURE/bin/claude" <<'SH'
+#!/usr/bin/env bash
+model=""
+for arg in "$@"; do [ "$arg" = "--model" ] && model="--model"; done
+printf '%s %s\n' "${0##*/}" "$model" >>"$S407_CALLS"
+exit "${S407_RC:-132}"
+SH
+cp "$FIXTURE/bin/claude" "$FIXTURE/bin/copilot"
+chmod +x "$FIXTURE/bin/claude" "$FIXTURE/bin/copilot"
+export PATH="$FIXTURE/bin:$PATH"
+export TMPDIR="$FIXTURE/scratch"
+
+new_crash_repo() {
+  local repo="$FIXTURE/$1"
+  mkdir -p "$repo"
+  mkdir -p "$repo/product"
+  cp -R "$REPO_ROOT/skills" "$repo/product/skills"
+  cp -R "$REPO_ROOT/lib" "$repo/product/lib"
+  cp "$REPO_ROOT/VERSION" "$repo/product/VERSION"
+  git init -q "$repo"
+  printf 'base\n' >"$repo/base.txt"
+  printf 'Offline process-status fixture.\n' >"$repo/CONTEXT.md"
+  ( cd "$repo" && git add base.txt CONTEXT.md \
+    && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture \
+    && git checkout -qb lcars/m1 )
+  mkdir -p "$repo/.git/lcars/missions/m1/tickets/t-001"
+  printf '{"testCommand":"true"}\n' >"$repo/.git/lcars/config.json"
+  printf '{\n  "id": "m1",\n  "title": "crash fixture",\n  "stage": "implement",\n  "branch": "lcars/m1",\n  "workerBin": "copilot"\n}\n' \
+    >"$repo/.git/lcars/missions/m1/state.json"
+  printf '[{"id":"t-001","title":"test crash","description":"test crash","acceptanceCriteria":["worker completes"],"rationale":"fixture","relevantFiles":["base.txt"],"testFiles":["base.test"]}]\n' \
+    >"$repo/.git/lcars/missions/m1/approved-plan.json"
+  printf '[\n  {\n    "wave": 1,\n    "tickets": [\n      {"id":"t-001","issue":null}\n    ]\n  }\n]\n' \
+    >"$repo/.git/lcars/missions/m1/waves.json"
+  printf '%s' "$repo"
+}
+drive_crash_ticket() {
+  local repo="$1"; shift
+  ( cd "$repo" && env LCARS_GH_BIN=true LCARS_WORKER_BIN=copilot \
+    LCARS_TEST_CMD=true LCARS_WORKER_HANG_SECS=0 LCARS_USAGE_CAPTURE=0 \
+    S407_CALLS="$repo/.git/calls.log" "$@" \
+    bash "$SCRIPT" implement-ticket --mission m1 --ticket t-001 ) >"$repo/.git/drive.log" 2>&1
+  DRIVE_RC=$?
+  cat "$repo/.git/drive.log"
+}
+call_count() { [ ! -f "$1/.git/calls.log" ] && printf 0 || wc -l <"$1/.git/calls.log" | tr -d ' '; }
+drive_crash_stage() {
+  local repo="$1"; shift
+  ( cd "$repo" && env LCARS_GH_BIN=true LCARS_WORKER_BIN=copilot \
+    LCARS_TEST_CMD=true LCARS_WORKER_HANG_SECS=0 LCARS_USAGE_CAPTURE=0 \
+    LCARS_NOTIFY=true LCARS_VERSION_CHECK=0 S407_CALLS="$repo/.git/calls.log" "$@" \
+    bash product/skills/lcars-run/run.sh implement --mission m1 ) >"$repo/.git/stage.log" 2>&1
+  STAGE_RC=$?
+  cat "$repo/.git/stage.log"
+}
+answer_crash_ticket() {
+  local repo="$1"; shift
+  local answer_flags=(--no-change)
+  [ -z "${S407_CHANGED:-}" ] || answer_flags=(--changed "$S407_CHANGED")
+  ( cd "$repo" && env LCARS_GH_BIN=true LCARS_WORKER_BIN=copilot \
+    LCARS_TEST_CMD=true LCARS_WORKER_HANG_SECS=0 LCARS_USAGE_CAPTURE=0 \
+    LCARS_NOTIFY=true LCARS_VERSION_CHECK=0 S407_CALLS="$repo/.git/calls.log" "$@" \
+    bash product/skills/lcars-respond/respond.sh answer --mission m1 \
+      --answer "Retry after inspecting the engine" "${answer_flags[@]}" ) >"$repo/.git/answer.log" 2>&1
+  ANSWER_RC=$?
+  cat "$repo/.git/answer.log"
+}
+
+repo="$(new_crash_repo bounded)"
+drive_crash_ticket "$repo"
+expect_cat "S407. one SIGILL gets a retry, the second parks without a third hire" 2 "$(call_count "$repo")"
+expect_cat "S407. crash cap parks successfully, never Stage-stops" 0 "$DRIVE_RC"
+md="$repo/.git/lcars/missions/m1"
+if grep -q '"awaitingHuman": *true' "$md/state.json" \
+  && grep -q '"type": *"ticket_flagged"' "$md/events.jsonl"; then
+  ok "S407. identical crashes use existing awaiting-human ticket_flagged path"
+else bad "S407. identical crashes must use existing awaiting-human ticket_flagged path"; fi
+STATUS_OUT="$( cd "$repo" && LCARS_VERSION_CHECK=0 LCARS_GH_BIN=true \
+  bash "$REPO_ROOT/skills/lcars-status/status.sh" )"
+printf '%s\n' "$STATUS_OUT"
+case "$STATUS_OUT" in
+  *"engine copilot crashed on SIGILL"*"2 identical crashes"*"not a code failure"*)
+    ok "S407. status names engine, signal and persisted crash count" ;;
+  *) bad "S407. status must distinguish engine crash from failed proof gates" ;;
+esac
+DRIVER_OUT="$( cd "$repo" && LCARS_VERSION_CHECK=0 LCARS_GH_BIN=true LCARS_NOTIFY=true \
+  S407_CALLS="$repo/.git/calls.log" bash "$SCRIPT" drive --mission m1 )"
+printf '%s\n' "$DRIVER_OUT"
+case "$DRIVER_OUT" in
+  *"parked awaiting-human: worker engine copilot crashed on SIGILL"*"2 identical crashes"*)
+    case "$DRIVER_OUT" in
+      *"was rejected by the proof gates"*) bad "S407. driver falsely blames proof gates for crash" ;;
+      *) ok "S407. driver reports crash/count and parking, not a proof failure" ;;
+    esac ;;
+  *) bad "S407. driver must report crash/count and parking" ;;
+esac
+expect_cat "S407. status and driver do not spawn workers at the crash gate" 2 "$(call_count "$repo")"
+drive_crash_ticket "$repo"
+expect_cat "S407. redrive of capped signature hires no more workers" 2 "$(call_count "$repo")"
+# Even navigation/context generation must not hire a worker for a capped ticket.
+( cd "$repo" && git rm -q CONTEXT.md \
+  && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm "fixture without context" )
+drive_crash_ticket "$repo"
+expect_cat "S407. capped redrive cannot spawn a context-pack worker either" 2 "$(call_count "$repo")"
+drive_crash_stage "$repo"
+expect_cat "S407 R2. capped stage skips context hire and parks successfully" 0 "$STAGE_RC"
+expect_cat "S407 R2. capped stage without CONTEXT hires nothing" 2 "$(call_count "$repo")"
+answer_crash_ticket "$repo"
+expect_cat "S407 R2. unchanged-engine answer auto-drive parks successfully" 0 "$ANSWER_RC"
+expect_cat "S407 R2. unchanged-engine answer cannot hire stage context" 2 "$(call_count "$repo")"
+answer_crash_ticket "$repo"
+expect_cat "S407 R2. second unchanged-engine answer cannot renew context spend" 2 "$(call_count "$repo")"
+# Earlier no-runner/greenfield walls must not obscure a known capped engine.
+printf '{}\n' >"$repo/.git/lcars/config.json"
+drive_crash_stage "$repo" LCARS_TEST_CMD=
+expect_cat "S407 R2. capped stage with no runner retains engine-crash diagnosis" yes \
+  "$(grep -q 'parked awaiting-human: worker engine copilot crashed on SIGILL' "$repo/.git/stage.log" && echo yes || echo no)"
+drive_crash_ticket "$repo" LCARS_TEST_CMD=
+expect_cat "S407 R2. capped direct ticket with no runner retains engine-crash diagnosis" yes \
+  "$(grep -q 'parked awaiting-human: worker engine copilot crashed on SIGILL' "$repo/.git/drive.log" && echo yes || echo no)"
+
+repo="$(new_crash_repo context-runnable)"
+( cd "$repo" && git rm -q CONTEXT.md \
+  && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm "fixture without context" )
+drive_crash_stage "$repo" LCARS_WORKER_TRIES=1
+expect_cat "S407 R2. uncapped stage still attempts normal context setup" yes \
+  "$(grep -q 'context source unresolved' "$repo/.git/stage.log" && [ "$(call_count "$repo")" -gt 0 ] && echo yes || echo no)"
+
+repo="$(new_crash_repo across)"
+drive_crash_ticket "$repo" LCARS_WORKER_TRIES=1
+expect_cat "S407. first drive spends one crash session" 1 "$(call_count "$repo")"
+drive_crash_ticket "$repo" LCARS_WORKER_TRIES=1
+expect_cat "S407. single crash still gets its retry on the next drive" 2 "$(call_count "$repo")"
+drive_crash_ticket "$repo" LCARS_WORKER_TRIES=1
+expect_cat "S407. crash signature survives across drives and blocks a third hire" 2 "$(call_count "$repo")"
+drive_crash_ticket "$repo" LCARS_WORKER_BIN=claude LCARS_WORKER_TRIES=1
+expect_cat "S407. changing the injected engine allows its own first attempt" 3 "$(call_count "$repo")"
+drive_crash_ticket "$repo" LCARS_WORKER_TRIES=1
+expect_cat "S407. switching back cannot reset the original engine's cap" 3 "$(call_count "$repo")"
+
+repo="$(new_crash_repo repaired)"
+drive_crash_ticket "$repo"
+S407_CHANGED="Inspected the binary; executable contents unchanged." answer_crash_ticket "$repo"
+expect_cat "S407 R2. a claimed repair with unchanged binary cannot reset its cap" 2 "$(call_count "$repo")"
+cp "$FIXTURE/bin/copilot" "$FIXTURE/bin/copilot-original"
+sed 's/S407_RC:-132/S407_RC:-0/' "$FIXTURE/bin/copilot-original" >"$FIXTURE/bin/copilot"
+S407_CHANGED="Replaced executable contents in place; raw default exit is now zero." \
+  answer_crash_ticket "$repo" LCARS_WORKER_TRIES=1 LCARS_EMPTY_WORKER_TRIES=1
+expect_cat "S407 R2. actual same-path binary repair permits one fresh bounded attempt" 3 "$(call_count "$repo")"
+expect_cat "S407 R2. repaired rc0 worker reaches normal empty-output policy, not old SIGILL cap" yes \
+  "$(grep -q 'empty-worker-output' "$repo/.git/lcars/missions/m1/events.jsonl" \
+    && grep -q 'produced no output 1 times' "$repo/.git/answer.log" && echo yes || echo no)"
+# The repaired generation gets a separate bounded signal allowance, not a reset
+# of the old generation. Restoring either executable must restore its own cap.
+drive_crash_ticket "$repo" S407_RC=139 LCARS_WORKER_TRIES=1
+drive_crash_ticket "$repo" S407_RC=139 LCARS_WORKER_TRIES=1
+expect_cat "S407 R2. repaired generation gets two bounded SIGSEGV attempts" 5 "$(call_count "$repo")"
+cp "$FIXTURE/bin/copilot" "$FIXTURE/bin/copilot-repaired"
+cp "$FIXTURE/bin/copilot-original" "$FIXTURE/bin/copilot"
+answer_crash_ticket "$repo"
+expect_cat "S407 R2. restoring original executable preserves its historical SIGILL cap" 5 "$(call_count "$repo")"
+cp "$FIXTURE/bin/copilot-repaired" "$FIXTURE/bin/copilot"
+answer_crash_ticket "$repo"
+expect_cat "S407 R2. restoring repaired executable preserves its historical SIGSEGV cap" 5 "$(call_count "$repo")"
+cp "$FIXTURE/bin/copilot-original" "$FIXTURE/bin/copilot"
+
+repo="$(new_crash_repo normal)"
+drive_crash_ticket "$repo" S407_RC=0 LCARS_WORKER_TRIES=1
+if ! grep -q 'worker-signal-crash' "$repo/.git/drive.log" \
+  && [ ! -f "$repo/.git/lcars/missions/m1/tickets/t-001/worker-crashes.json" ]; then
+  ok "S407. real rc0 empty worker retains the legacy non-crash policy"
+else bad "S407. real rc0 empty worker was treated as a crash"; fi
+if grep -q '"category": *"empty-worker-output"' "$repo/.git/lcars/missions/m1/events.jsonl" \
+  && grep -Fq 'empty worker output (the worker produced no file and no output — likely a transient CLI failure, not a code problem)' \
+    "$repo/.git/lcars/missions/m1/events.jsonl"; then
+  ok "S407. real rc0 empty worker reports the unchanged empty-output category/message"
+else bad "S407. real rc0 empty worker must report the unchanged empty-output category/message"; fi
+printf 'S407 ZERO-SPEND: '
+cat "$FIXTURE"/*/.git/calls.log | awk '
+  {n++; engines[$1]++; if ($0 ~ /--model/) {m++; models[$1]++}}
+  END {
+    printf "invocations=%d --model=%d (both CLIs faked on PATH)\n", n, m
+    printf "  claude invocations=%d --model=%d; copilot invocations=%d --model=%d\n",
+      engines["claude"], models["claude"], engines["copilot"], models["copilot"]
+  }'
 
 echo
 printf 'impl-failure-classify: %d passed, %d failed\n' "$PASS" "$FAIL"

@@ -9255,8 +9255,62 @@ red_gate_configuration_failure() { # runner-output → 0 if LCARS configuration 
 #      some signal is present (runner output and/or worker noise), the truly-nothing
 #      case having been claimed by #1. A worker that emitted output/runner signal but
 #      no usable test file is a bad/over-broad attempt, NOT an empty/transient-CLI miss.
-classify_impl_failure() { # runner_out  worker_out  files_written  [setup_applied]
+impl_worker_signal() { # raw CLI exit status (never the watchdog's sentinel)
+  local rc="${1:-}" signal
+  case "$rc" in ''|*[!0-9]*|130|143) return 1 ;; esac
+  [ "$rc" -gt 128 ] && [ "$rc" -le 192 ] || return 1
+  signal="$(kill -l "$((rc - 128))" 2>/dev/null)" || return 1
+  printf 'SIG%s' "${signal#SIG}"
+}
+
+impl_worker_identity() { # effective engine executable; no CLI/version probe
+  "${LCARS_PYTHON_BIN:-python3}" - "$1" <<'PY'
+import hashlib, shutil, sys
+digest = hashlib.sha256()
+with open(shutil.which(sys.argv[1]) or sys.argv[1], "rb") as binary:
+    for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+        digest.update(chunk)
+print(digest.hexdigest())
+PY
+}
+
+impl_crash_signature() { # ticket-record engine identity [signal]; emits signal<TAB>count
+  "${LCARS_PYTHON_BIN:-python3}" - "$1" "$2" "$3" "${4:-}" <<'PY'
+import json, os, sys
+path, engine, identity, signal = sys.argv[1:]
+records = json.load(open(path)) if os.path.exists(path) else []
+changed = False
+# Bind pre-identity records once, retaining their spent allowance.
+for r in records:
+    if r["engine"] == engine and "identity" not in r:
+        r["identity"] = identity
+        changed = True
+if signal:
+    record = next((r for r in records if r["engine"] == engine
+                   and r["identity"] == identity and r["signal"] == signal), None)
+    if record is None:
+        record = {"engine": engine, "identity": identity, "signal": signal, "count": 0}
+        records.append(record)
+    record["count"] += 1
+    changed = True
+else:
+    record = next((r for r in records if r["engine"] == engine
+                   and r["identity"] == identity and r["count"] >= 2), None)
+if changed:
+    with open(path + ".new", "w") as f:
+        json.dump(records, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+if record:
+    print(f'{record["signal"]}\t{record["count"]}')
+PY
+}
+
+classify_impl_failure() { # runner_out worker_out files_written [setup_applied] [worker_rc]
   local runner_out="${1:-}" worker_out="${2:-}" files_written="${3:-}" setup_applied="${4:-}"
+  if impl_worker_signal "${5:-}" >/dev/null; then
+    printf 'worker-signal-crash'; return 0
+  fi
   local has_files=no has_runner=no has_worker=no
   [ -n "$(printf '%s' "$files_written" | tr -d '[:space:]')" ] && has_files=yes
   [ -n "$(printf '%s' "$runner_out"    | tr -d '[:space:]')" ] && has_runner=yes
@@ -9353,6 +9407,9 @@ EOF
 # reads e.g. "over-broad slice (no coherent failing test)" instead of a bare token.
 impl_failure_category_phrase() { # category → phrase
   case "$1" in
+    worker-signal-crash)
+      printf 'worker engine crashed on %s (not transient, not a code failure — retrying will reproduce it)' \
+        "$(impl_worker_signal "${2:-}")" ;;
     missing-new-module)         printf 'missing new module (a greenfield import the ticket must create did not resolve)' ;;
     bad-import-path)            printf 'bad import path (a mistyped / non-created import did not resolve)' ;;
     over-broad-slice)           printf 'over-broad slice (no coherent failing test — the Test-Writer could not pin a red)' ;;
@@ -9391,9 +9448,10 @@ worker_produced_nothing() { # outdir → 0 if the worker produced nothing at all
   # Any REAL artifact (anything the worker wrote EXCEPT the hidden capture files)
   # means it produced something — regardless of stdout/stderr.
   # (S218: the adapter's own records — .worker.rc/.argv/.warn — are captures
-  # too, never an artifact, so every hidden .worker.* file is excluded.)
+  # too, never an artifact, so every hidden .worker.* file is excluded. The
+  # adapter-installed command hook is likewise scaffolding, not worker output.)
   if [ -n "$(find "$outdir" -type f \
-              ! -name '.worker.*' -print -quit 2>/dev/null)" ]; then
+              ! -name '.worker.*' ! -path "$outdir/.load-policy/*" -print -quit 2>/dev/null)" ]; then
     return 1
   fi
   # No real file: fall back to the captures. Any non-whitespace output means the
@@ -24327,6 +24385,22 @@ cmd_implement_ticket() {
   require_worker
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -f "$MISSION_DIR/approved-plan.json" ] || die "no approved-plan.json — Schedule has not run."
+  local crash_identity
+  crash_identity="$(impl_worker_identity "$WORKER_BIN")" \
+    || die "could not identify worker executable $WORKER_BIN."
+  local tdir; tdir="$(ticket_dir "$TICKET")"
+  local sigfile="$tdir/gate-signal.txt"
+  local sessions=0 empty_tries=0 prior_empty="" last_verdict="" awtry=0
+  local odir=""
+  local crash_state="$tdir/worker-crashes.json" crash_stop="" crash_signal="" crash_count=""
+  local crash_record
+  crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity")" \
+    || die "could not read worker crash signature for $TICKET."
+  if [ -n "$crash_record" ]; then
+    IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
+    crash_stop="worker engine $WORKER_BIN crashed on $crash_signal ($crash_count identical crashes; not transient, not a code failure — retrying will reproduce it)"
+    last_verdict="$crash_stop"
+  fi
   if [ -f "$(ticket_dir "$TICKET")/.commit-sha" ] \
       || [ -f "$(ticket_dir "$TICKET")/.commit-base" ]; then
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
@@ -24411,6 +24485,8 @@ cmd_implement_ticket() {
   fi
 
   # --- S111 RUNNER PREFLIGHT (before ANY worker spend) -----------------------
+  # A known engine cap takes precedence over runner/setup recovery.
+  if [ -z "$crash_stop" ]; then
   # Probe the configured testCommand in the ticket's target package. A runner
   # that cannot LAUNCH (a runner-less package — the S110 example-game 127 — or an
   # unprovisioned tree) makes the whole adversarial pair pointless: no Test-Writer
@@ -24496,6 +24572,7 @@ $(printf '%s' "$pf_out" | tail -10)"
     fi
     fi
   fi
+  fi
 
   # NOTE: `attempt` in the ticket_attempt events below is the CUMULATIVE
   # worker-DISPATCH count for this ticket ACROSS invocations — one index per real
@@ -24506,7 +24583,9 @@ $(printf '%s' "$pf_out" | tail -10)"
   # The durable repo context source (shared declarative facts, by PATH only).
   # The captain's durable image attachments (S92) ride the same artifact-paths
   # list (ABSOLUTE paths) so the worker can view them; empty when none exist.
-  local cblock; cblock="$(context_extra_block)$(attachments_extra_block)"
+  local cblock=""
+  # Context generation itself can hire a worker; a capped ticket must not.
+  [ -z "$crash_stop" ] && cblock="$(context_extra_block)$(attachments_extra_block)"
   # S111 (the 002 wrong-tree lesson): when this build runs in an ISOLATED
   # worktree, PIN both workers to it by absolute path. Input artifacts under the
   # shared .git/lcars/ may mention the main clone root; a worker following those
@@ -24566,11 +24645,6 @@ $tspecblock"
   # every other blocked ticket does instead of looking like an LCARS crash.
   parent_sha="$("$GIT_BIN" -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" \
     || impl_park_no_parent_commit "$TICKET"
-
-  local tdir; tdir="$(ticket_dir "$TICKET")"
-  local sigfile="$tdir/gate-signal.txt"
-  local sessions=0 empty_tries=0 prior_empty="" last_verdict="" awtry=0
-  local odir=""
 
   # RESUME after a park was answered: the captain's recorded note is how to get
   # this ticket unstuck. Feed it so the worker acts on it rather than re-hitting
@@ -24653,7 +24727,7 @@ $gfn"
     impl_park_greenfield_failed "$TICKET" "$gfn" "" "$sessions"
   }
 
-  while [ "$sessions" -lt "$MAX_WORKER_TRIES" ]; do
+  while [ "$sessions" -lt "$MAX_WORKER_TRIES" ] && [ -z "$crash_stop" ]; do
     sessions=$((sessions + 1))
     # attempt = 1 + (existing ticket_attempt lines for THIS ticket, phase=tdd) —
     # the CUMULATIVE worker-dispatch count across invocations, one unique index
@@ -24818,6 +24892,31 @@ and the HARNESS will apply and verify it:
 
 ## Your ticket
 $TICKET$tspecblock$retryblock" "${prior_empty:-}"
+
+    # The adapter records the CLI's own rc; spawn_worker returns the adapter's
+    # status (normally 0), or the watchdog's synthetic 137 on timeout. Only the
+    # recorded CLI status can identify a crash without misclassifying a timeout.
+    local impl_rc="" crash_category
+    [ -f "$odir/.worker.rc" ] && impl_rc="$(tr -d '[:space:]' <"$odir/.worker.rc")"
+    crash_category="$(classify_impl_failure "" "" "" "" "$impl_rc")"
+    if [ "$crash_category" = worker-signal-crash ]; then
+      crash_signal="$(impl_worker_signal "$impl_rc")"
+      crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity" "$crash_signal")" \
+        || die "could not persist worker crash signature for $TICKET."
+      IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
+      local crash_note
+      crash_note="worker engine $WORKER_BIN crashed on $crash_signal ($crash_count identical crashes; not transient, not a code failure — retrying will reproduce it)"
+      worker_failure_record implement "$odir" "$awtry" "$MAX_WORKER_TRIES" implement-tdd "worker-signal-crash"
+      emit_event ticket_worker_signal_crash implement "$crash_note" \
+        "ticket=$TICKET" "category=worker-signal-crash" "signal=$crash_signal" \
+        "engine=$WORKER_BIN" "crashCount=$crash_count" "exitStatus=$impl_rc"
+      printf '  %s\n' "$crash_note"
+      _tdd_reject worker-signal-crash "$crash_signal" "$crash_note"
+      # Two identical signal/engine deaths buy one retry, not a new allowance
+      # each drive. The ordinary session-cap parking block below owns the gate.
+      [ "$crash_count" -ge 2 ] && crash_stop="$crash_note"
+      continue
+    fi
 
     # S98: EMPTY-WORKER branch — a worker that produced NOTHING (no file AND no
     # stdout/stderr) is the transient-CLI signal, NOT a gate rejection. It does
@@ -25006,6 +25105,13 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   # (BUG-027 structured fields), awaitingHuman + label overlay, ticket_flagged.
   # `lcars respond` records the answer; a re-run resumes with it (answers.json).
   local lastsig=""; [ -f "$sigfile" ] && lastsig="$(cat "$sigfile")"
+  if [ -z "$crash_stop" ] && [ "$last_verdict" = "worker-signal-crash ($crash_signal)" ]; then
+    crash_stop="$crash_note"
+  fi
+  if [ -n "$crash_stop" ]; then
+    lastsig="$crash_stop"
+    awtry="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
+  fi
   local history exits
   history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
     "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
@@ -25013,23 +25119,39 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   local q; q="$(mktemp)"
   printf '%s\n' "$history" >"$q"
   printf '%s\n' "$exits" >>"$q"
-  printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
-    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
-  LCARS_PENDING_HUMAN_SUMMARY="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below." \
+  local park_summary park_question flag_detail
+  park_summary="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below."
+  park_question="Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
+  flag_detail="ticket $TICKET flagged after $sessions worker session(s) — last gate verdict: ${last_verdict:-unknown}"
+  if [ -n "$crash_stop" ]; then
+    park_question="Ticket $TICKET parked awaiting-human: $crash_stop."
+    park_summary="$park_question Repair the worker engine or select a different worker binary before answering; proof gates have not accepted any work."
+    flag_detail="$park_question"
+    printf '%s\n%s\n' "$park_question" \
+      "Repair the worker engine or select a different worker binary before answering. Retrying the same signal/engine/executable-content signature will not hire another worker once its two-crash cap is reached." >>"$q"
+  else
+    printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
+      "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
+  fi
+  LCARS_PENDING_HUMAN_SUMMARY="$park_summary" \
   LCARS_PENDING_ESCALATION_TYPE="cap" \
   LCARS_PENDING_TICKET_ID="$TICKET" \
   LCARS_PENDING_TECHNICAL_DETAIL="${lastsig:-no gate signal captured}" \
     write_pending "$q" "implement"
   rm -f "$q"
   lcars_state_set "$STATE" awaitingHuman true
-  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
+  lcars_state_set_string "$STATE" pendingQuestion "$park_question"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   gh_relabel "lcars:awaiting-human" ""
   emit_event ticket_flagged implement \
-    "ticket $TICKET flagged after $sessions worker session(s) — last gate verdict: ${last_verdict:-unknown}" \
+    "$flag_detail" \
     "ticket=$TICKET" "sessions=$sessions"
   echo "IMPLEMENT: ticket flagged — $TICKET"
-  echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  if [ -n "$crash_stop" ]; then
+    echo "  $park_question"
+  else
+    echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  fi
   echo "  $history"
   printf '%s\n' "$exits"
   echo "  Last gate verdict: ${last_verdict:-unknown}"
@@ -25059,6 +25181,23 @@ cmd_implement() {
   require_stage implement
   require_worker
 
+  local crash_identity
+  crash_identity="$(impl_worker_identity "$WORKER_BIN")" \
+    || die "could not identify worker executable $WORKER_BIN."
+  # Only the active wave can run. Do not pre-spend on context/setup when
+  # every pending ticket is capped; let the normal ticket path park it.
+  local runnable=1 initial_status initial_pending t capped
+  if initial_status="$(LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
+      bash "$SELF" impl-status --mission "$MISSION_ID" 2>/dev/null)"; then
+    runnable=0
+    initial_pending="$(printf '%s\n' "$initial_status" | sed -n 's/.*Pending ticket(s) in wave [0-9]*: //p')"
+    for t in $initial_pending; do
+      capped="$(impl_crash_signature "$(ticket_dir "$t")/worker-crashes.json" "$WORKER_BIN" "$crash_identity")" \
+        || die "could not read worker crash signature for $t."
+      if [ -z "$capped" ]; then runnable=1; break; fi
+    done
+  fi
+
   # --- S182 fix round 1: THE WALLS RUN HERE, AHEAD OF THE FIRST HIRE ---------
   # S182 put the no-runner / no-parent-commit walls in `implement-ticket`, which
   # made "No worker was hired" true of THAT entry point and FALSE of the stage
@@ -25079,10 +25218,10 @@ cmd_implement() {
   # runner and a HEAD does not enter either branch, so nothing about the normal
   # path changes; the per-ticket walls stay where they are for the
   # `implement-ticket` entry point.
-  if test_cmd_is_blank; then
+  if [ "$runnable" = 1 ] && test_cmd_is_blank; then
     impl_no_runner_decision ""
   fi
-  if ! "$GIT_BIN" -C "$REPO_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  if [ "$runnable" = 1 ] && ! "$GIT_BIN" -C "$REPO_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
     impl_park_no_parent_commit ""
   fi
 
@@ -25127,7 +25266,9 @@ cmd_implement() {
   # which the driver captures into $out and turns into the BUG-051 err_tail — so
   # the board event NAMES WHY instead of saying a bare "failed".
   local ctx_err="" ctx_rc=0
-  ctx_err="$( ( resolve_context_source >/dev/null ) 2>&1 )" || ctx_rc=$?
+  if [ "$runnable" = 1 ]; then
+    ctx_err="$( ( resolve_context_source >/dev/null ) 2>&1 )" || ctx_rc=$?
+  fi
   if [ "$ctx_rc" -ne 0 ]; then
     printf 'context source unresolved (continuing — each ticket will retry): %s\n' \
       "${ctx_err:-no reason reported by the context-source resolver}" >&2
@@ -27843,7 +27984,12 @@ case "$SUB" in
   # Inert for every real subcommand — reachable only by this explicit token.
   classify-impl-failure-test)
     _ci_runner="$(cat)"
-    classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}"
+    _ci_category="$(classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}" "${LCARS_CLASSIFY_WORKER_RC:-}")"
+    if [ -n "${LCARS_CLASSIFY_PHRASE:-}" ]; then
+      impl_failure_category_phrase "$_ci_category" "${LCARS_CLASSIFY_WORKER_RC:-}"
+    else
+      printf '%s' "$_ci_category"
+    fi
     printf '\n'
     exit 0 ;;
   # S98 test hook: run the pure EMPTY-worker detector on a pre-populated OUTDIR
