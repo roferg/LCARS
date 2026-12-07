@@ -297,6 +297,90 @@ fi
         return self.command(wrapper, mode, action, LCARS_ECH_AS="main",
                             LCARS_AUTH_PRODUCT=str(PRODUCT))
 
+    def test_drive_authority_refusal_is_nonzero_without_a_driver(self):
+        data = self.order("merge")
+        data["workOrder"] = {"mergePolicy": "merge", "scopeOfGrant": "M0"}
+        self.ap.write_text(json.dumps(data))
+        before = self.ap.read_bytes()
+        expected = self.authority(mode="bind")
+        result = self.command("skills/lcars-eeh/ech.sh", "drive", "m-order")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout, expected.stdout)
+        self.assertIn("ECH authority: workOrder has no id", result.stdout)
+        self.assertIn("take a backup first", result.stdout)
+        self.assertEqual(self.ap.read_bytes(), before)
+        self.assertEqual(json.loads(self.ap.read_text())["drivers"], {})
+        self.assertFalse((self.lcars / "autopilot/drive-m-order.log").exists())
+
+    def test_probe_requires_receipt_and_accepts_a_counted_probe(self):
+        result = self.command("skills/lcars-eeh/eeh.sh", "probe")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("usage:", result.stdout)
+        self.assertIn("receipt", result.stdout)
+        self.assertNotIn("LCARS EEH", result.stdout)
+        receipt = self.home / "receipt.json"
+        receipt.write_text('{"examined":3,"expected":3,"failed":0}')
+        result = self.command("skills/lcars-eeh/eeh.sh", "probe", receipt)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout, "PASS examined=3 expected=3 failed=0\n")
+
+    def test_unknown_eeh_subcommands_are_usage_errors_not_a_brief(self):
+        for verb in ("proeb", "doc", "missing-subcommand"):
+            with self.subTest(verb=verb):
+                result = self.command("skills/lcars-eeh/eeh.sh", verb,
+                                      LCARS_REPO=str(PRODUCT),
+                                      LCARS_SKILLS_DEST=str(self.home / "no-skills"),
+                                      LCARS_AGENTS_DEST=str(self.home / "no-agents"),
+                                      LCARS_COPILOT_PLUGINS_DIR=str(self.home / "no-plugins"),
+                                      LCARS_CLAUDE_BIN=str(self.fake),
+                                      LCARS_COPILOT_BIN=str(self.fake))
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(f"unknown subcommand '{verb}'", result.stdout)
+                self.assertIn("usage:", result.stdout)
+                self.assertIn("probe <receipt.json>", result.stdout)
+                self.assertIn("docs", result.stdout)
+                self.assertNotIn("LCARS EEH", result.stdout)
+
+    def status(self):
+        return self.command("skills/lcars-eeh/ech.sh", "status",
+                            LCARS_SELF_CMD="lcars-ech", LCARS_CLAUDE_CEILING="")
+
+    def frozen_board(self):
+        return (ROOT / "tests/fixtures/ech-status-valid.txt").read_bytes().replace(
+            b"<repo>", str(self.repo).encode())
+
+    def test_valid_status_is_byte_identical_to_frozen_board(self):
+        for policy in ("merge", "wait"):
+            with self.subTest(policy=policy):
+                self.order(policy)
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                result = self.status()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.stdout.encode(), self.frozen_board())
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+
+    def test_status_shows_shared_authority_refusal_before_unchanged_board(self):
+        for order in (
+                "absent",
+                {"mergePolicy": "merge", "scopeOfGrant": "M0"},
+                {"id": "job-one", "merge_policy": "auto"},
+                {"id": "job-one", "merge_policy": "merge", "endedAt": 1}):
+            with self.subTest(order=order):
+                data = self.order("merge")
+                if order == "absent":
+                    del data["workOrder"]
+                else:
+                    data["workOrder"] = order
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                refusal = self.authority()
+                self.assertEqual(refusal.returncode, 1, refusal.stdout)
+                result = self.status()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+                self.assertEqual(result.stdout.encode(),
+                                 refusal.stdout.encode() + self.frozen_board())
+
     def test_absent_permission_has_actionable_schema_diagnostic_through_wrapper(self):
         before = self.ap.read_bytes(), self.state.read_bytes()
         result = self.authority()

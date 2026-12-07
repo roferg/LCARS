@@ -4788,6 +4788,8 @@ cmd_landing() {
 
 cmd_status() {
   require_state
+  # A frozen run must remain readable; authority is a diagnostic here, not a gate.
+  "$PY" "$SELF_DIR/work-order.py" status "$APJSON" 2>&1 || true
   local used; used="$(slots_in_use)"
   say "ECH — $CWD"
   say "  spec:     $(ap_j spec)"

@@ -52,6 +52,9 @@ same for the ECH's); every other value, including `0`, leaves it on.
 ### Counted probe receipts
 
 Run `lcars-eeh probe <receipt.json>` to check a probe's measured coverage.
+Omitting the receipt is a usage error (exit 2). With no subcommand,
+`lcars-eeh` prints the diagnostic brief; an unknown subcommand is a usage error
+(exit 2), never a brief.
 The JSON object must declare non-negative integer `examined` and `failed`,
 and positive integer `expected`; booleans are not counts. `failed` cannot
 exceed `examined`. Count actual records exercised and successful seeds, not
@@ -309,6 +312,11 @@ lcars-ech status    # the one screen
 lcars-ech playbook  # action → HOLOGRAM-COMMAND-MODE.md heading
 lcars-ech grant reapprove --mission <id> --once  # only on the captain's actual grant
 ```
+
+`status` prints any work-order authority refusal before the board, using the
+same diagnostic and remedy as the action verbs. It still prints the board and
+exits 0: reading the run is not an action that can be refused. A valid work
+order adds no output.
 
 ### The first 20 minutes
 

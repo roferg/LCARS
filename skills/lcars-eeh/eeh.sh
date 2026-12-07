@@ -222,6 +222,12 @@ HCM_PARTS
   exit 0
 fi
 
+if [ "$#" -gt 0 ]; then
+  printf "lcars-eeh: unknown subcommand '%s'.\n" "$1" >&2
+  printf 'usage: lcars-eeh [docs [<name>] | probe <receipt.json>]\n' >&2
+  exit 2
+fi
+
 # Validate it really is an LCARS checkout before we point an EEH at it.
 is_lcars_checkout() { [ -f "$1/vision.md" ] && [ -f "$1/install.sh" ] && [ -d "$1/skills" ]; }
 if ! is_lcars_checkout "$REPO"; then

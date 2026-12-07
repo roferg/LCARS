@@ -19,7 +19,11 @@ def read(path):
 
 
 def active_order(mission):
-    record = read(mission.parent.parent / "autopilot.json")
+    return recorded_order(mission.parent.parent / "autopilot.json")
+
+
+def recorded_order(path):
+    record = read(path)
     order = record.get("workOrder")
     marker = (json.dumps(order["schema"]) if isinstance(order, dict) and "schema" in order
               else "<missing>")
@@ -141,7 +145,9 @@ def check(action, mission, caller):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "bind":
+        if sys.argv[1] == "status":
+            recorded_order(Path(sys.argv[2]))
+        elif sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))
         elif sys.argv[1] == "anonymous":
             anonymous(Path(sys.argv[2]))
