@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import threading
@@ -321,12 +322,27 @@ class RunStandup(unittest.TestCase):
         self.assertTrue(captions[1].startswith("After — Measured later screen"))
 
     def test_embedded_picture_offers_no_blocked_full_size_navigation(self):
+        # S406 asserted that NO link may wrap an image, because the only
+        # full-size target then available was a broken one. S409 added the
+        # captain's requested click-to-expand, which necessarily wraps the
+        # image in a link — so the old assertion now defends a superseded
+        # requirement. The INVARIANT it was protecting is unchanged and is
+        # what this asserts instead: a wrapping link must resolve INSIDE this
+        # page. A published artifact has no network and no access to this
+        # machine, so an off-page target is the defect, not the link itself.
         self.image()
         self.events("missions/active/events.jsonl", [
             self.screen_event([("screens/one.png", "new")])])
         _, _, page = self.snapshot("--mission", "active")
         self.assertEqual(len(Pictures(page).images), 1)
-        self.assertNotRegex(page, r'<a\b[^>]*>\s*<img\b')
+        wrapping = re.findall(r'<a\b([^>]*)>\s*<img\b', page)
+        for attrs in wrapping:
+            href = re.search(r'href="([^"]*)"', attrs)
+            self.assertIsNotNone(href, f"a link wrapping an image has no href: {attrs}")
+            self.assertTrue(
+                href.group(1).startswith("#"),
+                f"an image's link must target this page, not {href.group(1)!r}")
+        self.assertNotIn('href="file://', page)
         self.assertFalse(any(link.startswith("data:") for link in Pictures(page).links))
 
     def test_no_images_says_no_pictures_without_an_empty_grid(self):

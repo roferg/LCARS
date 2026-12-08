@@ -343,8 +343,21 @@ beside the page before advancing `latest`. Invalid or missing pictures fail
 explicitly and leave `latest` unchanged.
 
 Images are embedded inline as `data:image/...;base64,...`, with lazy loading
-and recorded dimensions when available. They are not links: Chromium blocks
-top-level navigation to data URIs, so no full-size navigation is offered.
+and recorded dimensions when available. Click a picture, or focus it with Tab
+and press Enter, to expand its existing figure to the full content-column width.
+The CSS-only `:target` fragment reuses the same image node and encoded payload:
+no script, library, network request or navigation to a local file or data URI.
+The complete caption and provenance remain below the image. The expanded
+image is at least column-width and retains its natural resolution when larger;
+pan within its frame when it is wider than the phone or content column.
+The figure stays in document flow, so page scrolling remains usable even if styles
+are unavailable; this is not a modal or a scroll lock.
+The visible **Return to thumbnail** link is the next Tab stop after opening;
+Enter or a click collapses the figure and returns focus to its image link.
+Both links have visible keyboard-focus outlines; the image link's scroll margin
+keeps its recovered outline in view even with high-resolution images and long captions.
+Native fragment navigation
+does not support Escape dismissal; use Return or browser Back instead.
 The **total encoded image payload across all HTML pages in one snapshot is
 limited to 4 MiB**, counting each encoded URI once. This leaves 12 MiB of a
 16 MiB published-artifact ceiling for markup and other content; it is an image

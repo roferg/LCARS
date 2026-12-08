@@ -854,6 +854,7 @@ def render(document, output):
                     for source in item.get("sources", []))
                 shots.append(fragment(
                     "picture", status="was" if role == "before" else "now",
+                    picture_id=f"picture-{len(posts)}-{len(shots)}",
                     src=embedded, alt=text(picture["alt"]),
                     dimensions=(f'width="{picture["width"]}" height="{picture["height"]}"'
                                 if all(type(picture.get(d)) is int and picture[d] > 0

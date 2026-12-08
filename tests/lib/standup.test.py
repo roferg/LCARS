@@ -8,6 +8,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -354,10 +355,11 @@ class Standup(unittest.TestCase):
         self.assertEqual(doc["questions"], [])
         self.assertNotIn("inFlight", doc["rightNow"])
 
-    def browser(self, page, screenshot=None, width=400):
+    def browser(self, page, screenshot=None, width=400, interaction=None):
         result = subprocess.run(
             ["node", str(ROOT / "tests/lib/standup-browser.cjs"), page,
-             str(self.repo / "chrome"), str(screenshot) if screenshot else "-", str(width)],
+             str(self.repo / "chrome"), str(screenshot) if screenshot else "-", str(width),
+             *([interaction] if interaction else [])],
             text=True, capture_output=True, timeout=40, stdin=subprocess.DEVNULL,
             env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -620,7 +622,7 @@ class Standup(unittest.TestCase):
         self.assertAlmostEqual(extended["railBottom"], extended["contentBottom"])
         self.assertAlmostEqual(extended["footTop"] - extended["railBottom"], extended["gap"])
 
-    def picture_run(self, count=1, moments=1):
+    def picture_run(self, count=1, moments=1, unique=False):
         self.known_run()
         # A real, deliberately non-tiny PNG makes embedded payload growth observable.
         def chunk(kind, data):
@@ -636,7 +638,9 @@ class Standup(unittest.TestCase):
         images.mkdir(exist_ok=True)
         pictures = []
         for n in range(count):
-            (images / f"view-{n}.png").write_bytes(png)
+            payload = (png[:-12] + chunk(b"tEXt", f"view\0{n}".encode()) + png[-12:]
+                       if unique else png)
+            (images / f"view-{n}.png").write_bytes(payload)
             pictures.append({"path": f"screens/view-{n}.png", "alt": f"View {n}",
                              "width": 320, "height": 200, "caption": f"View {n}",
                              "role": ("before", "after")[n] if count == 2 else "new"})
@@ -755,6 +759,140 @@ class Standup(unittest.TestCase):
             thread.join()
             server.server_close()
 
+    def published_picture_page(self, count=2):
+        self.picture_run(count, unique=True)
+        self.write(self.data / "autopilot.json", {
+            "startedAt": 1796590000, "scope": {"main": {}}})
+        self.run_cli("--run")
+        directory = (self.data / "standups/latest").resolve()
+        publish = runpy.run_path(str(ROOT / "skills/lcars-standup/publish.py"))
+        page = directory / "published.html"
+        page.write_text(publish["gist_files"](directory)["index.html"]["content"])
+        return page
+
+    def test_pictures_expand_offline_without_duplicate_payload_or_layout_drift(self):
+        page = self.published_picture_page()
+        html = page.read_text()
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="pointer")
+                self.assertEqual(len(metrics["expansion"]), 2)
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertLessEqual(metrics["width"], metrics["clientWidth"])
+                self.assertGreaterEqual(metrics["left"], 16)
+                self.assertGreaterEqual(metrics["right"], 16)
+                self.assertEqual(metrics["splitHeaderWords"], [])
+                for expansion in metrics["expansion"]:
+                    self.assertTrue("expanded" in expansion, "image must be activatable")
+                    before, expanded, restored = (
+                        expansion[key] for key in ("before", "expanded", "restored"))
+                    self.assertTrue(expanded["target"],
+                                    "image must navigate to its expanded figure")
+                    self.assertTrue(expanded["visible"])
+                    self.assertGreater(expanded["width"], before["width"] * 1.25)
+                    self.assertTrue(expanded["sameNode"])
+                    self.assertEqual(expanded["src"], before["src"])
+                    self.assertEqual(html.count(before["src"]), 1)
+                    self.assertEqual(expanded["caption"], before["caption"])
+                    self.assertIn("Sources: missions/main/events.jsonl /", expanded["caption"])
+                    self.assertTrue(expanded["captionUnclipped"])
+                    self.assertTrue(expanded["dismissVisible"])
+                    self.assertFalse(expanded["scrollLocked"])
+                    self.assertTrue(expanded["pageFits"])
+                    self.assertTrue(expanded["panUsable"])
+                    self.assertFalse(restored["target"])
+                    self.assertEqual(restored["width"], before["width"])
+                    self.assertTrue(restored["scrollUsable"])
+                    self.assertTrue(restored["pageFits"])
+
+    def test_picture_keyboard_open_and_dismiss_have_visible_focus(self):
+        page = self.published_picture_page()
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="keyboard")
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertEqual(len(metrics["keyboard"]), 2)
+                for picture in metrics["keyboard"]:
+                    opener, expanded, dismiss, restored = (
+                        picture[key] for key in ("opener", "expanded", "dismiss", "restored"))
+                    self.assertTrue(opener["openerFocused"])
+                    self.assertTrue(opener["focusVisible"])
+                    self.assertTrue(expanded["target"])
+                    self.assertGreater(expanded["width"], opener["width"] * 1.25)
+                    self.assertEqual(expanded["caption"], opener["caption"])
+                    self.assertTrue(dismiss["dismissFocused"],
+                                    "the next Tab after expansion must reach Return")
+                    self.assertTrue(dismiss["focusVisible"], dismiss)
+                    self.assertFalse(restored["target"])
+                    self.assertTrue(restored["openerFocused"])
+                    self.assertTrue(restored["focusVisible"])
+                    self.assertEqual(restored["width"], opener["width"])
+
+    def test_high_resolution_picture_recovers_visible_keyboard_focus_with_long_caption(self):
+        page = self.published_picture_page()
+        html = page.read_text()
+
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+
+        png = (b"\x89PNG\r\n\x1a\n" +
+               chunk(b"IHDR", struct.pack(">IIBBBBB", 2400, 1600, 8, 2, 0, 0, 0)) +
+               chunk(b"IDAT", zlib.compress((b"\0" + b"\x80" * 7200) * 1600)) +
+               chunk(b"IEND", b""))
+        image = "data:image/png;base64," + base64.b64encode(png).decode()
+        for original in re.findall(r'<img src="([^"]+)"', html):
+            html = html.replace(original, image)
+        caption = " A high-resolution product screenshot with retained provenance." * 80
+        page.write_text(html.replace("</figcaption>", caption + "</figcaption>"))
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="keyboard")
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertEqual(len(metrics["keyboard"]), 2)
+                for picture in metrics["keyboard"]:
+                    opener, expanded, dismiss, restored = (
+                        picture[key] for key in ("opener", "expanded", "dismiss", "restored"))
+                    self.assertTrue(expanded["target"])
+                    self.assertGreater(expanded["width"], opener["width"] * 1.25)
+                    self.assertEqual((expanded["naturalWidth"], expanded["naturalHeight"]),
+                                     (2400, 1600))
+                    self.assertIn(caption, expanded["caption"])
+                    self.assertEqual(expanded["caption"], restored["caption"])
+                    self.assertTrue(dismiss["dismissFocused"])
+                    self.assertTrue(dismiss["focusVisible"])
+                    self.assertFalse(restored["target"])
+                    self.assertTrue(restored["openerFocused"])
+                    self.assertTrue(restored["focusOutlineVisible"], restored["focusBox"])
+                    self.assertEqual(restored["width"], opener["width"])
+                    print(f"STRESS FOCUS {width}: {restored['focusBox']} "
+                          f"outline={restored['outline']} fully visible", flush=True)
+
+    def test_single_picture_also_enlarges_on_phone_without_page_overflow(self):
+        page = self.published_picture_page(count=1)
+        metrics = self.browser(page.as_uri(), width=320, interaction="pointer")
+        self.assertEqual(metrics["networkRequests"], [])
+        picture, = metrics["expansion"]
+        self.assertGreater(picture["expanded"]["width"], picture["before"]["width"] * 1.25)
+        self.assertTrue(picture["expanded"]["pageFits"])
+        self.assertTrue(picture["expanded"]["panUsable"])
+        self.assertTrue(picture["expanded"]["captionUnclipped"])
+        self.assertFalse(picture["expanded"]["scrollLocked"])
+        self.assertEqual(picture["expanded"]["caption"], picture["before"]["caption"])
+        self.assertEqual(picture["restored"]["width"], picture["before"]["width"])
+        self.assertTrue(picture["restored"]["scrollUsable"])
+
+    def test_picture_links_and_captions_remain_usable_without_styles(self):
+        page = self.published_picture_page(count=1)
+        metrics = self.browser(page.as_uri(), width=320, interaction="fallback")
+        self.assertEqual(metrics["networkRequests"], [])
+        picture, = metrics["expansion"]
+        self.assertTrue(picture["expanded"]["sameNode"])
+        self.assertEqual(picture["expanded"]["caption"], picture["before"]["caption"])
+        self.assertTrue(picture["expanded"]["dismissVisible"])
+        self.assertFalse(picture["expanded"]["scrollLocked"])
+        self.assertFalse(picture["restored"]["target"])
+        self.assertTrue(picture["restored"]["scrollUsable"])
     def test_feed_is_newest_first_bounded_and_links_onward(self):
         self.picture_run(0, 45)
         first, _ = self.snapshot()
@@ -1661,9 +1799,11 @@ class Standup(unittest.TestCase):
             ("wrong-picture-dimensions", "template.html", '$dimensions>',
              'width="1" height="1">',
              "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
-            ("blocked-full-size-link", "template.html", '<div class="picture-frame">',
-             '<a href="$src">',
-             "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
+            ("blocked-full-size-link", "template.html",
+             'href="#$picture_id" aria-label="Expand: $alt"',
+             'href="$src" aria-label="Expand: $alt"',
+             "test_pictures_expand_offline_without_duplicate_payload_or_layout_drift",
+             "image must navigate to its expanded figure"),
             ("stacked-before-after", "template.html",
              ".shots.pair{display:grid;", ".shots.pair{display:block;",
              "test_picture_sources_load_from_file_and_http", None),

@@ -2,8 +2,11 @@
 const {spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const [url, profile, screenshot] = process.argv.slice(2);
+const {pathToFileURL} = require('node:url');
+const [page, profile, screenshot] = process.argv.slice(2);
+const url = /^[a-z]+:/i.test(page) ? page : pathToFileURL(path.resolve(page)).href;
 const width = Number(process.argv[5] || 400);
+const interaction = process.argv[6];
 const chrome = spawn(process.env.LCARS_TEST_CHROME ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
@@ -15,12 +18,16 @@ const chrome = spawn(process.env.LCARS_TEST_CHROME ||
 let seq = 0, buffer = '', sessionId;
 const pending = new Map();
 let errors = '';
+const networkRequests = [];
 chrome.stderr.on('data', data => { errors += data; });
 chrome.stdio[4].on('data', data => {
   buffer += data;
   for (let end; (end = buffer.indexOf('\0')) >= 0;) {
     const message = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
+    if (message.method === 'Network.requestWillBeSent' &&
+        /^https?:/.test(message.params.request.url))
+      networkRequests.push(message.params.request.url);
     if (pending.has(message.id)) {
       const {resolve, reject} = pending.get(message.id);
       pending.delete(message.id);
@@ -44,11 +51,20 @@ async function evaluate(expression) {
   if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
   return result.result.value;
 }
+async function key(key, code, number) {
+  await call('Input.dispatchKeyEvent', {
+    type:'keyDown', key, code, windowsVirtualKeyCode:number, nativeVirtualKeyCode:number
+  });
+  await call('Input.dispatchKeyEvent', {
+    type:'keyUp', key, code, windowsVirtualKeyCode:number, nativeVirtualKeyCode:number
+  });
+}
 (async () => {
   try {
     const {targetId} = await call('Target.createTarget', {url: 'about:blank'});
     ({sessionId} = await call('Target.attachToTarget', {targetId, flatten: true}));
     await call('Page.enable');
+    await call('Network.enable');
     await call('Emulation.setDeviceMetricsOverride', {
       width, height: 900, deviceScaleFactor: 1, mobile: false
     });
@@ -240,6 +256,144 @@ async function evaluate(expression) {
           return {x:r.x, y:r.y, width:r.width, caption:e.querySelector('figcaption').textContent};
         })};
     })()`);
+    if (interaction) {
+      if (interaction === 'fallback')
+        await evaluate(`document.querySelectorAll('style').forEach(e => e.remove())`);
+      await evaluate(`window.standupTestImages = [...document.querySelectorAll('.shots img')]`);
+      const figures = await evaluate(`[...document.querySelectorAll('.shots figure')]
+        .map(e => e.id ? '#' + CSS.escape(e.id) : null)`);
+      const count = figures.length;
+      metrics.expansion = [];
+      for (let index = 0; index < count; index++) {
+        const selector = figures[index] || `.shots figure:nth-child(${index + 1})`;
+        const before = await evaluate(`(() => {
+          const figure = document.querySelector(${JSON.stringify(selector)});
+          const image = figure.querySelector('img'), opener = image.closest('a');
+          image.scrollIntoView({block:'center'});
+          const r = image.getBoundingClientRect();
+          return {activatable:!!opener, width:r.width, src:image.getAttribute('src'),
+            caption:figure.querySelector('figcaption').textContent,
+            x:r.x + r.width / 2, y:r.y + r.height / 2};
+        })()`);
+        if (!before.activatable) {
+          metrics.expansion.push(before);
+          continue;
+        }
+        await call('Input.dispatchMouseEvent', {
+          type:'mousePressed', x:before.x, y:before.y, button:'left', clickCount:1
+        });
+        await call('Input.dispatchMouseEvent', {
+          type:'mouseReleased', x:before.x, y:before.y, button:'left', clickCount:1
+        });
+        const expanded = await evaluate(`(() => {
+          const figure = document.querySelector(${JSON.stringify(selector)});
+          const image = figure.querySelector('img'), r = image.getBoundingClientRect();
+          const caption = figure.querySelector('figcaption'), c = caption.getBoundingClientRect();
+          const dismiss = figure.querySelector('.picture-dismiss');
+          const d = dismiss?.getBoundingClientRect();
+          return {target:figure.matches(':target'), width:r.width,
+            visible:r.height > 0 && r.bottom > 0 && r.top < innerHeight,
+            sameNode:image === window.standupTestImages[${index}],
+            src:image.getAttribute('src'), caption:caption.textContent,
+            captionUnclipped:c.width > 0 && c.left >= 0 && c.right <= innerWidth &&
+              caption.scrollHeight <= caption.clientHeight + 1,
+            dismissVisible:!!d && d.width > 0 && d.height > 0,
+            scrollLocked:[document.documentElement, document.body, figure]
+              .some(e => ['hidden', 'clip'].includes(getComputedStyle(e).overflowY) ||
+                getComputedStyle(e).position === 'fixed'),
+            pageFits:document.documentElement.scrollWidth <= innerWidth};
+        })()`);
+        const frame = await evaluate(`(() => {
+          const frame = document.querySelector(${JSON.stringify(selector)} + ' .picture-frame');
+          const r = frame.getBoundingClientRect();
+          return {wider:frame.scrollWidth > frame.clientWidth + 1,
+            x:r.x + r.width / 2,             y:Math.max(20, Math.min(innerHeight - 20, r.y + r.height / 2))};
+        })()`);
+        if (frame.wider) {
+          await call('Input.dispatchMouseEvent', {
+            type:'mouseWheel', x:frame.x, y:frame.y, deltaX:100, deltaY:0
+          });
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        expanded.panUsable = !frame.wider || await evaluate(
+          `document.querySelector(${JSON.stringify(selector)} + ' .picture-frame').scrollLeft > 0`);
+        const dismiss = await evaluate(`(() => {
+          const link = document.querySelector(${JSON.stringify(selector)} + ' .picture-dismiss');
+          if (!link) return null;
+          link.scrollIntoView({block:'center'});
+          const r = link.getBoundingClientRect();
+          return {x:r.x + r.width / 2, y:r.y + r.height / 2};
+        })()`);
+        if (dismiss) {
+          await call('Input.dispatchMouseEvent', {
+            type:'mousePressed', ...dismiss, button:'left', clickCount:1
+          });
+          await call('Input.dispatchMouseEvent', {
+            type:'mouseReleased', ...dismiss, button:'left', clickCount:1
+          });
+        }
+        const restored = await evaluate(`(() => {
+          const figure = document.querySelector(${JSON.stringify(selector)});
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          return {target:figure.matches(':target'),
+            width:figure.querySelector('img').getBoundingClientRect().width,
+            scrollUsable:scrollY > 0,
+            pageFits:document.documentElement.scrollWidth <= innerWidth};
+        })()`);
+        metrics.expansion.push({before, expanded, restored});
+      }
+      if (interaction === 'keyboard') {
+        metrics.keyboard = [];
+        for (let index = 0; index < count; index++) {
+          await call('Page.navigate', {url});
+          for (let n = 0; n < 100; n++) {
+            if (await evaluate(`document.readyState === 'complete' &&
+                document.querySelectorAll('.shots figure').length === ${count}`)) break;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          await evaluate(`Promise.all([...document.images].map(i => {
+            i.loading = 'eager'; return i.decode().catch(() => null);
+          }))`);
+          const selector = figures[index] || `.shots figure:nth-child(${index + 1})`;
+          const state = () => evaluate(`(() => {
+            const figure = document.querySelector(${JSON.stringify(selector)});
+            const opener = figure.querySelector('.picture-frame');
+            const dismiss = figure.querySelector('.picture-dismiss');
+            const active = document.activeElement, r = active.getBoundingClientRect();
+            const style = getComputedStyle(active);
+            const outlineExtent = parseFloat(style.outlineWidth) +
+              Math.max(0, parseFloat(style.outlineOffset));
+            return {openerFocused:active === opener, dismissFocused:active === dismiss,
+              focusBox:{top:r.top, bottom:r.bottom, height:r.height},
+              outline:style.outlineStyle + ' ' + style.outlineWidth,
+              focusSelector:active.matches(':focus-visible'),
+              focusOutlineVisible:active.matches(':focus-visible') &&
+                style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 &&
+                r.top >= outlineExtent && r.bottom <= innerHeight - outlineExtent &&
+                r.left >= outlineExtent && r.right <= innerWidth - outlineExtent,
+              focusVisible:active.matches(':focus-visible') &&
+                style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 &&
+                r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight,
+              target:figure.matches(':target'),
+              width:figure.querySelector('img').getBoundingClientRect().width,
+              naturalWidth:figure.querySelector('img').naturalWidth,
+              naturalHeight:figure.querySelector('img').naturalHeight,
+              caption:figure.querySelector('figcaption').textContent};
+          })()`);
+          for (let tabs = 0; tabs < 100 && !(await state()).openerFocused; tabs++)
+            await key('Tab', 'Tab', 9);
+          const opener = await state();
+          await key('Enter', 'Enter', 13);
+          const expanded = await state();
+          await key('Tab', 'Tab', 9);
+          const dismiss = await state();
+          await key('Enter', 'Enter', 13);
+          const restored = await state();
+          metrics.keyboard.push({opener, expanded, dismiss, restored});
+        }
+      }
+    }
+    metrics.networkRequests = networkRequests;
     if (screenshot && screenshot !== '-') {
       const {cssContentSize} = await call('Page.getLayoutMetrics');
       const result = await call('Page.captureScreenshot', {
