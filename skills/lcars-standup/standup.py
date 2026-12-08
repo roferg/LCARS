@@ -558,7 +558,8 @@ def render(document, output):
                              and len(str(child)) <= INLINE_SCALAR_MAX_CHARS for child in value):
                 return ", ".join(text(child) for child in value)
             return fragment("fields", fields="".join(
-                fragment("field", label=f"Item {i}", value=text(child))
+                fragment("field", label=("Recorded entry" if doc["mission"] is None else f"Item {i}"),
+                         value=text(child))
                 for i, child in enumerate(value, 1))) if value else fragment("empty")
         if isinstance(value, bool):
             return "Yes" if value else "No"
@@ -581,6 +582,8 @@ def render(document, output):
         return fragments[name].substitute(values)
 
     def field_label(key):
+        if doc["mission"] is None and key.endswith("Seconds"):
+            key = key[:-7] + "Time"
         if re.fullmatch(r"[a-z][a-zA-Z0-9_-]*", key):
             key = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", key).replace("_", " ").replace("-", " ")
             key = key[0].upper() + key[1:].lower()
@@ -590,6 +593,8 @@ def render(document, output):
         return value.astimezone(timezone.utc).strftime("%d %b %Y · %H:%M:%S UTC")
 
     def field_value(value, key):
+        if doc["mission"] is None and key.endswith("Seconds"):
+            return duration(value)
         if key in ("ts", "timestamp", "created", "updated") or key.endswith(("At", "Timestamp")):
             if type(value) in (int, float) and math.isfinite(value):
                 try:
@@ -597,6 +602,16 @@ def render(document, output):
                 except (ValueError, OverflowError, OSError):
                     pass
         return text(value)
+
+    def duration(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            return text(None)
+        seconds = int(value)
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        readable = (f"{hours}h {minutes}m" if hours else
+                    f"{minutes}m {seconds}s" if minutes else f"{seconds}s")
+        return '<span data-duration>' + readable + '</span>'
 
     def goal_text(value):
         if not isinstance(value, str):
@@ -618,7 +633,7 @@ def render(document, output):
 
     def rows(items, columns):
         return "".join(fragment("row", cells="".join(
-            fragment("cell", value=text(item[key]["value"] if key in item else None))
+            fragment("cell", value=field_value(item[key]["value"] if key in item else None, key))
             for key in columns)) for item in items)
 
     def records(items):
@@ -644,6 +659,15 @@ def render(document, output):
 
     figures = []
     for key, item in doc["figures"].items():
+        if doc["mission"] is None:
+            figure_label = {"missionsShipped": "Missions shipped",
+                            "bugsFixed": "Bugs fixed"}.get(key, label(key))
+            delta_text = (" (delta " + text(item["delta"]["display"]) + ")"
+                          if "delta" in item else "")
+            figures.append(fragment(
+                "run_figure", key=reading_key(key),
+                line=figure_label + ": " + field_value(item["value"], key) + delta_text))
+            continue
         delta = fragment("delta", key=reading_key(key), value=text(item["delta"]["display"])) \
             if "delta" in item else ""
         figures.append(fragment("figure", key=reading_key(key), label=label(key),
@@ -683,6 +707,70 @@ def render(document, output):
     }
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
+    if doc["mission"] is None:
+        def section(title, body):
+            return ('<h2><span class="k">' + title +
+                    '</span><span class="b"></span><span class="n"></span></h2>' + body)
+
+        waiting = doc["rightNow"].get("humanWaits", {}).get("value", {}).get("missions", [])
+        state_sources = doc["rightNow"].get("humanWaits", {}).get("sources", [])
+        states_by_id = {Path(source["path"]).parent.name: source["value"]
+                        for source in state_sources}
+        active = [source for source in state_sources
+                  if source["value"].get("stage") != "done"
+                  and Path(source["path"]).parent.name not in {row["mission"] for row in waiting}]
+        run_content = section("Shipped so far", '<ul class="stand">$figures</ul>')
+        if waiting:
+            wait_rows = []
+            for row in sorted(waiting, key=lambda row: (
+                    row["elapsedSeconds"] is None,
+                    -(row["elapsedSeconds"] or 0), row["mission"])):
+                token = row["requiredAction"]
+                action = {
+                    "DELEGATE_OR_ESCALATE": "assign a seat or escalate to the captain; do not bypass approval",
+                    "RECORD_START_OR_ESCALATE": "no start time recorded — establish it or escalate",
+                    "none": "answer the decision" if row["reason"] == "decision" else "review and approve the landing",
+                }.get(token, "action not recorded")
+                wait_rows.append(fragment(
+                    "wait_row", id=text(row["mission"]), token=text(token),
+                    title=text(states_by_id.get(row["mission"], {}).get("title") or "Title not recorded"),
+                    reason=text({"decision": "Awaiting a decision", "landing": "Awaiting a landing"}
+                                .get(row["reason"], "Reason not recorded")),
+                    age=("age not recorded" if row["elapsedSeconds"] is None else
+                         duration(row["elapsedSeconds"]) + " at collection"),
+                    action=text(action)))
+            run_content += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)))
+        if active:
+            run_content += section("In flight", "<ul>" + "".join(
+                "<li>" + text(source["value"].get("title") or Path(source["path"]).parent.name) +
+                ": " + text(source["value"].get("stage")) + "</li>" for source in active) + "</ul>")
+        run_content += '<ul class="stand">' + "".join(
+            fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
+            for key, item in doc["rightNow"].items()
+            if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
+        run_content += fragment("scope", count=text(len(doc["scope"])),
+                                ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
+        for part in re.split(r"(?=<h2)", original_main):
+            match = re.search(r'\$(flow|work|stages|gates|suites|decisions|answers|questions|feed)\b', part)
+            if match and doc.get(match[1]):
+                run_content += part.replace("$older", "").replace("$previous", "")
+        run_content += '<p><a href="standup.json">Data and provenance</a></p>$older$previous'
+        template = re.sub(r'<main class="col">.*?</main>',
+                          '<main class="col">' + run_content + '</main>', template, flags=re.DOTALL)
+        rail = re.search(r'  <div class="rail".*?<div class="fill"></div>.*?</div>',
+                         template, re.DOTALL)[0]
+        template = template.replace(rail, "").replace("</main>", "</main>\n" + rail)
+        template = template.replace('<div class="bar">LCARS standup</div>', '<div class="bar"></div>')
+        template = template.replace("</style>", """
+.stand{grid-template-columns:1fr}
+.stand li{font-size:15px;color:var(--text)}
+.figure-line{font-weight:600;color:var(--bright)}
+</style>""")
+        template = template.replace(".rail{grid-column:1;display:",
+                                    ".rail{grid-row:2;grid-column:1;display:")
+        template = template.replace(".rail{grid-column:1;flex-direction:row;",
+                                    ".rail{grid-row:auto;grid-column:1;flex-direction:row;")
     kinds = {"shipped": "ship", "screen_changed": "screen",
              "bug_fixed": "bug", "decided_alone": "call"}
     feed = doc.get("feed", [])

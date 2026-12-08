@@ -1,11 +1,14 @@
 """Run-wide standups through the real CLI, repository ledgers, JSON and HTML."""
 import base64
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 import unittest
 import uuid
 
@@ -78,16 +81,16 @@ class RunStandup(unittest.TestCase):
         (self.data / relative).write_text(
             "".join(json.dumps(entry) + "\n" for entry in entries))
 
-    def cli(self, *args):
+    def cli(self, *args, expected_returncode=0):
         result = subprocess.run(
             ["python3", ".git/lcars/test-skill/standup.py", *args],
             cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, expected_returncode, result.stderr)
         return result
 
-    def snapshot(self, *args):
-        self.cli(*args)
+    def snapshot(self, *args, expected_returncode=0):
+        self.cli(*args, expected_returncode=expected_returncode)
         latest = self.data / "standups/latest"
         raw = (latest / "standup.json").read_bytes()
         doc = json.loads(raw)
@@ -121,6 +124,153 @@ class RunStandup(unittest.TestCase):
         self.assertEqual(doc["scope"], ["active"])
         self.assertEqual(doc["figures"]["missionsShipped"]["value"], 0)
         self.assertEqual(raw, BASELINE.read_bytes())
+
+    def browser(self, width):
+        class QuietHandler(SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(QuietHandler, directory=str(self.data / "standups/latest")))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = subprocess.run(
+                ["node", "tests/lib/standup-browser.cjs",
+                 f"http://127.0.0.1:{server.server_port}/index.html",
+                 str(self.repo / f"chrome-{width}"), "-", str(width)],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_run_leads_with_shipped_waiting_and_in_flight_without_empty_sections(self):
+        self.save("missions/wait/state.json", {
+            "id": "wait", "title": "Local instrument", "stage": "implement",
+            "awaitingHuman": True})
+        self.snapshot("--run")
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(width)
+                self.assertEqual(metrics["reading"]["headings"][:3],
+                                 ["Shipped so far", "Waiting on a human", "In flight"])
+                self.assertNotIn("The goal", metrics["sections"])
+                self.assertNotIn("Work plan", metrics["sections"])
+                self.assertFalse(metrics["reading"]["railBeforeContent"])
+                self.assertGreaterEqual(metrics["reading"]["railTop"],
+                                        metrics["reading"]["firstHeadingTop"])
+                self.assertEqual(metrics["visibleText"].upper().count("LCARS STANDUP"), 0)
+        _, raw, _ = self.snapshot("--mission", "active")
+        self.assertEqual(raw, BASELINE.read_bytes())
+        self.assertIn("The goal", self.browser(320)["sections"])
+
+    def waiting_fixture(self):
+        for i in range(13):
+            self.save(f"missions/wait-{i:02}/state.json", {
+                "id": f"wait-{i:02}", "title": f"Recorded mission {i:02}",
+                "stage": "verify" if i == 1 else "implement",
+                "awaitingHuman": i != 1,
+                **({"humanWaitStartedAt": 1796552458.5} if i == 12 else
+                   {"humanWaitStartedAt": 1796599990} if i == 1 else {})})
+
+    def test_waiting_table_keeps_every_title_and_human_instruction_with_readable_ages(self):
+        self.waiting_fixture()
+        doc, _, page = self.snapshot("--run", expected_returncode=2)
+        waits = doc["rightNow"]["humanWaits"]
+        self.assertEqual(waits["value"]["waitingMissions"], 13)
+        self.assertTrue(waits["sources"])
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(width)
+                rows = metrics["reading"]["waits"]
+                self.assertEqual([row["id"] for row in rows],
+                                 ["wait-12", "wait-01"] +
+                                 [f"wait-{i:02}" for i in range(12) if i != 1])
+                for row in rows:
+                    i = int(row["id"].split("-")[1])
+                    self.assertEqual(len(row["cells"]), 4)
+                    self.assertIn(f"Recorded mission {i:02}", row["cells"][0])
+                    self.assertIn(row["id"], row["cells"][0])
+                    self.assertIn("Awaiting a landing" if i == 1 else "Awaiting a decision",
+                                  row["cells"][1])
+                    self.assertTrue(row["cells"][3])
+                self.assertEqual(rows[0]["duration"], "13h 12m")
+                self.assertEqual(rows[1]["duration"], "10s")
+                self.assertIn("assign a seat or escalate", rows[0]["cells"][3])
+                self.assertEqual(rows[0]["actionToken"], "DELEGATE_OR_ESCALATE")
+                self.assertIn("no start time recorded", rows[2]["cells"][3])
+                self.assertEqual(rows[2]["actionToken"], "RECORD_START_OR_ESCALATE")
+                self.assertTrue(all("age not recorded" in r["cells"][2] for r in rows[2:]))
+                for forbidden in ("Item 1", "DELEGATE_OR_ESCALATE",
+                                  "RECORD_START_OR_ESCALATE", "Elapsed seconds",
+                                  "Threshold seconds", "47541.5"):
+                    self.assertNotIn(forbidden, metrics["visibleText"])
+        self.assertIn('data-action="DELEGATE_OR_ESCALATE"', page)
+        shutil.rmtree(self.data / "missions")
+        self.cli("--render", ".git/lcars/standups/latest/standup.json")
+        self.assertEqual((self.data / "standups/latest/index.html").read_text(), page)
+
+    def test_scope_is_a_count_with_all_ids_in_a_closed_disclosure(self):
+        for i in range(39):
+            self.save(f"missions/extra-{i:02}/state.json", {"id": f"extra-{i:02}", "stage": "done"})
+        doc, _, _ = self.snapshot("--run")
+        self.assertEqual(len(doc["scope"]), 43)
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(width)
+                self.assertEqual(len(metrics["reading"]["scope"]), 1)
+                scope = metrics["reading"]["scope"][0]
+                self.assertIn("43 missions", scope["summary"])
+                self.assertFalse(scope["open"])
+                self.assertEqual(scope["ids"], doc["scope"])
+                self.assertNotIn("extra-00", metrics["visibleText"])
+                self.assertIn("not recorded", metrics["visibleText"])
+
+    def test_figure_label_value_and_delta_share_one_readable_element_and_provenance(self):
+        self.snapshot("--run")
+        doc, _, _ = self.snapshot("--run")
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                figures = self.browser(width)["reading"]["figures"]
+                shipped = next(f for f in figures if f["key"] == "missionsShipped")
+                self.assertEqual(shipped.get("line"), "Missions shipped: 3 (delta +0)")
+                self.assertTrue(all(f["fragments"] == 0 for f in figures))
+                self.assertTrue(all(f["provenance"] for f in figures))
+                self.assertTrue(all("\n" not in f["line"] for f in figures))
+        self.assertTrue(doc["figures"]["missionsShipped"]["sources"])
+        self.assertEqual(doc["figures"]["missionsShipped"]["delta"]["display"], "+0")
+
+    def test_pictures_remain_loaded_after_figures_and_waiting_table_at_both_widths(self):
+        self.waiting_fixture()
+        self.image()
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("screens/one.png", "new")])])
+        self.snapshot("--run", expected_returncode=2)
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(width)
+                self.assertEqual(len(metrics["srcs"]), 1)
+                self.assertTrue(metrics["srcs"][0]["loaded"])
+                self.assertTrue(metrics["reading"]["picturesAfterSummary"])
+                self.assertTrue(metrics["reading"]["picturesBelowTable"])
+                self.assertEqual(len(metrics["reading"]["waits"]), 13)
+
+    def test_unrecorded_titles_and_nested_recorded_durations_stay_honest_and_readable(self):
+        self.save("missions/wait/state.json", {
+            "id": "wait", "stage": "implement", "awaitingHuman": True,
+            "humanWaitStartedAt": "unknown"})
+        self.events("missions/active/events.jsonl", [
+            {"type": "screen_changed", "ts": 1796590100, "title": "Duration proof",
+             "detail": {"details": [{"elapsedSeconds": 47741.532776117325}]}}])
+        _, _, page = self.snapshot("--run")
+        metrics = self.browser(320)
+        self.assertIn("Title not recorded", metrics["reading"]["waits"][0]["cells"][0])
+        self.assertIn("age not recorded", metrics["reading"]["waits"][0]["cells"][2])
+        self.assertNotIn("Item 1", metrics["visibleText"])
+        self.assertNotIn("47741.532776117325", page)
+        self.assertIn("13h 15m", metrics["visibleText"])
 
     def image(self, name="screens/one.png", padding=0):
         path = self.data / "missions/active" / name

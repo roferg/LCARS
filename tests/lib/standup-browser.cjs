@@ -169,6 +169,40 @@ async function evaluate(expression) {
         .map(e => ({tag:e.tagName, class:e.className, text:e.textContent.trim().slice(0, 100),
           client:e.clientWidth, scroll:e.scrollWidth}));
       return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
+        reading: {
+          headings: [...document.querySelectorAll('main h2')].map(e => e.textContent.trim()),
+          railBeforeContent: !!(rail.compareDocumentPosition(document.querySelector('main h2')) &
+            Node.DOCUMENT_POSITION_FOLLOWING),
+          firstHeadingTop: document.querySelector('main h2').getBoundingClientRect().top,
+          railTop: rail.getBoundingClientRect().top,
+          waits: [...document.querySelectorAll('table[data-waits] tbody tr')].map(row => ({
+            id: row.dataset.mission,
+            actionToken: row.dataset.action,
+            cells: [...row.cells].map(cell => cell.innerText.trim()),
+            duration: row.querySelector('[data-duration]')?.textContent
+          })),
+          scope: [...document.querySelectorAll('details[data-scope]')].map(e => ({
+            summary: e.querySelector('summary').innerText,
+            open: e.open,
+            ids: [...e.querySelectorAll('li')].map(li => li.textContent.trim())
+          })),
+          figures: [...document.querySelectorAll('[data-figure]')].map(e => ({
+            key: e.dataset.figure,
+            line: e.querySelector('.figure-line')?.innerText,
+            fragments: e.querySelector('.figure-line')?.childElementCount,
+            provenance: !!e.querySelector('a[href="standup.json"]')
+          })),
+          picturesAfterSummary: [...document.images].every(image =>
+            !!(document.querySelector('[data-figure]').compareDocumentPosition(image) &
+              Node.DOCUMENT_POSITION_FOLLOWING) &&
+            (!document.querySelector('[data-waits]') ||
+             (document.querySelector('[data-waits]').compareDocumentPosition(image) &
+              Node.DOCUMENT_POSITION_FOLLOWING))),
+          picturesBelowTable: [...document.images].every(image =>
+            !document.querySelector('[data-waits]') ||
+            image.getBoundingClientRect().top >
+              document.querySelector('[data-waits]').getBoundingClientRect().bottom)
+        },
         visibleText: document.body.innerText, splitHeaderWords, splitBodyWords,
         contrast, unsupportedContrast, tableOverflow,
         fields: [...document.querySelectorAll('.fields dt')].map(e => ({

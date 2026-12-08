@@ -178,6 +178,23 @@ ul{margin:0 0 .5rem;padding-left:1.05rem;font-size:13.5px}li{margin-bottom:.4rem
 <!-- template:reading -->
 <li data-reading="$key">$label: <strong>$value</strong></li>
 <!-- /template:reading -->
+<!-- template:wait_table -->
+<div class="scroll"><table data-waits>
+<thead><tr><th>Mission</th><th>Why waiting</th><th>How long</th><th>What to do</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<!-- /template:wait_table -->
+<!-- template:wait_row -->
+<tr data-mission="$id" data-action="$token"><td><strong>$title</strong><br><small>$id</small></td><td>$reason</td><td>$age</td><td>$action</td></tr>
+<!-- /template:wait_row -->
+<!-- template:scope -->
+<details data-scope><summary>Scope (all repository Mission directories): $count missions</summary><ul>$ids</ul></details>
+<!-- /template:scope -->
+<!-- template:run_figure -->
+<li data-figure="$key"><span class="figure-line">$line</span> <a href="standup.json">Provenance</a></li>
+<!-- /template:run_figure -->
+<!-- template:run_reading -->
+<li data-reading="$key"><span class="figure-line">$label: $value</span></li>
+<!-- /template:run_reading -->
 <!-- template:label_scope -->Scope (all repository Mission directories)<!-- /template:label_scope -->
 <!-- template:label_chunksMerged -->Chunks merged (scoped recorded landings since run start)<!-- /template:label_chunksMerged -->
 <!-- template:link -->

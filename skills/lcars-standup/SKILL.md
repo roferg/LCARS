@@ -156,14 +156,27 @@ as an array. This freezes the evidence even when the live run advances.
 `mission: null` as their baseline selector; per-Mission JSON is unchanged.
 Run `scope` lists **all Mission directory names**, not just the autopilot scope
 map: carried work and logged bugs outside that map must not disappear. The page
-repeats this scope in Right now. These are repository-ledger totals, not a claim
-that every Mission was created or completed during the current run.
+shows the scope count with every ID inside a closed disclosure. These are
+repository-ledger totals, not a claim that every Mission was created or completed
+during the current run.
 
 Run shipped, bug-fixed and merged-ticket totals follow the same evidence rules
 as per-Mission totals below. No Missions, a missing state, or an incomplete stage
 record yields unknown totals, never invented zeroes. Run-wide human waits and
 shipment feed use all recorded states; Mission-specific goal, plan and flow are
 not synthesized into one fictional Mission.
+
+The run page leads with shipped figures, a single human-wait table when there
+are waits, and recorded in-flight Missions when present. It omits the Mission
+goal and empty sections; missing readings still say **not recorded**. Each
+figure reads as one label/value/delta line and retains its provenance link.
+Waiting rows use recorded state titles with secondary IDs (or **Title not
+recorded**), human reasons and instructions, and durations measured at collection.
+Known ages sort longest first, followed by unknown ages ordered by ID; unknown
+rows explicitly say **age not recorded**. Action tokens remain in row metadata
+and the frozen JSON, not reading text. Waiting Missions are not also presented
+as in flight. Pictures remain after these summaries and the table. Ornament
+follows content in reading order and moves below it on phones.
 
 Run questions come from `autopilot.json.questions`, an object keyed by question
 ID. The count is sourced to that ledger; each question carries its ID and the
