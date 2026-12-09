@@ -838,6 +838,161 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.config.read_text(), config_before)
 
+    def test_repair_work_order_preserves_all_other_bytes_and_restores_authority(self):
+        prefix = (
+            '{\r\n  "scope" : ["M0"], "engine":"copilot",\r\n'
+            '  "missions": {"M0":{"id":"m-order","delivered":true}},\r\n'
+            '  "drivers": {"m-order":{"pid":42}}, "tiers":{"M0":"T2"},\r\n'
+            '  "questions":{"q1":{"answer":"captain said café"}},\r\n'
+            '  "decisions":[{"workOrder":{"nested":"leave alone"}}],\r\n'
+            '  "workOrder"  : '
+        ).encode()
+        malformed = b'{"mergePolicy":"merge","scopeOfGrant":"M0","old":"discard"}'
+        suffix = (
+            ',\r\n  "testCommand":"true", "numberOne":{"enabled":false},\r\n'
+            '  "startedAt":1.234e+09, "chunking":{"approved":true},\r\n'
+            '  "delegates":{"s1":{"mission":"m-order"},"s2":{"closed":true}}\r\n}\r\n'
+        ).encode()
+        self.ap.write_bytes(prefix + malformed + suffix)
+        fields = self.home / "captain.work-order.json"
+        supplied = {"merge_policy": "wait", "id": "not-a-grant",
+                    "schema": "not-a-schema", "answers": {"permission": "this job"}}
+        fields.write_text(json.dumps(supplied))
+        record_before, config_before = fields.read_bytes(), self.config.read_bytes()
+        result = self.command("skills/lcars-eeh/ech.sh", "init",
+                              "--repair-work-order", "--work-order", fields)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        after = self.ap.read_bytes()
+        self.assertTrue(after.startswith(prefix), after)
+        self.assertTrue(after.endswith(suffix), after)
+        minted = json.loads(after[len(prefix):-len(suffix)])
+        self.assertEqual(json.loads(after)["workOrder"], minted)
+        self.assertTrue(minted["id"])
+        self.assertNotEqual(minted["id"], supplied["id"])
+        self.assertEqual(minted["merge_policy"], "wait")
+        self.assertEqual(minted["schema"], "lcars-work-order-v1")
+        self.assertEqual(minted["fields"], supplied)
+        self.assertNotIn("old", minted)
+        self.assertEqual((fields.read_bytes(), self.config.read_bytes()),
+                         (record_before, config_before))
+        self.assertIn(minted["id"], result.stdout)
+        self.assertIn("wait", result.stdout)
+        self.assertIn("preserved", result.stdout)
+        self.assertIn("byte-for-byte", result.stdout)
+        result = self.authority(mode="bind")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.authority()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_repair_work_order_refuses_to_reroll_existing_permission(self):
+        fields = self.home / "captain.work-order.json"
+        fields.write_text('{"merge_policy":"merge"}')
+        for extra in ({}, {"schema": "lcars-work-order-v1"},
+                      {"endedAt": 123}, {"schema": "future-v9"}):
+            with self.subTest(extra=extra):
+                data = self.order("wait")
+                data["workOrder"].update(extra)
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes(), self.state.read_bytes()
+                bound = (self.mission / "work-order.json").read_bytes()
+                result = self.command("skills/lcars-eeh/ech.sh", "init",
+                                      "--repair-work-order", "--work-order", fields)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("job-one", result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
+                self.assertEqual((self.mission / "work-order.json").read_bytes(), bound)
+
+    def test_repair_work_order_requires_explicit_saved_human_permission(self):
+        data = json.loads(self.ap.read_text())
+        data["workOrder"] = {"mergePolicy": "merge", "merge_policy": "merge"}
+        self.ap.write_text(json.dumps(data))
+        before = self.ap.read_bytes(), self.config.read_bytes()
+        fields = self.home / "captain.work-order.json"
+        for supplied in (None, {}, {"mergePolicy": "merge"},
+                         {"merge_policy": "auto"}, {"merge_policy": None},
+                         {"merge_policy": True}, {"merge_policy": []}, []):
+            with self.subTest(supplied=supplied):
+                args = []
+                if supplied is not None:
+                    fields.write_text(json.dumps(supplied))
+                    args = ["--work-order", fields]
+                result = self.command("skills/lcars-eeh/ech.sh", "init",
+                                      "--repair-work-order", *args)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                if supplied is None:
+                    self.assertIn("requires --work-order <record>", result.stdout)
+                else:
+                    self.assertIn("explicitly declare merge_policy: merge or wait",
+                                  result.stdout)
+                self.assertEqual((self.ap.read_bytes(), self.config.read_bytes()), before)
+        result = self.command("skills/lcars-eeh/ech.sh", "init", "--repair-work-order",
+                              "--work-order", self.home / "missing.json")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.ap.read_bytes(), self.config.read_bytes()), before)
+
+    def test_repair_work_order_adds_missing_permission_without_reformatting_history(self):
+        fields = self.home / "captain.work-order.json"
+        fields.write_text('{"merge_policy":"merge"}')
+        for prefix, suffix in (
+                (b'{"missions" : {"M0":{"id":"m-order"}},\n'
+                 b' "questions":{"escaped":"quote: \\" and brace: }"},'
+                 b' "decisions":[{"workOrder":{"id":"nested"}}]\r\n ', b'}\r\n'),
+                (b'{ \r\n\t', b'} \n')):
+            with self.subTest(prefix=prefix):
+                self.ap.write_bytes(prefix + suffix)
+                previous = json.loads(self.ap.read_bytes())
+                result = self.command("skills/lcars-eeh/ech.sh", "init",
+                                      "--repair-work-order", "--work-order", fields)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                after = self.ap.read_bytes()
+                self.assertTrue(after.startswith(prefix), after)
+                self.assertTrue(after.endswith(suffix), after)
+                repaired = json.loads(after)
+                minted = repaired.pop("workOrder")
+                self.assertEqual(repaired, previous)
+                self.assertEqual(minted["merge_policy"], "merge")
+                self.assertEqual(minted["schema"], "lcars-work-order-v1")
+                self.assertTrue(minted["id"])
+        self.ap.unlink()
+        result = self.command("skills/lcars-eeh/ech.sh", "init",
+                              "--repair-work-order", "--work-order", fields)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.ap.exists(), "repair created a new job")
+
+    def test_missing_or_malformed_permission_names_surgical_repair_before_reset(self):
+        for malformed in ("absent", None, [], {}, {"id": ""},
+                          {"mergePolicy": "merge"}, {"id": "old", "merge_policy": "auto"}):
+            with self.subTest(malformed=malformed):
+                data = json.loads(self.ap.read_text())
+                if malformed == "absent":
+                    data.pop("workOrder", None)
+                else:
+                    data["workOrder"] = malformed
+                self.ap.write_text(json.dumps(data))
+                before = self.ap.read_bytes()
+                result = self.authority()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                surgical = "lcars-ech init --repair-work-order --work-order <record>"
+                destructive = "lcars-ech init --spec <spec> --work-order <record> --force"
+                self.assertIn(surgical, result.stdout)
+                self.assertLess(result.stdout.index(surgical),
+                                result.stdout.index(destructive))
+                self.assertIn("genuinely new job", result.stdout)
+                self.assertEqual(self.ap.read_bytes(), before)
+
+    def test_repair_work_order_cannot_revive_an_expired_malformed_grant(self):
+        data = json.loads(self.ap.read_text())
+        data["workOrder"] = {"id": "ended-job", "mergePolicy": "merge", "endedAt": 123}
+        self.ap.write_text(json.dumps(data))
+        before = self.ap.read_bytes()
+        fields = self.home / "captain.work-order.json"
+        fields.write_text('{"merge_policy":"merge"}')
+        result = self.command("skills/lcars-eeh/ech.sh", "init",
+                              "--repair-work-order", "--work-order", fields)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("permission has expired", result.stdout)
+        self.assertEqual(self.ap.read_bytes(), before)
+
     def test_permission_cannot_be_self_granted_with_record(self):
         self.order("wait")
         before = self.ap.read_text()

@@ -324,10 +324,20 @@ order adds no output.
 The marker is diagnostic, not an additional permission gate: an otherwise valid
 markerless record keeps its authority. A pre-authority record without an `id`
 still refuses; this is not a missing grant, and the refusal does not change or
-lose the saved record. Back up the job record before re-minting: use the captain's
-own saved `lcars brief` answers as `<record>` with
+lose the saved record. Repair missing or malformed permission using the captain's
+own saved `lcars brief` answers as `<record>`:
+`lcars-ech init --repair-work-order --work-order <record>`.
+This mints a fresh id and schema with the supplied record's explicit
+`merge_policy: merge|wait`, replacing only `workOrder`. Every other byte of the
+job record is preserved, including Mission history, tiers, questions, decisions
+and delegate records. It prints the new permission and what was preserved,
+requires an existing job and the supplied record, and refuses an already valid
+or expired grant. It needs no `--spec` and does not run setup/preflight.
+Mission bindings and every other authority gate remain unchanged.
+
+For a genuinely new job only, use
 `lcars-ech init --spec <spec> --work-order <record> --force`.
-This resets the job record; it is not an in-place migration.
+That resets the entire job record; take a backup first.
 
 1. Run § 1's collector and read the brief — where LCARS lives, whether the
    install is in sync, what is already in this repo.

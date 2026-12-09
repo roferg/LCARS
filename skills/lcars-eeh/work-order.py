@@ -1,5 +1,6 @@
 """The job's permission, never a repo preference or an inferred prose grant."""
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -22,13 +23,75 @@ def active_order(mission):
     return recorded_order(mission.parent.parent / "autopilot.json")
 
 
+def repair_order(path, order):
+    source = path.read_bytes().decode("utf-8")
+    record = json.loads(source)
+    if not isinstance(record, dict):
+        raise ValueError(f"{path} must contain an object")
+    existing = record.get("workOrder")
+    if (isinstance(existing, dict) and existing.get("id")
+            and existing.get("merge_policy") in ("merge", "wait")):
+        raise ValueError(f"workOrder {existing['id']} already has valid permission; "
+                         "refusing to re-mint it")
+    if isinstance(existing, dict) and existing.get("endedAt"):
+        raise ValueError("this job has ended; its work order permission has expired")
+    decoder = json.JSONDecoder()
+    cursor = source.index("{") + 1
+    spans = []
+
+    def skip_space(index):
+        while source[index] in " \t\r\n":
+            index += 1
+        return index
+
+    # Decode top-level values for their spans; never re-serialize the job history.
+    while True:
+        cursor = skip_space(cursor)
+        if source[cursor] == "}":
+            break
+        key, cursor = decoder.raw_decode(source, cursor)
+        cursor = skip_space(cursor)
+        start = skip_space(cursor + 1)
+        _, end = decoder.raw_decode(source, start)
+        if key == "workOrder":
+            spans.append((start, end))
+        cursor = skip_space(end)
+        if source[cursor] == ",":
+            cursor += 1
+        else:
+            break
+    if len(spans) > 1:
+        raise ValueError("repair refuses duplicate workOrder keys")
+    permission = json.dumps(order)
+    replacement = permission
+    if spans:
+        start, end = spans[0]
+    else:
+        start = end = cursor
+        replacement = (", " if record else "") + '"workOrder": ' + replacement
+    updated = (source[:start] + replacement + source[end:]).encode("utf-8")
+    target = path.with_name(path.name + f".tmp.{os.getpid()}")
+    try:
+        target.write_bytes(updated)
+        os.chmod(target, path.stat().st_mode)
+        os.replace(target, path)
+    finally:
+        target.unlink(missing_ok=True)
+    print("Repaired workOrder: " + permission)
+    print("preserved every other byte in autopilot.json byte-for-byte; "
+          "no job history was reset.")
+
+
 def recorded_order(path):
     record = read(path)
     order = record.get("workOrder")
     marker = (json.dumps(order["schema"]) if isinstance(order, dict) and "schema" in order
               else "<missing>")
     recovery = (f'Expected workOrder.schema="{WORK_ORDER_SCHEMA}"; found {marker}. '
-                "Record permission with `lcars-ech init --spec <spec> --work-order <record> "
+                "Repair only workOrder with `lcars-ech init --repair-work-order "
+                "--work-order <record>`; every other byte is preserved. "
+                "For a genuinely new job only, use "
+                "`lcars-ech init --spec <spec> --work-order <record> "
                 "--force`. Re-minting resets the job record; take a backup first.")
     if "workOrder" not in record:
         raise ValueError("no workOrder key; no work order permission recorded for this job. "
@@ -40,7 +103,7 @@ def recorded_order(path):
                          "answers from `lcars brief` as <record> to re-mint through init. "
                          + recovery)
     if not isinstance(order, dict) or not order.get("id"):
-        raise ValueError("no work order permission recorded for this job")
+        raise ValueError("no work order permission recorded for this job. " + recovery)
     if order.get("endedAt"):
         raise ValueError("this job has ended; its work order permission has expired")
     if order.get("merge_policy") not in ("merge", "wait"):
@@ -145,7 +208,9 @@ def check(action, mission, caller):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "status":
+        if sys.argv[1] == "repair":
+            repair_order(Path(sys.argv[2]), json.loads(sys.argv[3]))
+        elif sys.argv[1] == "status":
             recorded_order(Path(sys.argv[2]))
         elif sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))

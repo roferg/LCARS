@@ -174,6 +174,9 @@ usage() {
        [--work-order <fields.work-order.json>]
                        write .git/lcars/autopilot.json (refuses to overwrite without --force)
                        ...and then runs `preflight`, below, while you are still here
+  init --repair-work-order --work-order <fields.work-order.json>
+                       repair missing/malformed workOrder only; preserve all other bytes
+                       refuses an existing valid grant; no --spec or preflight needed
   preflight            the ONE round of setup questions, each with a RECOMMENDED
                        default so "yes" answers the block. With NO terminal it never
                        waits: it prints what it would have asked and the value it
@@ -3805,7 +3808,7 @@ cmd_preflight() {
 # init
 # ==========================================================================
 cmd_init() {
-  local spec="" scope="" engine="" deadline="" force=0 work_order=""
+  local spec="" scope="" engine="" deadline="" force=0 work_order="" repair=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --spec)       spec="${2:-}"; shift 2 ;;
@@ -3817,12 +3820,16 @@ cmd_init() {
       --deadline)   deadline="${2:-}"; shift 2 ;;
       --deadline=*) deadline="${1#--deadline=}"; shift ;;
       --force)      force=1; shift ;;
+      --repair-work-order) repair=1; shift ;;
       --work-order) work_order="${2:-}"; shift 2 ;;
       --work-order=*) work_order="${1#--work-order=}"; shift ;;
       *)            die "init: unknown argument: $1" ;;
     esac
   done
-  [ -n "$spec" ] || die "init: --spec <path|url> is required (the spec is the source of truth for scope)."
+  [ "$repair" = 1 ] || [ -n "$spec" ] || die "init: --spec <path|url> is required (the spec is the source of truth for scope)."
+  if [ "$repair" = 1 ] && [ -z "$work_order" ]; then
+    die "init --repair-work-order requires --work-order <record>; use the captain's saved lcars brief answers."
+  fi
   local order_record=""
   if [ -n "$work_order" ]; then
     order_record="$("$PY" - "$work_order" <<'PYORDER'
@@ -3839,6 +3846,11 @@ except (OSError, ValueError) as exc:
     sys.exit(1)
 PYORDER
 )" || return 1
+  fi
+
+  if [ "$repair" = 1 ]; then
+    "$PY" "$SELF_DIR/work-order.py" repair "$APJSON" "$order_record"
+    return $?
   fi
 
   if [ -f "$APJSON" ] && [ "$force" != 1 ]; then
