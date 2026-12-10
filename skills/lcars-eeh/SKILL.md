@@ -361,6 +361,31 @@ installed**. The command starts the timerless watcher instead and prints
 Full Disk Access for the writing terminal/process. A refusal or timeout is not
 installation success; there is no need to manufacture CPU load to diagnose it.
 
+`stalled` keeps its existing stdout report and exit status 0. When Missions
+need attention it also sends **one concise summary** through
+`LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per
+Mission. The existing Mission-count footer comes first, followed by the most
+urgent Mission's current Stage, oldest known witness timestamp and elapsed age,
+and its **verbatim report headline, extra witness (if any), and cure**.
+Urgency is FAILED attempt first, then interrupted dead-lock, then unclaimed
+exited driver; ties use the oldest known witness, then Mission ID. ISO timestamps
+with time zones and epoch seconds are supported. Missing/unreadable timestamps
+mean unknown age; future timestamps also have unknown elapsed age.
+The ping does not repeat every Mission or the delegate diagnostics; those stay
+in the full log. Commands are never truncated to squeeze them into a message.
+An exceptionally long recorded failure reason or custom command can still
+exceed a provider's message limit.
+Its structured Mission witnesses, not the changing age or report clock,
+are remembered in `.git/lcars/autopilot/stalled-notifications.json`. A new or
+changed stall alerts immediately; an unchanged set is quiet for **24 hours**.
+A summary resets that quiet period for all currently stalled Missions, including
+those not selected for its body. Recovery removes
+the recovered entries without a ping, so the same Mission can alert if it stalls
+again. With no stalled Missions there is no ping; delegate diagnostics remain
+in the report unchanged.
+Delivery/tracking errors are explicit on stderr without suppressing the report
+or changing its exit status. A failed hook is retried on the next heartbeat.
+
 `lcars-ech record delegates.*` is deliberately refused, including `.pid` and
 `.log`. A seat's lifecycle record and its `OPEN` marker have one writer:
 `delegate` / `delegate close`. There is currently **no supported per-seat

@@ -5103,6 +5103,8 @@ cmd_waiter() {
 # advancing, and a human promising to look is not a mission being advanced.
 cmd_stalled() {
   require_state
+  local stall_count="" stall_excerpt stall_priority
+  local -a stall_signatures=()
   local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed
   local headline extra cure cands tab
   tab="$(printf '\t')"
@@ -5154,7 +5156,7 @@ cmd_stalled() {
 
     # --- ONE MISSION, ONE HEADLINE: the best witness it has, and the cure that
     # actually silences THAT line.
-    headline=""; extra=""; cure=""
+    headline=""; extra=""; cure=""; fat=""
     if [ -n "$f" ]; then
       IFS="$tab" read -r fstage fat fwhy <<SF_EOF
 $f
@@ -5181,6 +5183,17 @@ SF_EOF
       extra="  ⚠ its drive lock is still held by pid $lockpid, which is DEAD — that attempt was interrupted rather than finished."
     fi
     n=$((n + 1))
+    stall_excerpt="$headline"
+    [ -n "$extra" ] && stall_excerpt="$stall_excerpt
+$extra"
+    stall_excerpt="$stall_excerpt
+$cure"
+    # Alert urgency is independent of which witness supplied the log headline.
+    if [ -n "$f" ]; then stall_priority=1
+    elif [ -n "$lockpid" ]; then stall_priority=2
+    else stall_priority=3
+    fi
+    stall_signatures+=("$m" "$stage" "$f" "$exited" "$unclaimed" "$lockpid" "$(ap_j "drivers.$m.exitCode")" "$stall_priority" "$fat" "$stall_excerpt")
     printf '%s\n' "$headline"
     [ -n "$extra" ] && printf '%s\n' "$extra"
     printf '%s\n' "$cure"
@@ -5191,8 +5204,9 @@ SF_EOF
     # a tester ran it against a FAILED AND IDLE line and watched the line print
     # again unchanged: that command silences the STALLED lane only. Each line
     # above now carries its own cure, so this says how many and gets out of the way.
-    printf '%s mission(s) need attention — each line above names what clears it. Run `%s next` for the step.\n' \
+    printf -v stall_count '%s mission(s) need attention — each line above names what clears it. Run `%s next` for the step.\n' \
       "$n" "$SELF_CMD"
+    printf '%s' "$stall_count"
   fi
 
   # --- AND NOW THE DELEGATES (S351). The same rule as the missions above and
@@ -5387,6 +5401,10 @@ DELEGATE_SILENCE_EOF
     printf '%s delegate(s) are GOING IN CIRCLES — each line above quotes the work that repeated and names the next action; this is a repetition signal, not a verdict.\n' "$dc"
     printf '  AND ITS LIMIT, PLAINLY: this lane keys on the delegate reporting THE SAME WORK in the same words, and on those repeats being CONSECUTIVE. Two shapes are therefore not named here. A delegate that loops while REWORDING each beat is NOT caught here — nothing this product records would show it. Nor is a loop that ALTERNATES between two or more different reports ("gate red" / "reverting, trying the same fix again", round and round): one beat of different work restarts the tally, so only a cycle of length ONE ever reaches the threshold, and a single filler beat between repeats is enough to hide a real loop. BEATING BUT NOT MOVING is the other half of this defence and fires on both of those shapes while the step is not climbing, and your own read of its artifacts is the half neither lane can do.\n'
   fi
+  printf '%s' "${stall_count%$'\n'}" | "$PY" "$SELF_DIR/stalled-notify.py" \
+    "$APDIR/stalled-notifications.json" "$NOTIFY_BIN" "$CFG" "$(now)" \
+    ${stall_signatures[@]+"${stall_signatures[@]}"} \
+    || printf 'lcars ech: stalled notification tracking failed\n' >&2
   return 0
 }
 

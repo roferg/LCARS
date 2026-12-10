@@ -43,6 +43,10 @@
 # Usage: bash tests/lcars-ech.test.sh
 set -uo pipefail
 
+if [ "${LCARS_ECH_STALLED_ONLY:-0}" = 1 ]; then
+  exec python3 tests/lib/ech-stalled.test.py "$@"
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${LCARS_ECH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/ech.sh}"
@@ -6517,5 +6521,6 @@ do
 done
 
 echo
+check "stalled notification behavior" "python3 '$DIR/lib/ech-stalled.test.py'"
 echo "=== lcars-ech: $pass passed, $fail failed ==="
 [ "$fail" -eq 0 ]
