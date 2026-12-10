@@ -32,6 +32,7 @@
 # no-op ticket) has nothing to verify and folds exactly as before.
 #
 # Usage: bash tests/resolve-logs-fold-verify.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,9 +43,9 @@ ok()  { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 
-TMPROOT="$(mktemp -d)"
-LIB="$(mktemp)"
-trap 'rm -rf "$TMPROOT" "$LIB"' EXIT
+test_temp_dir TMPROOT
+test_temp_file LIB
+trap 'test_cleanup "$TMPROOT"; rm -f "$LIB"' EXIT
 
 sed -n '/^child_recorded_a_commit() {/,/^}/p' "$SRC" >"$LIB"
 sed -n '/^child_fix_on_branch() {/,/^}/p'     "$SRC" >>"$LIB"

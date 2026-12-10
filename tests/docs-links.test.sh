@@ -26,6 +26,7 @@
 # this guard was 1379.
 #
 # Pure-local, no network, no model. Runs in well under a second.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -485,7 +486,7 @@ cite_out="$(docs_guard cited vision.md 2>&1)"; cite_rc=$?
   || bad "vision.md: uncited numbers — $(printf '%s' "$cite_out" | tr '\n' '|')"
 
 # ── 8. POSITIVE CONTROLS — prove the checks can actually go red ────────────
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+test_temp_dir TMP; trap 'test_cleanup "$TMP"' EXIT
 printf 'see [the ledger](bugs.md)\n' >"$TMP/broken.md"
 if [ -e "$REPO_ROOT/$(md_targets "$TMP/broken.md")" ]; then
   bad "control: a link to a non-existent file was not detected as missing"

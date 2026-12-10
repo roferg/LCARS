@@ -11,12 +11,13 @@
 #
 # OFFLINE + FREE: pure string classification. Extract the classifier functions
 # out of run.sh into a temp lib and source them (the red-gate-preflight pattern).
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
@@ -25,7 +26,7 @@ bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 # --- extract the classifier functions into a sourceable lib -----------------
 # red_gate_compile_failure delegates to red_gate_resolution_failure, so BOTH
 # must be present; rg_signature backs all three detectors.
-LIB="$(mktemp "$TMPROOT/lib.XXXX")"
+test_temp_file LIB "$TMPROOT/lib.XXXX"
 sed -n '/^rg_signature() {/,/^}/p'                "$SCRIPT" >"$LIB"
 sed -n '/^red_gate_compile_failure() {/,/^}/p'    "$SCRIPT" >>"$LIB"
 sed -n '/^red_gate_resolution_failure() {/,/^}/p' "$SCRIPT" >>"$LIB"

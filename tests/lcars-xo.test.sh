@@ -49,6 +49,7 @@
 #
 # Usage: bash tests/lcars-xo.test.sh          # alone — see the warning above
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,7 +59,7 @@ UPDATE="$REPO_ROOT/skills/lcars-update/update.sh"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 # THE TEARDOWN KILLS WHAT THIS SUITE STARTED, from the EXIT trap and not only
 # inline: an inline kill is skipped on every abnormal exit, which is how a suite
 # leaves background processes behind when it is interrupted.
@@ -73,7 +74,7 @@ stop_probes() {
 }
 xo_test_teardown() {
   stop_probes
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap xo_test_teardown EXIT
 

@@ -25,14 +25,15 @@
 #
 # ZERO worker spend by construction: nothing here spawns a worker, and the legs
 # that could run under a PATH shim with COUNTING fakes plus the SPEND FUSE.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 EV="$REPO_ROOT/skills/lcars-init/establish-vision.sh"
 COMMON="$REPO_ROOT/skills/lcars-init/lcars-common.sh"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }

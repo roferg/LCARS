@@ -57,6 +57,7 @@
 #  10. zero model spend, pinned by a PATH shim faking BOTH binaries.
 #
 # Usage: bash tests/refusal-cure.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -73,10 +74,10 @@ command -v node >/dev/null 2>&1 || { printf 'refusal-cure: node is required\n' >
 # command substitution, so anything they assign to a shell variable dies with
 # that subshell and the throwaway repos leak into $TMPDIR — which is exactly
 # what corrupts a later measurement (gate-scope learned this the hard way).
-BASEFILE="$(mktemp "${TMPDIR:-/tmp}/lcars-refusalcure-bases.XXXXXX")"
+test_temp_file BASEFILE "${TMPDIR:-/tmp}/lcars-refusalcure-bases.XXXXXX"
 cleanup() {
   local b
-  while IFS= read -r b; do [ -n "$b" ] && rm -rf "$b"; done <"$BASEFILE"
+  while IFS= read -r b; do [ -n "$b" ] && test_cleanup "$b"; done <"$BASEFILE"
   rm -f "$BASEFILE"
 }
 trap cleanup EXIT

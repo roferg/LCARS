@@ -15,6 +15,7 @@
 # LCARS_WEB_DIR, LCARS_SERVE_PORT — the env names are intentionally unchanged).
 #
 # Usage: bash tests/lcars-viewscreen.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 # qgrep: drain stdin fully before grepping (see host-adapter.test.sh) so a piped
@@ -47,14 +48,14 @@ WEB_DIR="$REPO_ROOT/web"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 SERVER_PID=""
 cleanup() {
   if [ -n "$SERVER_PID" ]; then
     kill "$SERVER_PID" 2>/dev/null
     wait "$SERVER_PID" 2>/dev/null   # reap quietly (no job-control "Terminated")
   fi
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap cleanup EXIT
 

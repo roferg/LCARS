@@ -17,6 +17,7 @@
 # Safe to run directly. Do NOT route through tests/run.sh.
 #
 # Usage: bash tests/red-gate-hint.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +28,7 @@ ok()  { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 
 # --- extract the pure helper(s) under test (mirror lcars-worker-hang.test.sh) --
-LIB="$(mktemp)"; trap 'rm -f "$LIB"' EXIT
+test_temp_file LIB; trap 'rm -f "$LIB"' EXIT
 sed -n '/^unresolved_imports_in_output() {/,/^}/p' "$RUN_SH" >"$LIB"
 sed -n '/^red_gate_resolution_failure() {/,/^}/p'  "$RUN_SH" >>"$LIB"
 sed -n '/^unresolved_specifier_triage() {/,/^}/p'  "$RUN_SH" >>"$LIB"
@@ -89,7 +90,7 @@ fi
 # === F. S111 specifier triage: exists→path verdict, absent→stub verdict ======
 # (five identical live bounces: the worker kept choosing stub-vs-path wrong;
 # the harness now states the verdict per specifier.)
-TRROOT="$(mktemp -d)"; trap 'rm -f "$LIB"; rm -rf "$TRROOT"' EXIT
+test_temp_dir TRROOT; trap 'rm -f "$LIB"; test_cleanup "$TRROOT"' EXIT
 mkdir -p "$TRROOT/src/components/Toolbar" "$TRROOT/src/state" "$TRROOT/node_modules/junk"
 printf 'x\n' > "$TRROOT/src/components/Toolbar/Toolbar.tsx"
 printf 'x\n' > "$TRROOT/node_modules/junk/useTheme.ts"   # must be ignored

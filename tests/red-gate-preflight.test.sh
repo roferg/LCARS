@@ -14,19 +14,20 @@
 # (The old Part B — red_gate_ok's rc-3 triage inside impl-save-tests — is gone
 # WITH impl-save-tests: fail-first is proven post-hoc by the flip-flop gate now.)
 # Zero tokens: fake testCommands + a recording stub worker. Safe to run directly.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 
 # === Part A: env-failure signature covers npx's no-binary phrasing ==========
-LIB="$(mktemp "$TMPROOT/lib.XXXX")"
+test_temp_file LIB "$TMPROOT/lib.XXXX"
 sed -n '/^rg_signature() {/,/^}/p' "$SCRIPT" >"$LIB"
 sed -n '/^red_gate_env_failure() {/,/^}/p' "$SCRIPT" >>"$LIB"
 # shellcheck source=/dev/null

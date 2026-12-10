@@ -13,6 +13,7 @@
 #   • red-gate-resolution-detect-test → red_gate_resolution_failure (regression)
 #
 # OFFLINE + FREE: both worker CLIs are PATH shims; no models or network.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -240,7 +241,7 @@ echo "S192 — make's own runner-absent diagnostics are ENV failures (REAL make,
 
 MKROOT="$REPO_ROOT/.s407/classify-make-$$"
 mkdir -p "$MKROOT"
-trap 'rm -rf "$MKROOT"' EXIT
+trap 'test_cleanup "$MKROOT"' EXIT
 
 mk_run() { # make-bin  case-name  makefile-content ('' = no Makefile) → REAL bytes
   local mkbin="$1" name="$2" content="$3" d="$MKROOT/$2"
@@ -354,7 +355,7 @@ echo
 echo "S407 — real Implement invocation, retry and park (offline CLI shims)"
 FIXTURE="$REPO_ROOT/.s407/classify-fixture-$$"
 mkdir -p "$FIXTURE/bin" "$FIXTURE/scratch"
-trap 'rm -rf "$FIXTURE" "$MKROOT"' EXIT
+trap 'test_cleanup "$FIXTURE" "$MKROOT"' EXIT
 cat >"$FIXTURE/bin/claude" <<'SH'
 #!/usr/bin/env bash
 model=""

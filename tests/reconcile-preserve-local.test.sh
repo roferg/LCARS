@@ -41,6 +41,7 @@
 # ZERO tokens. Safe to run directly. Do NOT route through tests/run.sh.
 #
 # Usage: bash tests/reconcile-preserve-local.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,9 +52,9 @@ ok()  { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 
-TMPROOT="$(mktemp -d)"
-LIB="$(mktemp)"
-trap 'rm -rf "$TMPROOT" "$LIB"' EXIT
+test_temp_dir TMPROOT
+test_temp_file LIB
+trap 'test_cleanup "$TMPROOT"; rm -f "$LIB"' EXIT
 
 sed -n '/^reconcile_unpushed_count() {/,/^}/p'      "$RUN_SH" >"$LIB"
 sed -n '/^reconcile_unpushed_work_count() {/,/^}/p' "$RUN_SH" >>"$LIB"

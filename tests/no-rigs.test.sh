@@ -79,6 +79,7 @@
 #
 #   bash tests/no-rigs.test.sh
 #
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -331,7 +332,7 @@ done
 # a gate that simply refuses everything cannot pass this section.
 echo
 echo "-- section 3: CONTROL — the gate goes RED on a planted rig, GREEN when it's gone --"
-CTL="$(mktemp -d "${TMPDIR:-/tmp}/lcars-no-rigs-control.XXXXXX")"
+test_temp_dir CTL "${TMPDIR:-/tmp}/lcars-no-rigs-control.XXXXXX"
 # Section 5's decoy lives in the THROWAWAY repo, never in the repo this gate
 # guards. It used to be written to $REPO_ROOT/tests/ and removed by this
 # trap, which covers a normal exit, SIGINT and SIGTERM — but not SIGKILL,
@@ -339,7 +340,7 @@ CTL="$(mktemp -d "${TMPDIR:-/tmp}/lcars-no-rigs-control.XXXXXX")"
 # that `git add -A` would commit and tests/run.sh would then execute. A gate
 # does not get to write into the thing it is guarding.
 DECOY="$CTL/tests/zz-no-rigs-control-decoy.test.sh"
-cleanup() { [ -n "${CTL:-}" ] && rm -rf "$CTL"; }
+cleanup() { [ -n "${CTL:-}" ] && test_cleanup "$CTL"; }
 trap cleanup EXIT
 
 git -C "$CTL" init -q 2>/dev/null
@@ -920,8 +921,12 @@ fi
 echo
 echo "-- section 6: the MANIFEST's exercised/unused labels match the shipped suites --"
 names_it() { # tests/lib/<rest> -> 0 if some suite (not this one) names it
-  grep -lF "lib/${1#tests/lib/}" "$REPO_ROOT"/tests/*.test.sh 2>/dev/null \
-    | grep -v '/no-rigs\.test\.sh$' | grep -q .
+  local matches
+  # Shared cleanup is named by most suites: drain all matches before testing,
+  # or grep -q closes the pipe early and pipefail mistakes SIGPIPE for absence.
+  matches="$(grep -lF "lib/${1#tests/lib/}" "$REPO_ROOT"/tests/*.test.sh 2>/dev/null \
+    | grep -v '/no-rigs\.test\.sh$')"
+  [ -n "$matches" ]
 }
 n_ex=0; n_un=0
 while read -r m_mode m_path m_status m_note; do

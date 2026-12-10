@@ -41,6 +41,7 @@
 # and `copilot`) to PATH and asserts at the end that the shim log is empty.
 #
 # Usage: bash tests/lcars-ech.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 if [ "${LCARS_ECH_STALLED_ONLY:-0}" = 1 ]; then
@@ -53,7 +54,7 @@ SCRIPT="${LCARS_ECH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/ech.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 
 # Every background process this suite (or the driver) starts is recorded so
 # teardown can find it — S208/S209: a leaky suite left four daemons per run.
@@ -72,7 +73,7 @@ teardown() {
       kill -9 "$p" 2>/dev/null || true
     done
   done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 

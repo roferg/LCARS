@@ -32,12 +32,13 @@
 #
 # Usage: bash tests/stage-failure-name.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../skills/lcars-run/run.sh"
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcars-sfn.XXXXXX")"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT "${TMPDIR:-/tmp}/lcars-sfn.XXXXXX"
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 pass=0; fail=0
 check() { # <name> <shell-expr>

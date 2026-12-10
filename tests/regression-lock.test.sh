@@ -45,6 +45,7 @@
 #
 # Usage: bash tests/regression-lock.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -55,8 +56,8 @@ PLAN_MD="$REPO_ROOT/skills/lcars-run/stages/plan.md"
 # generic name, so point the cli id at the claude adapter for the whole suite —
 # the same arrangement tests/lcars-context.test.sh uses.
 export LCARS_WORKER_CLI="${LCARS_WORKER_CLI:-claude}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }

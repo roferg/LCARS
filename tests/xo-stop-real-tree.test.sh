@@ -48,17 +48,18 @@
 #
 # Usage: bash tests/xo-stop-real-tree.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 XO="$REPO_ROOT/skills/lcars-xo/xo.sh"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 KILLME=""
 cleanup() {
   for p in $KILLME; do kill -9 "$p" 2>/dev/null || true; done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap cleanup EXIT
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }

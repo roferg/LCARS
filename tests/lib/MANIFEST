@@ -26,6 +26,9 @@
 100644 tests/lib/MANIFEST                           doc        this file — the allow-list itself
 100644 tests/lib/README.md                          doc        what lives here, and the equipment-vs-rig line
 100644 tests/lib/cage.py                            exercised  harness, lcars-eeh, lcars-xo-observe/-press/-phone/-evidence/-render-gate
+100644 tests/lib/temp.sh                            exercised  shared checked allocation and EXIT cleanup for shell suites
+100644 tests/lib/temp_guard.py                      exercised  temp-safety — fail-closed cleanup and Git-preserving fixture pruning
+100644 tests/lib/temp-safety.test.py                exercised  temp-safety — disposable repository survival and shell EXIT probes
 100644 tests/lib/runway-hygiene.py                  exercised  runway-hygiene — checkout, replay, and load-policy controls with default mutations
 100644 tests/lib/runway-hygiene-mutations.py        exercised  runway-hygiene — default-on known-broken checkout, chain, and two-way load controls
 100644 tests/lib/chunk-handoff-mutations.py         exercised  chunk-handoff — broken variants for the hand-off controls

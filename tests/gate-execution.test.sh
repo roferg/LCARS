@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # S321: real proof gates and paste-back commands, never fabricated runner output.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="${LCARS_RUN_SCRIPT:-$ROOT/skills/lcars-run/run.sh}"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/lcars-gate-execution.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+test_temp_dir TMP "${TMPDIR:-/tmp}/lcars-gate-execution.XXXXXX"
+trap 'test_cleanup "$TMP"' EXIT
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "  ok   $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }

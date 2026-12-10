@@ -27,6 +27,7 @@
 #
 # Usage: bash tests/lcars-research-failure.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -35,8 +36,8 @@ SCRIPT="$REPO_ROOT/skills/lcars-run/run.sh"
 ADAPTER="$REPO_ROOT/skills/lcars-run/worker-adapter.sh"
 STATUS="$REPO_ROOT/skills/lcars-status/status.sh"
 PY="${LCARS_PYTHON_BIN:-python3}"
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcars-rfail.XXXXXX")"
-trap "${KEEP_TMP:+:} rm -rf \"\$TMPROOT\"" EXIT
+test_temp_dir TMPROOT "${TMPDIR:-/tmp}/lcars-rfail.XXXXXX"
+trap "${KEEP_TMP:+:} test_cleanup \"\$TMPROOT\"" EXIT
 
 pass=0; fail=0
 check() { # <name> <shell-expr>

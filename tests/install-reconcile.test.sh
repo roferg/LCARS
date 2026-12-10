@@ -40,6 +40,7 @@
 # byte written to a shell profile fails this suite.
 #
 # Usage: bash tests/install-reconcile.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,9 +50,9 @@ MANIFEST_NAME='.lcars-launchers'
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-.}/lcars-install-reconcile.XXXXXX")"
+test_temp_dir TMPROOT "${TMPDIR:-.}/lcars-install-reconcile.XXXXXX"
 TMPROOT="$(cd "$TMPROOT" && pwd)"
-trap 'rm -rf "$TMPROOT"' EXIT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }

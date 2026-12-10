@@ -56,6 +56,7 @@
 # `skills/lcars-run/run.sh`, real git repos, real `node` runner, stubbed CLIs.
 #
 # Usage: bash tests/narrowing-proof.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,12 +68,12 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/lcars-narrowing.XXXXXX")"
-BASEFILE="$(mktemp "${TMPDIR:-/tmp}/lcars-narrowing-bases.XXXXXX")"
+test_temp_dir TMPROOT "${TMPDIR:-/tmp}/lcars-narrowing.XXXXXX"
+test_temp_file BASEFILE "${TMPDIR:-/tmp}/lcars-narrowing-bases.XXXXXX"
 cleanup() {
   local b
-  while IFS= read -r b; do [ -n "$b" ] && rm -rf "$b"; done <"$BASEFILE"
-  rm -f "$BASEFILE"; rm -rf "$TMPROOT"
+  while IFS= read -r b; do [ -n "$b" ] && test_cleanup "$b"; done <"$BASEFILE"
+  rm -f "$BASEFILE"; test_cleanup "$TMPROOT"
 }
 trap cleanup EXIT
 

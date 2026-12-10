@@ -28,13 +28,14 @@
 # If no usable dotnet SDK is present the suite SKIPS with a LOUD notice — it
 # never silently passes. Zero model tokens: real SDK, stub workers, no network
 # beyond whatever `dotnet` restores into its own cache.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 COMMON="${LCARS_COMMON_SH:-$REPO_ROOT/skills/lcars-init/lcars-common.sh}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
@@ -51,7 +52,7 @@ if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks >/dev/null 2>&1 \
 fi
 
 # --- the seams under test ---------------------------------------------------
-LIB="$(mktemp "$TMPROOT/lib.XXXX")"
+test_temp_file LIB "$TMPROOT/lib.XXXX"
 for fn in resolve_stack stack_is_native native_scoped_cmd \
           native_dotnet_project_for native_dotnet_scan native_dotnet_test_fqns \
           native_dotnet_unnameable \

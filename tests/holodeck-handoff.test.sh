@@ -3,12 +3,13 @@
 # through the daemon's HTTP hand-off; only the shell invokes/asserts the gate.
 # No models or forge calls: only the turn, estimator and gh are stubs.
 # Usage: bash tests/holodeck-handoff.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN="$REPO_ROOT/skills/lcars-run/run.sh"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 export LCARS_VERSION_CHECK=0
 export LCARS_HOLODECK_HANDOFF_CHECK=0
 export LCARS_WORKER_CLI=copilot

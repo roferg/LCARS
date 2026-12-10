@@ -18,12 +18,13 @@
 #
 # If no usable ruby/rspec is present the suite SKIPS with a LOUD notice — it
 # never silently passes. Zero tokens, offline: real ruby, no bundler/network.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
@@ -49,7 +50,7 @@ if [ "$HAVE_RUBY" -ne 1 ]; then
 fi
 
 # --- extract the isolation + zero-collect seams into a sourceable lib --------
-LIB="$(mktemp "$TMPROOT/lib.XXXX")"
+test_temp_file LIB "$TMPROOT/lib.XXXX"
 for fn in resolve_stack stack_is_native native_runner_bin native_scoped_cmd \
           proof_native_run_dir rg_signature suite_collected_zero_tests proof_zero_collected; do
   sed -n "/^$fn() {/,/^}/p" "$SCRIPT" >>"$LIB"

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # S336: real git at the base-advance and self-heal drift-guard seams.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="${LCARS_RUN_SCRIPT:-$ROOT/skills/lcars-run/run.sh}"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+test_temp_dir TMP
+trap 'test_cleanup "$TMP"' EXIT
 PASS=0; FAIL=0
 check() {
   if "$@"; then PASS=$((PASS+1)); printf '  ok %s\n' "$*"

@@ -45,13 +45,14 @@
 # NO token is ever spent.
 #
 #   bash tests/claim-check.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 FIX="$REPO_ROOT/tests/fixtures/claims"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 # Part A measured this: without it a respond/drive path can launch a REAL driver.
 export LCARS_RESPOND_RESUME=0

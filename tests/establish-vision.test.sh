@@ -27,6 +27,7 @@
 #
 # Usage: bash tests/establish-vision.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,9 +41,9 @@ LCARS_SRC="$REPO_ROOT"
 . "$REPO_ROOT/tests/lib/drive-rig.sh"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 SHIM=""
-cleanup() { rm -rf "$TMPROOT"; [ -n "$SHIM" ] && rm -rf "$SHIM"; }
+cleanup() { test_cleanup "$TMPROOT"; [ -n "$SHIM" ] && test_cleanup "$SHIM"; }
 trap cleanup EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }

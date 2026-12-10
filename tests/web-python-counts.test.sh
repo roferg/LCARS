@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CAGE="$DIR/lib/cage.py"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 mkdir -p "$TMPROOT/tests/lib" "$TMPROOT/web/tests"
 cp "$DIR/web-python.test.sh" "$TMPROOT/tests/"
 cp "$CAGE" "$TMPROOT/tests/lib/"

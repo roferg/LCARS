@@ -16,6 +16,7 @@
 #
 # Usage: bash tests/lcars-eeh.test.sh
 set -uo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 
 # qgrep reads stdin ONLY when no FILE operand was given. Draining stdin first
 # is what keeps a piped `grep -q` from SIGPIPE-ing a still-writing producer and
@@ -42,9 +43,9 @@ SCRIPT="${LCARS_EEH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/eeh.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-.}/lcars-eeh.XXXXXX")"
+test_temp_dir TMPROOT "${TMPDIR:-.}/lcars-eeh.XXXXXX"
 TMPROOT="$(cd "$TMPROOT" && pwd)"
-trap 'rm -rf "$TMPROOT"' EXIT
+trap 'test_cleanup "$TMPROOT"' EXIT
 # S277 — FENCE THE SECOND FARM FOR THE WHOLE FILE. eeh.sh now reports Copilot's
 # plugin mount as well as Claude's skill farm, and its default is
 # $HOME/.copilot/installed-plugins/_direct — the captain's REAL one, which points

@@ -53,6 +53,7 @@
 #      stated
 #
 # Usage: bash tests/selfheal-rounds.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,7 +70,7 @@ skip() { printf '  skip %s\n' "$1"; }
 # substitution, so anything it assigns to a shell variable dies with that
 # subshell — which is exactly how a suite silently leaks throwaway git repos
 # into $TMPDIR and corrupts a later measurement.
-BASEFILE="$(mktemp "${TMPDIR:-/tmp}/lcars-selfheal-bases.XXXXXX")"
+test_temp_file BASEFILE "${TMPDIR:-/tmp}/lcars-selfheal-bases.XXXXXX"
 cleanup() {
   local b
   while IFS= read -r b; do
@@ -77,7 +78,7 @@ cleanup() {
     # Any worktree this rig attached to a mission branch must be unregistered
     # before the tree is removed, or `git worktree prune` has nothing to find.
     [ -d "$b/repo" ] && git -C "$b/repo" worktree prune >/dev/null 2>&1
-    rm -rf "$b"
+    test_cleanup "$b"
   done <"$BASEFILE"
   rm -f "$BASEFILE"
 }

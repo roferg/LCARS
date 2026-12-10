@@ -41,6 +41,7 @@
 #
 # Usage: bash tests/lcars-xo-live-consent.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,7 +52,7 @@ CAGE="$REPO_ROOT/tests/lib/cage.py"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 FORGE_PID=""
 cleanup() {
   if [ -n "$FORGE_PID" ]; then
@@ -59,7 +60,7 @@ cleanup() {
     wait "$FORGE_PID" 2>/dev/null
   fi
   [ -d "$TMPROOT/prod" ] && git -C "$TMPROOT/prod" worktree prune >/dev/null 2>&1
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap cleanup EXIT
 

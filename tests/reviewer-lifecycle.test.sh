@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The real driver's stored reviewer lifecycle, with forge and paid CLIs stubbed.
 # Run from the repository root; TMPDIR can redirect the disposable scratch.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 ROOT="$PWD"
 RUN="$ROOT/skills/lcars-run/run.sh"
 APPROVE="$ROOT/skills/lcars-approve/approve.sh"
 MID="lcars-20261015-001"
-WORK="$(mktemp -d "${TMPDIR:-$ROOT}/reviewer-lifecycle.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+test_temp_dir WORK "${TMPDIR:-$ROOT}/reviewer-lifecycle.XXXXXX"
+trap 'test_cleanup "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 export REVIEWER_CALLS="$WORK/worker-calls"
 export REVIEWER_GH_CALLS="$WORK/gh-calls"

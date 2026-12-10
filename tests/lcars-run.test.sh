@@ -24,6 +24,7 @@
 #
 # Usage: bash tests/lcars-run.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 if [ "${1:-}" = --only-pause-event-accounting ]; then
@@ -70,8 +71,12 @@ export LCARS_WORKER_CLI="${LCARS_WORKER_CLI:-claude}"
 
 pass=0
 fail=0
-TMPROOT="$(if [ "${1:-}" = --only-cost-corpus ]; then mktemp -d .cost-corpus.XXXXXX; else mktemp -d; fi)"
-trap 'rm -rf "$TMPROOT"' EXIT
+if [ "${1:-}" = --only-cost-corpus ]; then
+  test_temp_dir TMPROOT .cost-corpus.XXXXXX
+else
+  test_temp_dir TMPROOT
+fi
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }

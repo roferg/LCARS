@@ -55,6 +55,7 @@
 # and asserts at the end that the shim log is empty.
 #
 # Usage: bash tests/delegation.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,9 +66,9 @@ EEH="${LCARS_EEH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/eeh.sh}"
 pass=0
 fail=0
 if [ -n "${LCARS_TEST_TMP_ROOT:-}" ]; then
-  TMPROOT="$(mktemp -d "$LCARS_TEST_TMP_ROOT/delegation.XXXXXX")"
+  test_temp_dir TMPROOT "$LCARS_TEST_TMP_ROOT/delegation.XXXXXX"
 else
-  TMPROOT="$(mktemp -d)"
+  test_temp_dir TMPROOT
 fi
 
 teardown() {
@@ -80,7 +81,7 @@ teardown() {
       kill -9 "$p" 2>/dev/null || true
     done
   done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 

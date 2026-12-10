@@ -20,6 +20,8 @@ checked the claim.
 | file | status | who needs it |
 |---|---|---|
 | `cage.py` | exercised | `harness`, `lcars-eeh`, `lcars-xo-observe`, `lcars-xo-press`, `lcars-xo-phone`, `lcars-xo-evidence`, `lcars-xo-render-gate` |
+| `temp.sh`, `temp_guard.py` | exercised | shell suites — checked allocation and safe EXIT cleanup; `temp-safety` proves both boundaries |
+| `temp-safety.test.py` | exercised | `temp-safety` — bounded destructive regression in a nested disposable detached checkout |
 | `drive-rig.sh` | exercised | `establish-vision`, `foundation-gate` (was `tests/drives/s182/rig.sh`) |
 | `real-worker.sh` | exercised | `real-worker-resolution` |
 | `evaluate_prompt_guard.py` | exercised | `lcars-xo-drives`, `lcars-xo-eyes` — the load-bearing headings of the Number One evaluate prompt |
@@ -32,6 +34,47 @@ checked the claim.
 | `shims/holodeck/copilot`, `shims/deploy-watcher/copilot`, `shims/align-heal-faultinj/copilot` | exercised | `lcars-worker-guard` — committed CLI stubs the worker guard must ALLOW |
 | `shims/holodeck/claude`, `shims/deploy-watcher/claude` | **unused** | the claude half of each shim pair. **No suite runs these.** Kept because engines are separate end-to-end paths in LCARS and a copilot stub without its claude sibling is half a fixture — but they are exercised by nobody today, and the manifest says so out loud. |
 | `README.md`, `shims/holodeck/README.md` | doc | documentation, not scanned either way |
+
+## Suite temporary directories and EXIT cleanup
+
+Source `lib/temp.sh` before creating fixtures. Allocate the suite root with
+`test_temp_dir TMPROOT [template]`, then use
+`trap 'test_cleanup "$TMPROOT"' EXIT`. `test_temp_file LIB [template]`
+provides the same checked allocation for a regular temporary file (remove that
+file with `rm -f`, never recursive directory cleanup). These functions assign
+the named variable in the calling shell, rather than a command substitution:
+a failed `mktemp`, empty result, wrong result type, or invalid explicit `TMPDIR`
+exits the suite immediately, even without `set -e`.
+
+The independent cleanup guard rechecks the target at EXIT. It refuses empty
+paths, filesystem root, home, non-directories, directory symlinks, the current
+working directory and its ancestors, Git metadata (including bare repositories),
+and directories containing a repository or any `.git` marker, including a
+worktree's `.git` file. Scan failures refuse cleanup rather than assume safety.
+An unregistered unsafe target is left entirely untouched.
+
+**Git fixtures need a different lifecycle from ordinary temporary files.**
+Removing a directory containing a `.git` is forbidden even when a test created
+it. Renaming `.git` to hide it from the guard is not a solution. The allocation
+function therefore records the exact canonical directories it created in the
+current shell. For these owned roots only, cleanup can prune repository-free
+sibling branches while preserving whole repository fixtures and their ancestor
+directories. It never recursively removes a protected repository. This ownership
+check is an additional guard on partial fixture cleanup, not an exemption from
+the unsafe-target checks. Ordinary repository-free roots are removed completely.
+Roots containing Git fixtures necessarily remain, with an explicit `retained
+Git fixtures` message; externally produced, unregistered Git fixtures are
+refused wholesale. Metadata must be retained for inspection or managed by a
+separate explicit fixture lifecycle, not silently deleted by an EXIT trap.
+
+`temp-safety.test.sh` is separate from the PTY/hang harness so destructive
+filesystem regressions stay fast, focused, and independently caged. Its most
+important probe runs the actual `lcars-eeh.test.sh` with a bad `TMPDIR` inside a
+nested detached disposable checkout, retaining evidence outside that checkout.
+It also tests cleanup through shell EXIT traps (unsafe `rm` is intercepted),
+ordinary cleanup on both successful and failing exits, and Git-preserving
+owned-fixture pruning. Run it **only in a disposable copy**, with an explicitly
+created relative `TMPDIR`, under `python3 tests/lib/cage.py 70`.
 
 ## Equipment vs rig
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # S345: real feedback / Implement / PR boundaries on a temporary flat Git fixture.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 ROOT="$PWD"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+test_temp_dir scratch
+trap 'test_cleanup "$scratch"' EXIT
 scratch="$(cd "$scratch" && pwd -P)"
 fixture="$scratch/fix"
 repo="$fixture/repo"
