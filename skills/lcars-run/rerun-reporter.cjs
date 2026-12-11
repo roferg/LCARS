@@ -13,8 +13,12 @@ module.exports = class RerunReporter {
     }
   }
 
-  onFinished() {
+  onFinished(_files, errors = []) {
     const reruns = [...this.retries.values()].reduce((sum, count) => sum + count, 0);
-    fs.writeFileSync(process.env.LCARS_RERUN_REPORT_FILE, JSON.stringify({ reruns }));
+    const unhandled = errors.map(error => ({
+      name: error.name, message: error.message, stack: error.stack,
+    }));
+    fs.writeFileSync(process.env.LCARS_RERUN_REPORT_FILE,
+      JSON.stringify({ reruns, errors: unhandled }));
   }
 };
