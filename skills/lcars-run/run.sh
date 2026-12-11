@@ -693,6 +693,7 @@ generate_context_pack() { # pack-path
   local pack="$1" scratch out prompt
   mkdir -p "$(dirname "$pack")"
   scratch="$(mktemp -d)"
+  scratch="$(cd "$scratch" && pwd -P)" || return 1
   out="$scratch/context-pack.md"
   prompt="$(cat "$STAGES_DIR/context-pack.md")
 
@@ -3066,12 +3067,37 @@ leave_mission_worktree() {
   local wt="$FRONT_HALF_WT"; FRONT_HALF_WT=""
   # Step out first — git will not remove the tree you are standing in, and the
   # rm -rf fallback would leave the shell in a deleted directory.
-  cd "$FRONT_HALF_HOME" 2>/dev/null || cd / 2>/dev/null || :
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+  cd "$FRONT_HALF_HOME" 2>/dev/null || return 1
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" "${FRONT_HALF_KIND:-stage}" \
+    "${FRONT_HALF_OWNER:-${MISSION_ID:-}}" || return 1
   "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
   # Tidy the container when it empties; a concurrent Mission's tree keeps it.
   rmdir "$(dirname "$wt")" >/dev/null 2>&1 || :
   return 0
+}
+
+# Align resolves context before a Mission exists. Pin committed HEAD, not a
+# nonexistent Mission branch, and still keep the worker off the operator tree.
+enter_context_worktree() {
+  local ref wt
+  ref="$("$GIT_BIN" rev-parse --verify HEAD)" \
+    || die "context generation needs a committed HEAD to read in isolation."
+  context_paths
+  mkdir -p "$CONTEXT_GITDIR/lcars" || die "cannot create the context worktree container."
+  wt="$(mktemp -d "$CONTEXT_GITDIR/lcars/context-tree.XXXXXX")" \
+    || die "cannot allocate an isolated context worktree."
+  if ! "$GIT_BIN" worktree add -q --detach "$wt" "$ref"; then
+    rmdir "$wt" 2>/dev/null || :
+    die "could not check out committed HEAD for context generation; no primary checkout fallback."
+  fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" context context-pack \
+    || die "could not record ownership of the context worktree."
+  FRONT_HALF_WT="$wt"
+  FRONT_HALF_KIND=context
+  FRONT_HALF_OWNER=context-pack
+  trap 'leave_mission_worktree' EXIT INT TERM
+  cd "$wt" || die "could not enter the context worktree."
+  REPO_ROOT="$wt"
 }
 
 # === THE COLD WORKER'S INPUT READ-SET (S168) ================================
@@ -3169,21 +3195,22 @@ enter_mission_worktree() { # <ref> <stage-label>
   if ! mkdir -p "$(dirname "$wt")" 2>/dev/null; then
     die "cannot create $(dirname "$wt") to hold this Stage's checkout of '$ref' (path blocked by a file?) — Stage stopped. LCARS will not read a Stage's code out of whatever tree happens to be checked out."
   fi
-  # Start from a clean slate: a previous Stage that was killed hard (watchdog,
-  # SIGKILL) can leave both the dir and its registration behind.
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || :
-  rm -rf "$wt"
+  # A killed factory Stage can be reclaimed; an arbitrary directory cannot.
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" stage "$MISSION_ID" \
+    || die "refusing to discard an unowned Stage target at $wt."
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$ref" 2>&1 >/dev/null)"; then
     # The dominant cause is a STALE registration — a worktree dir deleted without
     # a prune. Prune and retry once; only a second failure is terminal.
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$wt"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" stage "$MISSION_ID" \
+      || die "could not check out '$ref': an unexpected target remains at $wt."
     if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$ref" 2>&1 >/dev/null)"; then
-      rm -rf "$wt"
       die "could not check out '$ref' into $wt (git: $(printf '%s' "$add_err" | tr '\n' ' ')) — Stage stopped, no advance. This Stage must read THIS Mission's code, and falling back to the ambient checkout would let it reason about whatever branch you happen to be on. Free or prune stale worktrees (\`git worktree list\`, \`git worktree prune\`) and re-run."
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" stage "$MISSION_ID" \
+    || die "could not record ownership of this Stage's worktree."
   FRONT_HALF_WT="$wt"
   trap 'leave_mission_worktree' EXIT INT TERM
   cd "$wt" || die "could not enter $wt — Stage stopped."
@@ -3382,6 +3409,8 @@ advance() {
 # --- subcommand: gate ------------------------------------------------------
 cmd_gate() {
   locate_mission "$MISSION_ID"
+  . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+  lcars_ech_authorize gate "$MISSION_DIR" || return 1
   require_stage align
 
   local n=0
@@ -7855,6 +7884,8 @@ commit_ticket() { # ticket  summary
     || die "worker-worktree rule: REFUSING to commit in the primary checkout. Run implement-ticket so the worker and its commit use an isolated worktree."
   [ "$("$GIT_BIN" rev-parse --git-dir)" != "$("$GIT_BIN" rev-parse --git-common-dir)" ] \
     || die "worker-worktree rule: REFUSING to commit in the primary checkout; a worktree environment variable is not proof of isolation."
+  python3 "$SKILL_DIR/worktree-owner.py" check . ticket "$MISSION_ID/$1" "$LCARS_TICKET_WORKTREE" \
+    || die "worker-worktree rule: REFUSING to commit outside this ticket's factory worktree."
 
   # MULTI-SESSION TICKETS (worktree mode). A bounced ticket re-enters the SAME
   # worktree with the prior session's commit as HEAD — `_tdd_reject` clears
@@ -13810,7 +13841,8 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
     # in turn, invoked from the tests' own package.
     local scope_error
     if ! scope_error="$(printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
-      "$SKILL_DIR/workspace-scope.py" leg "$root" "$MISSION_DIR" "${3:-${TICKET:-}}" 2>&1)"; then
+      "$SKILL_DIR/workspace-scope.py" leg "$root" "$MISSION_DIR" "${3:-${TICKET:-}}" \
+      "${4:-}" "${5:-}" 2>&1)"; then
       rm -f "$gof"
       PROOF_LEG_RC=96
       proof_leg_refused_scope "$rels" workspace "$scope_error"
@@ -14961,7 +14993,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   esac
 
   # --- TIP leg: the implemented tree must be GREEN on the ticket's tests -----
-  proof_scoped_leg_run "$wt" "$rels" "$t"
+  proof_scoped_leg_run "$wt" "$rels" "$t" "$wt" "$parent"
   # S308: record the gate's own two decisions from the leg that just ran.
   FF_GATE_TIMEOUT="$PROOF_LEG_TIMEOUT"; FF_GATE_TIMEOUT_SRC="$PROOF_LEG_TIMEOUT_SRC"
   FF_GATE_TIMEOUT_NOTE="$PROOF_LEG_TIMEOUT_NOTE"
@@ -15343,7 +15375,7 @@ FF_STAGE_EOF
       "could not stage declared fixture inputs for the parent leg" "$rels"
     return $?
   fi
-  proof_scoped_leg_run "$scratch" "$rels"
+  proof_scoped_leg_run "$scratch" "$rels" "$t" "$wt" "$parent"
   # `ran` is the honest fact, not "we got this far": 96/97 are the sentinels for
   # "the run could not even be CONSTRUCTED" (no testCommand, no native target, a
   # scope the runner would re-glob), so no runner started on the parent.
@@ -19363,9 +19395,13 @@ EXACTLY that arrangement."
     tries=$((tries + 1))
     # The worker edits files in $wt directly; $odir is its (unused) scratch channel.
     odir="$(mktemp -d)"
+    (
+    cd "$wt" || exit 1
+    REPO_ROOT="$wt"
     LCARS_WORKER_BIN="$engine" LCARS_WORKER_INPUT_DIRS="$wt
 $MISSION_DIR" \
       spawn_worker reconcile-resolve "$STAGES_DIR/reconcile-resolve.md" repo-write "$odir" "$extra"
+    )
     rm -rf "$odir"
 
     # STAGE the worker's edits FIRST: editing a conflicted working-tree file does NOT
@@ -19963,6 +19999,8 @@ reconcile_gate() {
       return 20
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" reconcile "$MISSION_ID" \
+    || die "could not record ownership of the reconcile worktree."
   # S97 — ENV PARITY: provision the reconcile merge worktree EXACTLY as the Implement
   # gates provision theirs (make_ticket_worktree / the post-commit gate both call
   # provision_worktree right after `git worktree add`), so the configured testCommand
@@ -21448,6 +21486,21 @@ worker_failure_clause() { # stage-subdir
 # context-pack case): the adapter never overwrites an already-set LCARS_WORKER_ROLE.
 worker_spawn() { # role outdir prompt
   local role="$1" outdir="$2" prompt="$3"
+  if [ "${LCARS_WORKER_ROLE:-}" = context-pack ] && [ ! -f "${STATE:-}" ] \
+      && ! python3 "$SKILL_DIR/worktree-owner.py" check . >/dev/null 2>&1; then
+    (
+      # Preserve explicitly injected relative doubles across the cwd change.
+      case "$WORKER_ADAPTER" in /*) : ;; *) WORKER_ADAPTER="$PWD/$WORKER_ADAPTER" ;; esac
+      case "$WORKER_BIN" in /*) : ;; */*) WORKER_BIN="$PWD/$WORKER_BIN" ;; esac
+      enter_context_worktree
+      worker_spawn "$role" "$outdir" "$prompt"
+    )
+    return $?
+  fi
+  case "$role" in repo-write|number-one-live)
+    python3 "$SKILL_DIR/worktree-owner.py" check . \
+      || die "worker-worktree rule: REFUSING a write worker outside a factory-owned worktree."
+    ;; esac
   # Context-pack and standalone worker entry points also need isolation.
   if [ "$("$GIT_BIN" rev-parse --git-dir)" = "$("$GIT_BIN" rev-parse --git-common-dir)" ]; then
     (
@@ -22932,6 +22985,10 @@ cmd_research() {
     *"GATE: skip"*)      isolated_line research 1; rm -rf "$qdir"; exit 0 ;;
     *"GATE: too-many"*)  isolated_line research 1; rm -rf "$qdir"; exit "$gate_rc" ;;
   esac
+  if [ "$gate_rc" -ne 0 ]; then
+    rm -rf "$qdir"
+    return "$gate_rc"
+  fi
 
   # STEP 3 — fan out one stateless research worker per question, IN PARALLEL.
   # Each is given ONLY its question text — no PRD, no siblings (CONTEXT.md →
@@ -25501,7 +25558,8 @@ cmd_implement() {
       done
       local escalate=""
       [ "$(json_raw "$STATE" awaitingHuman)" = "true" ] && escalate=1
-      cleanup_ticket_worktrees "$wt_base"
+      cleanup_ticket_worktrees "$wt_base" \
+        || die "refusing to discard an unowned or unexpected wave target — Stage stopped, no advance."
       [ -z "$hard_fail" ] || die "implement-ticket $hard_fail failed — Stage stopped, no advance.$(implement_failure_tail)"
       [ -z "$escalate" ] || exit 0
     else
@@ -25559,27 +25617,30 @@ make_ticket_worktree() { # base-dir  branch  ticket → echoes the worktree path
     printf 'lcars run: worker-worktree rule — REFUSING the primary checkout fallback: no resolvable mission branch.\n' >&2
     return 1
   fi
-  local wt="$base/$t"
   if ! mkdir -p "$base" 2>/dev/null; then
     printf 'lcars run: cannot create the worktree base dir %s (path blocked by a file?) — REFUSING the in-tree fallback: a mission with a real branch must build in an isolated worktree, never the shared checkout.\n' "$base" >&2
     return 1
   fi
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || :
-  rm -rf "$wt"
+  base="$(cd "$base" && pwd -P)" || return 1
+  local wt="$base/$t"
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" ticket "$MISSION_ID/$t" \
+    || return 1
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$branch" 2>&1 >/dev/null)"; then
     # SELF-HEAL: the dominant cause is a STALE registration — a prior worktree dir
     # deleted without `git worktree prune` (manual resets do this). Prune + retry
     # once; only a second failure is terminal, and it is LOUD.
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$wt"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" ticket "$MISSION_ID/$t" \
+      || return 1
     if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$branch" 2>&1 >/dev/null)"; then
-      rm -rf "$wt"
       printf 'lcars run: could not cut the per-ticket worktree at %s for branch %s (git: %s) — REFUSING the in-tree fallback: building in the shared checkout risks landing edits on the wrong branch. Free or prune stale worktrees (`git worktree list`, `git worktree prune`) and re-run.\n' \
         "$wt" "$branch" "$(printf '%s' "$add_err" | tr '\n' ' ')" >&2
       return 1
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" ticket "$MISSION_ID/$t" \
+    || return 1
   # Session 81: provision the fresh worktree (dep install, etc.) ONCE, before any
   # gate's testCommand runs — covers BOTH the red gate's build worktree and the
   # full-suite gate. Best-effort: a failure drops a breadcrumb but never aborts the
@@ -25741,23 +25802,29 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
     || { REPLAY_FAIL_REASON="cannot resolve ticket $t's replay base"; return 1; }
   "$GIT_BIN" merge-base --is-ancestor "$base" "$sha" \
     || { REPLAY_FAIL_REASON="ticket $t's recorded base is not an ancestor of $sha"; return 1; }
+  "$GIT_BIN" merge-base --is-ancestor "$base" "$branch" \
+    || { REPLAY_FAIL_REASON="ticket $t's recorded base has not landed on $branch — refusing to omit ticket commits"; return 1; }
   revisions="$("$GIT_BIN" rev-list --reverse --topo-order "$sha" "^$base")" \
     || { REPLAY_FAIL_REASON="cannot enumerate ticket $t's commit chain"; return 1; }
   local picks=()
   while IFS= read -r revision; do
     [ -n "$revision" ] && picks+=("$revision")
   done <<<"$revisions"
-  [ "${#picks[@]}" -gt 0 ] || return 0
+  if [ "${#picks[@]}" -eq 0 ]; then
+    "$GIT_BIN" merge-base --is-ancestor "$sha" "$branch" && return 0
+    REPLAY_FAIL_REASON="ticket $t has no replay commits, but its tip has not landed on $branch"
+    return 1
+  fi
   local land="$MISSION_DIR/landing"
   _landing_cleanup() {
-    "$GIT_BIN" worktree remove --force "$land" >/dev/null 2>&1 || rm -rf "$land"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$land" landing "$MISSION_ID" || return 1
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
   }
-  _landing_cleanup
+  _landing_cleanup || { REPLAY_FAIL_REASON="refusing to discard an unowned landing target at $land"; return 1; }
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$land"
+    _landing_cleanup || { REPLAY_FAIL_REASON="an unexpected landing target remains at $land"; return 1; }
     if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
       # An ATTACHED add fails when something ELSE holds the branch. Under
       # sovereignty LCARS itself never holds it between replays — so name the
@@ -25775,6 +25842,8 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
       return 1
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$land" landing "$MISSION_ID" \
+    || { REPLAY_FAIL_REASON="could not record ownership of the landing worktree"; return 1; }
   # Capture the cherry-pick's own STDERR (the git error) and, while the conflict
   # state still exists (BEFORE --abort wipes it), the list of conflicted paths —
   # so a genuine replay failure records WHY instead of discarding it (BUG-051).
@@ -25784,10 +25853,10 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
     cp_conflicts="$( cd "$land" && "$GIT_BIN" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' )"
     REPLAY_FAIL_REASON="cherry-pick of $sha failed${cp_conflicts:+; conflicted paths: ${cp_conflicts% }}${cp_err:+; git: $(printf '%s' "$cp_err" | tr '\n' ' ')}"
     ( cd "$land" && "$GIT_BIN" cherry-pick --abort >/dev/null 2>&1 ) || :
-    _landing_cleanup
+    _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
     return 1
   }
-  _landing_cleanup
+  _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
   return 0
 }
 
@@ -25860,12 +25929,22 @@ rebuild_ticket_on_tip() { # base-dir  branch  ticket
 cleanup_ticket_worktrees() { # base-dir
   local base="$1" d
   [ -d "$base" ] || return 0
+  # Check the whole set before deleting any tree. Extra data keeps the container.
   for d in "$base"/*/; do
     [ -d "$d" ] || continue
-    "$GIT_BIN" worktree remove --force "${d%/}" >/dev/null 2>&1 || rm -rf "${d%/}"
+    python3 "$SKILL_DIR/worktree-owner.py" check "${d%/}" ticket "$MISSION_ID/$(basename "$d")" \
+      || return 1
+  done
+  for d in "$base"/*/; do
+    [ -d "$d" ] || continue
+    python3 "$SKILL_DIR/worktree-owner.py" remove "${d%/}" ticket "$MISSION_ID/$(basename "$d")" \
+      || return 1
   done
   "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-  rm -rf "$base" 2>/dev/null || :
+  rmdir "$base" 2>/dev/null || {
+    printf 'lcars run: refusing to discard remaining data in %s\n' "$base" >&2
+    return 1
+  }
 }
 
 # === The auto-advance driver ===============================================

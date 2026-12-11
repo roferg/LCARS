@@ -61,7 +61,7 @@ def approval(mission, plan=None):
     return record
 
 
-def ticket_scope(mission, ticket_id, paths, plan=None):
+def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False):
     if plan is None:
         if not (mission / "approved-plan.json").exists():
             # Historical tickets have no plan surface; their existing declared
@@ -79,6 +79,17 @@ def ticket_scope(mission, ticket_id, paths, plan=None):
         if outside:
             raise Refusal(f"ticket {ticket_id} exceeds its own declared surface: "
                           + ", ".join(sorted(outside)))
+    elif tests_only and "testFiles" in ticket:
+        approved = ticket["testFiles"]
+        if not isinstance(approved, list):
+            raise Refusal(f"ticket {ticket_id} requires approved testFiles")
+        expected = {safe_path(path) for path in approved}
+        actual = {safe_path(path) for path in paths}
+        if actual != expected:
+            raise Refusal(f"ticket {ticket_id} proof differs from approved testFiles; "
+                          f"missing: {', '.join(sorted(expected - actual)) or 'none'}; "
+                          f"unapproved: {', '.join(sorted(actual - expected)) or 'none'}. "
+                          "Restore the approved tests or obtain a revised plan.")
     return record
 
 

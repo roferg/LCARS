@@ -19,9 +19,27 @@ def safe_path(value):
     return work_order.safe_path(value)
 
 
+def package_metadata(manifest):
+    try:
+        data = json.loads(manifest.read_text())
+    except (OSError, ValueError) as error:
+        raise Refusal(f"malformed package metadata {manifest}: {error}. "
+                      "Repair package.json and retry proof scope validation.") from error
+    if not isinstance(data, dict):
+        raise Refusal(f"malformed package metadata {manifest}: expected a JSON "
+                      "object. Repair package.json and retry proof scope validation.")
+    for field in ("dependencies", "devDependencies", "optionalDependencies",
+                  "peerDependencies"):
+        if field in data and not isinstance(data[field], dict):
+            raise Refusal(f"malformed package metadata {manifest}: {field} must "
+                          "be a JSON object. Repair package.json and retry "
+                          "proof scope validation.")
+    return data
+
+
 def membership(root):
     manifest = root / "package.json"
-    package = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    package = package_metadata(manifest) if manifest.is_file() else {}
     pnpm = (root / "pnpm-workspace.yaml").is_file()
     workspace = (pnpm or "workspaces" in package
                  or any((root / name).exists() for name in
@@ -45,10 +63,14 @@ def membership(root):
         raise Refusal("pnpm workspace graph returned no packages")
     graph = {}
     for node in nodes:
+        if (not isinstance(node, dict) or not isinstance(node.get("path"), str)
+                or not node["path"]):
+            raise Refusal("malformed workspace graph: package path must be a "
+                          "non-empty string. Repair workspace metadata and retry.")
         directory = Path(node["path"]).resolve()
         if not directory.is_relative_to(root):
             raise Refusal(f"workspace package outside repository: {directory}")
-        data = json.loads((directory / "package.json").read_text())
+        data = package_metadata(directory / "package.json")
         name = data.get("name")
         if not isinstance(name, str) or not name or name in graph:
             raise Refusal("workspace graph requires unique non-empty package names")
@@ -91,6 +113,58 @@ def validate(root, paths, graph, rollout=False):
                       + (" Workspace dependency edges: " + ", ".join(edges) if edges else ""))
 
 
+def git(root, *args):
+    return subprocess.run(
+        [os.environ.get("LCARS_GIT_BIN", "git"), "-C", str(root), *args],
+        capture_output=True, check=True).stdout
+
+
+def implementation_scope(root, paths, graph, mission, ticket, rollout,
+                         parent=None, committed=False):
+    if graph is None:
+        return
+    if not parent:
+        proof = mission / "tickets" / ticket / "flip-flop.json"
+        if proof.is_file():
+            parent = work_order.load(proof).get("parentSha")
+            if not isinstance(parent, str) or not parent.strip():
+                raise Refusal("proof has no recorded parentSha; restore the proof "
+                              "record or rerun the ticket proof")
+        else:
+            # Historical proof records predate parentSha. Committed checks must
+            # still inspect the commit, not compare its tip with itself.
+            parent = "HEAD^" if committed else "HEAD"
+    changed = set(filter(None, git(
+        root, "diff", "--no-renames", "--name-only", "-z", parent, "--"
+    ).decode().split("\0")))
+    untracked = set(filter(None, git(
+        root, "ls-files", "--others", "--exclude-standard", "-z"
+    ).decode().split("\0")))
+    changed.update(path for path in untracked if not (root / path).is_symlink())
+    if rollout:
+        work_order.ticket_scope(mission, ticket, sorted(changed))
+        return
+    # Keep deleted/renamed packages owned by their original package, even when
+    # their manifest no longer exists in the candidate tree.
+    previous = {str(Path(path).parent) for path in git(
+        root, "ls-tree", "-r", "--name-only", "-z", parent
+    ).decode().split("\0") if Path(path).name == "package.json"}
+
+    def previous_owner(path):
+        return next((str(directory) for directory in Path(path).parents
+                     if str(directory) in previous), ".")
+
+    tested = {owner(root, path) for path in paths}
+    changed_owners = {package for path in changed
+                      for package in (owner(root, path), previous_owner(path))}
+    uncovered = changed_owners - tested
+    if uncovered:
+        raise Refusal("changed implementation package roots are not covered by "
+                      "the approved tests: " + ", ".join(sorted(uncovered))
+                      + ". Split the change into package-local tickets with "
+                      "approved tests for each changed package.")
+
+
 def main():
     action, directory, *args = sys.argv[1:]
     if action == "committed":
@@ -102,9 +176,12 @@ def main():
         paths = [path for path in sys.stdin.read().splitlines() if path]
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
-        validate(root, paths, membership(root), bool(rollout))
+        graph = membership(root)
+        validate(root, paths, graph, bool(rollout))
         if args:
-            work_order.ticket_scope(Path(args[0]), args[1], paths)
+            work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
+            implementation_scope(root, paths, graph, Path(args[0]),
+                                 args[1], rollout, committed=True)
         return
     root = Path(directory).resolve()
     graph = membership(root)
@@ -132,7 +209,11 @@ def main():
                    if args else None)
         validate(root, paths, graph, bool(rollout))
         if args:
-            work_order.ticket_scope(Path(args[0]), args[1], paths)
+            work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
+            source = Path(args[2]).resolve() if len(args) > 2 and args[2] else root
+            parent = args[3] if len(args) > 3 else None
+            implementation_scope(source, paths, graph, Path(args[0]), args[1],
+                                 rollout, parent)
     else:
         raise Refusal(f"unknown workspace scope action: {action}")
 
