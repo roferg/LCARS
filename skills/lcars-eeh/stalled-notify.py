@@ -52,9 +52,11 @@ def main():
                 or type(value.get("notifiedAt")) is not int
                 for value in previous.values()):
             raise ValueError(f"{path}: invalid stalled notification tracking state; repair or remove it")
-        # A whole day, not every hourly heartbeat; report ages are not identities.
+        # Tier contradictions ping once until resolved; ordinary stalls retain
+        # their daily reminder. Report ages are not identities.
         changed = any(previous.get(key, {}).get("signature") != value
-                      or now - previous[key]["notifiedAt"] >= 86400
+                      or (not key.startswith("tier:")
+                          and now - previous[key]["notifiedAt"] >= 86400)
                       for key, value in current.items())
         if changed:
             environment = dict(os.environ, LCARS_CFG=config)

@@ -5423,6 +5423,20 @@ DELEGATE_SILENCE_EOF
     printf '%s delegate(s) are GOING IN CIRCLES — each line above quotes the work that repeated and names the next action; this is a repetition signal, not a verdict.\n' "$dc"
     printf '  AND ITS LIMIT, PLAINLY: this lane keys on the delegate reporting THE SAME WORK in the same words, and on those repeats being CONSECUTIVE. Two shapes are therefore not named here. A delegate that loops while REWORDING each beat is NOT caught here — nothing this product records would show it. Nor is a loop that ALTERNATES between two or more different reports ("gate red" / "reverting, trying the same fix again", round and round): one beat of different work restarts the tally, so only a cycle of length ONE ever reaches the threshold, and a single filler beat between repeats is enough to hide a real loop. BEATING BUT NOT MOVING is the other half of this defence and fires on both of those shapes while the step is not climbing, and your own read of its artifacts is the half neither lane can do.\n'
   fi
+  local tier_rows tier_unit tier_value tier_at tier_why tier_key tier_line tier_count=0
+  tier_rows="$(delegation_tier_lines rows)"
+  while IFS="$tab" read -r tier_unit tier_value tier_at tier_why tier_key tier_line; do
+    [ -n "${tier_unit:-}" ] || continue
+    printf '%s\n' "$tier_line"
+    tier_count=$((tier_count + 1))
+    stall_count="${stall_count}${tier_line}"$'\n'
+    stall_signatures+=("tier:$tier_unit" "delegation" "$tier_value" "$tier_at" "delegate=none" "$tier_why" "$tier_key" "4" "$tier_at" "$tier_line")
+  done <<TIER_CONTRADICTIONS_EOF
+$tier_rows
+TIER_CONTRADICTIONS_EOF
+  if [ "$tier_count" -gt 0 ]; then
+    stall_count="${stall_count}${tier_count} tier contradiction(s) need attention."$'\n'
+  fi
   printf '%s' "${stall_count%$'\n'}" | "$PY" "$SELF_DIR/stalled-notify.py" \
     "$APDIR/stalled-notifications.json" "$NOTIFY_BIN" "$CFG" "$(now)" \
     ${stall_signatures[@]+"${stall_signatures[@]}"} \
@@ -8219,6 +8233,30 @@ if os.path.isfile(prd):
             continue
         i += 1
 
+    # Keep the legacy inline parser above unchanged; heading bodies may contain
+    # blank lines and bold text, and end only at the next Markdown heading.
+    def heading_body(label):
+        body = []
+        active = False
+        for line in lines:
+            if re.match(r"^ {0,3}#{1,6}(?:\s|$)", line):
+                active = bool(re.match(
+                    r"^ {0,3}#{1,6}[ \t]+" + label + r":?[ \t]*(?:#+[ \t]*)?$",
+                    line))
+                if active:
+                    body = []
+            elif active:
+                body.append(line)
+        return body
+
+    if not any(re.match(r"^\*\*Goal:?\*\*", line) for line in lines):
+        goal = flat(" ".join(heading_body("Goal")))
+    if not any(re.match(r"^\*\*Acceptance Criteria:?\*\*", line) for line in lines):
+        for line in heading_body("Acceptance Criteria"):
+            m = re.match(r"^[-*]\s+(.*)$", line)
+            if m:
+                crits.append(flat(m.group(1)))
+
 if goal and crits:
     rows.append(("SRC", "prd-acceptance"))
 elif goal:
@@ -8890,6 +8928,7 @@ EOF
     gsrc="chunk-goal"
     ggoal="$(inert "$chunk_goal")"
   fi
+  [ "$gsrc" != state-title ] || die "delegate: refusing a title-only brief for $unit (goalSource = state-title). No checkable Goal was found in $MISSIONS/${mid:-$unit}/prd.md. Add a **Goal:** paragraph or a ## Goal section to prd.md, or pass --goal <file> with the chunk's checkable goal. Nothing was minted."
 
   # S368 FIX ROUND 1 — "BEFORE YOU WRITE ANYTHING" IS ADDRESSED TO A SEAT THAT
   # WRITES NOTHING. Two of the goal branches below said it, and a validation
@@ -8933,14 +8972,6 @@ That is \`prd.md\`'s own \`**Goal:**\` statement. It lists no explicit
 acceptance criteria, so READ \`prd.md\` IN FULL before you decide what done
 means — and if it still does not say, that is a question for the ECH, not a
 guess for you."
-      ;;
-    state-title)
-      goal="**Done means:** $ggoal
-
-⚠ THAT IS THE MISSION'S TITLE, NOT A CHECKABLE STATEMENT OF DONE. There is
-**no prd.md on disk** for this unit, so nothing here tells you what \"done\"
-tests against. Establish it with the ECH $gbefore: a delegate
-guessing at its own goal is the gap this brief exists to close."
       ;;
     *)
       goal="⚠ THIS BRIEF CARRIES NO GOAL.
@@ -10454,12 +10485,6 @@ PY
       say "  wrong. The record agrees (delegates.$did.goalSource = none) and briefParts does"
       say "  NOT claim a goal."
       ;;
-    state-title)
-      say "⚠ GOAL IS THE MISSION'S TITLE ONLY (goalSource = state-title): there is no prd.md"
-      say "  on disk for this unit, so the brief carries a topic, not a checkable statement"
-      say "  of done. The brief says so out loud. Establish what done tests against before"
-      say "  you hand it over."
-      ;;
     prd-goal)
       say "GOAL: from prd.md's own \`**Goal:**\` (goalSource = prd-goal). It lists no explicit"
       say "  acceptance criteria, so the brief tells the delegate to read prd.md in full."
@@ -11573,25 +11598,59 @@ PY
   return 0
 }
 
-# delegation_status_lines — the two lines `status` gains. Read-only.
-delegation_status_lines() {
-  local tiers
-  tiers="$("$PY" - "$APJSON" "$REPORT_TEXT_SAFE_PY" <<'PY'
+# One tier renderer for status and the heartbeat; the current tier is the
+# mirror atomically recorded with tierLedger, never inferred from a seat.
+delegation_tier_lines() {
+  "$PY" - "$APJSON" "$REPORT_TEXT_SAFE_PY" "$SELF_CMD" "${1:-status}" <<'PY'
 import json, sys
 exec(sys.argv[2])
 try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     sys.exit(0)
-out = []
-for k in sorted((d.get("units") or {})):
-    v = (d.get("units") or {})[k]
+out, contradictions, advisories = [], [], []
+units = d.get("units") or {}
+missions = d.get("missions") or {}
+delegates = d.get("delegates") or {}
+for k in sorted(units):
+    v = units[k]
     if isinstance(v, dict) and v.get("tier"):
         out.append("%s=%s" % (report_text_safe(k), report_text_safe(v["tier"])))
-sys.stdout.write("  ".join(out))
+for label in dict.fromkeys(d.get("scope") or []):
+    mission = (missions.get(label) or {}).get("id")
+    key = label if (units.get(label) or {}).get("tier") else mission
+    v = units.get(key) or {}
+    aliases = {label, mission} - {None, ""}
+    seats = [did for did, seat in sorted(delegates.items())
+             if isinstance(seat, dict) and seat.get("unit") in aliases
+             and not seat.get("validates")]
+    if v.get("tier") == "T0":
+        advisories.append(
+            "  ADVISORY: %s declared=T0 delegate=%s — a delegate may choose T0; "
+            "the first hologram may not choose T0 (advisory, not a gate)."
+            % (report_text_safe(label), report_text_safe(",".join(seats) or "none")))
+    if v.get("tier") in ("T1", "T2") and not seats:
+        unit, recorded = report_text_safe(label), report_text_safe(key)
+        line = (
+            "  CONTRADICTION: %s declared=%s delegate=none — mint `%s delegate %s` "
+            "or re-tier with a reason: `%s tier %s --tier T0 --why \"<reason>\"`; "
+            "a delegate may choose T0; the first hologram may not choose T0 (advisory, not a gate)."
+            % (unit, v["tier"], sys.argv[3], recorded, sys.argv[3], recorded))
+        contradictions.append((
+            unit, v["tier"], str(v.get("tierAt") or "unknown"),
+            report_text_safe(v.get("tierWhy") or "-"), recorded, line))
+if sys.argv[4] == "status":
+    print("  tiers:     " + ("  ".join(out) or "none"))
+    for line in advisories:
+        print(line)
+for row in contradictions:
+    print("\t".join(row) if sys.argv[4] == "rows" else row[-1])
 PY
-)"
-  say "  tiers:     ${tiers:-none}"
+}
+
+# delegation_status_lines — the two lines `status` gains. Read-only.
+delegation_status_lines() {
+  delegation_tier_lines
   # THE DELEGATES LINE, EXTENDED RATHER THAN DOUBLED (S351). It gains the one
   # thing the watchdog cares about — HOW LONG SINCE THIS DELEGATE SAID ANYTHING
   # — and it is still one line, read from `delegate_beat_rows` so the screen and

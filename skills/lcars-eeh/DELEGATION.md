@@ -118,6 +118,8 @@ decisions am I handing away?", not "how do I get more done at once".
 <!-- tier:T0 -->
 ### T0 — the ECH does the unit itself
 
+A delegate may choose T0; the first hologram may not — see [THE FIRST HOLOGRAM NEVER BUILDS](#the-first-hologram-never-builds).
+
 No delegate. The ECH drives the unit through the factory's verbs exactly as it
 does today, and every judgement in it is the ECH's own.
 
@@ -234,6 +236,108 @@ previous one survives in the unit's ledger, nothing destroyed on write. That is
 the same shape as the questions ledger, for the same reason.
 
 ---
+
+## THE FIRST HOLOGRAM NEVER BUILDS
+
+**Captain's ruling, 2026-12-10.** His words: *"Do we just make a rule that the
+first ech spun up never does any work? It just orchestrates, coordinates, and
+can do some spot checking?"*
+
+Yes — with one word changed, and the change is the whole rule:
+
+> **The first hologram never BUILDS. It decides, it delegates, and it
+> VERIFIES.** Building a unit is always delegated downward. **Verification is
+> never delegated downward.**
+
+Not "never does any work". Verification *is* work, and on the run that produced
+this ruling it was the single most valuable work the top layer did. A rule
+phrased as "does no work" would have forbidden the catch below, which is the
+opposite of what the ruling is for.
+
+### What the two halves mean
+
+**Never builds.** The first hologram does not pick up a unit. It does not write
+the code, drive the TDD loop, or run the unit through the factory's verbs with
+its own hands. That is a delegate's job at T1 and T2, and for the first hologram
+**T0 is no longer available** — see the amendment under *T0* below.
+
+**Always verifies.** Every hand-back is a REPORT, never a verdict, and the layer
+above **re-measures** rather than reads. The unconditional gate (§ *THE
+UNCONDITIONAL GATE*) already says no tier skips the ECH's own eyes on the real
+product; this rule says that gate may never be handed to the layer that did the
+work, nor to a layer below it. A verifier who reports on themselves is not a
+verifier.
+
+### Why — the catch that paid for this rule
+
+Runway C08, 2026-12-07. Delegate `d2` drove fourteen tickets to green and handed
+back claiming:
+
+    live re-verify r3 pass 8/8 (controls fail), policy=merge
+
+The actual record on disk read `verdict: None`, with **all seventeen rows
+carrying no target, no control and no evidence**. Nothing had been verified. The
+delegate was not lying about work it had skipped — it was reporting an intention
+as a result, which is the failure mode this whole document exists to catch.
+
+It was caught for exactly one reason: **the layer above re-measured instead of
+believing the report.** Had the top layer been the builder, it would have been
+grading its own homework, and eight fictional passes would have become the
+record.
+
+That is the same failure class that let an earlier Runway run ship 120 green
+tests over a product that could not finish a single ticket.
+
+### And why it is a rule rather than a preference
+
+The same run recorded a tier for every chunk:
+
+    C05 = T0    C06 = T2    C07 = T1    C08 = T1    C09 = T2    C10 = T2
+
+**Delegates ever minted: two, both on C08.** So C06, C07, C09 and C10 were each
+declared a tier that REQUIRES a delegate and then driven by the top layer alone.
+Four of five. No delegate or seat events were recorded run-wide for them.
+
+The tier was not being ignored out of disagreement — § *The tier is the ECH's own
+FREE JUDGEMENT* makes disagreement legitimate and cheap to record. It was being
+declared and then quietly not done, because nothing ever compared the
+declaration to what happened. **A declaration nobody checks is a wish.**
+
+### How it is enforced: visibility, not compulsion
+
+This rule does **not** add a gate that refuses to proceed, and it does not touch
+§ *The tier is the ECH's own FREE JUDGEMENT*. The tier remains the ECH's call,
+re-tiering remains free and appends, and a deliberate T0 on a delegate remains a
+legitimate judgement.
+
+What changes is that the contradiction becomes **impossible to keep quietly**:
+
+- `lcars-ech status` prints, per unit in scope, the **declared tier beside
+  whether a delegate actually exists for it**. A unit recorded T1 or T2 with no
+  delegate is named as a contradiction, in those words, with the one command
+  that resolves it.
+- The stall report carries the same line, because a unit sitting at a tier it
+  never staffed is one of the ways a unit sits still.
+- Resolving it costs seconds and either answer is acceptable: mint the delegate,
+  or re-tier with a reason. Re-tiering to T0 with *"I am doing this one myself,
+  it is four lines"* is a fine answer from a DELEGATE. From the first hologram it
+  is not available, and the output says so.
+
+A guardrail against drift, not a sandbox.
+
+### The amendment to T0
+
+T0 — "the ECH does the unit itself" — stays, and keeps its definition and its
+reason. What narrows is **who may choose it**:
+
+- A **delegate** may tier a unit T0 and do it itself. A delegate is a hologram
+  too, and nesting needs a floor; without T0 at the bottom, delegation recurses
+  forever.
+- The **first hologram** may not. For it, T0 is the one tier that makes it the
+  builder, which is precisely what this rule removes. Its floor is T1.
+
+So T0 is not retired — it moves down a layer. The tier table is unchanged; the
+constraint is on the chooser, not on the tier.
 
 ## The four things every hand-off must state
 
