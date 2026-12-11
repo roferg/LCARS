@@ -16,6 +16,8 @@ import shutil
 from string import Template
 import subprocess
 import sys
+from xml.etree import ElementTree
+import zlib
 from publish import destination as standup_destination, publish
 
 
@@ -35,6 +37,49 @@ def fact(value, sources):
 
 def recorded_string(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def picture_mime(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        offset, compressed = 8, bytearray()
+        if (data[12:16] != b"IHDR" or len(data) < 33
+                or not int.from_bytes(data[16:20], "big")
+                or not int.from_bytes(data[20:24], "big")):
+            return None
+        while offset + 12 <= len(data):
+            size = int.from_bytes(data[offset:offset + 4], "big")
+            kind = data[offset + 4:offset + 8]
+            end = offset + 12 + size
+            if end > len(data):
+                return None
+            if kind == b"IDAT":
+                compressed.extend(data[offset + 8:end - 4])
+            if kind == b"IEND":
+                try:
+                    return "image/png" if zlib.decompress(compressed) else None
+                except zlib.error:
+                    return None
+            offset = end
+        return None
+    if (data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 14
+            and int.from_bytes(data[6:8], "little")
+            and int.from_bytes(data[8:10], "little")
+            and b"\x2c" in data[13:] and data.endswith(b"\x3b")):
+        return "image/gif"
+    if data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"):
+        return "image/jpeg"
+    if (data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+            and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
+            and 20 < int.from_bytes(data[4:8], "little") + 8 <= len(data)):
+        return "image/webp"
+    if data.lstrip().startswith(b"<"):
+        try:
+            root = ElementTree.fromstring(data)
+        except ElementTree.ParseError:
+            return None
+        if root.tag in ("svg", "{http://www.w3.org/2000/svg}svg"):
+            return "image/svg+xml"
+    return None
 
 
 class Record:
@@ -114,6 +159,14 @@ def collect(root, mission):
     question_sources = []
     feed, assets = [], {}
 
+    def mission_questions(state_path, pending_path, pending):
+        entries = [record.field(pending_path, f"/questions/{i}")
+                   for i, _ in enumerate(pending.get("questions") or [])]
+        mission_state = record.source(state_path)["value"]
+        if not entries and mission_state.get("pendingQuestion"):
+            entries.append(record.field(state_path, "/pendingQuestion"))
+        return entries
+
     def moment(entry, source, kind, evidence=()):
         payload = entry if isinstance(entry, dict) else {}
         stamp = payload.get("ts")
@@ -139,7 +192,12 @@ def collect(root, mission):
             role = picture.get("role", "new")
             if role not in ("before", "after", "new"):
                 raise ValueError(f"{source['path']}: invalid picture role")
-            digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            try:
+                digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            except OSError as error:
+                pictures.append({**picture, "src": None, "role": role,
+                                 "unavailable": f"image unavailable, not recorded: {error.strerror}"})
+                continue
             target = f"img/{digest}{suffix}"
             assets[target] = original.relative_to(root).as_posix()
             pictures.append({**picture, "src": target, "role": role})
@@ -243,6 +301,13 @@ def collect(root, mission):
             merged_tickets.update((mid, e["ticket"]) for e in events
                                   if e.get("type") == "ticket_green"
                                   and recorded_string(e.get("ticket")))
+        if run_mode and source["value"].get("awaitingHuman") is True:
+            pending_path = f"{prefix}/pending.json"
+            pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
+            entries = mission_questions(source["path"], pending_path, pending)
+            questions.extend(entries)
+            question_sources.extend(
+                evidence for question in entries for evidence in question["sources"])
         if mid != mission:
             continue
         for i, event in enumerate(events):
@@ -344,12 +409,7 @@ def collect(root, mission):
         pending_path = f"{prefix}/pending.json"
         pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
         if state.get("awaitingHuman") is True:
-            if pending:
-                for i, question in enumerate(pending.get("questions") or []):
-                    questions.append(fact(question, [
-                        record.source(pending_path, f"/questions/{i}")]))
-            if not questions and state.get("pendingQuestion"):
-                questions.append(record.field(state_path, "/pendingQuestion"))
+            questions.extend(mission_questions(state_path, pending_path, pending))
             if all(q["value"] is not None for q in questions):
                 question_sources = [s for q in questions for s in q["sources"]]
         elif state.get("awaitingHuman") is False:
@@ -413,7 +473,8 @@ def collect(root, mission):
                         [record.source("autopilot.json", f"/questions/{pointer}")]))
                 right_now["openQuestions"] = {
                     "label": "Open questions", **fact(
-                        len(questions), [record.source("autopilot.json", "/questions")])}
+                        len(questions), [
+                            record.source("autopilot.json", "/questions"), *question_sources])}
             start = autopilot.get("startedAt")
             if (type(start) in (int, float) and math.isfinite(start) and 0 <= start <= now
                     and (root / "decisions.jsonl").is_file()):
@@ -784,23 +845,24 @@ def render(document, output):
         pair = [p.get("role") for p in pictures] == ["before", "after"]
         for picture in pictures:
             if picture.get("unavailable") or not picture.get("src"):
-                omissions[id(picture)] = "image unavailable, not recorded"
+                omissions[id(picture)] = (picture.get("unavailable")
+                                          or "image unavailable, not recorded")
                 continue
             asset = document.parent / picture["src"]
             if not asset.resolve().is_relative_to(document.parent.resolve()):
                 raise ValueError("stored picture escapes the standup")
-            mime = mimetypes.guess_type(asset.name)[0]
-            if not mime or not mime.startswith("image/"):
-                raise ValueError("stored picture is not an image")
-            prefix = f"data:{mime};base64,"
             try:
-                size = len(prefix) + 4 * ((asset.stat().st_size + 2) // 3)
-                with asset.open("rb"):
-                    pass
+                data = asset.read_bytes()
             except OSError:
                 omissions[id(picture)] = "image unavailable, not recorded"
                 continue
-            candidates.append((picture, asset, prefix, size))
+            mime = picture_mime(data)
+            if mime is None:
+                omissions[id(picture)] = "image unavailable, not recorded: invalid or unsupported image"
+                continue
+            prefix = f"data:{mime};base64,"
+            size = len(prefix) + 4 * ((len(data) + 2) // 3)
+            candidates.append((picture, data, prefix, size))
         if pair and any(id(picture) in omissions for picture in pictures):
             omissions.update((id(picture), "image unavailable, not recorded (pair incomplete)")
                              for picture in pictures)
@@ -813,13 +875,8 @@ def render(document, output):
                 omissions.update((id(candidate[0]), "embedded-image budget")
                                  for candidate in group)
                 continue
-            try:
-                carried = {id(picture): prefix + base64.b64encode(asset.read_bytes()).decode()
-                           for picture, asset, prefix, _ in group}
-            except OSError:
-                omissions.update((id(candidate[0]), "image unavailable, not recorded")
-                                 for candidate in group)
-                continue
+            carried = {id(picture): prefix + base64.b64encode(data).decode()
+                       for picture, data, prefix, _ in group}
             used += cost
             embedded_pictures.update(carried)
     unavailable = sum(reason.startswith("image unavailable")

@@ -336,12 +336,19 @@ class RunStandup(unittest.TestCase):
         _, _, page = self.snapshot("--mission", "active")
         self.assertEqual(len(Pictures(page).images), 1)
         wrapping = re.findall(r'<a\b([^>]*)>\s*<img\b', page)
+        self.assertEqual(len(wrapping), 1, "the recorded image needs a click-to-expand link")
         for attrs in wrapping:
             href = re.search(r'href="([^"]*)"', attrs)
             self.assertIsNotNone(href, f"a link wrapping an image has no href: {attrs}")
             self.assertTrue(
                 href.group(1).startswith("#"),
                 f"an image's link must target this page, not {href.group(1)!r}")
+            self.assertGreater(len(href.group(1)), 1, "the image needs a named target")
+            target = re.search(
+                r'<figure\b[^>]*\bid="' + re.escape(href.group(1)[1:]) +
+                r'"[^>]*>(.*?)</figure>', page, re.S)
+            self.assertIsNotNone(target, "the image link must resolve to an existing figure")
+            self.assertIn("<img", target.group(1))
         self.assertNotIn('href="file://', page)
         self.assertFalse(any(link.startswith("data:") for link in Pictures(page).links))
 
@@ -434,6 +441,50 @@ class RunStandup(unittest.TestCase):
                 self.assertTrue("attachments/notes.txt" in page)
                 self.assertTrue("missions/active/state.json /attachments/0" in page)
                 self.assertFalse(any("notes.txt" in href for href in parsed.links))
+
+    def test_missing_event_image_does_not_destroy_report(self):
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("missing.png", "new")])])
+        for args in (("--run",), ("--mission", "active")):
+            with self.subTest(args=args):
+                _, _, page = self.snapshot(*args)
+                self.assertIn("0 embedded; 1 omitted", page)
+                self.assertIn("missing.png", page)
+                self.assertIn("image unavailable, not recorded", page)
+                self.assertIn("missions/active/events.jsonl /0", page)
+                self.assertIn("Observed screen", page)
+                self.assertEqual(Pictures(page).images, [])
+
+    def test_invalid_images_are_not_claimed_embedded(self):
+        self.image("screens/empty.png")
+        (self.data / "missions/active/screens/empty.png").write_bytes(b"")
+        (self.data / "missions/active/screens/text.png").write_text("not an image")
+        gif = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+        (self.data / "missions/active/screens/recovered.png").write_bytes(gif)
+        self.events("missions/active/events.jsonl", [self.screen_event([
+            ("screens/empty.png", "new"), ("screens/text.png", "new"),
+            ("screens/recovered.png", "new")])])
+        _, _, page = self.snapshot("--run")
+        self.assertIn("1 embedded; 2 omitted", page)
+        self.assertIn("screens/empty.png", page)
+        self.assertIn("screens/text.png", page)
+        self.assertIn("invalid or unsupported image", page)
+        images = Pictures(page).images
+        self.assertEqual(len(images), 1)
+        self.assertTrue(images[0]["src"].startswith("data:image/gif;base64,"))
+        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), gif)
+        metrics = self.browser(320)
+        self.assertTrue(all(source["loaded"] for source in metrics["srcs"]))
+
+    def test_truncated_event_png_is_omitted_not_embedded(self):
+        png = self.image()
+        (self.data / "missions/active/screens/one.png").write_bytes(png[:33])
+        self.events("missions/active/events.jsonl", [
+            self.screen_event([("screens/one.png", "new")])])
+        _, _, page = self.snapshot("--run")
+        self.assertIn("0 embedded; 1 omitted", page)
+        self.assertIn("invalid or unsupported image", page)
+        self.assertEqual(Pictures(page).images, [])
 
     def test_unavailable_half_of_recorded_pair_omits_both_with_an_explicit_reason(self):
         self.image("screens/before.png")
@@ -573,6 +624,35 @@ class RunStandup(unittest.TestCase):
         (self.data / "autopilot.json").unlink()
         self.cli("--render", ".git/lcars/standups/latest/standup.json")
         self.assertEqual((self.data / "standups/latest/index.html").read_text(), page)
+
+    def test_open_questions_include_waiting_mission_pending_questions(self):
+        self.save("autopilot.json", {"questions": {}})
+        self.save("missions/carried/state.json", {
+            "id": "carried", "stage": "validate", "type": "feature",
+            "awaitingHuman": True, "pendingQuestion": "Use disk or memory?",
+        })
+        self.save("missions/carried/pending.json", {"questions": ["Use disk or memory?"]})
+        doc, _, page = self.snapshot("--run")
+        self.assertEqual(doc["rightNow"]["openQuestions"]["value"], 1,
+                         "an unanswered in-scope mission question was excluded")
+        self.assertIn("Use disk or memory?", page)
+        self.assertTrue(any(
+            source["path"] == "missions/carried/pending.json"
+            for source in doc["rightNow"]["openQuestions"]["sources"]))
+
+    def test_run_questions_include_each_waiting_mission_fallback_not_stale_pending(self):
+        for mid, question in (("carried", "Choose storage"), ("bug", "Approve repair")):
+            self.save(f"missions/{mid}/state.json", {
+                "id": mid, "stage": "validate", "type": "feature",
+                "awaitingHuman": True, "pendingQuestion": question,
+            })
+        self.save("missions/carried/pending.json", {"questions": ["Choose storage"]})
+        self.save("missions/feature/pending.json", {"questions": ["Already resolved"]})
+        doc, _, page = self.snapshot("--run")
+        self.assertEqual(doc["rightNow"]["openQuestions"]["value"], 3)
+        for question in ("Choose storage", "Approve repair", "Choose &lt;storage&gt;?"):
+            self.assertIn(question, page)
+        self.assertNotIn("Already resolved", page)
 
     def test_question_zero_requires_an_explicit_empty_ledger(self):
         self.save("autopilot.json", {"questions": {}})
