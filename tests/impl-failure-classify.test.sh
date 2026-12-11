@@ -73,7 +73,7 @@ for rc in 0 124 127 130 143; do
   expect_cat "S407. normal/timeout/provision/cancel rc $rc is not a signal crash" \
     empty-worker-output "$(classify_rc "$rc")"
 done
-for rc in "" not-a-number; do
+for rc in "" not-a-number 0132 000139 999999999999999999999999999999 256; do
   expect_cat "unknown recorded status '$rc' is distinct from empty output" \
     unknown-worker-status "$(classify_rc "$rc")"
   case "$(classify_rc "$rc" "" 1)" in
@@ -81,6 +81,11 @@ for rc in "" not-a-number; do
     *) bad "unknown status '$rc' must explain missing status, not transient output" ;;
   esac
 done
+expect_cat "invalid numeric status cannot leak diagnostics into the category" \
+  unknown-worker-status "$(classify_rc 000139 2>&1)"
+expect_cat "invalid numeric status cannot leak diagnostics into the phrase" \
+  "worker exit status unknown (missing or nonnumeric adapter record; inspect worker status recording before retrying)" \
+  "$(classify_rc 000139 "" 1 2>&1)"
 
 # 1. resolution failure for a ticket-CREATED path (a stub was written) → missing-new-module
 RUNNER_MISSING='Error: Failed to resolve import "../src/state/themeStore" from "themeStore.test.ts". Does the file exist?'

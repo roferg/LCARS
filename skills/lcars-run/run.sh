@@ -9255,9 +9255,14 @@ red_gate_configuration_failure() { # runner-output → 0 if LCARS configuration 
 #      some signal is present (runner output and/or worker noise), the truly-nothing
 #      case having been claimed by #1. A worker that emitted output/runner signal but
 #      no usable test file is a bad/over-broad attempt, NOT an empty/transient-CLI miss.
+impl_worker_status_valid() {
+  [[ "${1:-}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$1" -le 255 ]
+}
+
 impl_worker_signal() { # raw CLI exit status (never the watchdog's sentinel)
   local rc="${1:-}" signal
-  case "$rc" in ''|*[!0-9]*|130|143) return 1 ;; esac
+  impl_worker_status_valid "$rc" || return 1
+  case "$rc" in 130|143) return 1 ;; esac
   [ "$rc" -gt 128 ] && [ "$rc" -le 192 ] || return 1
   signal="$(kill -l "$((rc - 128))" 2>/dev/null)" || return 1
   printf 'SIG%s' "${signal#SIG}"
@@ -9325,10 +9330,10 @@ PY
 
 classify_impl_failure() { # runner_out worker_out files_written [setup_applied] [worker_rc]
   local runner_out="${1:-}" worker_out="${2:-}" files_written="${3:-}" setup_applied="${4:-}"
-  case "${5-0}" in
-    ''|*[!0-9]*) printf 'unknown-worker-status'; return 0 ;;
-  esac
-  if impl_worker_signal "${5:-}" >/dev/null; then
+  if ! impl_worker_status_valid "${5-0}"; then
+    printf 'unknown-worker-status'; return 0
+  fi
+  if impl_worker_signal "${5:-}" >/dev/null 2>&1; then
     printf 'worker-signal-crash'; return 0
   fi
   local has_files=no has_runner=no has_worker=no
@@ -9431,7 +9436,7 @@ impl_failure_category_phrase() { # category → phrase
       printf 'worker exit status unknown (missing or nonnumeric adapter record; inspect worker status recording before retrying)' ;;
     worker-signal-crash)
       printf 'worker engine crashed on %s (not transient, not a code failure — retrying will reproduce it)' \
-        "$(impl_worker_signal "${2:-}")" ;;
+        "$(impl_worker_signal "${2:-}" 2>/dev/null)" ;;
     missing-new-module)         printf 'missing new module (a greenfield import the ticket must create did not resolve)' ;;
     bad-import-path)            printf 'bad import path (a mistyped / non-created import did not resolve)' ;;
     over-broad-slice)           printf 'over-broad slice (no coherent failing test — the Test-Writer could not pin a red)' ;;

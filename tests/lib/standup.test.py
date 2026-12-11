@@ -952,8 +952,7 @@ class Standup(unittest.TestCase):
         path = self.mission / "events.jsonl"
         baseline = [json.loads(line) for line in path.read_text().splitlines()]
         for field, value in (("path", "../outside.png"), ("width", 0),
-                             ("alt", ""), ("role", "after"),
-                             ("path", "screens/missing.png")):
+                             ("alt", ""), ("role", "after")):
             with self.subTest(field=field, value=value):
                 events = copy.deepcopy(baseline)
                 events[0]["pictures"][0][field] = value
@@ -961,6 +960,24 @@ class Standup(unittest.TestCase):
                 result = self.run_cli("--mission", "main", ok=False)
                 self.assertIn("lcars standup:", result.stderr)
                 self.assertEqual((self.data / "standups/latest").resolve(), first)
+
+    def test_missing_picture_file_is_reported_and_advances_latest(self):
+        self.picture_run(1)
+        first, _ = self.snapshot()
+        path = self.mission / "events.jsonl"
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        events[0]["pictures"][0]["path"] = "screens/missing.png"
+        self.events(self.mission, events)
+
+        directory, doc = self.snapshot()
+        html = (directory / "index.html").read_text()
+        self.assertIn("screens/missing.png", html)
+        self.assertIn("image unavailable, not recorded", html)
+        self.assertIn("0 embedded; 1 omitted", html)
+        self.assertNotIn("<img ", html)
+        self.assert_sources(doc)
+        self.assertNotEqual(directory, first)
+        self.assertEqual((self.data / "standups/latest").resolve(), directory)
 
     def test_feed_preserves_arbitrary_recorded_decision_values(self):
         self.write(self.mission / "decisions.json", {

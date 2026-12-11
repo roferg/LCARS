@@ -1,6 +1,7 @@
 """Public standup, configuration and daemon controls, including default mutations."""
 import json
 import ast
+import base64
 import pty
 import os
 from pathlib import Path
@@ -237,7 +238,56 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
         self.assertIn("data:image/svg+xml;base64,", remote["index.html"]["content"])
         self.assertIn(snapshots[-1] + "-feed-2.html", remote["index.html"]["content"])
         self.assertIn(snapshots[-1] + "-feed-2.html", remote)
-        self.assertNotIn("data:image", (directory / "index.html").read_text())
+        self.assertIn("data:image/svg+xml;base64,", (directory / "index.html").read_text())
+
+    def test_file_embeds_real_screenshots_within_image_budget(self):
+        self.configure("file")
+        mission = self.data / "missions/main"
+        screens = mission / "screens"
+        screens.mkdir()
+        assets = sorted((ROOT / "docs/assets").glob("*.png"))
+        self.assertGreaterEqual(len(assets), 15)
+        payloads = {}
+        pictures = []
+        for asset in assets[:15]:
+            data = asset.read_bytes()
+            payloads[asset.name] = data
+            (screens / asset.name).write_bytes(data)
+            pictures.append({
+                "path": "screens/" + asset.name, "alt": asset.stem,
+                "caption": asset.stem,
+                "width": int.from_bytes(data[16:20], "big"),
+                "height": int.from_bytes(data[20:24], "big"),
+            })
+        for count in (4, 15):
+            with self.subTest(pictures=count):
+                (mission / "events.jsonl").write_text(json.dumps({
+                    "type": "screen_changed", "ts": 1796083200,
+                    "title": "Recorded LCARS screens", "pictures": pictures[:count],
+                }) + "\n")
+                result = self.cli("standup", "--mission", "main")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                page = self.data / "standups/latest/index.html"
+                html = page.read_text()
+                images = re.findall(r'src="(data:image/png;base64,[^"]+)"', html)
+                embedded_bytes = sum(len(image) for image in images)
+                self.assertLessEqual(embedded_bytes, 4 * 1024 * 1024)
+                self.assertLess(page.stat().st_size, 4 * 1024 * 1024 + 80000)
+                if count == 4:
+                    self.assertEqual(len(images), count)
+                else:
+                    self.assertGreater(len(images), 0)
+                    self.assertLess(len(images), count)
+                    self.assertIn(f"{count - len(images)} omitted", html)
+                    self.assertIn("embedded-image budget", html)
+                for image in images:
+                    self.assertIn(base64.b64decode(image.split(",", 1)[1]),
+                                  list(payloads.values()))
+                print(f"LOCAL PAGE {count} real screenshots: "
+                      f"source={sum(len(payloads[p.name]) for p in assets[:count])} bytes; "
+                      f"embedded={len(images)}; data-uri={embedded_bytes} bytes; "
+                      f"index.html={page.stat().st_size} bytes", flush=True)
+        self.assertFalse(self.calls.exists(), "local destination must not publish remotely")
 
     def test_secret_default_compatibility_is_verified_and_public_gist_is_refused(self):
         self.configure("gist")
@@ -438,9 +488,9 @@ class Mutations(unittest.TestCase):
              'command(binary, "api", f"gists/{identity}", "--method", "PATCH", "--input", payload)',
              'pass',
              "test_gist_is_private_and_updated_not_recreated_over_three_standups"),
-            ("gist-pictures-missing", "skills/lcars-standup/publish.py",
-             'reference = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()',
-             'reference = "img/missing.svg"',
+            ("embedded-pictures-missing", "skills/lcars-standup/standup.py",
+             'src=embedded,',
+             'src="data:application/octet-stream;base64,AA==",',
              "test_gist_is_private_and_updated_not_recreated_over_three_standups"),
             ("gist-archive-missing", "skills/lcars-standup/publish.py",
              'for page in snapshot.glob("*.html"):', 'for page in [snapshot / "index.html"]:',
