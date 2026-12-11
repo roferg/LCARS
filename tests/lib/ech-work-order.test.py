@@ -801,6 +801,42 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertEqual(json.loads((unrelated / "state.json").read_text())["stage"],
                          "research")
 
+    def test_init_requires_usable_permission_before_creating_or_resetting_a_job(self):
+        before = self.ap.read_bytes()
+        config_before = self.config.read_bytes()
+        spec = self.home / "spec.md"
+        spec.write_text("M0: deliver notes\n")
+        fields = self.home / "captain.work-order.json"
+        for existing in (False, True):
+            for supplied in (None, "", "missing", "{", "{}", '{"merge_policy":"auto"}'):
+                with self.subTest(existing=existing, supplied=supplied):
+                    if existing:
+                        self.ap.write_bytes(before)
+                    elif self.ap.exists():
+                        self.ap.unlink()
+                    args = ["--force"] if existing else []
+                    if supplied is not None:
+                        if supplied:
+                            if fields.exists():
+                                fields.unlink()
+                            if supplied != "missing":
+                                fields.write_text(supplied)
+                        args += ["--work-order", fields if supplied else ""]
+                    result = self.command("skills/lcars-eeh/ech.sh", "init",
+                                          "--spec", spec, "--scope", "M0", *args)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    if existing:
+                        self.assertEqual(self.ap.read_bytes(), before, result.stdout)
+                    else:
+                        self.assertFalse(self.ap.exists(), result.stdout)
+                    self.assertEqual(self.config.read_bytes(), config_before)
+                    for message in ("work order is required", "permission",
+                                    "every later command checks", "--work-order",
+                                    '"schema": "lcars-work-order-v1"', '"id":',
+                                    "merge", "wait", "--repair-work-order",
+                                    "damaged existing record"):
+                        self.assertIn(message, result.stdout)
+
     def test_factory_admits_and_binds_only_the_explicit_work_order(self):
         fields = self.home / "fields.json"
         fields.write_text(json.dumps(brief.fields() | {"merge_policy": "merge"}))

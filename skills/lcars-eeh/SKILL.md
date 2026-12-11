@@ -353,7 +353,12 @@ That resets the entire job record; take a backup first.
    targets, where it deploys, what to do if LCARS itself breaks — plus the
    captain-only steps (tokens, secrets, SSO, renames) and the
    pre-authorisations. HOLOGRAM-COMMAND-MODE.md §§ 1–2 has the exact list.
-5. `lcars-ech init --spec … --scope …`, record every answer, then
+5. `lcars-ech init --spec … --scope … --work-order <record>`, using the
+   captain's saved permission with an explicit `merge_policy: merge|wait`.
+   A usable work order is required: every later command checks this permission.
+   Missing or unusable permission refuses before creating or resetting the job,
+   even with `--force`; `--repair-work-order` is only for a damaged existing
+   record. Record every answer, then
    `lcars-ech heartbeat install`. **If that refuses (exit 11), carry on without
    it** — the heartbeat is optional and its message says so; you lose only the
    automatic stalled-driver check, which `lcars-ech stalled` does by hand.

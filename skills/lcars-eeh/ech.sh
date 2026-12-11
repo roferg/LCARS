@@ -27,7 +27,7 @@
 # a human also writes. `stalled` (what the heartbeat calls) decides purely from
 # recorded pids for exactly that reason.
 #
-#   ech.sh init --spec <path|url> [--scope M0,M1] [--engine copilot]
+#   ech.sh init --spec <path|url> --work-order <record> [--scope M0,M1] [--engine copilot]
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
 #   ech.sh landing
@@ -170,8 +170,8 @@ usage() {
   printf 'Usage: %s <subcommand> [args]   (playbook: HOLOGRAM-COMMAND-MODE.md — print it with `lcars-eeh docs ech`)\n' "$SELF_CMD" >&2
   cat >&2 <<'USAGE'
 
-  init --spec <path|url> [--scope M0,M1] [--engine <e>] [--deadline <iso>] [--force]
-       [--work-order <fields.work-order.json>]
+  init --spec <path|url> --work-order <fields.work-order.json>
+       [--scope M0,M1] [--engine <e>] [--deadline <iso>] [--force]
                        write .git/lcars/autopilot.json (refuses to overwrite without --force)
                        ...and then runs `preflight`, below, while you are still here
   init --repair-work-order --work-order <fields.work-order.json>
@@ -3830,6 +3830,15 @@ cmd_init() {
   if [ "$repair" = 1 ] && [ -z "$work_order" ]; then
     die "init --repair-work-order requires --work-order <record>; use the captain's saved lcars brief answers."
   fi
+  local order_required="init: a usable work order is required to create a job: it records the operator's permission, and every later command checks it.
+  Supply --work-order <fields.work-order.json>, for example:
+    $SELF_CMD init --spec <spec> --work-order fields.work-order.json
+  Example JSON: {\"schema\": \"lcars-work-order-v1\", \"id\": \"captain-job\", \"merge_policy\": \"wait\"}
+  Choose merge_policy explicitly: merge or wait; no permission is defaulted.
+  --repair-work-order is only for a damaged existing record, not for creating a new job."
+  if [ "$repair" != 1 ] && [ -z "$work_order" ]; then
+    die "$order_required"
+  fi
   local order_record=""
   if [ -n "$work_order" ]; then
     order_record="$("$PY" - "$work_order" <<'PYORDER'
@@ -3845,7 +3854,10 @@ except (OSError, ValueError) as exc:
     print("lcars ech: " + str(exc), file=sys.stderr)
     sys.exit(1)
 PYORDER
-)" || return 1
+)" || {
+      if [ "$repair" != 1 ]; then die "$order_required"; fi
+      return 1
+    }
   fi
 
   if [ "$repair" = 1 ]; then
