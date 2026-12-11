@@ -362,6 +362,7 @@ fi
     def test_status_shows_shared_authority_refusal_before_unchanged_board(self):
         for order in (
                 "absent",
+                ["legacy"],
                 {"mergePolicy": "merge", "scopeOfGrant": "M0"},
                 {"id": "job-one", "merge_policy": "auto"},
                 {"id": "job-one", "merge_policy": "merge", "endedAt": 1}):
@@ -376,7 +377,7 @@ fi
                 refusal = self.authority()
                 self.assertEqual(refusal.returncode, 1, refusal.stdout)
                 result = self.status()
-                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.returncode, refusal.returncode, result.stdout)
                 self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before)
                 self.assertEqual(result.stdout.encode(),
                                  refusal.stdout.encode() + self.frozen_board())
@@ -847,7 +848,7 @@ with open(os.environ["WORKER_LOG"], "a") as f:
             '  "decisions":[{"workOrder":{"nested":"leave alone"}}],\r\n'
             '  "workOrder"  : '
         ).encode()
-        malformed = b'{"mergePolicy":"merge","scopeOfGrant":"M0","old":"discard"}'
+        malformed = b'{"id":"job-one","mergePolicy":"merge","scopeOfGrant":"M0","old":"discard"}'
         suffix = (
             ',\r\n  "testCommand":"true", "numberOne":{"enabled":false},\r\n'
             '  "startedAt":1.234e+09, "chunking":{"approved":true},\r\n'
@@ -858,6 +859,12 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         supplied = {"merge_policy": "wait", "id": "not-a-grant",
                     "schema": "not-a-schema", "answers": {"permission": "this job"}}
         fields.write_text(json.dumps(supplied))
+        bound = self.mission / "work-order.json"
+        bound.write_text(json.dumps({
+            "id": "job-one", "schema": "lcars-work-order-v1",
+            "merge_policy": "wait", "fields": supplied,
+        }, indent=2) + "\n")
+        bound_before = bound.read_bytes()
         record_before, config_before = fields.read_bytes(), self.config.read_bytes()
         result = self.command("skills/lcars-eeh/ech.sh", "init",
                               "--repair-work-order", "--work-order", fields)
@@ -872,6 +879,8 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertEqual(minted["merge_policy"], "wait")
         self.assertEqual(minted["schema"], "lcars-work-order-v1")
         self.assertEqual(minted["fields"], supplied)
+        self.assertEqual(minted, json.loads(bound_before))
+        self.assertEqual(bound.read_bytes(), bound_before)
         self.assertNotIn("old", minted)
         self.assertEqual((fields.read_bytes(), self.config.read_bytes()),
                          (record_before, config_before))
@@ -883,6 +892,7 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertEqual(result.returncode, 0, result.stdout)
         result = self.authority()
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(bound.read_bytes(), bound_before)
 
     def test_repair_work_order_refuses_to_reroll_existing_permission(self):
         fields = self.home / "captain.work-order.json"

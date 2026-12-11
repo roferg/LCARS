@@ -4800,8 +4800,9 @@ cmd_landing() {
 
 cmd_status() {
   require_state
-  # A frozen run must remain readable; authority is a diagnostic here, not a gate.
-  "$PY" "$SELF_DIR/work-order.py" status "$APJSON" 2>&1 || true
+  local authority_status=0 next_status=0
+  # Render the whole board before returning an authority refusal.
+  "$PY" "$SELF_DIR/work-order.py" status "$APJSON" 2>&1 || authority_status=$?
   local used; used="$(slots_in_use)"
   say "ECH — $CWD"
   say "  spec:     $(ap_j spec)"
@@ -4900,7 +4901,9 @@ PY
   # no opinion about the tier, so its output must not move.
   delegation_status_lines
   say ""
-  cmd_next_chunking
+  cmd_next_chunking || next_status=$?
+  [ "$authority_status" -eq 0 ] || return "$authority_status"
+  return "$next_status"
 }
 
 cmd_retire() {

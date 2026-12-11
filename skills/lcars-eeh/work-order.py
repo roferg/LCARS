@@ -35,6 +35,27 @@ def repair_order(path, order):
                          "refusing to re-mint it")
     if isinstance(existing, dict) and existing.get("endedAt"):
         raise ValueError("this job has ended; its work order permission has expired")
+    roots = {value["id"] for key, value in (record.get("missions") or {}).items()
+             if key in (record.get("scope") or []) and isinstance(value, dict)
+             and isinstance(value.get("id"), str)}
+    bound_order = None
+    for binding in sorted((path.parent / "missions").glob("*/work-order.json")):
+        if not in_mission_tree(binding.parent, roots):
+            continue
+        bound = read(binding)
+        if (not bound.get("id") or bound.get("endedAt")
+                or bound.get("merge_policy") != order.get("merge_policy")
+                or (isinstance(existing, dict) and existing.get("id")
+                    and bound["id"] != existing["id"])
+                or (bound_order is not None and bound != bound_order)):
+            raise ValueError(f"cannot restore the recorded permission in {binding}; "
+                             "restore consistent saved Mission work orders matching "
+                             "the captain's merge_policy, then retry "
+                             "`lcars-ech init --repair-work-order --work-order <record>`")
+        bound_order = bound
+    # Bindings compare the whole grant, not just its id. Restore it without re-minting.
+    if bound_order is not None:
+        order = bound_order
     decoder = json.JSONDecoder()
     cursor = source.index("{") + 1
     spans = []
