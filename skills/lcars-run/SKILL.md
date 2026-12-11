@@ -61,11 +61,18 @@ and the single-package proof contract. No other chunk may merge while the
 rollout is in flight, through either approve or the host adapter. The final
 merge and declaration share a lock, so a racing approval cannot pass the gate.
 Exclusivity ends only when the rollout is Done, not when a worker reports green.
+The fence also discovers repository receipts and Mission-local approvals: losing
+`state.json` or its `missionType` cannot make an approved rollout disappear.
+Restore damaged state before retrying; renew captain approval with
+`declare-rollout` if the repository-owned receipt is missing or mismatched.
 
 At execution, proof scope checks verify Mission rollout authority, then package
 boundaries, then the ticket's declared file surface. Thus cross-package refusals
 name the package split; single-package surface drift still names the undeclared
 files.
+The earlier declared-edit guard checks edited tests' workspace membership before
+their file surface too. It does not combine those edits into one proof leg;
+ordinary undeclared-edit checks and package-local execution still apply.
 
 `implement-ticket` re-opens delivered work against the current Mission branch
 tip, drops the prior invocation's wave base, and refuses pending edits outside

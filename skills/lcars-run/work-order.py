@@ -19,6 +19,13 @@ def load(path):
         raise Refusal(f"mission record {path} cannot be read: {error}") from error
 
 
+def load_object(path):
+    record = load(path)
+    if not isinstance(record, dict):
+        raise Refusal(f"mission record {path} must be a JSON object; restore the record")
+    return record
+
+
 def safe_path(value):
     if (not isinstance(value, str) or not value or value.startswith(("/", "~"))
             or "\\" in value or any(ord(c) < 32 for c in value)
@@ -41,17 +48,19 @@ def receipt_path(mission):
 
 
 def approval(mission, plan=None):
-    state = load(mission / "state.json")
-    if state.get("missionType") != "large-scale-change":
-        return None
+    state = load_object(mission / "state.json")
     file = mission / "rollout-approval.json"
+    receipt = receipt_path(mission)
+    if (state.get("missionType") != "large-scale-change"
+            and not file.exists() and not receipt.exists()):
+        return None
     if not file.is_file():
         raise Refusal("large-scale-change requires Mission approval: declare-rollout")
-    record = load(file)
-    receipt = receipt_path(mission)
-    if not receipt.is_file() or load(receipt) != record:
+    record = load_object(file)
+    if not receipt.is_file() or load_object(receipt) != record:
         raise Refusal("rollout approval requires its repository-owned receipt; "
-                      "a ticket cannot grant approval inside its Mission")
+                      "a ticket cannot grant approval inside its Mission. "
+                      "Renew captain approval with declare-rollout")
     if plan is None:
         plan = load(mission / "approved-plan.json")
     if (record.get("missionId") != state["id"] or not record.get("impact")
@@ -94,8 +103,13 @@ def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False):
 
 
 def admit(missions, mission_id, check_self=True):
-    for file in sorted(missions.glob("*/state.json")):
-        state = load(file)
+    candidates = {file.parent for file in missions.glob("*/state.json")}
+    candidates.update(file.parent for file in missions.glob("*/rollout-approval.json"))
+    candidates.update(missions / file.stem
+                      for file in (missions.parent / "rollout-approvals").glob("*.json"))
+    for mission in sorted(candidates):
+        file = mission / "state.json"
+        state = load_object(file)
         if state.get("id") == mission_id:
             if check_self:
                 approval(file.parent)
@@ -128,7 +142,7 @@ def declare(mission, file, impact):
 
 
 def declare_locked(mission, file, impact):
-    state = load(mission / "state.json")
+    state = load_object(mission / "state.json")
     if state.get("stage") == "done":
         raise Refusal("cannot declare a rollout on a Done Mission")
     if not impact.strip():
@@ -163,7 +177,7 @@ def git(root, *args):
 
 
 def reopen(mission, ticket_id, root):
-    state = load(mission / "state.json")
+    state = load_object(mission / "state.json")
     if git(root, "symbolic-ref", "--short", "HEAD") != state.get("branch"):
         raise Refusal("re-open on the Mission branch tip, not another checkout")
     paths = git(root, "diff", "--name-only", "HEAD").splitlines()

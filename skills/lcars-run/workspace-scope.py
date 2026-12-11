@@ -167,7 +167,7 @@ def implementation_scope(root, paths, graph, mission, ticket, rollout,
 
 def main():
     action, directory, *args = sys.argv[1:]
-    if action == "committed":
+    if action in ("committed", "edits"):
         repo = subprocess.run(
             [os.environ.get("LCARS_GIT_BIN", "git"), "-C", directory,
              "rev-parse", "--show-toplevel"],
@@ -177,15 +177,16 @@ def main():
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
         graph = membership(root)
-        validate(root, paths, graph, bool(rollout))
+        # Edited tests need graph membership, but are not one runnable proof leg.
+        validate(root, paths, graph, bool(rollout) or action == "edits")
         if args:
             work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
             implementation_scope(root, paths, graph, Path(args[0]),
                                  args[1], rollout, committed=True)
         return
     root = Path(directory).resolve()
-    graph = membership(root)
     if action == "plan":
+        graph = membership(root)
         plan = json.loads(Path(args[0]).read_text())
         mission = Path(args[1]) if len(args) > 1 else None
         rollout = work_order.approval(mission, plan) if mission else None
@@ -207,7 +208,7 @@ def main():
         paths = [path for path in sys.stdin.read().splitlines() if path]
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
-        validate(root, paths, graph, bool(rollout))
+        validate(root, paths, membership(root), bool(rollout))
         if args:
             work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
             source = Path(args[2]).resolve() if len(args) > 2 and args[2] else root

@@ -15686,10 +15686,14 @@ declared_edits_guard() { # ticket parent-sha worktree
     printf 'proof-gate: declared-edits guard — no result.json for %s, so declarations cannot be verified.\n' "$t" >&2
     return 1
   fi
-  proof_diff_paths "$parent" "$wt" | "${LCARS_PYTHON_BIN:-python3}" \
-    "$SKILL_DIR/work-order.py" scope "$MISSION_DIR" "$t" || return 1
   local rels declared undeclared="" absent="" p
   rels="$(proof_test_rels_in_diff "$parent" "$wt")"     # all — deletions included
+  if [ -n "$rels" ]; then
+    printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
+      "$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t" || return 1
+  fi
+  proof_diff_paths "$parent" "$wt" | "${LCARS_PYTHON_BIN:-python3}" \
+    "$SKILL_DIR/work-order.py" scope "$MISSION_DIR" "$t" || return 1
   declared="$(proof_result_declared_paths "$resf")"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
