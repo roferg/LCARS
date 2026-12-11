@@ -420,10 +420,14 @@ adapter_argv() { # cli role outdir
 adapter_spawn() { # cli role outdir prompt
   local cli="$1" role="$2" outdir="$3" prompt="$4"
   local bin="${LCARS_WORKER_BIN:-$cli}"
+  case "$role" in repo-write|number-one-live)
   if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] \
       || [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then
     die "worker-worktree rule: REFUSING to hire in the primary checkout (or outside a Git worktree). The caller must create and enter an isolated worktree first."
   fi
+  python3 "$(dirname "${BASH_SOURCE[0]}")/worktree-owner.py" check . \
+    || die "worker-worktree rule: a linked checkout alone is not factory ownership."
+  ;; esac
   # Read argv flags into an array.
   local flags=() line
   # S218 — the argv builder's own warnings (e.g. "NOT granting <file> …") are

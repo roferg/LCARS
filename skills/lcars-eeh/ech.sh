@@ -4224,6 +4224,7 @@ cmd_record() {
 # Emits "action<TAB>arg<TAB>why", in priority order. This is the ONLY place
 # that decides what happens next, so `status` and `next` can never disagree.
 build_plan() {
+  "$PY" "$SELF_DIR/work-order.py" scope "$APJSON" || return $?
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -5750,7 +5751,7 @@ cmd_land() {
   say "$permission"
   if [ "$permission_rc" = 10 ]; then
     say "STOP: no merge attempted."
-    return 0
+    return "$permission_rc"
   fi
   [ "$permission_rc" = 0 ] || return 1
 
@@ -6401,6 +6402,9 @@ wt_prepare() {
     rm -rf "$home"
     die "worktree: git worktree add --detach failed for $br"
   fi
+  ( cd "$CWD" && python3 "$SKILLS_DIR/lcars-run/worktree-owner.py" record \
+    "$wt" number-one-live "${m:-$br}" ) \
+    || die "worktree: could not record factory ownership"
   mkdir -p "$home/.config"
   printf '%s\t%s\n' "$wt" "$home"
 }
