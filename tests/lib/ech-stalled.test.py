@@ -78,6 +78,13 @@ class Stalled(unittest.TestCase):
     def test_one_stall_sends_one_decision_ready_existing_report(self):
         self.mission()
         result = self.report()
+        self.assertEqual(result.stdout, (
+            "STALLED: m-one (stage=plan-review, exit=0) — its driver ended and nobody picked it up.\n"
+            "  → what clears it: `lcars-ech record drivers.m-one.pickedUpAt 2000000000` once you have picked it up; "
+            "`lcars-ech next` names the step.\n"
+            "1 mission(s) need attention — each line above names what clears it. "
+            "Run `lcars-ech next` for the step.\n"
+        ).encode())
         calls = self.notifications()
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1:3], ["m-one", "stalled"])

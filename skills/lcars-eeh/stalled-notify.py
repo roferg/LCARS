@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -41,7 +42,7 @@ def main():
         return int(records[key][6]), witness(key)[0], key
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         previous = json.loads(path.read_text()) if path.exists() else {}
         if not isinstance(previous, dict) or any(
                 not isinstance(value, dict)
@@ -63,8 +64,18 @@ def main():
                        if math.isfinite(since) and since <= now else "unknown")
             context = f"Stage: {records[selected][0] or 'unknown'}. Since: {raw}; elapsed: {elapsed}."
             summary = count + "\n" + context + "\n" + records[selected][8]
-            subprocess.run([notify, selected, "stalled", summary],
-                           env=environment, stdout=sys.stderr, check=True)
+            # A heartbeat must return promptly even if a hook or its children hang.
+            with subprocess.Popen([notify, selected, "stalled", summary],
+                                  env=environment, stdout=sys.stderr,
+                                  start_new_session=True) as delivery:
+                try:
+                    status = delivery.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    os.killpg(delivery.pid, signal.SIGKILL)
+                    delivery.wait()
+                    raise
+                if status:
+                    raise subprocess.CalledProcessError(status, delivery.args)
         current = {key: {"signature": value, "notifiedAt": now} if changed
                    else previous[key] for key, value in current.items()}
         if current == previous:
