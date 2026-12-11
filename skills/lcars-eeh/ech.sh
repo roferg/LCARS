@@ -5125,7 +5125,7 @@ cmd_waiter() {
 # advancing, and a human promising to look is not a mission being advanced.
 cmd_stalled() {
   require_state
-  local stall_count="" stall_excerpt stall_priority
+  local stall_count="" stall_excerpt stall_priority stall_failures stall_notify_cure stall_escalation
   local -a stall_signatures=()
   local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed
   local headline extra cure cands tab
@@ -5210,12 +5210,25 @@ SF_EOF
 $extra"
     stall_excerpt="$stall_excerpt
 $cure"
+    stall_notify_cure="$cure"
+    stall_escalation=""
+    stall_failures="$(ap_j "drivers.$m.failures")"
+    case "$stall_failures" in ''|*[!0-9]*) stall_failures=0 ;; esac
+    if [ "$stall_failures" -ge "$MAX_DRIVE_FAILURES" ]; then
+      stall_excerpt="$headline"
+      [ -z "$extra" ] || stall_excerpt="$stall_excerpt
+$extra"
+      stall_notify_cure="  → RETRIES BLOCKED: $stall_failures consecutive failed drives; drive refuses retries at $MAX_DRIVE_FAILURES. Inspect \`$SELF_CMD status\` for the captain's question; once the cause is fixed, clear it with \`$SELF_CMD answered <id>\` or \`$SELF_CMD record drivers.$m.failures ''\`, then \`$SELF_CMD drive $m\`."
+      stall_escalation="$stall_notify_cure"
+      stall_excerpt="$stall_excerpt
+$stall_notify_cure"
+    fi
     # Alert urgency is independent of which witness supplied the log headline.
     if [ -n "$f" ]; then stall_priority=1
     elif [ -n "$lockpid" ]; then stall_priority=2
     else stall_priority=3
     fi
-    stall_signatures+=("$m" "$stage" "$f" "$exited" "$unclaimed" "$lockpid" "$(ap_j "drivers.$m.exitCode")" "$stall_priority" "$fat" "$stall_excerpt")
+    stall_signatures+=("$m" "$stage" "$f" "$exited" "$unclaimed" "$lockpid" "$(ap_j "drivers.$m.exitCode")" "$stall_priority" "$fat" "$stall_excerpt" "$stall_failures" "$stall_notify_cure" "$stall_escalation")
     printf '%s\n' "$headline"
     [ -n "$extra" ] && printf '%s\n' "$extra"
     printf '%s\n' "$cure"

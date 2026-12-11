@@ -369,20 +369,27 @@ installation success; there is no need to manufacture CPU load to diagnose it.
 `stalled` keeps its existing stdout report and exit status 0. When Missions
 need attention it also sends **one concise summary** through
 `LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per
-Mission. The existing Mission-count footer comes first, followed by the most
-urgent Mission's current Stage, oldest known witness timestamp and elapsed age,
-and its **verbatim report headline, extra witness (if any), and cure**.
+Mission. The existing Mission-count footer comes first. Subsequent pings name
+newly changed, non-selected Missions before the most urgent Mission's current
+Stage, oldest known witness timestamp and elapsed age, and its report headline,
+extra witness (if any), and cure.
 Urgency is FAILED attempt first, then interrupted dead-lock, then unclaimed
 exited driver; ties use the oldest known witness, then Mission ID. ISO timestamps
 with time zones and epoch seconds are supported. Missing/unreadable timestamps
 mean unknown age; future timestamps also have unknown elapsed age.
 The ping does not repeat every Mission or the delegate diagnostics; those stay
-in the full log. Commands are never truncated to squeeze them into a message.
-An exceptionally long recorded failure reason or custom command can still
-exceed a provider's message limit.
+in the full log. The body is bounded to **1,024 UTF-8 bytes**, with a visible
+middle truncation when necessary; the count and selected Mission's complete
+cure survive. If a custom command makes the count and cure alone exceed that
+bound, delivery fails explicitly rather than sending a cut command.
 Its structured Mission witnesses, not the changing age or report clock,
-are remembered in `.git/lcars/autopilot/stalled-notifications.json`. A new or
-changed stall alerts immediately; an unchanged set is quiet for **24 hours**.
+including the consecutive failed-drive counter, are remembered in
+`.git/lcars/autopilot/stalled-notifications.json`, along with the last delivered
+bounded body. A new or changed stall alerts immediately when its delivered
+content changes; irrelevant ledger corrections and detail hidden by truncation
+do not repeat the same alert. At the failed-drive cap the notification explains
+that retries are blocked and names the captain-question/reset action.
+An unchanged set is quiet for **24 hours**.
 A summary resets that quiet period for all currently stalled Missions, including
 those not selected for its body. Recovery removes
 the recovered entries without a ping, so the same Mission can alert if it stalls

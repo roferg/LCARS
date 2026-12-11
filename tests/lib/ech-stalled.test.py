@@ -101,6 +101,165 @@ class Stalled(unittest.TestCase):
         self.assertNotEqual(first.stdout, second.stdout)
         self.assertEqual(len(self.notifications()), 1)
 
+    def test_new_nonselected_stall_is_named_without_losing_urgent_cure(self):
+        self.mission("a-urgent", stage="implement")
+        state = self.lcars / "missions/a-urgent/state.json"
+        state.write_text(json.dumps({
+            "id": "a-urgent", "stage": "implement", "failedStage": "validate",
+            "failedAt": "2026-12-09T16:36:00Z", "failedReason": "worker exited"}))
+        self.report()
+        self.mission("z-new")
+        result = self.report()
+        calls = self.notifications()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[-1][3].startswith("2 mission(s) need attention"))
+        self.assertIn("z-new", calls[-1][3])
+        self.assertEqual(calls[-1][1], "a-urgent")
+        self.assert_selected_report(calls[-1][3], result, "a-urgent")
+        self.mission("z-another")
+        self.report()
+        self.assertIn("z-another", self.notifications()[-1][3])
+
+    def test_irrelevant_exit_correction_dedupes_delivery_but_witness_and_day_ping(self):
+        self.mission(stage="implement")
+        state = self.lcars / "missions/m-one/state.json"
+        failed = {"id": "m-one", "stage": "implement", "failedStage": "validate",
+                  "failedAt": "2026-12-09T16:36:00Z", "failedReason": "worker exited"}
+        state.write_text(json.dumps(failed))
+        self.report()
+        self.env["STALL_NOW"] = "2000003600"
+        self.ap["drivers"]["m-one"]["exitCode"] = 7
+        self.save()
+        self.report()
+        self.assertEqual(len(self.notifications()), 1)
+        failed["failedAt"] = "2026-12-09T17:36:00Z"
+        state.write_text(json.dumps(failed))
+        self.report()
+        self.assertEqual(len(self.notifications()), 2)
+        self.assertIn("2026-12-09T17:36:00Z", self.notifications()[-1][3])
+        self.env["STALL_NOW"] = "2000090000"
+        self.report()
+        self.assertEqual(len(self.notifications()), 3)
+
+    def test_record_only_third_failure_escalates_with_a_cure_drive_accepts(self):
+        self.mission(stage="implement")
+        state = self.lcars / "missions/m-one/state.json"
+        state.write_text(json.dumps({
+            "id": "m-one", "stage": "implement", "failedStage": "validate",
+            "failedAt": "2026-12-09T16:36:00Z", "failedReason": "worker exited"}))
+        self.ap["drivers"]["m-one"]["failures"] = 2
+        self.save()
+        before = self.report()
+        self.ap["drivers"]["m-one"]["failures"] = 3
+        self.save()
+        after = self.report()
+        self.assertEqual(after.stdout, before.stdout)
+        calls = self.notifications()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("3", calls[-1][3])
+        self.assertIn("RETRIES BLOCKED", calls[-1][3])
+        self.assertIn("`lcars-ech status`", calls[-1][3])
+        self.assertIn("`lcars-ech record drivers.m-one.failures ''`", calls[-1][3])
+        self.assertNotIn("what clears it: `lcars-ech drive m-one`", calls[-1][3])
+        self.report()
+        self.assertEqual(len(self.notifications()), 2)
+
+    def test_legacy_six_field_receipt_migrates_but_malformed_counter_is_explicit(self):
+        self.mission()
+        self.report()
+        tracking = self.lcars / "autopilot/stalled-notifications.json"
+        receipt = json.loads(tracking.read_text())["m-one"]
+        legacy = {"signature": receipt["signature"][:6], "notifiedAt": receipt["notifiedAt"]}
+        tracking.write_text(json.dumps({"m-one": legacy}))
+        self.report()
+        self.assertEqual(len(self.notifications()), 1)
+        self.ap["drivers"]["m-one"]["failures"] = 3
+        self.save()
+        self.report()
+        self.assertEqual(len(self.notifications()), 2)
+        receipt = json.loads(tracking.read_text())
+        receipt["m-one"]["signature"][-1] = None
+        corrupt = json.dumps(receipt)
+        tracking.write_text(corrupt)
+        self.assertIn(b"stalled notification/state error:", self.report().stderr)
+        self.assertEqual(tracking.read_text(), corrupt)
+        self.assertEqual(len(self.notifications()), 2)
+
+    def test_utf8_phone_bound_keeps_count_cure_and_dedupes_hidden_corrections(self):
+        self.mission(stage="implement")
+        state = self.lcars / "missions/m-one/state.json"
+        failed = {"id": "m-one", "stage": "implement", "failedStage": "validate",
+                  "failedAt": "2026-12-09T16:36:00Z",
+                  "failedReason": "worker exited: " + "é" * 700 + "hidden-a" + "終" * 700}
+        state.write_text(json.dumps(failed))
+        lock = self.lcars / "missions/m-one/driver.lock"
+        lock.mkdir()
+        (lock / "pid").write_text("99999999")
+        self.report()
+        body = self.notifications()[-1][3]
+        self.assertLessEqual(len(body.encode("utf-8")), 1024)
+        self.assertTrue(body.startswith("1 mission(s) need attention"))
+        self.assertIn("[truncated]", body)
+        self.assertIn("what clears it: `lcars-ech drive m-one`", body)
+        self.assertIn("record drivers.m-one.pickedUpAt` does NOT silence this line", body)
+        self.assertNotIn("hidden-a", body)
+        self.env["STALL_NOW"] = "2000003600"
+        failed["failedReason"] = failed["failedReason"].replace("hidden-a", "hidden-b")
+        state.write_text(json.dumps(failed))
+        self.report()
+        self.assertEqual(len(self.notifications()), 1)
+        failed["failedReason"] = "NEW witness: " + failed["failedReason"]
+        state.write_text(json.dumps(failed))
+        self.report()
+        self.assertEqual(len(self.notifications()), 2)
+        self.assertIn("NEW witness", self.notifications()[-1][3])
+        self.mission("z-new")
+        self.report()
+        self.assertIn("z-new", self.notifications()[-1][3])
+        self.assertIn("`lcars-ech drive m-one`", self.notifications()[-1][3])
+        self.assertLessEqual(len(self.notifications()[-1][3].encode("utf-8")), 1024)
+        self.ap["drivers"]["m-one"]["failures"] = 3
+        self.save()
+        self.report()
+        body = self.notifications()[-1][3]
+        self.assertLessEqual(len(body.encode("utf-8")), 1024)
+        self.assertIn("RETRIES BLOCKED", body)
+        self.assertIn("`lcars-ech record drivers.m-one.failures ''`", body)
+
+    def test_nonselected_witness_correction_and_failure_cap_are_visible(self):
+        for name in ("a-urgent", "z-changed"):
+            self.mission(name, stage="implement")
+            state = self.lcars / "missions" / name / "state.json"
+            state.write_text(json.dumps({
+                "id": name, "stage": "implement", "failedStage": "validate",
+                "failedAt": "2026-12-09T16:36:00Z", "failedReason": "worker exited"}))
+        self.report()
+        state = self.lcars / "missions/z-changed/state.json"
+        failed = json.loads(state.read_text())
+        for reason in ("proof gate refused", "missing dependency"):
+            failed["failedReason"] = reason
+            state.write_text(json.dumps(failed))
+            self.report()
+            body = self.notifications()[-1][3]
+            self.assertIn(reason, body)
+            self.assertIn("z-changed", body)
+            self.assertIn("`lcars-ech drive a-urgent`", body)
+        self.assertEqual(len(self.notifications()), 3)
+        self.env["STALL_NOW"] = "2000003600"
+        self.ap["drivers"]["z-changed"]["exitCode"] = 7
+        self.save()
+        self.report()
+        self.assertEqual(len(self.notifications()), 3)
+        self.ap["drivers"]["z-changed"]["failures"] = 3
+        self.save()
+        self.report()
+        body = self.notifications()[-1][3]
+        self.assertEqual(len(self.notifications()), 4)
+        self.assertIn("RETRIES BLOCKED", body)
+        self.assertIn("`lcars-ech record drivers.z-changed.failures ''`", body)
+        self.assertIn("`lcars-ech drive a-urgent`", body)
+        self.assertLessEqual(len(body.encode("utf-8")), 1024)
+
     def test_summary_prioritizes_failed_then_dead_lock_then_oldest_witness_and_id(self):
         self.env["STALL_NOW"] = "1796837760"
         self.mission("a-unclaimed", stage="plan-review")
