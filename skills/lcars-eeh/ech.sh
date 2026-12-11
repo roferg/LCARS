@@ -7796,6 +7796,8 @@ PY
 # Script calls add no stage logic. The explicit --refresh / --await modes
 # reuse this seat's existing exec permission without widening its script list.
 cmd_exec() {
+  local ECH_AS="${ECH_AS:-${LCARS_ECH_CALLER:-}}"
+  [ "$ECH_AS" != main ] || ECH_AS=""
   case "${1:-}" in
     --refresh) shift; cmd_refresh "$@"; return $? ;;
     --await) shift; cmd_seat_await "$@"; return $? ;;

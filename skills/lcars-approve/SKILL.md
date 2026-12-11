@@ -73,15 +73,16 @@ Proof gates consume this record; they never re-infer the runner.
 
 The deciding script resolves `LCARS_ECH_AS` (a delegate seat) or
 `LCARS_ECH_CALLER` (set by the factory for its main seat). With neither set,
-approval is the captain's only when no assistant context is recorded: no
+approval is the captain's when no assistant context is recorded: no
 `autopilot.json.workOrder` key, no Mission-bound `work-order.json`, and no
 nonempty `autopilot.json.drivers` record. Otherwise it refuses with a missing
 caller identity diagnostic before mutations; use `lcars-ech exec` to carry
 the main or delegated seat. Malformed context also refuses with repair guidance.
-This uses recorded context, not stdin's terminal status: the captain's web
-dispatch and legacy no-order approvals are noninteractive too, so a closed
-stdin alone cannot identify an assistant. A captain at their own terminal
-with no assistant context still approves without an identity. An ECH
+There is one recorded-context handoff: a captain at a terminal may approve a
+valid, live `merge_policy: wait` order whose matching Mission binding is in
+the job's scope, without claiming an ECH identity. This does not allow an
+anonymous headless approval or let a named ECH bypass `wait`. Legacy no-order
+approvals, including web dispatch, remain valid without a terminal. An ECH
 must have a Mission-bound `work-order.json` matching this job's
 `autopilot.json.workOrder`, with `merge_policy: merge`. `wait`, a closed or
 unknown seat, or a different job refuses before reconcile, push or merge.

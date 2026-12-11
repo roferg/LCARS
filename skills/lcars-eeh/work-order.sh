@@ -7,7 +7,7 @@ lcars_ech_caller() {
 }
 
 lcars_ech_authorize() { # action mission-directory
-  local caller; caller="$(lcars_ech_caller)"
+  local caller="${LCARS_ECH_AS:-${LCARS_ECH_CALLER:-}}"
   if [ -z "$caller" ]; then
     "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" anonymous "$2"
     return $?
@@ -15,7 +15,7 @@ lcars_ech_authorize() { # action mission-directory
   if [ "$caller" != main ]; then
     . "$LCARS_WORK_ORDER_DIR/chunk-owners.sh" || return 1
     lcars_chunk_seat_open "$(dirname "$(dirname "$2")")" "$caller" || {
-      printf 'ECH authority: seat %s is unknown or closed; nothing was changed.\n' "$caller" >&2
+      printf 'ECH authority: seat %q is unknown or closed; nothing was changed.\n' "$caller" >&2
       return 1
     }
   fi

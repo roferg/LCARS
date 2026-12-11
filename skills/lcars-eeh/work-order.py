@@ -187,7 +187,7 @@ def bind(mission):
 
 
 def anonymous(mission):
-    """Only an invocation without recorded assistant context is a captain."""
+    """Recognize legacy captains and the terminal handoff for a live wait order."""
     try:
         record_path = mission.parent.parent / "autopilot.json"
         record = read(record_path) if record_path.exists() or record_path.is_symlink() else {}
@@ -203,6 +203,11 @@ def anonymous(mission):
         raise ValueError("missing caller identity; cannot read assistant context: "
                          f"{exc}; repair the recorded context before retrying") from exc
     if assistant:
+        if os.isatty(0):
+            context, order = active_order(mission)
+            if order["merge_policy"] == "wait" and bound_present and read(bound) == order:
+                require_job_scope(context, mission)
+                return
         raise ValueError("missing caller identity for recorded assistant context; "
                          "use lcars-ech exec with its main or delegated seat; "
                          "nothing was changed")
