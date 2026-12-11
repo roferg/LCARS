@@ -239,6 +239,42 @@ try:
     check("newer recorded driver exit supersedes old event timestamps",
           any("silent=60s" in line and "lcars-ech land m-parent`" in line
               for line in output.splitlines()))
+    for directory in missions.iterdir():
+        shutil.rmtree(directory)
+    job["missions"] = {"C01b": {"id": "m-parent"}}
+    job["drivers"] = {}
+    ap.write_text(json.dumps(job))
+    for kind, content in (
+        ("truncated", '{"stage":"verify"'), ("empty", ""), ("missing", None),
+        ("no-stage", "{}"), ("null", "null"), ("list", "[]"),
+        ("wrong-stage-type", '{"stage":["verify"]}'),
+        ("empty-stage", '{"stage":""}'),
+    ):
+        for mid in ("m-parent", "m-foreign"):
+            directory = mission(mid, "verify")
+            state = directory / "state.json"
+            if content is None:
+                state.unlink()
+            else:
+                state.write_text(content)
+            rc, output = run("landing")
+            section = output.split("also stranded in this repository", 1)[
+                0 if mid == "m-parent" else 1]
+            check("%s %s state is named UNKNOWN and raises attention" % (mid, kind),
+                  rc == 2 and any(mid in line and "UNKNOWN" in line
+                                  for line in section.splitlines()))
+            if mid == "m-foreign":
+                check("%s foreign damage cannot hide healthy Verify work" % kind,
+                      any("stage=verify" in line and "lcars-ech land m-parent`" in line
+                          for line in output.splitlines()))
+                shutil.rmtree(directory)
+            else:
+                mission("m-parent", "verify")
+    shutil.rmtree(missions / "m-parent")
+    rc, output = run("landing")
+    check("job reference without a Mission directory is named UNKNOWN",
+          rc == 2 and any("m-parent" in line and "UNKNOWN" in line
+                          for line in output.splitlines()))
     contract = Path("skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md").read_text()
     verify_section = contract.split("\n## 6. The Verify gate", 1)[1].split("\n## ", 1)[0]
     words = " ".join(verify_section.split())

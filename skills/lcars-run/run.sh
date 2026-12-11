@@ -9280,12 +9280,26 @@ import json, os, sys
 path, engine, identity, signal = sys.argv[1:]
 records = json.load(open(path)) if os.path.exists(path) else []
 changed = False
+invalid_counts = False
+if not isinstance(records, list):
+    raise ValueError("worker crash ledger must be a list")
+for r in records:
+    if not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k]
+                                        for k in ("engine", "signal")):
+        raise ValueError("invalid worker crash signature")
+    if "identity" in r and not isinstance(r["identity"], str):
+        raise ValueError("invalid worker executable identity")
+    if type(r.get("count")) is not int or r["count"] < 0:
+        # Corruption cannot buy another attempt. Retain the signature and spend
+        # its allowance; status 2 tells callers the original count was invalid.
+        r["count"] = 2
+        invalid_counts = changed = True
 # Bind pre-identity records once, retaining their spent allowance.
 for r in records:
     if r["engine"] == engine and "identity" not in r:
         r["identity"] = identity
         changed = True
-if signal:
+if signal and not invalid_counts:
     record = next((r for r in records if r["engine"] == engine
                    and r["identity"] == identity and r["signal"] == signal), None)
     if record is None:
@@ -9303,11 +9317,17 @@ if changed:
     os.replace(path + ".new", path)
 if record:
     print(f'{record["signal"]}\t{record["count"]}')
+if invalid_counts:
+    print("invalid worker crash count: conservatively capped at 2", file=sys.stderr)
+    sys.exit(2)
 PY
 }
 
 classify_impl_failure() { # runner_out worker_out files_written [setup_applied] [worker_rc]
   local runner_out="${1:-}" worker_out="${2:-}" files_written="${3:-}" setup_applied="${4:-}"
+  case "${5-0}" in
+    ''|*[!0-9]*) printf 'unknown-worker-status'; return 0 ;;
+  esac
   if impl_worker_signal "${5:-}" >/dev/null; then
     printf 'worker-signal-crash'; return 0
   fi
@@ -9407,6 +9427,8 @@ EOF
 # reads e.g. "over-broad slice (no coherent failing test)" instead of a bare token.
 impl_failure_category_phrase() { # category → phrase
   case "$1" in
+    unknown-worker-status)
+      printf 'worker exit status unknown (missing or nonnumeric adapter record; inspect worker status recording before retrying)' ;;
     worker-signal-crash)
       printf 'worker engine crashed on %s (not transient, not a code failure — retrying will reproduce it)' \
         "$(impl_worker_signal "${2:-}")" ;;
@@ -24395,6 +24417,7 @@ cmd_implement_ticket() {
   local crash_state="$tdir/worker-crashes.json" crash_stop="" crash_signal="" crash_count=""
   local crash_record
   crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity")" \
+    || [ "$?" -eq 2 ] \
     || die "could not read worker crash signature for $TICKET."
   if [ -n "$crash_record" ]; then
     IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
@@ -24899,9 +24922,22 @@ $TICKET$tspecblock$retryblock" "${prior_empty:-}"
     local impl_rc="" crash_category
     [ -f "$odir/.worker.rc" ] && impl_rc="$(tr -d '[:space:]' <"$odir/.worker.rc")"
     crash_category="$(classify_impl_failure "" "" "" "" "$impl_rc")"
+    if [ "$crash_category" = unknown-worker-status ]; then
+      local unknown_phrase
+      unknown_phrase="$(impl_failure_category_phrase unknown-worker-status)"
+      worker_failure_record implement "$odir" "$awtry" "$MAX_WORKER_TRIES" implement-tdd "unknown-worker-status"
+      emit_event ticket_implementer_failed implement \
+        "ticket $TICKET stopped: $unknown_phrase" \
+        "ticket=$TICKET" "phase=tdd" "category=unknown-worker-status"
+      printf '%s\tticket=%s\t%s: %s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date +%s)" "$TICKET" \
+        "unknown-worker-status" "$unknown_phrase" >>"$MISSION_DIR/implement-failure.log"
+      die "$unknown_phrase for $TICKET — Stage stopped."
+    fi
     if [ "$crash_category" = worker-signal-crash ]; then
       crash_signal="$(impl_worker_signal "$impl_rc")"
       crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity" "$crash_signal")" \
+        || [ "$?" -eq 2 ] \
         || die "could not persist worker crash signature for $TICKET."
       IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
       local crash_note
@@ -25193,6 +25229,7 @@ cmd_implement() {
     initial_pending="$(printf '%s\n' "$initial_status" | sed -n 's/.*Pending ticket(s) in wave [0-9]*: //p')"
     for t in $initial_pending; do
       capped="$(impl_crash_signature "$(ticket_dir "$t")/worker-crashes.json" "$WORKER_BIN" "$crash_identity")" \
+        || [ "$?" -eq 2 ] \
         || die "could not read worker crash signature for $t."
       if [ -z "$capped" ]; then runnable=1; break; fi
     done
@@ -27984,7 +28021,8 @@ case "$SUB" in
   # Inert for every real subcommand — reachable only by this explicit token.
   classify-impl-failure-test)
     _ci_runner="$(cat)"
-    _ci_category="$(classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}" "${LCARS_CLASSIFY_WORKER_RC:-}")"
+    # Legacy output-only probes model a successful exit unless status is supplied.
+    _ci_category="$(classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}" "${LCARS_CLASSIFY_WORKER_RC-0}")"
     if [ -n "${LCARS_CLASSIFY_PHRASE:-}" ]; then
       impl_failure_category_phrase "$_ci_category" "${LCARS_CLASSIFY_WORKER_RC:-}"
     else

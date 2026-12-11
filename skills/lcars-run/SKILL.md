@@ -1422,6 +1422,11 @@ below describes — fast-forwards of a clean tree, never anything else.
   even after a human answer. Executable identity is a local SHA-256 of the
   resolved CLI file, not a paid version probe. Switching back to previous
   executable contents retains their historical counts.
+  An invalid persisted count is conservatively capped at two rather than
+  granting more retries; an unreadable or malformed ledger refuses the drive.
+  Missing, empty or nonnumeric recorded exit status stops as
+  `unknown-worker-status`, with an instruction to inspect adapter status
+  recording. It is neither evidence of a signal crash nor a transient miss.
   Normal-exit empty output retains its existing classification and message.
 - **Implement commits each green ticket to the Mission's branch.** The files
   the unified worker produces are committed to `lcars/<id>` (recorded

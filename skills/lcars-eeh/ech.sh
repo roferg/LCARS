@@ -4703,18 +4703,21 @@ for chunk, record in (job.get("missions") or {}).items():
 for mid in job.get("drivers") or {}:
     labels.setdefault(mid, "-")
 states = {}
-for path in pathlib.Path(sys.argv[2]).glob("*/state.json"):
-    try:
-        states[path.parent.name] = json.loads(path.read_text())
-    except (OSError, ValueError):
+for directory in pathlib.Path(sys.argv[2]).glob("*"):
+    if not directory.is_dir():
         continue
+    try:
+        state = json.loads((directory / "state.json").read_text())
+    except (OSError, ValueError):
+        state = {}
+    states[directory.name] = state if isinstance(state, dict) else {}
 # Logged fixes belong to the same ask even when only a sub-ECH drove them.
 changed = True
 while changed:
     changed = False
     for mid, state in states.items():
         parent = state.get("parentMission")
-        if mid not in labels and parent in labels:
+        if mid not in labels and isinstance(parent, str) and parent in labels:
             labels[mid] = labels[parent]
             changed = True
 if sys.argv[3] == "outside-job":
@@ -4764,7 +4767,23 @@ landing_rows() {
   local ms id stage
   while IFS="$(printf '\t')" read -r id ms; do
     [ -n "$id" ] || continue
-    stage="$(mstate "$id" stage)"
+    stage="$("$PY" - "$MISSIONS/$id/state.json" <<'PY'
+import json, sys
+try:
+    state = json.load(open(sys.argv[1]))
+    stage = state.get("stage") if isinstance(state, dict) else None
+    valid = ("align", "research", "validate", "plan", "plan-review",
+             "schedule", "implement", "verify", "done")
+    print(stage if isinstance(stage, str) and stage in valid else "UNKNOWN")
+except (OSError, ValueError):
+    print("UNKNOWN")
+PY
+)"
+    if [ "$stage" = UNKNOWN ]; then
+      printf '  %s chunk=%s stage=UNKNOWN — unreadable or incomplete Mission state; inspect and repair %s/state.json before declaring the queue clean\n' \
+        "$id" "$ms" "$MISSIONS/$id"
+      continue
+    fi
     [ -n "$(hologram_gate "$stage")" ] || continue
     printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`\n' \
       "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id"

@@ -45,6 +45,11 @@ its seat's other work. Stop live work first. `lcars-ech retire --list` enumerate
 that location **and** legacy `.git/lcars/missions-archived/` records. It does not
 delete branches, close issues/PRs, merge, or decide how to re-file the work.
 
+`lcars-ech landing` names unreadable or incomplete Mission state as
+`stage=UNKNOWN` in the job-owned or repository-wide section and exits 2, without
+hiding healthy queue entries. Inspect and repair the named state record, or
+escalate it; UNKNOWN is not an empty queue or permission to land.
+
 The brief opens by announcing itself as the Emergency Engineering Hologram.
 `LCARS_EEH_QUIET=1` turns that one line off (and `LCARS_ECH_QUIET=1` does the
 same for the ECH's); every other value, including `0`, leaves it on.

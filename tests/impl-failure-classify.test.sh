@@ -73,6 +73,14 @@ for rc in 0 124 127 130 143; do
   expect_cat "S407. normal/timeout/provision/cancel rc $rc is not a signal crash" \
     empty-worker-output "$(classify_rc "$rc")"
 done
+for rc in "" not-a-number; do
+  expect_cat "unknown recorded status '$rc' is distinct from empty output" \
+    unknown-worker-status "$(classify_rc "$rc")"
+  case "$(classify_rc "$rc" "" 1)" in
+    *"worker exit status unknown"*"inspect"*) ok "unknown status '$rc' has an actionable diagnosis" ;;
+    *) bad "unknown status '$rc' must explain missing status, not transient output" ;;
+  esac
+done
 
 # 1. resolution failure for a ticket-CREATED path (a stub was written) → missing-new-module
 RUNNER_MISSING='Error: Failed to resolve import "../src/state/themeStore" from "themeStore.test.ts". Does the file exist?'
@@ -401,6 +409,22 @@ drive_crash_ticket() {
   cat "$repo/.git/drive.log"
 }
 call_count() { [ ! -f "$1/.git/calls.log" ] && printf 0 || wc -l <"$1/.git/calls.log" | tr -d ' '; }
+assert_crash_parked() {
+  local repo="$1" label="$2"
+  if [ "$DRIVE_RC" -eq 0 ] \
+    && grep -q 'Ticket t-001 parked awaiting-human: worker engine copilot crashed on SIGILL' "$repo/.git/drive.log" \
+    && python3 - "$repo/.git/lcars/missions/m1" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+events = [json.loads(line) for line in (mission / "events.jsonl").read_text().splitlines()]
+flag = [event for event in events if event["type"] == "ticket_flagged"][-1]
+assert state["awaitingHuman"] is True
+assert flag["data"]["sessions"] == 0
+assert flag["data"]["ticket"] == "t-001"
+PY
+  then ok "$label"; else bad "$label"; fi
+}
 drive_crash_stage() {
   local repo="$1"; shift
   ( cd "$repo" && env LCARS_GH_BIN=true LCARS_WORKER_BIN=copilot \
@@ -454,11 +478,13 @@ esac
 expect_cat "S407. status and driver do not spawn workers at the crash gate" 2 "$(call_count "$repo")"
 drive_crash_ticket "$repo"
 expect_cat "S407. redrive of capped signature hires no more workers" 2 "$(call_count "$repo")"
+assert_crash_parked "$repo" "S407. capped redrive actually PARKED with zero sessions"
 # Even navigation/context generation must not hire a worker for a capped ticket.
 ( cd "$repo" && git rm -q CONTEXT.md \
   && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm "fixture without context" )
 drive_crash_ticket "$repo"
 expect_cat "S407. capped redrive cannot spawn a context-pack worker either" 2 "$(call_count "$repo")"
+assert_crash_parked "$repo" "S407. context-free capped redrive actually PARKED with zero sessions"
 drive_crash_stage "$repo"
 expect_cat "S407 R2. capped stage skips context hire and parks successfully" 0 "$STAGE_RC"
 expect_cat "S407 R2. capped stage without CONTEXT hires nothing" 2 "$(call_count "$repo")"
@@ -520,6 +546,76 @@ cp "$FIXTURE/bin/copilot-repaired" "$FIXTURE/bin/copilot"
 answer_crash_ticket "$repo"
 expect_cat "S407 R2. restoring repaired executable preserves its historical SIGSEGV cap" 5 "$(call_count "$repo")"
 cp "$FIXTURE/bin/copilot-original" "$FIXTURE/bin/copilot"
+
+cat >"$FIXTURE/bin/unknown-status-adapter" <<'SH'
+#!/usr/bin/env bash
+mkdir -p "$4"
+printf 'adapter\n' >>"$S407_CALLS"
+case "$S407_STATUS_MODE" in
+  missing) ;;
+  empty) : >"$4/.worker.rc" ;;
+  invalid) printf 'not-a-number\n' >"$4/.worker.rc" ;;
+esac
+exit 0
+SH
+chmod +x "$FIXTURE/bin/unknown-status-adapter"
+for mode in missing empty invalid; do
+  repo="$(new_crash_repo "status-$mode")"
+  drive_crash_ticket "$repo" LCARS_WORKER_ADAPTER="$FIXTURE/bin/unknown-status-adapter" \
+    S407_STATUS_MODE="$mode"
+  md="$repo/.git/lcars/missions/m1"
+  if [ "$DRIVE_RC" -ne 0 ] \
+    && grep -q '"category": *"unknown-worker-status"' "$md/events.jsonl" \
+    && grep -q 'worker exit status unknown' "$repo/.git/drive.log" \
+    && ! grep -q 'likely a transient CLI failure' "$repo/.git/drive.log" \
+    && [ ! -f "$md/tickets/t-001/worker-crashes.json" ]; then
+    ok "$mode worker status stops distinctly, without fabricating a crash or transient"
+  else bad "$mode worker status must not be called transient"; fi
+done
+
+repo="$(new_crash_repo invalid-count)"
+md="$repo/.git/lcars/missions/m1"
+python3 - "$FIXTURE/bin/copilot" "$md/tickets/t-001/worker-crashes.json" <<'PY'
+import hashlib, json, pathlib, sys
+identity = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+pathlib.Path(sys.argv[2]).write_text(json.dumps([
+    {"engine": "copilot", "identity": identity, "signal": "SIGILL", "count": -100}
+]))
+PY
+drive_crash_ticket "$repo"
+expect_cat "damaged count cannot renew crash allowance" 0 "$(call_count "$repo")"
+assert_crash_parked "$repo" "damaged count conservatively PARKED before hiring"
+drive_crash_ticket "$repo"
+expect_cat "damaged count redrive hires no workers" 0 "$(call_count "$repo")"
+assert_crash_parked "$repo" "damaged count redrive remains PARKED"
+
+if python3 - "$SCRIPT" "$FIXTURE" <<'PY'
+import json, pathlib, subprocess, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+root = pathlib.Path(sys.argv[2])
+helper = root / "ledger-helper.sh"
+helper.write_text(source[source.index("impl_crash_signature()"):
+                         source.index("\nclassify_impl_failure()")]
+                  + '\nimpl_crash_signature "$@"\n')
+failed = 0
+for name, data in (
+    ("object", {}), ("null", None),
+    *((str(count), [{"engine": "copilot", "identity": "fixture",
+                     "signal": "SIGILL", "count": count}])
+      for count in (-100, -1, "two", "2", True, 1.5, None)),
+    ("missing-count", [{"engine": "copilot", "identity": "fixture", "signal": "SIGILL"}]),
+):
+    path = root / "ledger.json"
+    path.write_text(json.dumps(data))
+    result = subprocess.run(["bash", str(helper), str(path), "copilot", "fixture", "SIGILL"],
+                            capture_output=True, text=True)
+    print("LEDGER %s EXIT %s OUTPUT %r" % (name, result.returncode, result.stdout))
+    if result.returncode == 0:
+        failed += 1
+sys.exit(bool(failed))
+PY
+then ok "invalid ledger counts/schema are rejected by persistence helper"
+else bad "invalid ledger counts/schema must be rejected by persistence helper"; fi
 
 repo="$(new_crash_repo normal)"
 drive_crash_ticket "$repo" S407_RC=0 LCARS_WORKER_TRIES=1
