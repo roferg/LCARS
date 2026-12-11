@@ -152,7 +152,8 @@ _lcars_state_escape() {
 #     loud no-op and its refusal latch are the contract (S207 fix round 1, D2).
 # python3 signals "not mine" with rc 3 and writes nothing; bash then runs awk
 # exactly as before. Nothing about the refusal contract moves.
-_LCARS_STATE_PY="${LCARS_STATE_PY:-python3}"
+# Preserve a caller-selected interpreter; the public override takes precedence.
+_LCARS_STATE_PY="${LCARS_STATE_PY:-${_LCARS_STATE_PY:-python3}}"
 
 # _lcars_state_put_json <file> <key> <mode:str|raw|del> [value]
 #   rc 0 → written; anything else → not handled, fall through to awk.

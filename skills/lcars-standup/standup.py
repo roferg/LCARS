@@ -138,10 +138,15 @@ def collect(root, mission):
     states = []
     run_scope = sorted(path.name for path in (root / "missions").glob("*")
                        if path.is_dir()) if run_mode else []
-    for path in sorted((root / "missions").glob("*/state.json")):
+    state_files = ([root / "missions" / name / "state.json" for name in run_scope]
+                   if run_mode else sorted((root / "missions").glob("*/state.json")))
+    for path in state_files:
         source = record.source(path.relative_to(root).as_posix())
         value = source["value"]
         if run_mode or path.parent.name == mission or value.get("parentMission") == mission:
+            for field in ("awaitingHuman", "prdPending"):
+                if field in value and type(value[field]) is not bool:
+                    raise ValueError(f"{source['path']}: {field} must be a boolean")
             states.append(source)
     shipped = [s for s in states if s["value"].get("stage") == "done"]
     stages_complete = all(recorded_string(s["value"].get("stage")) for s in states)
@@ -509,10 +514,13 @@ def collect(root, mission):
         started = value.get("humanWaitStartedAt")
         # A parked pre-PRD Mission starts waiting in its creation write.
         if started is None and value.get("prdPending") is True and recorded_string(value.get("created")):
-            created = datetime.fromisoformat(value["created"].replace("Z", "+00:00"))
-            if created.tzinfo is not None:
-                started = created.timestamp()
-        known = type(started) in (int, float) and math.isfinite(started) and 0 <= started <= now
+            try:
+                created = datetime.fromisoformat(value["created"].replace("Z", "+00:00"))
+                if created.tzinfo is not None:
+                    started = created.timestamp()
+            except (ValueError, OverflowError, OSError):
+                started = None
+        known = type(started) in (int, float) and 0 <= started <= now and math.isfinite(started)
         elapsed = now - started if known else None
         status = ("unknown" if not known else
                   "overdue" if elapsed >= HUMAN_WAIT_THRESHOLD_SECONDS else "normal")
@@ -657,7 +665,7 @@ def render(document, output):
         if doc["mission"] is None and key.endswith("Seconds"):
             return duration(value)
         if key in ("ts", "timestamp", "created", "updated") or key.endswith(("At", "Timestamp")):
-            if type(value) in (int, float) and math.isfinite(value):
+            if type(value) in (int, float):
                 try:
                     return timestamp(datetime.fromtimestamp(value, timezone.utc))
                 except (ValueError, OverflowError, OSError):
