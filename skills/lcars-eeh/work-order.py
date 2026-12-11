@@ -138,14 +138,31 @@ def in_mission_tree(mission, roots):
     current, seen = mission.name, set()
     while current and current not in seen and current not in roots:
         seen.add(current)
-        current = read(mission.parent / current / "state.json").get("parentMission")
+        state_path = mission.parent / current / "state.json"
+        parent = read(state_path).get("parentMission")
+        if parent is not None and not isinstance(parent, str):
+            raise ValueError(f"{state_path}: parentMission must be a string or null; "
+                             "repair the recorded ancestry before retrying")
+        current = parent
     return current in roots
 
 
+def recorded_scope(record):
+    scope = record.get("scope")
+    if not isinstance(scope, list) or any(not isinstance(key, str) for key in scope):
+        found = type(scope).__name__ if "scope" in record else "missing"
+        raise ValueError("autopilot.json scope must be a list of milestone strings; "
+                         f"found {found}. Restore or repair the recorded scope "
+                         "before retrying")
+    return scope
+
+
 def require_job_scope(record, mission):
-    missions, scope = record.get("missions"), record.get("scope")
-    if not isinstance(missions, dict) or not isinstance(scope, list):
-        raise ValueError("work order scope and Mission records are unavailable")
+    scope = recorded_scope(record)
+    missions = record.get("missions")
+    if not isinstance(missions, dict):
+        raise ValueError("autopilot.json missions must contain an object; "
+                         "restore or repair the scoped Mission records before retrying")
     roots = {value["id"] for key, value in missions.items()
              if key in scope and isinstance(value, dict)
              and isinstance(value.get("id"), str)}
@@ -233,6 +250,8 @@ if __name__ == "__main__":
             repair_order(Path(sys.argv[2]), json.loads(sys.argv[3]))
         elif sys.argv[1] == "status":
             recorded_order(Path(sys.argv[2]))
+        elif sys.argv[1] == "scope":
+            recorded_scope(read(Path(sys.argv[2])))
         elif sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))
         elif sys.argv[1] == "anonymous":
