@@ -272,10 +272,7 @@ class WatchProgress(unittest.TestCase):
         self.assertFalse(result.stdout.strip().isdigit())
 
     def test_negative_control_276_lines_cannot_be_reproduced_by_fixed_logger(self):
-        control = Path.cwd().parent.parent / (
-            "lcars-fixtures/s407-artifacts/negative-control-autopilot-loop.log")
-        if not control.exists():
-            self.skipTest("S407 integration needs the real failed-night negative-control log")
+        control = Path(__file__).parent.parent / "fixtures/s407-negative-control.log"
         lines = [line for line in control.read_text().splitlines() if "cycle " in line]
         self.assertEqual(len(lines), 276)
         self.assertIn("cycle 56", lines[-1])

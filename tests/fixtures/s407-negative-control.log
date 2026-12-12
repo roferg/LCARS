@@ -1,0 +1,281 @@
+# SYNTHETIC S407 negative-control fixture; not a real capture.
+# Shape from the S407 failed-night regression specification: 276 entries,
+# 13 distinct payloads, top repetitions [55, 54], one parent payload x55.
+# Only the specified time bounds are retained; all Mission ids and gate text are invented.
+# Keep this fixture: it makes the failed-night regression portable without private data.
+2026-12-11 19:11:15 cycle 1 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 19:11:15 cycle 1 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 19:11:15 cycle 1 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 19:11:15 cycle 1 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 19:11:15 cycle 1 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 19:22:41 cycle 2 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 19:22:41 cycle 2 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 19:22:41 cycle 2 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 19:22:41 cycle 2 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 19:22:41 cycle 2 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 19:34:07 cycle 3 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 19:34:07 cycle 3 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 19:34:07 cycle 3 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 19:34:07 cycle 3 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 19:34:07 cycle 3 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 19:45:34 cycle 4 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 19:45:34 cycle 4 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 19:45:34 cycle 4 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 19:45:34 cycle 4 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 19:45:34 cycle 4 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 19:57:00 cycle 5 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 19:57:00 cycle 5 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 19:57:00 cycle 5 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 19:57:00 cycle 5 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 19:57:00 cycle 5 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 20:08:27 cycle 6 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 20:08:27 cycle 6 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 20:08:27 cycle 6 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 20:08:27 cycle 6 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 20:08:27 cycle 6 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 20:19:53 cycle 7 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 20:19:53 cycle 7 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 20:19:53 cycle 7 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 20:19:53 cycle 7 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 20:19:53 cycle 7 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 20:31:20 cycle 8 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 20:31:20 cycle 8 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 20:31:20 cycle 8 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 20:31:20 cycle 8 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 20:31:20 cycle 8 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 20:42:46 cycle 9 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 20:42:46 cycle 9 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 20:42:46 cycle 9 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 20:42:46 cycle 9 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 20:42:46 cycle 9 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 20:54:13 cycle 10 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 20:54:13 cycle 10 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 20:54:13 cycle 10 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 20:54:13 cycle 10 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 20:54:13 cycle 10 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 21:05:39 cycle 11 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 21:05:39 cycle 11 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 21:05:39 cycle 11 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 21:05:39 cycle 11 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 21:05:39 cycle 11 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 21:17:06 cycle 12 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 21:17:06 cycle 12 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 21:17:06 cycle 12 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 21:17:06 cycle 12 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 21:17:06 cycle 12 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 21:28:32 cycle 13 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 21:28:32 cycle 13 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 21:28:32 cycle 13 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 21:28:32 cycle 13 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 21:28:32 cycle 13 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 21:39:58 cycle 14 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 21:39:58 cycle 14 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 21:39:58 cycle 14 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 21:39:58 cycle 14 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 21:39:58 cycle 14 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 21:51:25 cycle 15 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 21:51:25 cycle 15 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 21:51:25 cycle 15 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 21:51:25 cycle 15 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 21:51:25 cycle 15 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 22:02:51 cycle 16 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 22:02:51 cycle 16 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 22:02:51 cycle 16 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 22:02:51 cycle 16 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 22:02:51 cycle 16 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 22:14:18 cycle 17 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 22:14:18 cycle 17 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 22:14:18 cycle 17 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 22:14:18 cycle 17 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 22:14:18 cycle 17 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 22:25:44 cycle 18 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 22:25:44 cycle 18 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 22:25:44 cycle 18 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 22:25:44 cycle 18 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 22:25:44 cycle 18 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 22:37:11 cycle 19 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 22:37:11 cycle 19 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 22:37:11 cycle 19 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 22:37:11 cycle 19 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 22:37:11 cycle 19 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 22:48:37 cycle 20 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 22:48:37 cycle 20 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 22:48:37 cycle 20 lcars-fixture-b (stage=validate): SYNTHETIC choose amber cardboard comet
+2026-12-11 22:48:37 cycle 20 lcars-fixture-c (stage=plan-review): SYNTHETIC choose amber pretend telescope
+2026-12-11 22:48:37 cycle 20 batch: SYNTHETIC retry amber origami rocket
+2026-12-11 23:00:04 cycle 21 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:00:04 cycle 21 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:00:04 cycle 21 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:00:04 cycle 21 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:00:04 cycle 21 batch: SYNTHETIC retry blue origami rocket
+2026-12-11 23:11:30 cycle 22 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:11:30 cycle 22 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:11:30 cycle 22 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:11:30 cycle 22 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:11:30 cycle 22 batch: SYNTHETIC retry blue origami rocket
+2026-12-11 23:22:57 cycle 23 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:22:57 cycle 23 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:22:57 cycle 23 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:22:57 cycle 23 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:22:57 cycle 23 batch: SYNTHETIC retry blue origami rocket
+2026-12-11 23:34:23 cycle 24 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:34:23 cycle 24 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:34:23 cycle 24 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:34:23 cycle 24 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:34:23 cycle 24 batch: SYNTHETIC retry blue origami rocket
+2026-12-11 23:45:49 cycle 25 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:45:49 cycle 25 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:45:49 cycle 25 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:45:49 cycle 25 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:45:49 cycle 25 batch: SYNTHETIC retry blue origami rocket
+2026-12-11 23:57:16 cycle 26 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-11 23:57:16 cycle 26 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-11 23:57:16 cycle 26 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-11 23:57:16 cycle 26 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-11 23:57:16 cycle 26 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 00:08:42 cycle 27 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 00:08:42 cycle 27 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 00:08:42 cycle 27 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 00:08:42 cycle 27 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 00:08:42 cycle 27 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 00:20:09 cycle 28 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 00:20:09 cycle 28 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 00:20:09 cycle 28 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 00:20:09 cycle 28 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 00:20:09 cycle 28 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 00:31:35 cycle 29 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 00:31:35 cycle 29 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 00:31:35 cycle 29 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 00:31:35 cycle 29 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 00:31:35 cycle 29 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 00:43:02 cycle 30 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 00:43:02 cycle 30 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 00:43:02 cycle 30 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 00:43:02 cycle 30 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 00:43:02 cycle 30 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 00:54:28 cycle 31 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 00:54:28 cycle 31 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 00:54:28 cycle 31 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 00:54:28 cycle 31 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 00:54:28 cycle 31 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 01:05:55 cycle 32 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 01:05:55 cycle 32 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 01:05:55 cycle 32 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 01:05:55 cycle 32 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 01:05:55 cycle 32 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 01:17:21 cycle 33 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 01:17:21 cycle 33 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 01:17:21 cycle 33 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 01:17:21 cycle 33 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 01:17:21 cycle 33 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 01:28:48 cycle 34 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 01:28:48 cycle 34 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 01:28:48 cycle 34 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 01:28:48 cycle 34 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 01:28:48 cycle 34 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 01:40:14 cycle 35 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 01:40:14 cycle 35 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 01:40:14 cycle 35 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 01:40:14 cycle 35 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 01:40:14 cycle 35 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 01:51:40 cycle 36 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 01:51:40 cycle 36 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 01:51:40 cycle 36 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 01:51:40 cycle 36 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 01:51:40 cycle 36 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 02:03:07 cycle 37 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 02:03:07 cycle 37 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 02:03:07 cycle 37 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 02:03:07 cycle 37 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 02:03:07 cycle 37 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 02:14:33 cycle 38 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 02:14:33 cycle 38 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 02:14:33 cycle 38 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 02:14:33 cycle 38 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 02:14:33 cycle 38 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 02:26:00 cycle 39 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 02:26:00 cycle 39 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 02:26:00 cycle 39 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 02:26:00 cycle 39 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 02:26:00 cycle 39 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 02:37:26 cycle 40 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 02:37:26 cycle 40 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 02:37:26 cycle 40 lcars-fixture-b (stage=validate): SYNTHETIC choose blue cardboard comet
+2026-12-12 02:37:26 cycle 40 lcars-fixture-c (stage=plan-review): SYNTHETIC choose blue pretend telescope
+2026-12-12 02:37:26 cycle 40 batch: SYNTHETIC retry blue origami rocket
+2026-12-12 02:48:53 cycle 41 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 02:48:53 cycle 41 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 02:48:53 cycle 41 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 02:48:53 cycle 41 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 02:48:53 cycle 41 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:00:19 cycle 42 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:00:19 cycle 42 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:00:19 cycle 42 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:00:19 cycle 42 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:00:19 cycle 42 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:11:46 cycle 43 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:11:46 cycle 43 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:11:46 cycle 43 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:11:46 cycle 43 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:11:46 cycle 43 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:23:12 cycle 44 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:23:12 cycle 44 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:23:12 cycle 44 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:23:12 cycle 44 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:23:12 cycle 44 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:34:39 cycle 45 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:34:39 cycle 45 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:34:39 cycle 45 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:34:39 cycle 45 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:34:39 cycle 45 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:46:05 cycle 46 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:46:05 cycle 46 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:46:05 cycle 46 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:46:05 cycle 46 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:46:05 cycle 46 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 03:57:31 cycle 47 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 03:57:31 cycle 47 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 03:57:31 cycle 47 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 03:57:31 cycle 47 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 03:57:31 cycle 47 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 04:08:58 cycle 48 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 04:08:58 cycle 48 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 04:08:58 cycle 48 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 04:08:58 cycle 48 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 04:08:58 cycle 48 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 04:20:24 cycle 49 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 04:20:24 cycle 49 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 04:20:24 cycle 49 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 04:20:24 cycle 49 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 04:20:24 cycle 49 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 04:31:51 cycle 50 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 04:31:51 cycle 50 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 04:31:51 cycle 50 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 04:31:51 cycle 50 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 04:31:51 cycle 50 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 04:43:17 cycle 51 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 04:43:17 cycle 51 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 04:43:17 cycle 51 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 04:43:17 cycle 51 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 04:43:17 cycle 51 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 04:54:44 cycle 52 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 04:54:44 cycle 52 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 04:54:44 cycle 52 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 04:54:44 cycle 52 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 04:54:44 cycle 52 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 05:06:10 cycle 53 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 05:06:10 cycle 53 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 05:06:10 cycle 53 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 05:06:10 cycle 53 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 05:06:10 cycle 53 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 05:17:37 cycle 54 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 05:17:37 cycle 54 lcars-fixture-a (stage=research): SYNTHETIC choose amber paper moon
+2026-12-12 05:17:37 cycle 54 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 05:17:37 cycle 54 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 05:17:37 cycle 54 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 05:29:03 cycle 55 (load=2) parent: Answer with: bash fixture/respond.sh --mission lcars-fixture-parent --answer "SYNTHETIC approve paper moon"
+2026-12-12 05:29:03 cycle 55 lcars-fixture-a (stage=research): SYNTHETIC choose blue paper moon
+2026-12-12 05:29:03 cycle 55 lcars-fixture-b (stage=validate): SYNTHETIC choose coral cardboard comet
+2026-12-12 05:29:03 cycle 55 lcars-fixture-c (stage=plan-review): SYNTHETIC choose coral pretend telescope
+2026-12-12 05:29:03 cycle 55 batch: SYNTHETIC retry coral origami rocket
+2026-12-12 05:40:30 cycle 56 batch: SYNTHETIC final fixture retry
