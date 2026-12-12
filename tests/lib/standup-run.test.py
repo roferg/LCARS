@@ -1,5 +1,6 @@
 """Run-wide standups through the real CLI, repository ledgers, JSON and HTML."""
 import base64
+from collections import Counter
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
@@ -34,6 +35,116 @@ class Pictures(HTMLParser):
 
 
 class RunStandup(unittest.TestCase):
+    def test_theme_is_self_contained_and_disallows_network_subresources(self):
+        self.snapshot("--run")
+        for path in (self.data / "standups/latest").glob("*.html"):
+            tags = []
+            parser = HTMLParser()
+            parser.handle_starttag = lambda tag, attrs: tags.append((tag, dict(attrs)))
+            parser.feed(path.read_text())
+            self.assertTrue(any(tag == "meta" and
+                                attrs.get("http-equiv") == "Content-Security-Policy" and
+                                "default-src 'none'" in attrs.get("content", "")
+                                for tag, attrs in tags),
+                            "the self-contained report must reject network subresources")
+            for tag, attrs in tags:
+                if tag in ("script", "link"):
+                    self.assertNotIn("src" if tag == "script" else "href", attrs)
+            self.assertNotRegex(path.read_text(), r"(?:@import|url\(\s*['\"]?https?://)")
+        requests = self.browser(390)["networkRequests"]
+        self.assertTrue(all(url.startswith("http://127.0.0.1:") for url in requests), requests)
+
+    def test_theme_empty_watch_reports_absence_to_the_captain(self):
+        shutil.rmtree(self.data / "missions")
+        self.save("autopilot.json", {"scope": {"active": {}}, "questions": {}})
+        self.snapshot("--run")
+        metrics = self.browser(390)
+        self.assertIn("Captain, no Missions recorded for this watch.", metrics["visibleText"])
+        self.save("missions/active/state.json", {"id": "active", "stage": "implement"})
+        self.snapshot("--run")
+        self.assertNotIn("Captain, no Missions recorded for this watch.",
+                         self.browser(390)["visibleText"])
+
+    def test_theme_phone_has_gutters_no_page_scroll_and_visible_actions(self):
+        self.waiting_fixture()
+        self.snapshot("--run", expected_returncode=2)
+        for width in (390, 320):
+            with self.subTest(width=width):
+                metrics = self.browser(width)
+                self.assertEqual(metrics["left"], 16)
+                self.assertEqual(metrics["right"] - (width - metrics["clientWidth"]), 16)
+                self.assertLessEqual(metrics["width"], metrics["clientWidth"])
+                for box in metrics["reading"]["phoneBounds"]:
+                    self.assertGreaterEqual(box["left"], 16, box)
+                    self.assertLessEqual(box["right"], metrics["clientWidth"] - 16, box)
+                self.assertEqual(len(metrics["reading"]["waits"]), 13)
+
+    def test_theme_stall_alarm_and_captain_gate_are_visually_distinct(self):
+        self.waiting_fixture()
+        _, _, page = self.snapshot("--run", expected_returncode=2)
+        self.assertRegex(page, r'data-action="DELEGATE_OR_ESCALATE"')
+        self.assertRegex(page, r'data-action="none"')
+        rows = self.browser(1100)["reading"]["waits"]
+        stalled = next(row for row in rows if row["actionToken"] == "DELEGATE_OR_ESCALATE")
+        gate = next(row for row in rows if row["actionToken"] == "none")
+        self.assertEqual(stalled["alarm"], ["DELEGATE_OR_ESCALATE"])
+        self.assertEqual(gate["alarm"], [])
+        self.assertNotEqual(stalled["accent"], gate["accent"])
+        self.assertNotEqual(stalled["actionBackground"], gate["actionBackground"])
+
+    def test_theme_addresses_the_captain_in_run_and_mission_reports(self):
+        for args in (("--run",), ("--mission", "active")):
+            with self.subTest(args=args):
+                _, _, page = self.snapshot(*args)
+                self.assertTrue(
+                    "Captain, your bridge report. Figures remain as recorded." in page,
+                    "the report must address its captain directly")
+
+    def test_theme_title_bridge_headings_and_stardate_are_static(self):
+        _, _, page = self.snapshot("--run")
+        self.assertIn("<title>LCARS | Ship's log</title>", page)
+        self.assertIn('<span class="log-title">Ship\'s log</span>', page)
+        self.assertIn('<span class="k">Bridge log</span>', page)
+        self.assertIn('<span class="k">Captain\'s decisions</span>', page)
+        self.assertRegex(page, r"<time><span>STARDATE</span> \d+ \w+ \d+ .*?UTC</time>")
+
+    def test_theme_preserves_every_figure_and_numeric_occurrence_on_identical_snapshots(self):
+        """Paired renders of identical JSON: every number stays; static labels change."""
+        self.waiting_fixture()
+        self.events("missions/active/events.jsonl", [
+            {"type": "screen_changed", "ts": 1796590400 + i,
+             "title": f"Recorded view {i}", "detail": f"Recorded repair {i}"}
+            for i in range(23)])
+        skill = self.data / "test-skill"
+        current = (skill / "template.html").read_bytes()
+        for mode in ("--run", "--mission"):
+            with self.subTest(mode=mode):
+                shutil.copyfile("tests/fixtures/standup-before-s403.html",
+                                skill / "template.html")
+                args = (mode, "active") if mode == "--mission" else (mode,)
+                self.cli(*args, expected_returncode=2 if mode == "--run" else 0)
+                self.cli(*args, expected_returncode=2 if mode == "--run" else 0)
+                latest = self.data / "standups/latest"
+                raw = (latest / "standup.json").read_bytes()
+                before = {p.name: p.read_text() for p in latest.glob("*.html")}
+                (skill / "template.html").write_bytes(current)
+                self.cli("--render", str((latest / "standup.json").resolve()))
+                after = {p.name: p.read_text() for p in latest.glob("*.html")}
+                self.assertEqual((latest / "standup.json").read_bytes(), raw)
+                self.assertEqual(before.keys(), after.keys())
+                self.assertGreater(len(before), 1, "pagination must be exercised")
+                for name in before:
+                    old, new = FigureInventory(before[name]), FigureInventory(after[name])
+                    self.assertTrue(old.figures, "guard must actually observe figures")
+                    self.assertEqual(new.figures, old.figures,
+                                     "figure/reading/delta keys, multiplicities and numbers")
+                    self.assertEqual(new.numbers, old.numbers,
+                                     "every visible numeric occurrence, including ages and clocks")
+                    self.assertNotEqual(new.labels, old.labels, "static labels must change")
+                print(f"FIGURE IDENTITY {mode}: JSON byte-identical; "
+                      f"{len(before)} page(s); figure/readings and all numeric counts identical; "
+                      "static labels differ", flush=True)
+
     def setUp(self):
         self.repo = Path("tests") / f".standup-run-{uuid.uuid4().hex}"
         self.assertFalse(self.repo.exists(), "fixture must not overwrite existing work")
@@ -204,7 +315,7 @@ class RunStandup(unittest.TestCase):
                 self.assertIn("no start time recorded", rows[2]["cells"][3])
                 self.assertEqual(rows[2]["actionToken"], "RECORD_START_OR_ESCALATE")
                 self.assertTrue(all("age not recorded" in r["cells"][2] for r in rows[2:]))
-                for forbidden in ("Item 1", "DELEGATE_OR_ESCALATE",
+                for forbidden in ("Item 1",
                                   "RECORD_START_OR_ESCALATE", "Elapsed seconds",
                                   "Threshold seconds", "47541.5"):
                     self.assertNotIn(forbidden, metrics["visibleText"])
@@ -611,7 +722,7 @@ class RunStandup(unittest.TestCase):
         self.assertEqual(doc["rightNow"]["openQuestions"]["sources"][0]["path"],
                          "autopilot.json")
         self.assertEqual(doc["rightNow"]["scope"]["value"], doc["scope"])
-        self.assertIn('<h1 class="title">Repository run</h1>', page)
+        self.assertIn('<h1 class="title"><span class="log-title">Ship\'s log</span>Repository run</h1>', page)
         self.assertIn("Scope (all repository Mission directories)", page)
         for mid in doc["scope"]:
             self.assertIn(mid, page)
@@ -724,6 +835,46 @@ class RunStandup(unittest.TestCase):
         self.assertEqual(doc["figures"]["missionsShipped"]["value"], 3)
         self.assertEqual(doc["figures"]["bugsFixed"]["value"], 1)
         self.assertEqual(doc["figures"]["ticketsMerged"]["value"], 3)
+
+
+class FigureInventory(HTMLParser):
+    """Observe rendered text, not CSS measurements or JSON's source duplicates."""
+    def __init__(self, page):
+        super().__init__()
+        self.hidden = 0
+        self.depth = 0
+        self.stack = []
+        self.figures = []
+        self.text = []
+        self.feed(page)
+        self.numbers = Counter(re.findall(r"[+-]?\d+(?:\.\d+)?", " ".join(self.text)))
+        self.labels = Counter(re.findall(r"[A-Za-z][A-Za-z'-]*", " ".join(self.text)))
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ("area", "base", "br", "col", "embed", "hr", "img", "input",
+                       "link", "meta", "param", "source", "track", "wbr"):
+            self.depth += 1
+        if tag in ("style", "script"):
+            self.hidden += 1
+        attrs = dict(attrs)
+        keys = tuple((key, attrs[key]) for key in
+                     ("data-figure", "data-reading", "data-delta") if key in attrs)
+        if keys:
+            self.stack.append((self.depth, keys, []))
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+            for _, _, text in self.stack:
+                text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script"):
+            self.hidden -= 1
+        if self.stack and self.stack[-1][0] == self.depth:
+            _, keys, text = self.stack.pop()
+            self.figures.append((keys, re.findall(r"[+-]?\d+(?:\.\d+)?", " ".join(text))))
+        self.depth -= 1
 
 
 if __name__ == "__main__":

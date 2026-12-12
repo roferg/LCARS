@@ -13,6 +13,7 @@ const chrome = spawn(process.env.LCARS_TEST_CHROME ||
   '--disable-background-networking', '--disable-component-update',
   '--disable-sync', '--disable-extensions', '--metrics-recording-only', '--no-proxy-server',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+  ...(screenshot && screenshot !== '-' ? ['--hide-scrollbars'] : []),
   `--user-data-dir=${profile}`, '--remote-debugging-pipe', 'about:blank'
 ], {stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']});
 let seq = 0, buffer = '', sessionId;
@@ -185,7 +186,20 @@ async function key(key, code, number) {
         .map(e => ({tag:e.tagName, class:e.className, text:e.textContent.trim().slice(0, 100),
           client:e.clientWidth, scroll:e.scrollWidth}));
       return {viewport: innerWidth, clientWidth: document.documentElement.clientWidth,
+        pageOverflow: [...document.body.querySelectorAll('*')].filter(e => {
+          if (e.parentElement.closest('.scroll,.flow,.picture-frame')) return false;
+          const r = e.getBoundingClientRect();
+          return r.width && (r.left < 0 || r.right > document.documentElement.clientWidth ||
+            (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible'));
+        }).map(e => ({tag:e.tagName, class:e.className,
+          text:e.textContent.trim().slice(0, 100), right:e.getBoundingClientRect().right,
+          client:e.clientWidth, scroll:e.scrollWidth})),
         reading: {
+          phoneBounds: [...document.querySelectorAll('.cap,.cap .bar,h2,[data-waits] td:last-child')]
+            .map(e => {
+              const r = e.getBoundingClientRect();
+              return {left:r.left, right:r.right, width:r.width, text:e.innerText};
+            }),
           headings: [...document.querySelectorAll('main h2')].map(e => e.textContent.trim()),
           railBeforeContent: !!(rail.compareDocumentPosition(document.querySelector('main h2')) &
             Node.DOCUMENT_POSITION_FOLLOWING),
@@ -194,6 +208,10 @@ async function key(key, code, number) {
           waits: [...document.querySelectorAll('table[data-waits] tbody tr')].map(row => ({
             id: row.dataset.mission,
             actionToken: row.dataset.action,
+            accent: getComputedStyle(row.cells[0]).borderLeftColor,
+            actionBackground: getComputedStyle(row.cells[3]).backgroundColor,
+            alarm: [...row.querySelectorAll('.alarm')]
+              .filter(e => getComputedStyle(e).display !== 'none').map(e => e.textContent),
             cells: [...row.cells].map(cell => cell.innerText.trim()),
             duration: row.querySelector('[data-duration]')?.textContent
           })),

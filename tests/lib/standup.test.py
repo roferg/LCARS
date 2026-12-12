@@ -549,7 +549,7 @@ class Standup(unittest.TestCase):
         self.assertGreaterEqual(metrics["right"], 16, metrics)
         self.assertEqual(metrics["rail"], "row")
         self.assertEqual(metrics["splitHeaderWords"], [], "phone headers split words across lines")
-        self.assertEqual(metrics["sections"][-1], "Updates")
+        self.assertEqual(metrics["sections"][-1], "Bridge log")
         html = (directory / "index.html").read_text()
         self.assertIn('class="frame"', html)
         self.assertIn("border-left:var(--rail)", html)
