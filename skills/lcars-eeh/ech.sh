@@ -8201,6 +8201,13 @@ sys.stdout.write("\n".join(out))
 PYINERT
 }
 
+brief_prose() {
+  local text
+  text="$(printf '%s' "$1" | "$PY" "$SELF_DIR/brief-counts.py" --prose)" \
+    || die "delegate: could not mark unmeasured prose quantities."
+  inert "$text"
+}
+
 # estimate_for_unit <unit> → the factory's own estimate on ONE line, or the
 # literal `none`.
 #
@@ -9023,10 +9030,10 @@ cmd_delegate() {
     tag="${line%%	*}"; val="${line#*	}"
     case "$tag" in
       SRC)  gsrc="$val" ;;
-      GOAL) ggoal="$(inert "$val")" ;;
+      GOAL) ggoal="$(brief_prose "$val")" ;;
       ACN)  gacn="$val" ;;
       AC)   gac="$gac
-- $(inert "$val")" ;;
+- $(brief_prose "$val")" ;;
     esac
   done <<EOF
 $grec
@@ -9034,7 +9041,7 @@ EOF
   [ -n "$gsrc" ] || gsrc="none"
   if [ -n "$chunk_goal" ]; then
     gsrc="chunk-goal"
-    ggoal="$(inert "$chunk_goal")"
+    ggoal="$(brief_prose "$chunk_goal")"
   fi
   [ "$gsrc" != state-title ] || die "delegate: refusing a title-only brief for $unit (goalSource = state-title). No checkable Goal was found in $MISSIONS/${mid:-$unit}/prd.md. Add a **Goal:** paragraph or a ## Goal section to prd.md, or pass --goal <file> with the chunk's checkable goal. Nothing was minted."
 
@@ -9091,6 +9098,13 @@ is either a milestone the ECH has not FILED yet — in which case file it first 
 or a wrong unit id. Confirm which with the ECH $gbefore."
       ;;
   esac
+
+  local disk_counts
+  disk_counts="$("$PY" "$SELF_DIR/brief-counts.py" "$MISSIONS" "${mid:-$unit}")" \
+    || die "delegate: could not measure brief counts."
+  goal="$goal
+
+$disk_counts"
 
   # AND THE GOAL IS A THING TO JUDGE, NOT A THING TO PRODUCE (S368 fix round 1).
   # This rider fires for a validation pass whatever `goalSource` was, because
@@ -9715,8 +9729,8 @@ own at work somebody else drove.
   local why; why="$(ap_j "units.$unit.tierWhy")"
   # BOTH COME OUT OF A JSON RECORD, which `tier`'s own refusals guard but a
   # hand-edit does not. Render them inert before they are composed in (D2).
-  est="$(inert "$est")"
-  why="$(inert "$why")"
+  est="$(brief_prose "$est")"
+  why="$(brief_prose "$why")"
   local at; at="$(now)"
   local stamp; stamp="$(date -u -r "$at" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
 

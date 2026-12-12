@@ -216,6 +216,11 @@ respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
 ticket_park_exits() { # ticket
   local t="$1" rc=0 diagnostic
+  if [ "${2:-0}" -ge 3 ]; then
+    printf 'Inspect state before directing another retry: python3 -m json.tool %q; cat %q\n' \
+      "$MISSION_DIR/approved-plan.json" "$MISSION_DIR/events.jsonl"
+    printf 'No per-ticket re-plan command exists. Consult the plan owner FIRST; the Re-file without this ticket action below opens revised scope as a new Mission at Align, not a change to this ticket or a worker instruction.\n'
+  fi
   printf 'Fix the cause and re-answer: bash %q answer --mission %q --answer "<direction>" --changed "<what changed; use --no-change instead if nothing changed>"\n' \
     "$RESPOND_SCRIPT" "$MISSION_ID"
   diagnostic="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" --check \
@@ -24771,6 +24776,11 @@ $LCARS_SELFHEAL_FEEDBACK"
     emit_event ticket_gate_bounce implement \
       "ticket $TICKET bounced by the $1 gate ($2) — session $awtry; re-spawning a fresh worker with the verdict" \
       "ticket=$TICKET" "gate=$1" "attempt=$awtry"
+    if [ -f "$tdir/result.json" ]; then
+      cp "$tdir/result.json" "$tdir/rejected-result.json" || die "could not retain rejected worker declarations."
+    else
+      rm -f "$tdir/rejected-result.json"
+    fi
     rm -f "$tdir/result.json"
     rm -rf "$odir"
   }
@@ -25217,8 +25227,15 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   local history exits
   history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
     "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
-  exits="$(ticket_park_exits "$TICKET")" || exit $?
+  exits="$(ticket_park_exits "$TICKET" "$(ticket_hire_count "$TICKET")")" || exit $?
   local q; q="$(mktemp)"
+  local decision_inputs="" technical_detail="${lastsig:-no gate signal captured}"
+  if [ "$(ticket_hire_count "$TICKET")" -ge 3 ]; then
+    decision_inputs="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-decision-inputs.py" \
+      "$MISSION_DIR" "$TICKET")" || die "could not read ticket decision inputs."
+    technical_detail="$technical_detail
+$decision_inputs"
+  fi
   printf '%s\n' "$history" >"$q"
   printf '%s\n' "$exits" >>"$q"
   local park_summary park_question flag_detail
@@ -25238,7 +25255,7 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   LCARS_PENDING_HUMAN_SUMMARY="$park_summary" \
   LCARS_PENDING_ESCALATION_TYPE="cap" \
   LCARS_PENDING_TICKET_ID="$TICKET" \
-  LCARS_PENDING_TECHNICAL_DETAIL="${lastsig:-no gate signal captured}" \
+  LCARS_PENDING_TECHNICAL_DETAIL="$technical_detail" \
     write_pending "$q" "implement"
   rm -f "$q"
   lcars_state_set "$STATE" awaitingHuman true
@@ -25259,6 +25276,9 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   echo "  Last gate verdict: ${last_verdict:-unknown}"
   echo "  Stage: implement (awaiting-human). Resolve with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+  if [ -n "$decision_inputs" ]; then
+    printf '%s\n%s\n' "${lastsig:-no gate signal captured}" "$decision_inputs"
+  fi
   exit 0
 }
 
