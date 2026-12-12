@@ -128,6 +128,17 @@ class Brief(unittest.TestCase):
         skill = (ROOT / "skills/lcars-brief/SKILL.md").read_text()
         self.assertIn("otherwise 2 hours", skill)
 
+    def test_reporting_deliverable_survives_in_saved_work_order(self):
+        data = fields()
+        data["report"] = {"destination": "file"}
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads((self.directory / "fields.work-order.json").read_text())
+        self.assertEqual(record["report"], {
+            "destination": "file", "required": True, "pictures": True})
+        self.assertIn("Standup destination: file.", result.stdout)
+        self.assertEqual(record["cadence"], "30 minutes")
+
     def test_required_contract_refuses_each_missing_item_by_name(self):
         assembled = self.assemble()
         self.assertEqual(assembled.returncode, 0, assembled.stderr)

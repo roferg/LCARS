@@ -251,6 +251,17 @@ def assemble(data):
     width = len(graph) - sum(augment(key, set()) for key in sorted(graph))
     hours = text(data.get("working_hours"), "working_hours")
     cadence = text(data.get("cadence", "2 hours"), "cadence")
+    report = data.get("report", {})
+    if not isinstance(report, dict):
+        raise ValueError("report must be an object")
+    target = choice(report.get("destination", "artifact"),
+                    ("file", "gist", "artifact", "viewscreen"), "report.destination")
+    if target == "gist":
+        raise ValueError("gist accepts text only, but this work order requires pictures")
+    if report.get("pictures", True) is not True or report.get("required", True) is not True:
+        raise ValueError("this work order requires a published standup with pictures")
+    data["report"] = {"destination": target, "pictures": True, "required": True}
+    data["cadence"] = cadence
     engines = data.get("engines")
     if not isinstance(engines, dict):
         raise ValueError("engines must declare orchestrator and workers")
@@ -341,7 +352,8 @@ def assemble(data):
         "control; measured wait ages and counted receipts expose omissions, not obedience.",
         "Standup every {}: run `lcars standup`; every figure comes from the record, "
         "never compose a report by hand; include pictures (screenshots or rendered progress diagrams); "
-        "publish to ONE artifact and update it rather than re-create it.".format(cadence),
+        "publish to ONE artifact and update it rather than re-create it. "
+        "Standup destination: {}.".format(cadence, target),
         "Stop and ask: spending money, making anything public, a spec deviation "
         "an ADR cannot cover, ambiguous or missing spec requirements, "
         "data-safety risks, new credentials or unapproved paid services, permission changes, "

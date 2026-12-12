@@ -31,9 +31,21 @@ snapshot. Nothing is added to the target working tree.
 
 ## Caller and destination
 
-The ECH calls `lcars standup` on the cadence agreed in the brief (recommended:
-2 hours). LCARS never schedules a standup. The separate liveness heartbeat
-remains every 30 minutes.
+The existing repo heartbeat calls `stalled`, which renders and publishes a
+standup when the run's recorded `cadence` is due (default: 2 hours). It uses
+the same single tagged crontab line: hourly at :17 by default, or more often
+when the cadence requires it (30 minutes uses :17 and :47). There is no second
+scheduler and no model in this path. Install the clock with
+`lcars-ech heartbeat install` before `init`; a run cannot start without it.
+The ECH's separate helper-liveness check remains every 30 minutes.
+
+An overdue standup is itself a stall: the heartbeat names its overdue minutes
+and `lcars standup --run` in both output and the notification. Concurrent or
+repeated heartbeats do not render again inside the same cadence window.
+The work order's `report.destination` owns the run's publishing target;
+`report.required` makes publication a deliverable before the run can say done.
+File publication updates the stable `standups/latest/index.html` target;
+remote publishers reuse their recorded identity.
 
 ### Human attention clock
 
@@ -71,8 +83,9 @@ Do not stamp the collection time as if it were the historical start.
 
 No control proves a live model obeys a written rule: a rule with a recorded
 64-minute cost was broken anyway. The wording is the weakest control.
-This metric and its nonzero alarm make waiting visible when collected; they do
-not schedule collection, summon a seat, or prove that an ECH will act.
+This metric and its nonzero alarm make waiting visible when collected. The repo
+heartbeat schedules due collection, but neither mechanism summons a seat or
+proves that an ECH will act.
 
 ### Publishing destination
 

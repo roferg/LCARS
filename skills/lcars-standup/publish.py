@@ -16,7 +16,9 @@ DESTINATIONS = ("off", "file", "gist", "artifact", "viewscreen")
 
 
 def destination(root):
-    value = read_object(root / "config.json").get("standup", "file")
+    run = read_object(root / "autopilot.json")
+    value = run.get("report", {}).get("destination",
+                read_object(root / "config.json").get("standup", "file"))
     if value not in DESTINATIONS:
         raise ValueError("invalid standup destination; use lcars update --standup "
                          "<off|file|gist|artifact|viewscreen>")
@@ -155,8 +157,6 @@ def viewscreen(root, directory):
 
 
 def publish(root, mission, directory, target):
-    if target == "file":
-        return
     try:
         run = read_object(root / "autopilot.json")
         scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "mission:" + mission
@@ -170,7 +170,10 @@ def publish(root, mission, directory, target):
                                      or not isinstance(previous.get("id"), str)
                                      or not isinstance(previous.get("url"), str)):
             raise ValueError("recorded standup destination must contain id and url")
-        if target == "gist":
+        if target == "file":
+            result = {"id": "latest",
+                      "url": (root.resolve() / "standups/latest/index.html").as_uri()}
+        elif target == "gist":
             result = gist(directory, previous)
         elif target == "artifact":
             result = artifact(root, run, directory, previous)

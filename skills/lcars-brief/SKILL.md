@@ -47,10 +47,13 @@ Honor answers already supplied in the request; do not ask them again.
 4. **Presence:** present or away? Recommend present for unresolved product
    decisions, away for a fully specified slice, explaining why. With this answer,
    confirm standup cadence: recommend remembered cadence, otherwise 2 hours
-   for a useful signal without constant interruption. The ECH runs
-   `lcars standup` on that cadence; every figure comes from the record,
-   never a report composed by hand. The separate heartbeat remains 30 minutes;
-   LCARS does not schedule standups.
+   for a useful signal without constant interruption. The run records that
+   figure, defaulting to 2 hours even when not asked. The existing repo
+   heartbeat renders and publishes `lcars standup --run` when due; every figure
+   still comes from the record, never a report composed by hand. A 30-minute
+   cadence uses the same tagged cron line at :17 and :47, not a second scheduler.
+   `lcars-ech heartbeat install` is required before starting the run. The ECH's
+   separate helper-liveness check remains every 30 minutes.
 5. **Working hours, only if missing:** ask hours **and timezone**, or an explicit
    no-working-hours answer. Recommend protecting the captain's working day by
    reducing machine load then; never invent their schedule.
@@ -115,6 +118,7 @@ not suggested engine or reviewer defaults:
   "working_hours": "Mon-Fri 09:00-17:00 America/Los_Angeles",
   "merge_policy": "wait",
   "cadence": "2 hours",
+  "report": {"destination": "file", "pictures": true, "required": true},
   "engines": {"orchestrator": "claude", "workers": "copilot"},
   "number_one": "off",
   "chunks": [
@@ -147,6 +151,11 @@ research, implementation, helpers and validation explicitly (role lists may
 use commas or `and`), or use `all other subordinate roles` for the remainder.
 Any additional named role must also name its engine.
 `number_one`: `on` or `off`, always supplied by the captain.
+`report.destination`: `file`, `artifact` (the brief's existing default), or
+`viewscreen`. The brief's reporting contract requires pictures and publication;
+its saved work-order record now carries those obligations in `report`.
+`gist` plus pictures is refused before a run starts. Published reports update
+one target, and a required report that has never been published blocks Done.
 
 Omit `working_hours` or `cadence` to reuse a standing answer.
 `merge_policy` is mandatory for every work order; it is never a standing answer.

@@ -655,7 +655,13 @@ require_state() {
   ap_adopt_pending
 }
 
-now() { date +%s; }
+now() {
+  if [ -n "${LCARS_NOW:-}" ]; then
+    "$PY" "$SELF_DIR/standup-clock.py" now -
+  else
+    date +%s
+  fi
+}
 
 notify() { # <mission> <gate-type> <summary>
   [ -x "$NOTIFY_BIN" ] || [ -f "$NOTIFY_BIN" ] || return 0
@@ -3865,11 +3871,19 @@ PYORDER
     return $?
   fi
 
+  [ -n "$(hb_current | hb_filter ours)" ] \
+    || die "init: no heartbeat clock is installed for this repo; run \`$SELF_CMD heartbeat install\`, then retry init."
+  local reporting
+  reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG")" || return $?
+
   if [ -f "$APJSON" ] && [ "$force" != 1 ]; then
     die "autopilot.json already exists at $APJSON — a run is already configured.
   Pass --force to overwrite it, or edit one key with \`$SELF_CMD record <key> <value>\`.
   (Refusing by default because overwriting it would discard the captain's recorded answers.)" 1
   fi
+
+  local HB_SETTINGS="$reporting"
+  cmd_heartbeat install || return $?
 
   # D14: A DESTRUCTIVE RESET SAYS WHAT IT DISCARDED.
   #
@@ -3944,7 +3958,7 @@ PYDROP
   local eng="${engine:-$(jfile "$CFG" engine)}"
   [ -n "$eng" ] || eng="copilot"
 
-  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" <<'PY'
+  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" "$reporting" <<'PY'
 import glob, json, os, sys
 f, spec, scope, engine, deadline, testcmd, started, missions = sys.argv[1:9]
 d = {
@@ -4003,6 +4017,7 @@ d = {
 }
 if sys.argv[9]:
     d["workOrder"] = json.loads(sys.argv[9])
+d.update(json.loads(sys.argv[10]))
 tmp = f + ".tmp.%d" % os.getpid()
 with open(tmp, "w") as fh:
     json.dump(d, fh, indent=2)
@@ -4325,6 +4340,12 @@ EOF
   done
 
   if [ "$any" = 0 ]; then
+    local reporting_due
+    reporting_due="$("$PY" "$SELF_DIR/standup-clock.py" unmet "$LCARS_DIR")" || return $?
+    if [ -n "$reporting_due" ]; then
+      printf 'standup\t-\t%s\n' "$reporting_due"
+      return 0
+    fi
     printf 'done\t-\t%s\n' "every milestone in scope is done — write the wrap-up"
   fi
 }
@@ -5140,6 +5161,15 @@ cmd_stalled() {
   require_state
   local stall_count="" stall_excerpt stall_priority stall_failures stall_notify_cure stall_escalation
   local -a stall_signatures=()
+  local standup_report standup_rc=0 standup_line
+  standup_report="$(cd "$CWD" && "$PY" "$SELF_DIR/standup-clock.py" tick "$LCARS_DIR" "$SKILLS_DIR")" \
+    || standup_rc=$?
+  if [ -n "$standup_report" ]; then
+    printf '%s\n' "$standup_report"
+    standup_line="${standup_report%%$'\n'*}"
+    stall_count="$standup_line"$'\n'
+    stall_signatures+=("standup" "reporting" "$standup_line" "" "" "" "" "0" "" "$standup_line" "0" 'run `lcars standup --run`' "")
+  fi
   local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed
   local headline extra cure cands tab
   tab="$(printf '\t')"
@@ -5252,9 +5282,11 @@ $stall_notify_cure"
     # a tester ran it against a FAILED AND IDLE line and watched the line print
     # again unchanged: that command silences the STALLED lane only. Each line
     # above now carries its own cure, so this says how many and gets out of the way.
-    printf -v stall_count '%s mission(s) need attention — each line above names what clears it. Run `%s next` for the step.\n' \
+    local mission_count
+    printf -v mission_count '%s mission(s) need attention — each line above names what clears it. Run `%s next` for the step.\n' \
       "$n" "$SELF_CMD"
-    printf '%s' "$stall_count"
+    printf '%s' "$mission_count"
+    stall_count="$mission_count$stall_count"
   fi
 
   # --- AND NOW THE DELEGATES (S351). The same rule as the missions above and
@@ -5467,7 +5499,7 @@ TIER_CONTRADICTIONS_EOF
     "$APDIR/stalled-notifications.json" "$NOTIFY_BIN" "$CFG" "$(now)" \
     ${stall_signatures[@]+"${stall_signatures[@]}"} \
     || printf 'lcars ech: stalled notification tracking failed\n' >&2
-  return 0
+  return "$standup_rc"
 }
 
 # ==========================================================================
@@ -6131,19 +6163,23 @@ cmd_ledger() {
 # it without touching anything else in his crontab.
 HB_MARK="# LCARS-ECH"
 hb_line() {
-  printf '17 * * * * cd %s && bash %s stalled >> %s/heartbeat.log 2>&1 %s %s\n' \
-    "$CWD" "$SELF" "$APDIR" "$HB_MARK" "$CWD"
+  local minutes
+  minutes="$("$PY" "$SELF_DIR/standup-clock.py" minutes "$APJSON" "${HB_SETTINGS:-}")" \
+    || return $?
+  printf '%s * * * * cd %s && bash %s stalled >> %s/heartbeat.log 2>&1 %s %s\n' \
+    "$minutes" "$CWD" "$SELF" "$APDIR" "$HB_MARK" "$CWD"
 }
 hb_current() { "$CRONTAB_BIN" -l 2>/dev/null; }
 # The repo identity is the WHOLE marker suffix, not a path prefix.
 hb_filter() {
   "$PY" -c '
-import sys
+import os, sys
 mode, marker, cwd = sys.argv[1:]
-for line in sys.stdin:
-    owned = line.removesuffix("\n").endswith(marker + " " + cwd)
+table = sys.stdin.buffer.read()
+for line in table.splitlines(keepends=True):
+    owned = line.removesuffix(b"\n").endswith(os.fsencode(marker + " " + cwd))
     if owned == (mode == "ours"):
-        sys.stdout.write(line)
+        sys.stdout.buffer.write(line)
 ' "$1" "$HB_MARK" "$CWD"
 }
 # READ THE WHOLE TABLE INTO MEMORY FIRST, then write. Piping a reader straight
@@ -6151,9 +6187,7 @@ for line in sys.stdin:
 # still walking it — which is exactly how a first draft of this ate the
 # captain's unrelated cron entries. His crontab is not ours to lose.
 hb_without_ours() {
-  local cur; cur="$(hb_current)"
-  [ -n "$cur" ] || return 0
-  printf '%s\n' "$cur" | hb_filter others
+  hb_current | hb_filter others
 }
 
 # hb_hung_say <what> — the actionable message a hung crontab write earns.
@@ -6168,9 +6202,8 @@ hb_hung_say() {
   say "  /var/at/tabs, and the process doing the writing needs FULL DISK ACCESS."
   say "  Without it the permission request blocks with nobody there to answer it,"
   say "  which is exactly \"no output, still running\"."
-  say "  THE HEARTBEAT IS OPTIONAL — nothing else in this mode needs it. You lose"
-  say "  only the automatic stalled-driver check. DO NOT STOP THE RUN over it, and"
-  say "  do not raise it with the captain."
+  say "  THE HEARTBEAT CLOCK IS REQUIRED before init can open a run."
+  say "  A timerless watcher cannot satisfy the recorded standup cadence."
   say "  Either:  grant Full Disk Access to your terminal (System Settings ->"
   say "           Privacy & Security -> Full Disk Access), then re-run"
   say "           \`$SELF_CMD heartbeat install\`"
@@ -6212,18 +6245,25 @@ cmd_heartbeat() {
   local sub="${1:-status}"
   case "$sub" in
     install)
-      require_state
+      # The clock must exist BEFORE init can open a run.
+      if [ -f "$APJSON" ]; then require_state; fi
       mkdir -p "$APDIR"
-      local keep; keep="$(hb_without_ours)"
+      local desired
+      desired="$(hb_line)" || die "heartbeat: cannot determine the recorded cadence; no table written."
+      if [ "$(hb_current | hb_filter ours)" = "$desired" ]; then
+        say "heartbeat: already installed (unchanged)."
+        return 0
+      fi
       local tbl wrc
       tbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      { if [ -n "$keep" ]; then printf '%s\n' "$keep"; fi; hb_line; } >"$tbl"
+      hb_without_ours >"$tbl"
+      printf '%s\n' "$desired" >>"$tbl"
       hb_write install "$tbl"; wrc=$?
       rm -f "$tbl"
       if [ "$wrc" != 0 ]; then
         if [ "$wrc" != 124 ]; then
           say "heartbeat: crontab refused the new table (exit $wrc)."
-          say "  DO NOT STOP THE RUN over it, and do not raise it with the captain."
+          say "  init refuses to open a run until \`$SELF_CMD heartbeat install\` succeeds."
         fi
         cmd_watch start || die "heartbeat: timerless fallback could not start" 11
         say "FALLBACK: timerless watcher active; inspect \`$SELF_CMD watch status\`."
@@ -6232,9 +6272,9 @@ cmd_heartbeat() {
         # which would claim an install that did not happen.
         exit 11
       fi
-      say "heartbeat installed (one crontab line, minute 17):"
-      hb_line | sed 's/^/  /'
-      say "  it calls \`$SELF_CMD stalled\` and acts only when a pipeline ended with nobody picking it up."
+      say "heartbeat installed (one crontab line, recorded reporting cadence):"
+      printf '  %s\n' "$desired"
+      say "  it calls \`$SELF_CMD stalled\` to check stalls and render/publish due standups."
       ;;
     remove)
       # WRITING AN EMPTY TABLE IS A SUCCESS. `{ [ -n "$rest" ] && printf …; }`
@@ -6246,10 +6286,9 @@ cmd_heartbeat() {
       # `if` with no `else` yields 0 when the condition is false. The post-check
       # below is unchanged: it still refuses to CLAIM a removal that did not
       # happen.
-      local rest; rest="$(hb_without_ours)"
       local rtbl rwrc
       rtbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      { if [ -n "$rest" ]; then printf '%s\n' "$rest"; fi; } >"$rtbl"
+      hb_without_ours >"$rtbl"
       hb_write remove "$rtbl"; rwrc=$?
       rm -f "$rtbl"
       if [ "$rwrc" = 124 ]; then
