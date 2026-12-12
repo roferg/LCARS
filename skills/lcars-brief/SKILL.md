@@ -181,8 +181,14 @@ fix the fields and assemble again. Remove owned temporary input files afterward.
 
 ## The two contracts
 
-Every work order explicitly names the chosen engine split, because the
-recorded engine table does **not** drive worker spawns. It states the chosen
+Every work order explicitly names the chosen engine split. The shared
+`lcars-run/engine-resolver.py` enforces its saved `workOrder.fields.engines`
+and the run's `engines.workers` / `engines.routing` at cold-worker spawn.
+Contradictory declarations or a uniform split disagreeing with
+`config.json.workerBin` refuse; if neither the table nor the saved brief declares
+workers, an orchestrator-only table refuses until workers are explicitly recorded.
+`$LCARS_WORKER_BIN` remains the
+deliberate operator/test override. It states the chosen
 Number One setting and instructs the recipient to **verify that setting in
 `config.json`, never from a verb's output**; assembly does not perform that
 verification. It always includes headless operation; a heartbeat tracking helper

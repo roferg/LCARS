@@ -319,8 +319,8 @@ def assemble(data):
         "## Operating instructions",
         "The orchestrator is {}; everything beneath it runs on {}.".format(
             orchestrator, workers),
-        "Enforce this split in every actual worker spawn; the recorded engine "
-        "table does NOT drive the worker-spawn path. Do not silently substitute engines.",
+        "The shared role resolver enforces the saved engine split at cold-worker "
+        "spawn and refuses contradictions. Do not silently substitute engines.",
         "Seats own chunks by default, including small independent chunks, within the "
         "dependency cap. Seats are explicitly exempt from the no-delegation rule; "
         "factory workers do not substitute for seats. Apply this work order's engine "

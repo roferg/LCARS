@@ -26,12 +26,45 @@ kept for debugging and inspection.
 
 Every **headless** Stage's LLM work runs in a **cold subprocess worker** —
 `run.sh` assembles the worker's prompt from a per-Stage template plus the
-artifact *paths* alone and spawns it through `$LCARS_WORKER_BIN` (the host CLI by
-default). You (Claude) do **no** Stage reasoning: you invoke the driver and
+artifact *paths* alone and spawns it through the shared role engine resolver.
+`$LCARS_WORKER_BIN` remains the highest-priority operator/test override.
+You (Claude) do **no** Stage reasoning: you invoke the driver and
 report what it printed. The driver itself does no model reasoning — it only
 sequences the Stages; all the thinking happens in the cold workers each Stage
 spawns. The bundled `run.sh` does the spawning, validation, and mechanical
 persistence so it all stays under test.
+
+### Recorded engine split
+
+`engine-resolver.py` is the single role-to-engine seam used by `run.sh` before
+model translation and by `worker-adapter.sh` immediately before spawning.
+It reads `.git/lcars/autopilot.json`: the saved brief's
+`workOrder.fields.engines` and the run's `engines.workers`.
+Both declarations must agree for the requested role. A uniform `claude` or
+`copilot` declaration must also agree with `config.json.workerBin` and any
+Mission `state.json.workerBin`; refusals
+name both values and source files, and start no worker.
+
+`workers: "mix"` requires `routing`: either the brief's semicolon-separated
+`role: engine` text or a JSON role-to-engine map. Exact role names take
+precedence over the brief categories (research, implementation, helpers,
+validation), then an explicit `all other subordinate roles` assignment.
+Unrouted roles refuse by name. A mixed split deliberately replaces the global
+`workerBin` default with explicit per-role choices.
+
+A table recording only the orchestrator, with no worker declaration in the saved
+brief either, **refuses** rather than assuming that the unrelated legacy worker
+default answers the missing question. Complete it
+with `lcars-ech record engines.workers copilot` (or `claude` / `mix`, with
+`lcars-ech record engines.routing '<routing>'`). Jobs with no engine table or
+saved brief split retain the existing Mission/config/host resolution.
+Internal LCARS re-pins are not operator overrides.
+
+Before exec, each spawn saves `.worker.engine.json` beside `.worker.argv`
+and appends to `.git/lcars/engine-spawns.jsonl`. The engine is the CLI interface
+actually invoked, **not** the model vendor: Copilot may run `claude-opus-5.5`.
+ECH status and published standups show declared and observed engines, including
+an `ENGINE CONTRADICTION` when an explicit override differs from the split.
 
 ### Rule rollouts and repository-wide work
 

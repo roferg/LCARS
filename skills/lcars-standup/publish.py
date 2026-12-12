@@ -159,6 +159,16 @@ def viewscreen(root, directory):
 def publish(root, mission, directory, target):
     try:
         run = read_object(root / "autopilot.json")
+        if run.get("engines") or (root / "engine-spawns.jsonl").is_file():
+            resolver = Path(__file__).parent / "../lcars-run/engine-resolver.py"
+            engines = command(sys.executable, "-B", resolver, "report", root)
+            (directory / "engine-report.txt").write_text(engines + "\n")
+            page = directory / "index.html"
+            panel = ('<section data-engine-report><h2><span class="k">Engine split</span>'
+                     '<span class="b"></span><span class="n"></span></h2><pre>'
+                     + escape(engines)
+                     + '</pre><a href="engine-report.txt">Engine provenance</a></section>')
+            page.write_text(page.read_text().replace("</main>", panel + "</main>", 1))
         scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "mission:" + mission
         ledger = root / "standups/destinations.json"
         destinations = read_object(ledger)

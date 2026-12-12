@@ -20339,8 +20339,9 @@ cmd_reconcile() {
 # channel, not the repo.) The adapter `spawn` is reached via worker_spawn() below.
 
 # --- resolve WHICH cli to run as the cold worker, and with which model -------
-# Resolution is CLI-AGNOSTIC and so lives HERE, not in the adapter: the adapter
-# owns cli-SPECIFIC flag emission, run.sh owns host detection + precedence.
+# This is the legacy fallback ladder (also used by the provenance read surface).
+# engine-resolver.py enforces a recorded split per role in worker_spawn, before
+# model translation, and again in the adapter before exec.
 #
 #   bin precedence  : $LCARS_WORKER_BIN
 #                     >  the MISSION's recorded workerBin (state.json)
@@ -21538,6 +21539,20 @@ worker_spawn() { # role outdir prompt
   # overrides it (same spirit as LCARS_GH_BIN) so tests can point a generically
   # named stub at the claude adapter without renaming the binary.
   local cli; cli="${LCARS_WORKER_CLI:-$(basename "$WORKER_BIN")}"
+  # Resolve the role BEFORE model aliases: Claude's "sonnet" is not a Copilot
+  # model id. The adapter repeats this same seam immediately before exec.
+  local resolution resolved_extra engine_state="${STATE:-}"
+  if [ -z "$engine_state" ] && [ -n "${MISSION_DIR:-}" ]; then
+    engine_state="$MISSION_DIR/state.json"
+  fi
+  local WORKER_BIN="$WORKER_BIN" engine_internal=1
+  resolution="$(LCARS_WORKER_STATE="$engine_state" python3 "$SKILL_DIR/engine-resolver.py" \
+    "${LCARS_WORKER_ROLE:-$role}" "$WORKER_BIN" "$cli" "${LCARS_CFG:-}")" || return 1
+  IFS=$'\t' read -r WORKER_BIN cli resolved_extra <<< "$resolution"
+  local LCARS_WORKER_CLI="$cli"
+  if [ -n "${LCARS_WORKER_BIN:-}" ] && [ "${LCARS_WORKER_BIN_INTERNAL:-}" != 1 ]; then
+    engine_internal=""
+  fi
   # PER-STAGE model selection (session 58): map this spawn's env-role → its stage
   # key → the resolved CLI flag, and thread THAT to the adapter (not the single
   # global $WORKER_MODEL). When the resolver yields empty the adapter emits NO
@@ -21575,6 +21590,8 @@ worker_spawn() { # role outdir prompt
     fence_before="$(worker_fence_snapshot)" || die "could not snapshot the worker fence — no worker was started."
   fi
   LCARS_WORKER_BIN="$WORKER_BIN" LCARS_WORKER_MODEL="$stage_model" \
+    LCARS_WORKER_BIN_INTERNAL="$engine_internal" LCARS_CFG="${LCARS_CFG:-}" \
+    LCARS_WORKER_STATE="$engine_state" \
     LCARS_WORKER_SESSION_ID="$usage_sid" \
     LCARS_LIVENESS_STAGE="$stage_key" \
     run_worker_hang_guarded "$outdir" \

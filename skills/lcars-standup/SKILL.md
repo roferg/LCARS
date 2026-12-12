@@ -29,6 +29,13 @@ The command collects `standup.json` first, then renders it through
 `.git/lcars/standups/<utc-timestamp>/`; `latest` points at the completed
 snapshot. Nothing is added to the target working tree.
 
+When engine declarations or spawn observations exist, the publication hop adds
+an Engine split panel and saves its source text as `engine-report.txt` beside
+the page. It uses the same recorded observations as `lcars-ech status`, naming
+declared/observed mismatches as `ENGINE CONTRADICTION`. This is publication
+evidence, separate from `standup.json`; the collector, figures, and standalone
+`--render` path are unchanged.
+
 ## Caller and destination
 
 The existing repo heartbeat calls `stalled`, which renders and publishes a

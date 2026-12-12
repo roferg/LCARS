@@ -59,9 +59,9 @@
 # table (`adapter_deny`): a role that has tools but no deny entry is a HARD
 # ERROR, never a silent empty `--disallowedTools`.
 #
-# The cli binary to actually exec is taken from $LCARS_WORKER_BIN (so it matches
-# run.sh's resolution and so tests can point it at a recording stub). It defaults
-# to the cli id itself.
+# engine-resolver.py selects the CLI and binary for this role from the recorded
+# split. An external $LCARS_WORKER_BIN still wins, including recording stubs;
+# the supplied cli id is the fallback for jobs without a recorded split.
 set -uo pipefail
 
 die() { printf 'worker-adapter: %s\n' "$1" >&2; exit 1; }
@@ -420,6 +420,11 @@ adapter_argv() { # cli role outdir
 adapter_spawn() { # cli role outdir prompt
   local cli="$1" role="$2" outdir="$3" prompt="$4"
   local bin="${LCARS_WORKER_BIN:-$cli}"
+  local resolution
+  resolution="$(python3 "$(dirname "${BASH_SOURCE[0]}")/engine-resolver.py" \
+    "${LCARS_WORKER_ROLE:-$role}" "$bin" "$cli" "${LCARS_CFG:-}")" || return 1
+  local declared declaration_file engine_source engine_root
+  IFS=$'\t' read -r bin cli declared declaration_file engine_source engine_root <<< "$resolution"
   case "$role" in repo-write|number-one-live)
   if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] \
       || [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then
@@ -472,9 +477,8 @@ This command-time mistake fence is not isolation against a determined worker."
   esac
   command -v lcars_worker_bin_guard >/dev/null 2>&1 \
     || die "refusing to spawn: the worker guard ($LCARS_WORKER_GUARD_LIB) is missing, so nothing can check that '$bin' is not VS Code's copilot shim"
-  # bin IS ${LCARS_WORKER_BIN:-$cli}, so that variable wins here — unless LCARS
-  # set it itself (_INTERNAL=1), where a captain's prefix is overridden
-  # upstream; then only the PATH fix is offered (fix round 1, D2).
+  # Only an external override can cure the selection here; an internal re-pin
+  # remains subject to the recorded split, so offer the PATH fix instead.
   local guard_hint=""
   [ "${LCARS_WORKER_BIN_INTERNAL:-}" != "1" ] && guard_hint=LCARS_WORKER_BIN
   # S218 — started by the viewscreen: its persisted engine wins, so the fix is
@@ -506,6 +510,9 @@ This command-time mistake fence is not isolation against a determined worker."
     done
     printf '\n'
   } >"$outdir/.worker.argv"
+  LCARS_TOOLSET_ROLE="$role" python3 "$(dirname "${BASH_SOURCE[0]}")/engine-resolver.py" \
+    record "$outdir" "$resolution" "$bin" \
+    || die "could not record the engine for this spawn; no worker started."
   local wrc=0
   LCARS_WORK_OUT="$outdir" LCARS_WORKER_ROLE="${LCARS_WORKER_ROLE:-$role}" \
     "$bin" -p "$prompt" "${rest[@]}" \

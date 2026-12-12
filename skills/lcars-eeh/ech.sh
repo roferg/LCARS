@@ -4216,10 +4216,19 @@ cmd_record() {
       # LCARS does not have, or a role nothing downstream can attribute, would
       # otherwise be stamped verbatim into a delegate's brief as the engine it
       # must run on, and a brief that names a nonexistent engine cannot be
-      # obeyed. Three shapes are legal: `engines.<role>.engine`,
-      # `engines.<role>.model`, and the settlement keys preflight writes.
+      # obeyed. The worker split/routing also passes through this writer; its
+      # syntax is checked by the same resolver that the spawn path uses.
       case "$1" in
         engines.settledAt|engines.settledBy|engines) : ;;
+        engines.workers)
+          case "${2-}" in
+            claude|copilot|mix) : ;;
+            *) die "record: engines.workers requires claude, copilot or mix (with engines.routing)." ;;
+          esac
+          ;;
+        engines.routing)
+          "$PY" "$SKILLS_DIR/lcars-run/engine-resolver.py" check-routing "${2-}" || return 1
+          ;;
         engines.*.engine)
           r="${1#engines.}"; r="${r%.engine}"
           engine_role_ok "$r" \
@@ -4891,6 +4900,8 @@ cmd_status() {
   local ceiling_status=""
   [ -z "$CLAUDE_CEILING" ] || ceiling_status="    ·    Claude ceiling: $(ceiling_said)"
   say "  engine:   $(ap_j engine)$ceiling_status"
+  "$PY" "$SKILLS_DIR/lcars-run/engine-resolver.py" report "$LCARS_DIR" \
+    || die "status: could not read engine observations."
   say "  deadline: $(ap_j deadline)    last forecast: $(ap_j lastForecast)"
   say ""
   say "  scope:"
