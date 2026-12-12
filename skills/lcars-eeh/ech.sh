@@ -616,15 +616,20 @@ if any(isinstance(q, dict) and not q.get("answeredAt")
        and q.get("mission") == p.get("mission")
        and q.get("what") == p.get("what") for q in qs.values()):
     sys.exit(0)
-n = 1
-while ("q%d" % n) in qs:
-    n += 1
-q = dict(p)
-q["id"] = "q%d" % n
-q["handWritten"] = True
-if not q.get("raisedAt"):
-    q["raisedAt"] = int(ts)
-qs[q["id"]] = q
+recorded = qs.get(p.get("id"))
+answered = (isinstance(recorded, dict) and recorded.get("answeredAt")
+            and recorded.get("mission") == p.get("mission")
+            and recorded.get("what") == p.get("what"))
+if not answered:
+    n = 1
+    while ("q%d" % n) in qs:
+        n += 1
+    q = dict(p)
+    q["id"] = "q%d" % n
+    q["handWritten"] = True
+    if not q.get("raisedAt"):
+        q["raisedAt"] = int(ts)
+    qs[q["id"]] = q
 d["questions"] = qs
 openq = [x for x in qs.values() if isinstance(x, dict) and not x.get("answeredAt")]
 openq.sort(key=lambda x: (x.get("raisedAt") or 0, x.get("id") or ""))
@@ -5553,6 +5558,7 @@ TIER_CONTRADICTIONS_EOF
 # question is genuinely appended.
 write_pending() { # <mission> <what> <why> <command> <rollback>
   local qid
+  "$PY" "$SELF_DIR/work-order.py" escalate "$APJSON" "$1" || exit 1
   # ADOPT FIRST, THEN RAISE (S233). The carry used to live INSIDE the python
   # below, which made this the second function with an opinion about what
   # `.pending` is. It is now one call to the one adopter — and it is called here
@@ -5819,6 +5825,7 @@ cmd_land() {
   # refuses it in the dispatcher, with this verb's own reason. No check here.
   require_state
   mexists "$m" || die "land: no mission $m in $MISSIONS"
+  lcars_ech_bind_order "$MISSIONS/$m" || return 1
   local permission permission_rc=0
   permission="$(LCARS_ECH_CALLER=main lcars_ech_authorize policy "$MISSIONS/$m")" \
     || permission_rc=$?
@@ -7515,6 +7522,7 @@ cmd_policy() {
   fi
 
   if [ -n "$mission" ] && [ "$action" != send-back ]; then
+    lcars_ech_bind_order "$MISSIONS/$mission" || return 1
     local permission permission_rc=0
     permission="$(LCARS_ECH_CALLER=main lcars_ech_authorize policy "$MISSIONS/$mission")" \
       || permission_rc=$?

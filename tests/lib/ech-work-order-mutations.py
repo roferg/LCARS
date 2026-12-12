@@ -17,6 +17,29 @@ FEEDBACK = "skills/lcars-feedback/feedback.sh"
 
 def mutations():
     variants = [
+        ("omit landing binding", ECH,
+         '  lcars_ech_bind_order "$MISSIONS/$m" || return 1', "  :",
+         ("test_existing_scoped_mission_binds_at_land_and_merges",)),
+        ("escalate outside scope", AUTH,
+         "if unit in scope:", "if True:",
+         ("test_c01b_escalation_is_refused_before_spending_attention",)),
+        ("resurrect answered pending mirror", ECH,
+         "if not answered:", "if True:",
+         ("test_ech_consumes_stale_pending_mirror_of_answered_question",)),
+        ("ignore saved gate answers", "skills/lcars-respond/recorded-answer.py",
+         'records = saved.get("answers", [saved])', "records = []",
+         ("test_driver_consumes_recorded_answer_instead_of_asking_again",)),
+        ("reuse a consumed answer", "skills/lcars-respond/recorded-answer.py",
+         'if state.get("consumedAnswer") == fingerprint:', "if False:",
+         ("test_recorded_answer_is_not_consumed_twice_or_for_another_ticket",)),
+        ("false Done after a failed merge", "skills/lcars-approve/approve.sh",
+         'if [ "$merged_ok" -ne 1 ]; then', "if false; then",
+         ("test_failed_merge_leaves_existing_mission_at_verify_never_done",)),
+        ("inherit merge permission in a new order", AUTH,
+         'if order.get("merge_policy") not in ("merge", "wait"):',
+         'order.setdefault("merge_policy", "merge")\n'
+         '    if order.get("merge_policy") not in ("merge", "wait"):',
+         ("test_new_order_without_merge_policy_refuses_instead_of_inheriting",)),
         ("anonymous identity returns success", "skills/lcars-eeh/work-order.sh",
          '''  if [ -z "$caller" ]; then
     "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" anonymous "$2"

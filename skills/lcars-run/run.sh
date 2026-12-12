@@ -27532,6 +27532,17 @@ cmd_drive() {
     # Halt conditions, checked BEFORE running anything. Each emits a `gate` event
     # to the Mission log (the halt block + notify hook below are unchanged).
     if [ "$awaiting" = "true" ]; then
+      if [ -f "$MISSION_DIR/answers.json" ]; then
+        local consumed_output
+        if consumed_output="$(LCARS_RESPOND_RESUME=0 bash "$SKILL_DIR/../lcars-respond/respond.sh" \
+            consume --mission "$MISSION_ID" 2>&1)"; then
+          printf '%s\n' "$consumed_output"
+          continue
+        fi
+        printf 'Recorded answer not consumed: %s; inspect pending.json and answers.json before retrying.\n' \
+          "$(printf '%s' "$consumed_output" | tr '\n' ' ')"
+        return 0
+      fi
       # S202 — NUMBER ONE TAKES IT FIRST. Every gate in the pipeline lands on this
       # line (the design comment further down says so), which is why the hook is
       # here and not at each of the two dozen raisers. It answers or it does not;

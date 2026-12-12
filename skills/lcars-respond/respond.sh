@@ -448,6 +448,14 @@ cmd_answer() {
   # mission is waiting on.
   owner_lock_or_die "$(json_raw "$STATE" githubIssue)"
   xo_lock_or_die "$MISSION_DIR"
+  local recorded="" fingerprint=""
+  if [ "$SUB" = consume ]; then
+    recorded="$("${LCARS_PYTHON_BIN:-python3}" "$SELF_DIR/recorded-answer.py" "$MISSION_DIR")" \
+      || return 1
+    ANSWER="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1])["answer"])' "$recorded")" || return 1
+    WHAT_CHANGED="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1]).get("whatChanged", ""))' "$recorded")" || return 1
+    fingerprint="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1])["fingerprint"])' "$recorded")" || return 1
+  fi
   [ -n "$ANSWER" ] || die "no answer — pass --answer \"<your answer>\" with the captain's response."
 
   # Only a Mission actually waiting on a human can be answered.
@@ -478,7 +486,9 @@ cmd_answer() {
   # cheap reader keeps getting the right value with no change. An OLD single-slot
   # file already on disk — every Mission in flight — is migrated into the list on
   # the next answer rather than discarded.
-  answers_append "$stage"
+  if [ "$SUB" != consume ]; then
+    answers_append "$stage"
+  fi
   if [ "$stage" = implement ]; then
     echo "  What changed: ${WHAT_CHANGED:-No change reported.}"
   fi
@@ -524,6 +534,9 @@ cmd_answer() {
   # stage that escalated; `lcars run` re-enters it and consumes answers.json.
   lcars_state_unset "$STATE" awaitingHuman
   lcars_state_unset "$STATE" pendingQuestion
+  if [ "$SUB" = consume ]; then
+    lcars_state_set_string "$STATE" consumedAnswer "$fingerprint"
+  fi
 
   gh_remove_awaiting
 
@@ -594,7 +607,11 @@ $FOLD_REFUSAL"
   # captain ruled on.
   lcars_state_refusal_die "lcars respond"
   echo "RESPOND: answered $MISSION_ID"
-  echo "  Recorded your answer in answers.json (appended — earlier answers kept; stage unchanged)."
+  if [ "$SUB" = consume ]; then
+    echo "  Consumed recorded answer; answers.json unchanged (stage unchanged)."
+  else
+    echo "  Recorded your answer in answers.json (appended — earlier answers kept; stage unchanged)."
+  fi
   echo "  Stage:  $stage"
   [ -n "$REVIEW_NOTE" ] && echo "$REVIEW_NOTE"
   [ -n "$RECONCILE_NOTE" ] && echo "$RECONCILE_NOTE"
@@ -700,12 +717,12 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  show|answer) [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
+  show|answer|consume) [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
 esac
 
 case "$SUB" in
   list)   cmd_list ;;
   show)   cmd_show ;;
-  answer) cmd_answer ;;
+  answer|consume) cmd_answer ;;
   ''|*)   die "unknown subcommand '${SUB:-}'. Usage: respond.sh list | show --mission <id> | answer --mission <id> --answer \"<text>\"." ;;
 esac

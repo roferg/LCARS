@@ -1470,6 +1470,12 @@ himself. Remove it when the run ends.
 > "I definitely don't want to match something if it means I'm going to be
 > annoyed more often." — the captain, 2026-09-28
 
+**Answer first.** A direct yes/no question from the captain gets its honest
+answer in the **first sentence**: "Yes", "No", or "Not yet". Caveats come
+after it. A question with a human blocked behind it outranks every item in the
+queue. This is a communication rule, not a bash-enforceable gate; only a live
+run can test whether the ECH follows it.
+
 After § 1, **exactly four things** reach him:
 
 1. A **product call** only he can make.
@@ -1507,6 +1513,11 @@ rollback. `lcars-ech land` writes exactly that shape for a refused merge.
 
 **For everything else, raise it with `lcars-ech ask` — never by editing
 `autopilot.json`.** One question per call, in the same four fields:
+
+Check the unit against this order's `scope` first. The command refuses an
+out-of-scope unit before raising or notifying: add it to scope, or drop it.
+`--mission -` is for genuinely run-wide questions, never a way to disguise an
+out-of-scope unit.
 
 ```bash
 lcars-ech ask "Ship M1 as the CLI only, or hold it for the page?" \

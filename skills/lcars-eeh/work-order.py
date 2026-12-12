@@ -171,6 +171,27 @@ def require_job_scope(record, mission):
                          "record its scoped milestone before driving it")
 
 
+def escalation_scope(path, unit):
+    if unit == "-":
+        return
+    record = read(path)
+    scope = recorded_scope(record)
+    missions = record.get("missions") or {}
+    if unit in scope:
+        return
+    name = next((key for key, value in missions.items()
+                 if isinstance(value, dict) and value.get("id") == unit), unit)
+    roots = {value["id"] for key, value in missions.items()
+             if key in scope and isinstance(value, dict)
+             and isinstance(value.get("id"), str)}
+    mission = path.parent / "missions" / unit
+    if (mission / "state.json").exists() and in_mission_tree(mission, roots):
+        return
+    raise ValueError(f"unit {name} is outside this work order's scope "
+                     f"[{', '.join(scope)}]; add {name} to scope, or drop it. "
+                     "No escalation was raised.")
+
+
 def bind(mission):
     record_path = mission.parent.parent / "autopilot.json"
     if not record_path.exists() or not read(record_path).get("workOrder"):
@@ -257,6 +278,8 @@ if __name__ == "__main__":
             recorded_order(Path(sys.argv[2]))
         elif sys.argv[1] == "scope":
             recorded_scope(read(Path(sys.argv[2])))
+        elif sys.argv[1] == "escalate":
+            escalation_scope(Path(sys.argv[2]), sys.argv[3])
         elif sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))
         elif sys.argv[1] == "anonymous":

@@ -530,7 +530,8 @@ check "3i. it says why — landing is ONE decision" \
   "printf '%s' \"\$L3\" | grep -qi 'one decision'"
 check "3j. the refused \`land\` called approve NOT ONCE" \
   "! grep -q 'approve.sh' '$STUB_LOG'"
-# THE CONTROL: the main ECH's own `ask` and `land` are untouched.
+# The main ECH may ask about its scoped work.
+ech "$R3" record scope '["mine","theirs"]' >/dev/null 2>&1
 A3M="$(ech "$R3" ask "a real captain call" --mission m-mine \
         --command "echo x" --rollback "nothing" 2>&1)"; a3mrc=$?
 check "3k. [control] the MAIN ECH's \`ask\` still works" "[ $a3mrc -eq 0 ]"
