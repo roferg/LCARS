@@ -1419,18 +1419,40 @@ it the permission request blocks with nobody there to answer. `install` now
 says exactly that and exits **11** instead of hanging, after starting
 `lcars-ech watch start`. An immediate crontab refusal also reports its error,
 starts the same fallback, and exits **11**. **The heartbeat is OPTIONAL**, not the guard:
-confirm `lcars-ech watch status` says running and read `.git/lcars/autopilot/watch.log`
+in a **separate later call**, confirm `lcars-ech watch status` says **UP NOW**
+and read `.git/lcars/autopilot/watch.log`
 for wake events. Do not stop the run over it and do not raise it with the captain.
 
-**The timerless watcher is a different thing from `await --limit`.**
-Run `lcars-ech watch` in the seat's background tool to receive its output, or
-`lcars-ech watch start` to record its pid and write wake events to
-`.git/lcars/autopilot/watch.log`. It has no deadline, never needs re-arming, and continues
-after a slot frees. It wakes on failed-and-idle missions even when both slots
-are occupied; act on the named mission through LCARS, never write beneath a
-live worker. It exits **10** only when a recorded question genuinely needs a
-human. `await --limit` remains the bounded wait INSIDE the seat's loop; the
-watcher outlives that loop. At wrap-up use `lcars-ech watch stop`, which kills
+**The managed watcher is a different thing from `await --limit`.**
+The blessed launch is `lcars-ech watch start`, not shell `&` or a tool-local
+background job. Its shared `helper.py` launcher runs a bounded **foreground
+self-check** first, checks bash 3.2 compatibility, then starts the helper in its
+own session without needing a `setsid` executable. Generated shell guards use
+the same launcher and must implement `--self-check`; a failing check means
+**NOT RUNNING**. `drive` uses that launcher for its owning waiter too.
+
+Launch reports **LAUNCHED — NOT YET VERIFIED**, never persistence. End that call;
+in a **separate later call** run `lcars-ech watch status` (or `status` for a
+drive). This probes the recorded owning PID, not log prose. **UP NOW** is only
+the measurement now; it is not a promise about the morning. A dead guard reads
+**DOWN — NOT RUNNING**. Do not report a stage change as a settled outcome.
+
+The watcher writes `advanced: <what changed>` or
+`no change: <stage> <gate>, cycle N of no progress` each cycle, with structured
+records in `.git/lcars/autopilot/watch-cycles.jsonl`. The predicate compares
+stage, gate, ticket `result.json.passed`, and ticket `.commit-sha`; launch,
+heartbeat, retry count and drive exit code buy no progress. Its persisted
+journal survives re-arming. After `ceil(1800 / cycle_interval)` consecutive
+unchanged cycles it notifies through `$LCARS_NOTIFY` with the blocker and the
+command that clears it, then exits **10** without restarting or killing work.
+Polling is capped at 1800 seconds. With a 600-second cycle, N is **3**; with
+the default 5-second poll, N is **360**. This observer cannot answer gates:
+if every in-scope unfinished Mission is on one, it reports
+**CANNOT ACT AT START — NOT COVERAGE**, not overnight protection.
+
+It still wakes on failed-and-idle missions even when both slots are occupied;
+act through LCARS, never write beneath a live worker. `await --limit` remains
+the bounded wait INSIDE the seat's loop. At wrap-up use `lcars-ech watch stop`, which kills
 only its recorded pid and confirms termination before reporting success, leaving
 the heartbeat and drivers alone. If termination cannot be confirmed, it reports
 the failure and retains the recorded pid.

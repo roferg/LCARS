@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Measure watch cycles from Mission records; never from drive output."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+
+def display(text):
+    return "".join(c if ord(c) >= 32 and not 127 <= ord(c) <= 159
+                   else f"\\x{ord(c):02x}" for c in str(text))
+
+
+def read_object(path):
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: expected an object")
+    return value
+
+
+def snapshot(root):
+    job = read_object(root / "autopilot.json")
+    ids = {row["id"] for row in job.get("missions", {}).values() if row.get("id")}
+    states = {path.parent.name: read_object(path)
+              for path in (root / "missions").glob("*/state.json")}
+    for mid, driver in job.get("drivers", {}).items():
+        if mid == "-":
+            print("watch: ignoring recorded '-' bookkeeping entry: not a Mission.",
+                  file=sys.stderr)
+        elif mid not in states and driver.get("exitedAt") and not driver.get("pid"):
+            print(f"watch: ignoring exited historical driver {mid}: no current Mission state.",
+                  file=sys.stderr)
+        else:
+            ids.add(mid)
+    while True:
+        children = {mid for mid, state in states.items()
+                    if state.get("parentMission") in ids}
+        if children <= ids:
+            break
+        ids.update(children)
+    records = {}
+    for mid in sorted(ids):
+        state = states[mid]
+        mission = root / "missions" / mid
+        gate = "none"
+        if state.get("awaitingHuman") is True:
+            gate = "awaiting-human: " + str(state.get("pendingQuestion") or "answer required")
+        elif state.get("prdPending") is True:
+            gate = "PRD required"
+        elif state.get("paused") is True or (mission / "xo-stop").exists():
+            gate = "paused"
+        elif state["stage"] == "verify":
+            gate = "verify: review required"
+        elif state["stage"] == "align" and (mission / "feedback.md").exists():
+            gate = "align: feedback requires human"
+        tickets = {}
+        commits = {}
+        for ticket in sorted((mission / "tickets").glob("*")):
+            if not ticket.is_dir():
+                continue
+            result = ticket / "result.json"
+            if result.exists():
+                data = read_object(result)
+                tickets[ticket.name] = {"passed": data.get("passed")}
+            sha = ticket / ".commit-sha"
+            if sha.exists():
+                commits[ticket.name] = sha.read_text().strip()
+        records[mid] = {"stage": state["stage"], "gate": gate,
+                        "tickets": tickets, "commits": commits}
+    return records
+
+
+def alarm(root, mid, record, reason, deliver=True):
+    gate = record["gate"]
+    name = os.environ.get("LCARS_SELF_CMD", "lcars-ech")
+    if gate.startswith("awaiting-human"):
+        target = re.search(r"--mission\s+([a-zA-Z0-9_-]+)\b", gate)
+        answer_mission = target.group(1) if target else mid
+        cure = (f'{name} exec lcars-respond/respond.sh answer --mission {answer_mission} '
+                '--answer "<decision>"')
+    elif gate.startswith("verify"):
+        cure = f"{name} land {mid}"
+    else:
+        cure = f"{name} next --all"
+    blocker = gate if gate != "none" else "no recorded stage, gate, ticket or commit change"
+    summarised = False
+    if (gate.startswith("awaiting-human: One of the logged bugs on ")
+            and ", and what it needs is: " in gate):
+        # The batch wrapper puts both Mission titles ahead of the child's decision.
+        blocker = "awaiting-human: " + gate.split(", and what it needs is: ", 1)[1]
+        blocker = blocker.split("; answer the child", 1)[0]
+        summarised = True
+    blocker = display(blocker)
+    heading = (f"{display(reason)}: Mission {display(mid)}, "
+               f"stage {display(record['stage'])}.\nBlocker: ")
+    ending = (f".\nClear it: {display(cure)}\n"
+              "No work was restarted or killed. Inspect the gate before retrying.")
+    summary = "\nSummarised: 1 finding(s). Gate context trimmed."
+    if len((heading + blocker + ending).encode()) > 1024:
+        summarised = True
+    available = 1024 - len((heading + ending + (summary if summarised else "")).encode())
+    if available < 0:
+        raise ValueError("watch: phone bound cannot fit the exact clearing command")
+    blocker = blocker.encode()[:available].decode("utf-8", "ignore")
+    body = heading + blocker + ending + (summary if summarised else "")
+    print(body, flush=True)
+    if not deliver:
+        return
+    hook = os.environ.get("LCARS_NOTIFY", str(Path(__file__).parent.parent / "lcars-run/notify.sh"))
+    with subprocess.Popen([hook, mid, "no-progress", body],
+                          env=dict(os.environ, LCARS_CFG=str(root / "config.json")),
+                          stdout=sys.stderr, start_new_session=True) as delivery:
+        try:
+            status = delivery.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(delivery.pid, signal.SIGKILL)
+            delivery.wait()
+            raise
+        if status:
+            raise subprocess.CalledProcessError(status, delivery.args)
+
+
+def measure(root, command, interval):
+    directory = root / "autopilot"
+    directory.mkdir(exist_ok=True)
+    journal = directory / "watch-progress.json"
+    current = snapshot(root)
+    if command == "begin" and not journal.exists():
+        previous = {}
+    else:
+        previous = read_object(journal)
+    next_records = {}
+    rows = []
+    threshold = math.ceil(1800 / min(interval, 1800))
+    for mid, record in current.items():
+        old = previous.get(mid, {})
+        changes = []
+        if old:
+            before = old["record"]
+            for field in ("stage", "gate"):
+                if before[field] != record[field]:
+                    changes.append(f"{field} {before[field]} -> {record[field]}")
+            for field, label in (("tickets", "ticket"), ("commits", "commit")):
+                for key in sorted(before[field].keys() | record[field].keys()):
+                    a = before[field].get(key, "none")
+                    b = record[field].get(key, "none")
+                    if a != b:
+                        changes.append(f"{label} {key} {a} -> {b}")
+        count = 0 if changes else old.get("noProgressCycles", 0) + 1
+        if command == "begin":
+            count = old.get("noProgressCycles", 0)
+        next_records[mid] = {"record": record, "noProgressCycles": count,
+                             "notified": old.get("notified", False) if not changes else False}
+        if command == "begin" and old:
+            next_records[mid] = old
+        if command == "cycle":
+            rows.append({"mission": mid, "record": record, "progressed": bool(changes),
+                         "changes": changes, "noProgressCycles": count,
+                         "thresholdCycles": threshold, "ts": time.time(),
+                         "status": "advanced" if changes else
+                         "escalated" if count >= threshold and record["stage"] != "done"
+                         else "no-change"})
+    with (directory / "watch-cycles.jsonl").open("a") as stream:
+        for row in rows:
+            stream.write(json.dumps(row, sort_keys=True) + "\n")
+            if row["progressed"]:
+                print(display(f"advanced: {row['mission']} " + "; ".join(row["changes"])))
+            else:
+                print(display(f"no change: {row['record']['stage']} {row['record']['gate']}, "
+                      f"cycle {row['noProgressCycles']} of no progress "
+                      f"(Mission {row['mission']})"))
+    active = {mid: record for mid, record in current.items() if record["stage"] != "done"}
+    if current and not active:
+        print("watch: COMPLETE NOW — every in-scope Mission records stage done; "
+              "no helper or drive was restarted.")
+        if command == "begin":
+            return 20
+    cannot_act = command == "begin" and active and all(
+        record["gate"] != "none" for record in active.values())
+    if cannot_act:
+        print("watch: CANNOT ACT AT START — every in-scope Mission is on a "
+              "gate this observer cannot answer. NOT COVERAGE.")
+        for mid, record in active.items():
+            row = next_records[mid]
+            if row["record"] != record:
+                row.update(record=record, noProgressCycles=0, notified=False)
+            if not row["notified"]:
+                alarm(root, mid, record, "CANNOT ACT AT START — NOT COVERAGE")
+                row["notified"] = True
+            else:
+                print(display(f"Blocker: {mid} {row['record']['gate']}"))
+    stalled = [mid for mid, row in next_records.items()
+               if row["record"]["stage"] != "done" and row["noProgressCycles"] >= threshold]
+    for mid in stalled:
+        row = next_records[mid]
+        if not row["notified"]:
+            alarm(root, mid, row["record"], "ESCALATED: no progress for 30 minutes")
+            row["notified"] = True
+        else:
+            alarm(root, mid, row["record"],
+                  "ESCALATED: no progress for 30 minutes (notification hook already succeeded)",
+                  deliver=False)
+    temporary = journal.with_suffix(".new")
+    temporary.write_text(json.dumps(next_records, sort_keys=True) + "\n")
+    temporary.replace(journal)
+    return 10 if stalled or cannot_act else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("begin", "cycle", "check"))
+    parser.add_argument("--lcars-dir", type=Path, required=True)
+    parser.add_argument("--interval", type=float, required=True)
+    args = parser.parse_args()
+    try:
+        if not math.isfinite(args.interval) or args.interval <= 0:
+            raise ValueError("interval must be positive finite seconds")
+        if args.command == "check":
+            snapshot(args.lcars_dir)
+            print("watch foreground self-check passed; no guard started.")
+            return 0
+        return measure(args.lcars_dir, args.command, args.interval)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f"watch: NOT MONITORING: cannot measure progress: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

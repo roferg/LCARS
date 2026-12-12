@@ -204,7 +204,9 @@ usage() {
                        (default 30 min) with the one command to run then. A wait has
                        a way out: it can never sit for ever.
   watch [start|stop|status]
-                       timerless guard; wake on actionable changes, exit 10 for a human
+                       managed observer; foreground smoke before launch, later PID probe
+                       advanced/no change per cycle; 30 min without progress notifies, exits 10
+                       all Missions on forbidden gates: CANNOT ACT AT START, NOT COVERAGE
   playbook             the action -> heading table the contract test locks
   record <k.k> <v>     write one key (JSON value if it parses; empty value deletes)
   chunking --chunks <n> --trigger <axis|none> --why "<reason>"
@@ -1562,10 +1564,18 @@ subech_boundary_or_die() {
 
 # driver_live <mission> — the ONE source of truth for "is a drive in flight".
 # It is a MEASUREMENT: the recorded owning pid, probed. Not a log grep.
+recorded_pid_live() {
+  local pid="$1" state
+  case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  state="$(ps -p "$pid" -o stat= 2>/dev/null)" || return 1
+  case "$state" in ''|*Z*) return 1 ;; esac
+  return 0
+}
+
 driver_live() {
   local pid; pid="$(ap_j "drivers.$1.pid")"
-  [ -n "$pid" ] || return 1
-  kill -0 "$pid" 2>/dev/null
+  recorded_pid_live "$pid"
 }
 
 slots_in_use() {
@@ -4587,12 +4597,11 @@ cmd_seat_await() {
   return 124
 }
 
-# Unlike await, this guard outlives the seat's bounded wait. A free slot wakes
-# the seat through output, never retires the guard. Only a human gate retires it.
+# Unlike await, a free slot does not retire this observer. Human gates and
+# 30 minutes of recorded no progress do; neither path disturbs live work.
 watch_pid_live() {
   local pid="$1" command
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
+  recorded_pid_live "$pid" || return 1
   command="$(ps -p "$pid" -o command= 2>/dev/null)"
   case "$command" in *"bash $SELF watch") return 0 ;; esac
   return 1
@@ -4603,18 +4612,26 @@ cmd_watch() {
   local pid attempts state
   pid="$(ap_j watch.pid)"
   case "${1:-}" in
+    --self-check)
+      [ $# -eq 1 ] || die "watch --self-check: no arguments"
+      "$PY" "$SELF_DIR/watch-progress.py" check --lcars-dir "$LCARS_DIR" --interval "${LCARS_ECH_WATCH_INTERVAL:-5}"
+      return $? ;;
     start)
       [ $# -eq 1 ] || die "watch start: no arguments or limit"
       if watch_pid_live "$pid"; then
-        say "watch: already running (pid $pid), timerless."
+        say "watch: UP NOW (pid $pid), measured from recorded owning pid; not relaunched."
         return 0
       fi
       mkdir -p "$APDIR"
-      LCARS_ECH_CWD="$CWD" bash "$SELF" watch </dev/null >>"$APDIR/watch.log" 2>&1 &
-      pid=$!
+      "$PY" "$SELF_DIR/watch-progress.py" begin --lcars-dir "$LCARS_DIR" --interval "${LCARS_ECH_WATCH_INTERVAL:-5}"
+      local start_rc=$?
+      [ "$start_rc" -ne 20 ] || return 0
+      [ "$start_rc" -eq 0 ] || return "$start_rc"
+      pid="$(LCARS_ECH_CWD="$CWD" "$PY" "$SELF_DIR/helper.py" start --log "$APDIR/watch.log" -- bash "$SELF" watch)" || return $?
       ap_set watch.pid "$pid"
       ap_set watch.startedAt "$(now)"
-      say "watch: started timerless guard (pid $pid); output: $APDIR/watch.log"
+      say "watch: LAUNCHED — NOT YET VERIFIED (owning pid $pid); output: $APDIR/watch.log"
+      say "  In a SEPARATE later call run \`$SELF_CMD watch status\`; launch is not persistence."
       return 0 ;;
     stop)
       [ $# -eq 1 ] || die "watch stop: no arguments"
@@ -4637,9 +4654,9 @@ cmd_watch() {
     status)
       [ $# -eq 1 ] || die "watch status: no arguments"
       if watch_pid_live "$pid"; then
-        say "watch: running (pid $pid), timerless; output: $APDIR/watch.log"
+        say "watch: UP NOW (pid $pid), measured from recorded owning pid; output: $APDIR/watch.log"
       else
-        say "watch: not running."
+        say "watch: DOWN — NOT RUNNING; recorded owning pid ${pid:-none} is not a live guard."
       fi
       return 0 ;;
   esac
@@ -4655,8 +4672,14 @@ cmd_watch() {
   local wcircbeats wcircling wcircline
   local interval="${LCARS_ECH_WATCH_INTERVAL:-5}"
   case "$interval" in ''|*[!0-9.]*|.*|*.*.*) die "watch: invalid poll interval" ;; esac
+  "$PY" "$SELF_DIR/watch-progress.py" begin --lcars-dir "$LCARS_DIR" --interval "$interval"
+  local progress_rc=$?
+  [ "$progress_rc" -ne 20 ] || return 0
+  [ "$progress_rc" -eq 0 ] || return "$progress_rc"
+  # No poll may postpone the 30-minute no-progress measurement beyond its bound.
+  interval="$("$PY" -c 'import sys; print(min(float(sys.argv[1]), 1800))' "$interval")"
   trap '[ -z "$sleeper" ] || { kill "$sleeper" 2>/dev/null || true; wait "$sleeper" 2>/dev/null || true; }; exit 0' TERM INT HUP
-  say "watch: timerless guard active (pid $$); no re-arming required."
+  say "watch: observer active now (pid $$); recorded progress is measured each cycle."
   while :; do
     if [ -n "$(open_questions)" ]; then
       say "HUMAN NEEDED: $(open_questions)"
@@ -4715,6 +4738,7 @@ $plan"
     sleeper=$!
     wait "$sleeper" || true
     sleeper=""
+    "$PY" "$SELF_DIR/watch-progress.py" cycle --lcars-dir "$LCARS_DIR" --interval "$interval" || return $?
   done
 }
 
@@ -5061,22 +5085,28 @@ cmd_drive() {
   # any mission. So the seat does not travel into it: `drive` has already been
   # scope-checked against this seat's chunk, and the waiter is bookkeeping on a
   # mission that check already authorised.
-  LCARS_ECH_AS= LCARS_ECH_CALLER="${ECH_AS:-main}" bash "$SELF" _waiter "$m" "$log" >>"$APDIR/waiter-$m.log" 2>&1 </dev/null &
-  local wpid=$!
+  local wpid
+  wpid="$(LCARS_ECH_AS= LCARS_ECH_CALLER="${ECH_AS:-main}" "$PY" "$SELF_DIR/helper.py" start --log "$APDIR/waiter-$m.log" -- bash "$SELF" _waiter "$m" "$log")" || return $?
   ap_set "drivers.$m.pid" "$wpid"
   ap_set "drivers.$m.log" "$log"
   ap_set "drivers.$m.startedAt" "$(now)"
   ap_set "drivers.$m.exitedAt" ""
   ap_set "drivers.$m.pickedUpAt" ""
-  say "driving $m in the background (owner pid $wpid)"
+  say "drive LAUNCHED — NOT YET VERIFIED for $m (owner pid $wpid)"
   say "  log: $log"
   say "  the waiter blocks on the process and records the exit in autopilot.json;"
-  say "  ask \`$SELF_CMD next\` / \`$SELF_CMD stalled\` rather than reading the log."
+  say "  In a SEPARATE later call ask \`$SELF_CMD status\` / \`$SELF_CMD stalled\` for a recorded-pid measurement."
 }
 
 # _waiter <mission> <log> — internal. Starts the real driver as its own child.
 cmd_waiter() {
   local m="$1" log="$2"
+  if [ "${3:-}" = "--self-check" ]; then
+    [ -f "$RUN_SCRIPT" ] || die "waiter smoke: missing run script"
+    bash -n "$RUN_SCRIPT" || return $?
+    say "waiter foreground self-check passed; no drive started."
+    return 0
+  fi
   budget_check worker "$m" || return $?
   local gt; gt="$(ap_j gateTimeout)"
   [ -n "$gt" ] || gt=600
