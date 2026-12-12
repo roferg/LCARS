@@ -5456,7 +5456,7 @@ DELEGATE_SILENCE_EOF
     printf '%s\n' "$tier_line"
     tier_count=$((tier_count + 1))
     stall_count="${stall_count}${tier_line}"$'\n'
-    stall_signatures+=("tier:$tier_unit" "delegation" "$tier_value" "$tier_at" "delegate=none" "$tier_why" "$tier_key" "4" "$tier_at" "$tier_line")
+    stall_signatures+=("tier:$tier_unit" "delegation" "$tier_value" "$tier_at" "delegate=none" "$tier_why" "$tier_key" "4" "$tier_at" "$tier_line" "0" "$tier_line" "")
   done <<TIER_CONTRADICTIONS_EOF
 $tier_rows
 TIER_CONTRADICTIONS_EOF

@@ -183,7 +183,7 @@ class Stalled(unittest.TestCase):
         tracking.write_text(corrupt)
         self.assertIn(b"stalled notification/state error:", self.report().stderr)
         self.assertEqual(tracking.read_text(), corrupt)
-        self.assertEqual(len(self.notifications()), 2)
+        self.assertEqual(len(self.notifications()), 3)
 
     def test_utf8_phone_bound_keeps_count_cure_and_dedupes_hidden_corrections(self):
         self.mission(stage="implement")
@@ -447,13 +447,13 @@ class Stalled(unittest.TestCase):
         self.mission()
         expected = self.report().stdout
         tracking = self.lcars / "autopilot/stalled-notifications.json"
-        for invalid in ("[]", '{"m-one": {}}', "{broken"):
+        for expected_calls, invalid in enumerate(("[]", '{"m-one": {}}', "{broken"), start=2):
             tracking.write_text(invalid)
             result = self.report()
             self.assertEqual(result.stdout, expected)
             self.assertIn(b"stalled notification/state error:", result.stderr)
             self.assertNotIn(b"Traceback", result.stderr)
-            self.assertEqual(len(self.notifications()), 1)
+            self.assertEqual(len(self.notifications()), expected_calls)
             self.assertEqual(tracking.read_text(), invalid)
 
     def test_notify_failure_is_explicit_and_next_observation_retries(self):
@@ -479,7 +479,7 @@ class Stalled(unittest.TestCase):
         failed = self.report()
         self.assertEqual(failed.stdout, expected)
         self.assertIn(b"stalled notification/state error:", failed.stderr)
-        self.assertEqual(len(self.notifications()), 1)
+        self.assertEqual(len(self.notifications()), 2)
 
     def test_failed_attempt_changes_alert_but_healthy_delegate_only_does_not(self):
         self.ap["delegates"] = {

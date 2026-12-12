@@ -24,26 +24,80 @@ def timestamp(value):
     return result if math.isfinite(result) and result >= 0 else None
 
 
-def bounded(body, count, cure):
-    """Keep the count and the producer's complete cure, dropping middle detail."""
+def bounded(body, count, cure, findings, context=""):
+    """Keep the phone bound; summarise if even the count and cure will not fit."""
     data = body.encode("utf-8")
     if len(data) <= 1024:
         return body
     marker = "\n… [truncated] …\n"
     available = 1024 - len((marker + cure).encode("utf-8"))
     if available < len((count + "\n").encode("utf-8")):
-        raise ValueError("stalled notification count and cure exceed the 1024-byte phone bound")
+        summary = (f"Summarised: {findings} finding(s). "
+                   "Run `lcars-ech stalled` for all findings and exact cures.")
+        for detail in (cure, context):
+            if detail and len((summary + "\n" + detail).encode("utf-8")) <= 1024:
+                summary += "\n" + detail
+        return summary
     return data[:available].decode("utf-8", "ignore") + marker + cure
 
 
 def main():
     path, notify, config, now, *fields = sys.argv[1:]
     path = Path(path)
-    now = int(now)
     count = sys.stdin.read()
-    records = {fields[i]: fields[i + 1:i + 13] for i in range(0, len(fields), 13)}
-    current = {key: value[:6] + [value[9]] for key, value in records.items()}
+    records = {}
+    for i in range(0, len(fields), 13):
+        key, *record = fields[i:i + 13]
+        if len(record) != 12:
+            print(f"lcars ech: unparseable stalled record {key!r}: "
+                  f"expected 13 fields, got {len(record) + 1}", file=sys.stderr)
+            continue
+        try:
+            int(record[6])
+        except ValueError:
+            print(f"lcars ech: unparseable stalled record {key!r}: "
+                  f"invalid priority {record[6]!r}", file=sys.stderr)
+            continue
+        records[key] = record
+    attempted = False
+    delivered = False
 
+    def deliver(selected, summary):
+        nonlocal attempted, delivered
+        summary = bounded(summary, summary, "", (len(fields) + 12) // 13)
+        attempted = True
+        environment = dict(os.environ, LCARS_CFG=config)
+        # A heartbeat must return promptly even if a hook or its children hang.
+        with subprocess.Popen([notify, selected, "stalled", summary],
+                              env=environment, stdout=sys.stderr,
+                              start_new_session=True) as delivery:
+            try:
+                status = delivery.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                os.killpg(delivery.pid, signal.SIGKILL)
+                delivery.wait()
+                raise
+            if status:
+                raise subprocess.CalledProcessError(status, delivery.args)
+        delivered = True
+
+    try:
+        if fields and not records:
+            deliver(fields[0], count)
+        else:
+            track(path, int(now), count, records, deliver)
+    except (OSError, ValueError, TypeError, OverflowError, subprocess.SubprocessError) as error:
+        if attempted and not delivered:
+            raise
+        print(f"lcars ech: stalled notification/state error: {error}", file=sys.stderr)
+        if not attempted and (count.strip() or records):
+            fallback = "\n".join([count, *(record[8] for record in records.values()
+                                          if record[8] and record[8] not in count)])
+            deliver(next(iter(records), fields[0] if fields else "stalled"), fallback)
+
+
+def track(path, now, count, records, deliver):
+    current = {key: value[:6] + [value[9]] for key, value in records.items()}
     def witness(key):
         record = records[key]
         times = [(stamp, raw) for raw in (record[7], record[2])
@@ -83,7 +137,6 @@ def main():
         delivery = max(deliveries, key=lambda value: value["at"], default=None)
         sent = False
         if changed or due:
-            environment = dict(os.environ, LCARS_CFG=config)
             selected = min(current, key=urgency)
             since, raw = witness(selected)
 
@@ -129,23 +182,13 @@ def main():
                     cure = cure.replace(
                         f"record drivers.{selected}.pickedUpAt {now}`",
                         f"record drivers.{selected}.pickedUpAt {clock}`")
-                return bounded(count + "\n" + changed_context + context + "\n" + excerpt, count, cure)
+                return bounded(count + "\n" + changed_context + context + "\n" + excerpt,
+                               count, cure, len(records), context)
 
             summary = render(now)
             sent = due or delivery is None or render(delivery["at"]) != delivery["body"]
         if sent:
-            # A heartbeat must return promptly even if a hook or its children hang.
-            with subprocess.Popen([notify, selected, "stalled", summary],
-                                  env=environment, stdout=sys.stderr,
-                                  start_new_session=True) as delivery:
-                try:
-                    status = delivery.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    os.killpg(delivery.pid, signal.SIGKILL)
-                    delivery.wait()
-                    raise
-                if status:
-                    raise subprocess.CalledProcessError(status, delivery.args)
+            deliver(selected, summary)
             delivery = {"body": summary, "at": now, "changes": changed_context}
         current = {key: dict(previous.get(key, {}), signature=value,
                              notifiedAt=now if sent else previous.get(key, {}).get("notifiedAt", now),
