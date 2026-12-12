@@ -118,14 +118,10 @@ decisions am I handing away?", not "how do I get more done at once".
 <!-- tier:T0 -->
 ### T0 — the ECH does the unit itself
 
-A delegate may choose T0; the first hologram may not — see [THE FIRST HOLOGRAM NEVER BUILDS](#the-first-hologram-never-builds).
-
-No delegate. The ECH drives the unit through the factory's verbs exactly as it
-does today, and every judgement in it is the ECH's own.
-
-Choose T0 when the unit is small enough that a hand-off would cost more than the
-work, or when the context needed to do it is already loaded and would have to be
-rebuilt in someone else's head.
+T0 describes execution without another ECH, not an available new tier choice.
+The first hologram's floor is T1; a sub-ECH is deliberately refused `tier` and
+does the work it was handed or hands it back up. Historical T0 records remain
+readable — see [THE FIRST HOLOGRAM NEVER BUILDS](#the-first-hologram-never-builds).
 
 T0 absorbs nothing, because there is nobody to absorb it for you.
 <!-- /tier:T0 -->
@@ -203,13 +199,17 @@ The factory's own estimate (`lcars run estimate`, which writes
 `missions/<id>/estimate.json` with a `reasoningCriticality` and an
 `implCriticality`) is an **input the ECH must be shown and may disagree with**.
 It is **not a floor**, it is not a minimum, and it must not constrain the
-choice. A high/high estimate tiered T0 is a legitimate call; so is a low/low
-estimate tiered T2.
+choice among the actor's permitted tiers. A high/high estimate tiered T1 is a
+legitimate call by the main ECH; so is a low/low estimate tiered T2.
 
-What *is* mandatory is that the judgement and its reason are **recorded**:
+The main ECH chooses T1 or T2 and records the judgement and its reason.
+A sub-ECH cannot run `tier`: it executes its assigned unit or hands it back
+up through the escalation chain. Neither actor can record a new T0 choice;
+historical T0 records remain readable. This actor boundary does not turn the
+factory's estimate into a floor.
 
 ```bash
-lcars-ech tier <unit-id> --tier T0|T1|T2 --why "<the reason>"
+lcars-ech tier <unit-id> --tier T1|T2 --why "<the reason>"   # main ECH only
 ```
 
 **The reason is ONE LINE.** `tier` refuses a missing `--why`, an empty one, and
@@ -303,14 +303,25 @@ FREE JUDGEMENT* makes disagreement legitimate and cheap to record. It was being
 declared and then quietly not done, because nothing ever compared the
 declaration to what happened. **A declaration nobody checks is a wish.**
 
-### How it is enforced: visibility, not compulsion
+### How it is enforced: refusal and visibility
 
-This rule does **not** add a gate that refuses to proceed, and it does not touch
-§ *The tier is the ECH's own FREE JUDGEMENT*. The tier remains the ECH's call,
-re-tiering remains free and appends, and a deliberate T0 on a delegate remains a
-legitimate judgement.
+The first hologram is **refused T0 before any record is written**. Its tier
+judgement remains free between T1 and T2, with a reason and an append-only
+ledger. A sub-ECH cannot re-tier: `tier` stays outside `SUBECH_VERBS`.
 
-What changes is that the contradiction becomes **impossible to keep quietly**:
+**Picking up an unstaffed unit is also refused**, even without a tier
+declaration: `drive`, its waiter and the factory's Mission build boundary use
+the same pickup check (`work-order.py: pickup`). Direct factory calls and
+`exec lcars-run/run.sh` cannot evade it. The named hand-off is
+`lcars-ech delegate <unit>`: the existing command mints the sub-ECH's brief
+and carries `LCARS_ECH_AS`, not a new spawning mechanism.
+
+**Looking is not picking up.** The top layer may spot-test anything, re-measure
+a hand-back, write notes to a child's brief and give opinions downwards.
+`live-check`, `approve` and `land` remain its verification and landing paths;
+none is subject to the pickup refusal.
+
+The contradiction remains **impossible to keep quietly**, including old runs:
 
 - `lcars-ech status` prints, per unit in scope, the **declared tier beside
   whether a delegate actually exists for it**. A unit recorded T1 or T2 with no
@@ -318,26 +329,20 @@ What changes is that the contradiction becomes **impossible to keep quietly**:
   that resolves it.
 - The stall report carries the same line, because a unit sitting at a tier it
   never staffed is one of the ways a unit sits still.
-- Resolving it costs seconds and either answer is acceptable: mint the delegate,
-  or re-tier with a reason. Re-tiering to T0 with *"I am doing this one myself,
-  it is four lines"* is a fine answer from a DELEGATE. From the first hologram it
-  is not available, and the output says so.
-
-A guardrail against drift, not a sandbox.
+- Resolving it means minting the delegate with the command printed. Re-tiering
+  to T0 is not an alternative for either actor.
 
 ### The amendment to T0
 
-T0 — "the ECH does the unit itself" — stays, and keeps its definition and its
-reason. What narrows is **who may choose it**:
+T0 remains a description of doing the work without another ECH, not permission
+to choose a tier or add a layer:
 
-- A **delegate** may tier a unit T0 and do it itself. A delegate is a hologram
-  too, and nesting needs a floor; without T0 at the bottom, delegation recurses
-  forever.
-- The **first hologram** may not. For it, T0 is the one tier that makes it the
-  builder, which is precisely what this rule removes. Its floor is T1.
+- A **delegate** does the work it was handed, or hands it back up. It cannot
+  run `tier` or `delegate`; neither is on `SUBECH_VERBS`.
+- The **first hologram's floor is T1 because it must delegate**.
 
-So T0 is not retired — it moves down a layer. The tier table is unchanged; the
-constraint is on the chooser, not on the tier.
+The boundary's **one-layer depth cap**, not T0 at the bottom, prevents infinite
+nesting. See [ONE LAYER, AND WHAT STILL GOES UP](#one-layer-and-what-still-goes-up).
 
 ## The four things every hand-off must state
 
@@ -946,7 +951,9 @@ is every repo before this rule — the degradation is the known-good control.
 **SUB-ECHS ARE EXACTLY ONE LAYER DEEP, AND A SUB-ECH MAY NOT MINT A SUB-ECH.**
 Captain's ruling, 2026-11-20, and it is enforced rather than advised: `delegate`
 is not on `SUBECH_VERBS`, so the boundary refuses it to every seat — a driving
-one and a validating one alike — before its arguments are parsed. Every mint
+one and a validating one alike — before its arguments are parsed
+(`ech.sh`: `SUBECH_DEPTH_CAP_WHY`, `subech_boundary_or_die`;
+`subech_exec_target_or_die` closes the equivalent `exec` route). Every mint
 records **`mintedBy`** and **`depth`**, so the shape of a run is a fact on disk
 and not a claim about the refusal; the main ECH is depth 0 and everything it
 mints is depth 1, **including a sibling validator**, which is the whole reason
@@ -1068,7 +1075,7 @@ two contracts, and the seat reading top-down met the wrong one last.
 ```bash
 lcars-ech chunking --chunks <n> --trigger <axis|none> --why "<reason>"
                                                              # BEFORE filing, even for one chunk
-lcars-ech tier <unit-id> --tier T0|T1|T2 --why "<reason>"   # record the judgement
+lcars-ech tier <unit-id> --tier T1|T2 --why "<reason>"      # main ECH records the judgement
 lcars-ech delegate <unit-id>                                 # mint the brief
 lcars-ech delegate <unit-id> --validate --trigger undetectable|irreversible|wide --why "<r>"
                                                              # a SIBLING validator, layer one

@@ -615,6 +615,13 @@ locate_mission() {
   REPO_ROOT="$("$GIT_BIN" rev-parse --show-toplevel 2>/dev/null)"; [ -n "$REPO_ROOT" ] || REPO_ROOT="$PWD"
   [ -d "$MISSION_DIR" ] || die "no mission '$id' under .git/lcars/missions/ — check the id (or run \`lcars file\` first)."
   [ -f "$STATE" ]       || die "mission '$id' has no state.json — its state is corrupt."
+  # Resolve the work before checking pickup, before any lock, claim or worker.
+  # Verification/read surfaces intentionally do not enter this build boundary.
+  case "$SUB" in
+    drive|research|validate|plan|plan-review|schedule|implement|implement-ticket|gate|save|validate-pause|validate-advance|plan-save|review-save|impl-save-result|impl-advance)
+      . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+      lcars_ech_pickup "$MISSION_DIR" || exit 1 ;;
+  esac
 }
 
 # --- the durable repo context source (the one-time static BASE) -------------
@@ -20150,6 +20157,13 @@ $(head -80 "$cap/$fid.log" 2>/dev/null)"
 THIS MISSION'S GOAL: ${goal:-$(json_str "$STATE" title)}
 WHAT CHANGED ON $BASE (oldest→newest):
 ${base_log:-(no log available)}"
+
+  # Checking/clean merging is verification; dispatching a repair worker is build.
+  # Gate the act, including reconcile reached through ECH exec or approval.
+  if [ "$red" -eq 1 ]; then
+    . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+    lcars_ech_pickup "$MISSION_DIR" || { reconcile_undo_merge; exit 1; }
+  fi
 
   # BUG-056 — CONVERGE a TEXTUAL conflict by KEEPING a resolved merge. Before
   # undoing the merge and re-healing on the un-merged branch (which re-conflicts on

@@ -221,7 +221,7 @@ usage() {
                        role = copilot, which is employer-paid). Change
                        one with `record engines.<role>.engine claude|copilot` — no new
                        writer. `numberOne.engine` stays the compatible read
-  tier <unit> --tier T0|T1|T2 --why "<reason>"
+  tier <unit> --tier T1|T2 --why "<reason>"   (main ECH only; sub-ECHs cannot re-tier)
                        record HOW MUCH ORCHESTRATION this unit needs, and why. The
                        tier is YOUR free judgement; the factory's estimate is an
                        input you are shown, never a floor. Refuses an empty --why,
@@ -5062,6 +5062,7 @@ cmd_drive() {
   # S365: A SUB-ECH DRIVES ITS OWN FIXES — inside its own chunk, and nowhere
   # else. Silent for the main ECH.
   subech_scope_or_die drive "$m"
+  lcars_ech_pickup "$MISSIONS/$m" "${ECH_AS:-main}" || return 1
   lcars_ech_bind_order "$MISSIONS/$m" || return 1
   budget_check worker "$m" || return $?
   if driver_live "$m"; then
@@ -5112,6 +5113,7 @@ cmd_waiter() {
     say "waiter foreground self-check passed; no drive started."
     return 0
   fi
+  lcars_ech_pickup "$MISSIONS/$m" "${LCARS_ECH_CALLER:-main}" || return 1
   budget_check worker "$m" || return $?
   local gt; gt="$(ap_j gateTimeout)"
   [ -n "$gt" ] || gt=600
@@ -8558,18 +8560,21 @@ cmd_tier() {
         unit="$1"; shift ;;
     esac
   done
-  [ -n "$unit" ] || die "tier: usage is \`$SELF_CMD tier <unit-id> --tier T0|T1|T2 --why \"<reason>\"\` — the unit id comes first."
+  [ -n "$unit" ] || die "tier: usage is \`$SELF_CMD tier <unit-id> --tier T1|T2 --why \"<reason>\"\` — main ECH only; sub-ECHs cannot re-tier. The unit id comes first."
   unit_id_ok "$unit" || die "tier: '$unit' will not do as a unit id — it becomes a key in autopilot.json and a directory name, so no dots, slashes, spaces or tabs."
   require_state
 
   # EVERY REFUSAL HAPPENS BEFORE ANY WRITE. A refused call leaves the record
   # byte-identical: a half-written judgement is worse than none, because later
   # it reads as a decision somebody actually made.
-  [ -n "$tier" ] || die "tier: --tier T0|T1|T2 is required — the tier IS the judgement this verb exists to record."
+  [ -n "$tier" ] || die "tier: --tier T1|T2 is required for the main ECH — the tier IS the judgement this verb exists to record. Sub-ECHs cannot re-tier."
   case "$tier" in
     T0|T1|T2) ;;
-    *) die "tier: '$tier' is not a tier. There are three — T0 (you do the unit yourself), T1 (ONE delegate owns it end-to-end and absorbs its own stumbles), T2 (T1 plus an independent fresh-context tester at the gate). All three are spelled out in \`lcars-eeh docs delegation\`." ;;
+    *) die "tier: '$tier' is not a tier. The main ECH may choose --tier T1|T2: T1 (ONE delegate owns it end-to-end and absorbs its own stumbles), T2 (T1 plus an independent fresh-context tester at the gate). Sub-ECHs cannot re-tier; T0 describes historical execution, not an available new choice. All three are spelled out in \`lcars-eeh docs delegation\`." ;;
   esac
+  if [ "$tier" = T0 ] && [ -z "$ECH_AS" ]; then
+    die "tier: THE FIRST HOLOGRAM NEVER BUILDS. Its floor is T1 because it must delegate: \`$SELF_CMD tier $unit --tier T1 --why \"<reason>\"\`, then \`$SELF_CMD delegate $unit\`. A sub-ECH does the work it was handed or hands it back up; it does not re-tier. Spot-testing, re-measuring a hand-back and opinions downwards stay legal. Nothing was recorded."
+  fi
   # A WHITESPACE-ONLY REASON IS THE SAME SHRUG AS NO REASON (D3). Three spaces
   # exited 0 and wrote `"why": "   "` into the permanent tierLedger, which is
   # exactly the "next week nobody can tell a deliberate T0 from a forgotten one"
@@ -8929,9 +8934,9 @@ cmd_delegate() {
   fi
 
   local tier; tier="$(ap_j "units.$unit.tier")"
-  [ -n "$tier" ] || die "delegate: $unit has no tier recorded, so there is nothing to hand off. Decide it first: \`$SELF_CMD tier $unit --tier T0|T1|T2 --why \"<reason>\"\`. Who does a unit of work is a judgement, not a default."
+  [ -n "$tier" ] || die "delegate: $unit has no tier recorded, so there is nothing to hand off. Decide it first: \`$SELF_CMD tier $unit --tier T1 --why \"<reason>\"\` (or T2 for an independent tester). The first hologram's floor is T1."
   if [ "$tier" = "T0" ]; then
-    die "delegate: $unit is T0 — T0 is yours to do and there is no delegate to mint. If that judgement has changed, re-tier it: \`$SELF_CMD tier $unit --tier T1|T2 --why \"<reason>\"\` (re-tiering appends; the T0 call survives in the ledger)."
+    die "delegate: $unit has a historical T0 record. T0 describes a delegate doing its handed work, not the first hologram picking up a unit. The first hologram's floor is T1. Re-tier it: \`$SELF_CMD tier $unit --tier T1 --why \"<reason>\"\`, then \`$SELF_CMD delegate $unit\`. Re-tiering appends; the T0 call survives in the ledger. A sub-ECH does its handed work or hands it back up; it does not re-tier. Spot-testing and opinions downwards stay legal. Nothing was minted."
   fi
   budget_check delegate "$unit" || return $?
 
@@ -11748,16 +11753,19 @@ for label in dict.fromkeys(d.get("scope") or []):
              and not seat.get("validates")]
     if v.get("tier") == "T0":
         advisories.append(
-            "  ADVISORY: %s declared=T0 delegate=%s — a delegate may choose T0; "
-            "the first hologram may not choose T0 (advisory, not a gate)."
-            % (report_text_safe(label), report_text_safe(",".join(seats) or "none")))
+            "  ADVISORY: %s declared=T0 delegate=%s — the first hologram's floor is T1: "
+            "`%s tier %s --tier T1 --why \"<reason>\"`, then `%s delegate %s`. "
+            "A sub-ECH does its handed work or hands it back up; it does not re-tier."
+            % (report_text_safe(label), report_text_safe(",".join(seats) or "none"),
+               sys.argv[3], report_text_safe(key), sys.argv[3], report_text_safe(key)))
     if v.get("tier") in ("T1", "T2") and not seats:
         unit, recorded = report_text_safe(label), report_text_safe(key)
         line = (
             "  CONTRADICTION: %s declared=%s delegate=none — mint `%s delegate %s` "
-            "or re-tier with a reason: `%s tier %s --tier T0 --why \"<reason>\"`; "
-            "a delegate may choose T0; the first hologram may not choose T0 (advisory, not a gate)."
-            % (unit, v["tier"], sys.argv[3], recorded, sys.argv[3], recorded))
+            "before picking up the unit. The first hologram's floor is T1; "
+            "a sub-ECH does its handed work or hands it back up, never re-tiers. "
+            "Spot-testing and opinions downwards stay legal."
+            % (unit, v["tier"], sys.argv[3], recorded))
         contradictions.append((
             unit, v["tier"], str(v.get("tierAt") or "unknown"),
             report_text_safe(v.get("tierWhy") or "-"), recorded, line))

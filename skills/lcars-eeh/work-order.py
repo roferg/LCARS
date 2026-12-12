@@ -207,6 +207,57 @@ def bind(mission):
         handle.write(json.dumps(order, indent=2) + "\n")
 
 
+def pickup(mission, caller):
+    """Staff the work before any driver, including a direct factory invocation."""
+    delegated = caller not in ("", "main")
+    directory = mission.parent.parent
+    path = directory / "autopilot.json"
+    if not path.exists() and not caller:
+        return  # Standalone LCARS, not an ECH job.
+    record = read(path)
+    mappings = record.get("missions") or {}
+    ancestors, current = set(), mission.name
+    while current and current not in ancestors:
+        ancestors.add(current)
+        current = read(mission.parent / current / "state.json").get("parentMission")
+    owners = {}
+    ledger = directory / "chunk-owners"
+    if ledger.exists():
+        for line in ledger.read_text().splitlines():
+            mid, seat = line.split("\t")
+            owners[mid] = seat
+    for did, seat in (record.get("delegates") or {}).items():
+        if delegated and did != caller:
+            continue
+        if not isinstance(seat, dict) or seat.get("validates"):
+            continue
+        marker = directory / "delegates" / did
+        if not (marker / "BRIEF.md").is_file() or not (marker / "OPEN").is_file():
+            continue
+        unit = seat.get("unit")
+        root = seat.get("mission") or (mappings.get(unit) or {}).get("id") or unit
+        if root in ancestors or any(owners.get(mid) == did for mid in ancestors):
+            return
+    unit = next((key for key, value in mappings.items()
+                 if isinstance(value, dict) and value.get("id") in ancestors), mission.name)
+    if delegated:
+        raise ValueError(
+            f"build pickup: {caller} is not an open driving sub-ECH for {mission.name}; "
+            "an unknown, closed, validating or out-of-chunk seat cannot pick it up. "
+            f"Restore the minted seat identity, or have the MAIN ECH arrange "
+            f"`lcars-ech delegate {unit}`. "
+            "Nothing was driven or claimed.")
+    raise ValueError(
+        f"THE FIRST HOLOGRAM NEVER BUILDS: {unit} has no open driving sub-ECH. "
+        f"If the tier is absent or historical T0, first `lcars-ech tier {unit} --tier T1 "
+        f'--why "<reason>"`. Hand it off with `lcars-ech delegate {unit}`; '
+        "that existing command mints "
+        "the ECH brief and carries LCARS_ECH_AS and its seat boundary. "
+        "Spot-testing, re-measuring a hand-back, live-check, approve, land and "
+        "opinions downwards (including notes to a child's brief) stay legal; "
+        "what is refused is picking up the unit. Nothing was driven or claimed.")
+
+
 def anonymous(mission):
     """Recognize legacy captains and the terminal handoff for a live wait order."""
     try:
@@ -282,6 +333,8 @@ if __name__ == "__main__":
             escalation_scope(Path(sys.argv[2]), sys.argv[3])
         elif sys.argv[1] == "bind":
             bind(Path(sys.argv[2]))
+        elif sys.argv[1] == "pickup":
+            pickup(Path(sys.argv[2]), sys.argv[3])
         elif sys.argv[1] == "anonymous":
             anonymous(Path(sys.argv[2]))
         else:

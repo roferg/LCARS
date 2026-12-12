@@ -25,3 +25,8 @@ lcars_ech_authorize() { # action mission-directory
 lcars_ech_bind_order() {
   "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" bind "$1"
 }
+
+lcars_ech_pickup() {
+  "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" \
+    pickup "$1" "${2-${LCARS_ECH_AS:-${LCARS_ECH_CALLER:-}}}"
+}
