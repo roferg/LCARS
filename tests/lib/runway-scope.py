@@ -275,6 +275,45 @@ test('fed runner passes', () => {
         self.assertIn("graph unavailable for this control", proof["reason"])
         self.assertEqual(proof["tip"]["cmd"], "", proof)
 
+    def graph_plan(self):
+        dump(self.repo / ".scope-plan.json", self.plan)
+        script = os.path.relpath(SKILLS / "lcars-run/workspace-scope.py", self.repo)
+        return run([sys.executable, script, "plan", ".", ".scope-plan.json"],
+                   self.repo, self.env)
+
+    def assert_graph_recovery(self, result, detail):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("proof scope refused", result.stderr)
+        self.assertIn(detail, result.stderr)
+        self.assertIn("Could not read the workspace graph", result.stderr)
+        self.assertIn("PATH", result.stderr)
+        self.assertIn("pnpm install", result.stderr)
+        self.assertIn("retry", result.stderr)
+        self.assertIn("pnpm --recursive list --depth -1 --json", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_graph_failure_diagnostics(self):
+        self.prepare()
+        path = self.repo / "bin/pnpm"
+        for error in ("workspace metadata unreadable", ""):
+            with self.subTest(stderr=error):
+                write(path, "#!/bin/sh\nprintf '%s' '" + error + "' >&2\nexit 23\n")
+                path.chmod(0o755)
+                self.assert_graph_recovery(
+                    self.graph_plan(), error or "no error output")
+
+    def test_graph_missing_executable_diagnostics(self):
+        self.prepare()
+        self.env["PATH"] = "bin"
+        self.assert_graph_recovery(self.graph_plan(), "No such file or directory")
+
+    def test_graph_timeout_diagnostics(self):
+        self.prepare()
+        path = self.repo / "bin/pnpm"
+        write(path, "#!/bin/sh\nexec sleep 25\n")
+        path.chmod(0o755)
+        self.assert_graph_recovery(self.graph_plan(), "timed out after 20 seconds")
+
     def test_plan_requires_scope(self):
         self.prepare()
         self.plan[0].pop("testFiles")

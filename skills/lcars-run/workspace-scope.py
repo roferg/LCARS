@@ -50,14 +50,19 @@ def membership(root):
         raise Refusal("unrecognised workspace tool: no pnpm-workspace.yaml; "
                       "LCARS cannot validate this package graph. No proof ran. "
                       "Use a supported pnpm workspace or add a graph adapter.")
+    recovery = ("Could not read the workspace graph. Check that pnpm is on PATH; "
+                "if workspace dependencies are not installed, run pnpm install "
+                "from the workspace root. If the failure is transient, retry "
+                "from that root: pnpm --recursive list --depth -1 --json.")
     try:
         result = subprocess.run(
             ["pnpm", "--recursive", "list", "--depth", "-1", "--json"],
             cwd=root, text=True, capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refusal(f"pnpm workspace graph unavailable: {error}") from error
+        raise Refusal(f"pnpm workspace graph unavailable: {error}. {recovery}") from error
     if result.returncode:
-        raise Refusal(f"pnpm workspace graph failed: {result.stderr.strip()}")
+        detail = result.stderr.strip() or "no error output"
+        raise Refusal(f"pnpm workspace graph failed: {detail}. {recovery}")
     nodes = json.loads(result.stdout)
     if not isinstance(nodes, list) or not nodes:
         raise Refusal("pnpm workspace graph returned no packages")

@@ -887,7 +887,11 @@ In a pnpm workspace, Plan requires package-local `testFiles` and validates
 membership using the workspace's own package graph. Cross-package declarations
 are refused before execution with a split-ticket reason; old plans and committed
 retests are checked again at their proof boundary. Unknown workspace tools or an
-unavailable graph refuse explicitly. A repo without a workspace tool retains
+unavailable graph refuse explicitly. Graph command failures retain the underlying
+error (or say `no error output`), and direct the operator to check pnpm on PATH,
+install missing workspace dependencies with `pnpm install`, and retry
+`pnpm --recursive list --depth -1 --json` from the workspace root.
+A repo without a workspace tool retains
 its existing single-package narrowing (`testFiles` is optional there).
 
 Runner-fed files can be declared in `testEdits` with `role: "fixture"`,
