@@ -3854,22 +3854,25 @@ cmd_init() {
   local order_required="init: a usable work order is required to create a job: it records the operator's permission, and every later command checks it.
   Supply --work-order <fields.work-order.json>, for example:
     $SELF_CMD init --spec <spec> --work-order fields.work-order.json
-  Example JSON: {\"schema\": \"lcars-work-order-v1\", \"id\": \"captain-job\", \"merge_policy\": \"wait\"}
+  Example JSON: {\"schema\": \"lcars-work-order-v1\", \"id\": \"captain-job\", \"merge_policy\": \"wait\", \"ceiling_policy\": \"ask\"}
   Choose merge_policy explicitly: merge or wait; no permission is defaulted.
+  Choose ceiling_policy explicitly: ask or park. No per-ticket re-plan command exists.
   --repair-work-order is only for a damaged existing record, not for creating a new job."
   if [ "$repair" != 1 ] && [ -z "$work_order" ]; then
     die "$order_required"
   fi
   local order_record=""
   if [ -n "$work_order" ]; then
-    order_record="$("$PY" - "$work_order" <<'PYORDER'
-import json, sys, uuid
+    order_record="$("$PY" - "$work_order" "$SELF_DIR/work-order.py" <<'PYORDER'
+import json, runpy, sys, uuid
 try:
     fields = json.load(open(sys.argv[1]))
     if not isinstance(fields, dict) or fields.get("merge_policy") not in ("merge", "wait"):
         raise ValueError("work order must explicitly declare merge_policy: merge or wait")
+    ceiling = runpy.run_path(sys.argv[2])["validate_ceiling_policy"](fields)
     print(json.dumps({"id": str(uuid.uuid4()), "schema": "lcars-work-order-v1",
                       "merge_policy": fields["merge_policy"],
+                      "ceiling_policy": ceiling,
                       "fields": fields}))
 except (OSError, ValueError) as exc:
     print("lcars ech: " + str(exc), file=sys.stderr)

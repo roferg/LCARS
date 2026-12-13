@@ -46,6 +46,7 @@ def fields():
         "presence": "away",
         "working_hours": "Mon-Fri 09:00-17:00 America/Los_Angeles",
         "merge_policy": "wait",
+        "ceiling_policy": "ask",
         "cadence": "30 minutes",
         "engines": {"orchestrator": "claude", "workers": "copilot"},
         "number_one": "off",

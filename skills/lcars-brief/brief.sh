@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec python3 - "$@" <<'PY'
+exec python3 - "$(dirname "${BASH_SOURCE[0]}")/../lcars-eeh/work-order.py" "$@" <<'PY'
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
 
+validate_ceiling_policy = runpy.run_path(sys.argv.pop(1))["validate_ceiling_policy"]
 
 REQUIRED = {
     "orchestrator engine": r"The orchestrator is (?:Claude|Copilot);",
@@ -144,11 +146,13 @@ def check_defaults(answers):
 
 def load_defaults(path):
     answers = read_json(path) if path.exists() else {}
-    if isinstance(answers, dict) and "merge_policy" in answers:
+    if isinstance(answers, dict):
         answers = dict(answers)
-        del answers["merge_policy"]
-        print("lcars brief: legacy merge_policy ignored; permission must be "
-              "granted for this work order only.", file=sys.stderr)
+        for key in ("merge_policy", "ceiling_policy"):
+            if key in answers:
+                del answers[key]
+                print(f"lcars brief: legacy {key} ignored; permission must be "
+                      "granted for this work order only.", file=sys.stderr)
     return check_defaults(answers)
 
 
@@ -192,6 +196,7 @@ def assemble(data):
     mode = choice(repo.get("mode"), ("new-private", "existing"), "repo.mode")
     presence = choice(data.get("presence"), ("present", "away"), "presence")
     merge = choice(data.get("merge_policy"), ("merge", "wait"), "merge_policy")
+    ceiling = validate_ceiling_policy(data)
     chunks = data.get("chunks")
     if not isinstance(chunks, list) or not chunks:
         raise ValueError("chunks must be a non-empty list")
@@ -284,6 +289,7 @@ def assemble(data):
                         "report decisions as they arise; captain is present."),
         "Merge policy: {} [captain]".format(
             "merge as work passes" if merge == "merge" else "open PRs and wait"),
+        "Ceiling policy: {} [captain / this work order only]".format(ceiling),
         "Permission: {} for this work order only; a run can last days. "
         "It ends with this job and is never inherited by another run.".format(merge),
         "Working hours: {} [captain / standing answer]".format(hours),

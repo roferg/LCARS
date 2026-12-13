@@ -297,7 +297,8 @@ PY
 
     def order(self, policy):
         data = json.loads(self.ap.read_text())
-        data["workOrder"] = {"id": "job-one", "merge_policy": policy}
+        data["workOrder"] = {"id": "job-one", "merge_policy": policy,
+                             "ceiling_policy": "ask"}
         self.ap.write_text(json.dumps(data))
         (self.mission / "work-order.json").write_text(json.dumps(data["workOrder"]))
         return data
@@ -1012,6 +1013,190 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertEqual(json.loads((self.mission / "work-order.json").read_text())
                          ["id"], "job-one")
 
+    def test_new_order_without_ceiling_policy_refuses_instead_of_inheriting(self):
+        data = self.order("merge")
+        data["workOrder"] = {"id": "job-two", "schema": "lcars-work-order-v1",
+                             "merge_policy": "merge"}
+        self.ap.write_text(json.dumps(data))
+        before = self.state.read_bytes(), self.ap.read_bytes()
+        result = self.command("skills/lcars-eeh/ech.sh", "land", "m-order")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("must declare ceiling_policy: ask or park", result.stdout)
+        self.assertIn("found <missing>", result.stdout)
+        # S411 fix round 1: a refusal must not advertise a value the SAME
+        # validator rejects. Offering `replan` here sent the captain to a second
+        # refusal, which is the "names a capability that does not exist" defect
+        # this round has now hit six times.
+        self.assertNotIn("replan", result.stdout)
+        self.assertEqual((self.state.read_bytes(), self.ap.read_bytes()), before)
+
+    def test_nonsense_ceiling_policy_names_the_value_and_only_legal_ones(self):
+        data = self.order("merge")
+        data["workOrder"] = {"id": "job-three", "schema": "lcars-work-order-v1",
+                             "merge_policy": "merge", "ceiling_policy": "banana"}
+        self.ap.write_text(json.dumps(data))
+        before = self.state.read_bytes(), self.ap.read_bytes()
+        result = self.command("skills/lcars-eeh/ech.sh", "land", "m-order")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("must declare ceiling_policy: ask or park", result.stdout)
+        self.assertIn('found "banana"', result.stdout)
+        self.assertNotIn("replan", result.stdout)
+        self.assertEqual((self.state.read_bytes(), self.ap.read_bytes()), before)
+
+    def test_replan_ceiling_policy_refuses_before_creating_a_job(self):
+        fields = self.home / "fields.json"
+        fields.write_text('{"merge_policy":"merge","ceiling_policy":"replan"}')
+        before = self.ap.read_bytes()
+        result = self.command("skills/lcars-eeh/ech.sh", "init", "--spec",
+                              self.mission / "prd.md", "--work-order", fields, "--force")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("No per-ticket re-plan command exists.", result.stdout)
+        self.assertIn("ceiling_policy: ask or park", result.stdout)
+        self.assertEqual(self.ap.read_bytes(), before)
+
+    def ceiling_ticket(self, policy):
+        data = self.order("merge")
+        data["workOrder"]["ceiling_policy"] = policy
+        data["delegates"] = {"d-worker": {"unit": "M0", "mission": "m-order"}}
+        self.ap.write_text(json.dumps(data))
+        seat = self.lcars / "delegates/d-worker"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("Own M0.\n")
+        (seat / "OPEN").touch()
+        (self.mission / "work-order.json").write_text(json.dumps(data["workOrder"]))
+        state = json.loads(self.state.read_text())
+        state.update(stage="implement", workerBin="copilot", awaitingHuman=False)
+        self.state.write_text(json.dumps(state, indent=2) + "\n")
+        (self.repo / "CONTEXT.md").write_text("Offline ceiling-policy fixture.\n")
+        self.git("add", "CONTEXT.md")
+        self.git("commit", "-qm", "context")
+        self.git("branch", "-f", "lcars/m-order", "HEAD")
+        plan = [{"id": tid, "title": tid, "description": "Deliver a ticket",
+                 "acceptanceCriteria": ["work is proven"], "rationale": "fixture",
+                 "relevantFiles": ["seed"], "testFiles": ["seed.test"],
+                 "dependencies": []} for tid in ("t-cap", "t-next")]
+        (self.mission / "approved-plan.json").write_text(json.dumps(plan))
+        (self.mission / "waves.json").write_text(json.dumps([
+            {"wave": 1, "tickets": [{"id": t["id"], "issue": None} for t in plan]}],
+            indent=2))
+        ticket = self.mission / "tickets/t-cap"
+        ticket.mkdir(parents=True)
+        (ticket / "worker-crashes.json").write_text(json.dumps([
+            {"engine": "copilot", "signal": "SIGILL", "count": 2}]))
+        (self.mission / "events.jsonl").write_text("".join(
+            json.dumps({"ts": n, "type": "ticket_attempt", "stage": "implement",
+                        "ticket": "t-cap", "phase": "tdd", "attempt": n},
+                       separators=(",", ":")) + "\n"
+            for n in (1, 2)))
+        return ticket
+
+    def test_park_ceiling_drops_ticket_without_a_mission_and_keeps_owner(self):
+        ticket = self.ceiling_ticket("park")
+        before = sorted(p.name for p in self.mission.parent.iterdir())
+        result = self.command("skills/lcars-run/run.sh", "implement-ticket",
+                              "--mission", "m-order", "--ticket", "t-cap",
+                              LCARS_ECH_AS="d-worker")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        status = self.command("skills/lcars-run/run.sh", "impl-status",
+                              "--mission", "m-order")
+        self.assertIn("Pending ticket(s) in wave 1: t-next\n", status.stdout)
+        self.assertEqual(sorted(p.name for p in self.mission.parent.iterdir()), before)
+        record = json.loads((ticket / "ceiling.json").read_text())
+        self.assertEqual((record["policy"], record["ticket"], record["attempt"],
+                          record["owner"], record["workOrderId"]),
+                         ("park", "t-cap", 2, "main", "job-one"))
+        self.assertFalse(json.loads(self.state.read_text())["awaitingHuman"])
+        self.assertFalse((ticket / "result.json").exists())
+
+    def test_park_wave_drives_sibling_and_names_owned_ticket_on_board_and_standup(self):
+        self.ceiling_ticket("park")
+        worker = self.bins / "copilot"
+        worker.write_text("#!/usr/bin/env bash\n"
+                          'printf "copilot offline crash shim\\n" >>"$LCARS_DRIVE_SHIM_LOG"\n'
+                          'printf "offline SIGILL fixture\\n"\nexit 132\n')
+        worker.chmod(0o755)
+        before = len(list(self.mission.parent.glob("*/state.json")))
+        result = self.command("skills/lcars-run/run.sh", "implement", "--mission",
+                              "m-order", LCARS_ECH_AS="d-worker",
+                              LCARS_WORKER_TRIES="1", LCARS_EMPTY_WORKER_TRIES="1",
+                              LCARS_USAGE_CAPTURE="0", LCARS_MAX_PARALLEL="1")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        events = [json.loads(line) for line in
+                  (self.mission / "events.jsonl").read_text().splitlines()]
+        self.assertTrue(any(e["type"] == "ticket_attempt" and
+                            e.get("data", e).get("ticket") == "t-next" for e in events),
+                        result.stdout)
+        dropped = next(i for i, e in enumerate(events) if e["type"] == "ticket_flagged"
+                       and e.get("data", e).get("ticket") == "t-cap")
+        sibling = next(i for i, e in enumerate(events) if e["type"] == "ticket_attempt"
+                       and e.get("data", e).get("ticket") == "t-next")
+        self.assertLess(dropped, sibling, "the sibling must proceed after the ceiling decision")
+        self.assertEqual(len(list(self.mission.parent.glob("*/state.json"))), before)
+        self.assertTrue(json.loads(self.state.read_text())["awaitingHuman"])
+        self.assertIn("t-cap", json.loads(self.state.read_text())["pendingQuestion"])
+        decision = json.loads((self.mission / "tickets/t-cap/ceiling.json").read_text())
+        self.assertEqual(decision["owner"], "main")
+        self.assertEqual(decision["attempt"], 2)
+        event = events[dropped]
+        wire = self.home / "board-event.json"
+        wire.write_text(json.dumps(event))
+        board = subprocess.check_output(
+            ["node", str(ROOT / "web/tests/board_verify_harness.js"),
+             "renderEvent", str(wire)], text=True, timeout=10)
+        for word in ("ceiling_policy=park", "t-cap", "attempt 2", "owner=main"):
+            self.assertIn(word, board)
+        config = json.loads(self.config.read_text())
+        config["standup"] = "file"
+        self.config.write_text(json.dumps(config))
+        standup = self.command("skills/lcars-standup/standup.sh", "--mission", "m-order")
+        self.assertEqual(standup.returncode, 0, standup.stdout)
+        html = (self.lcars / "standups/latest/index.html").read_text()
+        for word in ("ceiling_policy=park", "t-cap", "attempt 2", "owner=main"):
+            self.assertIn(word, html)
+
+    def test_ask_ceiling_keeps_existing_human_gate_and_records_attempt(self):
+        self.ceiling_ticket("ask")
+        result = self.command("skills/lcars-run/run.sh", "implement-ticket",
+                              "--mission", "m-order", "--ticket", "t-cap",
+                              LCARS_ECH_AS="d-worker")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("IMPLEMENT: ticket flagged", result.stdout)
+        self.assertTrue(json.loads(self.state.read_text())["awaitingHuman"])
+        pending = json.loads((self.mission / "pending.json").read_text())
+        self.assertEqual(pending["escalationType"], "cap")
+        self.assertEqual(pending["ticketId"], "t-cap")
+        decision = json.loads((self.mission / "decisions.json").read_text())["decisions"][-1]
+        self.assertEqual((decision["policy"], decision["ticket"], decision["attempt"]),
+                         ("ask", "t-cap", 2))
+        self.assertFalse((self.mission / "tickets/t-cap/ceiling.json").exists())
+
+    def test_park_permission_expires_with_its_order_and_cannot_waive_verify(self):
+        self.ceiling_ticket("park")
+        result = self.command("skills/lcars-run/run.sh", "implement-ticket",
+                              "--mission", "m-order", "--ticket", "t-cap",
+                              LCARS_ECH_AS="d-worker")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        denied = self.command("skills/lcars-run/run.sh", "impl-advance",
+                              "--mission", "m-order", LCARS_ECH_AS="d-worker")
+        self.assertNotEqual(denied.returncode, 0, denied.stdout)
+        self.assertIn("t-cap", denied.stdout)
+        self.assertEqual(json.loads(self.state.read_text())["stage"], "implement")
+        data = json.loads(self.ap.read_text())
+        data["workOrder"]["endedAt"] = 123
+        self.ap.write_text(json.dumps(data))
+        status = self.command("skills/lcars-run/run.sh", "impl-status",
+                              "--mission", "m-order")
+        self.assertIn("t-cap t-next", status.stdout)
+        data["workOrder"].pop("endedAt")
+        data["workOrder"]["id"] = "job-two"
+        data["workOrder"].pop("ceiling_policy")
+        self.ap.write_text(json.dumps(data))
+        result = self.command("skills/lcars-run/run.sh", "implement-ticket",
+                              "--mission", "m-order", "--ticket", "t-cap",
+                              LCARS_ECH_AS="d-worker")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ceiling_policy", result.stdout)
+
     def test_an_unrelated_mission_cannot_borrow_the_active_jobs_permission(self):
         self.order("merge")
         unrelated = self.mission.parent / "m-unrelated"
@@ -1129,13 +1314,13 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         ).encode()
         self.ap.write_bytes(prefix + malformed + suffix)
         fields = self.home / "captain.work-order.json"
-        supplied = {"merge_policy": "wait", "id": "not-a-grant",
+        supplied = {"merge_policy": "wait", "ceiling_policy": "ask", "id": "not-a-grant",
                     "schema": "not-a-schema", "answers": {"permission": "this job"}}
         fields.write_text(json.dumps(supplied))
         bound = self.mission / "work-order.json"
         bound.write_text(json.dumps({
             "id": "job-one", "schema": "lcars-work-order-v1",
-            "merge_policy": "wait", "fields": supplied,
+            "merge_policy": "wait", "ceiling_policy": "ask", "fields": supplied,
         }, indent=2) + "\n")
         bound_before = bound.read_bytes()
         record_before, config_before = fields.read_bytes(), self.config.read_bytes()
@@ -1169,7 +1354,7 @@ with open(os.environ["WORKER_LOG"], "a") as f:
 
     def test_repair_work_order_refuses_to_reroll_existing_permission(self):
         fields = self.home / "captain.work-order.json"
-        fields.write_text('{"merge_policy":"merge"}')
+        fields.write_text('{"merge_policy":"merge","ceiling_policy":"ask"}')
         for extra in ({}, {"schema": "lcars-work-order-v1"},
                       {"endedAt": 123}, {"schema": "future-v9"}):
             with self.subTest(extra=extra):
@@ -1215,7 +1400,7 @@ with open(os.environ["WORKER_LOG"], "a") as f:
 
     def test_repair_work_order_adds_missing_permission_without_reformatting_history(self):
         fields = self.home / "captain.work-order.json"
-        fields.write_text('{"merge_policy":"merge"}')
+        fields.write_text('{"merge_policy":"merge","ceiling_policy":"ask"}')
         for prefix, suffix in (
                 (b'{"missions" : {"M0":{"id":"m-order"}},\n'
                  b' "questions":{"escaped":"quote: \\" and brace: }"},'
@@ -1269,7 +1454,7 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.ap.write_text(json.dumps(data))
         before = self.ap.read_bytes()
         fields = self.home / "captain.work-order.json"
-        fields.write_text('{"merge_policy":"merge"}')
+        fields.write_text('{"merge_policy":"merge","ceiling_policy":"ask"}')
         result = self.command("skills/lcars-eeh/ech.sh", "init",
                               "--repair-work-order", "--work-order", fields)
         self.assertNotEqual(result.returncode, 0, result.stdout)

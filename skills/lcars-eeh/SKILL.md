@@ -333,8 +333,10 @@ lose the saved record. Repair missing or malformed permission using the captain'
 own saved `lcars brief` answers as `<record>`:
 `lcars-ech init --repair-work-order --work-order <record>`.
 This mints a fresh id and schema with the supplied record's explicit
-`merge_policy: merge|wait`, replacing only `workOrder`. Every other byte of the
-job record is preserved, including Mission history, tiers, questions, decisions
+`merge_policy: merge|wait` and `ceiling_policy: ask|park`, replacing only
+`workOrder`. `replan` is refused: no per-ticket re-plan command exists.
+Every other byte of the job record is preserved, including Mission history,
+tiers, questions, decisions
 and delegate records. It prints the new permission and what was preserved,
 requires an existing job and the supplied record, and refuses an already valid
 or expired grant. It needs no `--spec` and does not run setup/preflight.
@@ -354,7 +356,8 @@ That resets the entire job record; take a backup first.
    captain-only steps (tokens, secrets, SSO, renames) and the
    pre-authorisations. HOLOGRAM-COMMAND-MODE.md §§ 1–2 has the exact list.
 5. `lcars-ech init --spec … --scope … --work-order <record>`, using the
-   captain's saved permission with an explicit `merge_policy: merge|wait`.
+   captain's saved permission with explicit `merge_policy: merge|wait` and
+   `ceiling_policy: ask|park`. Neither is inherited from another order.
    A usable work order is required: every later command checks this permission.
    Missing or unusable permission refuses before creating or resetting the job,
    even with `--force`; `--repair-work-order` is only for a damaged existing

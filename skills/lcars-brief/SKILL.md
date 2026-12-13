@@ -117,6 +117,7 @@ not suggested engine or reviewer defaults:
   "presence": "away",
   "working_hours": "Mon-Fri 09:00-17:00 America/Los_Angeles",
   "merge_policy": "wait",
+  "ceiling_policy": "ask",
   "cadence": "2 hours",
   "report": {"destination": "file", "pictures": true, "required": true},
   "engines": {"orchestrator": "claude", "workers": "copilot"},
@@ -159,6 +160,15 @@ one target, and a required report that has never been published blocks Done.
 
 Omit `working_hours` or `cadence` to reuse a standing answer.
 `merge_policy` is mandatory for every work order; it is never a standing answer.
+`ceiling_policy` is also mandatory and job-scoped: `ask` preserves the existing
+ticket-ceiling human gate; `park` drops the capped ticket from its wave so its
+siblings proceed, with the main ECH owning the unresolved ticket in the same
+Mission. Its decision records policy, ticket, lifetime attempt and reason for
+the board and standup. Unresolved parked work blocks later waves and Verify;
+retry the ticket explicitly after repairing its cause. It is not marked green,
+re-filed, or granted permission by another order.
+`replan` is a reserved policy value, refused at validation: **No per-ticket
+re-plan command exists.** Choose `ask` or `park`; no substitute is run.
 Omit `repo.path` to derive it from remembered `projects_dir` and `repo.name`.
 No missing preference is silently invented.
 

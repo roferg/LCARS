@@ -23,6 +23,21 @@ def active_order(mission):
     return recorded_order(mission.parent.parent / "autopilot.json")
 
 
+def validate_ceiling_policy(order):
+    policy = order.get("ceiling_policy")
+    if policy not in ("ask", "park", "replan"):
+        found = json.dumps(policy) if "ceiling_policy" in order else "<missing>"
+        # Name only the values that WORK. `replan` is accepted by the membership
+        # test below purely so it earns its own honest refusal; advertising it
+        # here sent the captain to a second refusal for a verb nobody has built.
+        raise ValueError("this work order must declare ceiling_policy: ask or park; "
+                         f"found {found}. No permission is defaulted.")
+    if policy == "replan":
+        raise ValueError("ceiling_policy replan is unavailable: No per-ticket re-plan "
+                         "command exists. Choose ceiling_policy: ask or park.")
+    return policy
+
+
 def repair_order(path, order):
     source = path.read_bytes().decode("utf-8")
     record = json.loads(source)
@@ -30,7 +45,8 @@ def repair_order(path, order):
         raise ValueError(f"{path} must contain an object")
     existing = record.get("workOrder")
     if (isinstance(existing, dict) and existing.get("id")
-            and existing.get("merge_policy") in ("merge", "wait")):
+            and existing.get("merge_policy") in ("merge", "wait")
+            and existing.get("ceiling_policy") in ("ask", "park")):
         raise ValueError(f"workOrder {existing['id']} already has valid permission; "
                          "refusing to re-mint it")
     if isinstance(existing, dict) and existing.get("endedAt"):
@@ -45,12 +61,13 @@ def repair_order(path, order):
         bound = read(binding)
         if (not bound.get("id") or bound.get("endedAt")
                 or bound.get("merge_policy") != order.get("merge_policy")
+                or bound.get("ceiling_policy") != order.get("ceiling_policy")
                 or (isinstance(existing, dict) and existing.get("id")
                     and bound["id"] != existing["id"])
                 or (bound_order is not None and bound != bound_order)):
             raise ValueError(f"cannot restore the recorded permission in {binding}; "
                              "restore consistent saved Mission work orders matching "
-                             "the captain's merge_policy, then retry "
+                             "the captain's merge_policy and ceiling_policy, then retry "
                              "`lcars-ech init --repair-work-order --work-order <record>`")
         bound_order = bound
     # Bindings compare the whole grant, not just its id. Restore it without re-minting.
@@ -131,6 +148,7 @@ def recorded_order(path):
         policy = json.dumps(order["merge_policy"]) if "merge_policy" in order else "<missing>"
         raise ValueError("this work order must declare merge_policy: merge or wait; "
                          f"found {policy}. " + recovery)
+    validate_ceiling_policy(order)
     return record, order
 
 

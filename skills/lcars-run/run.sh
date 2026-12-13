@@ -8132,6 +8132,11 @@ ticket_green() { # ticketId
   [ "$(json_raw "$rf" passed)" = "true" ]
 }
 
+ticket_parked() { # ticketId; never a proof waiver
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    parked "$MISSION_DIR" "$1"
+}
+
 # === Implement guardrails (deterministic — enforced by the harness, not the LLM) ==
 # The adversarial Test Writer → Implementer split would otherwise rest on prompt
 # instructions alone, and an LLM rewarded for a green suite games that contract.
@@ -16685,12 +16690,18 @@ cmd_impl_status() {
 
   # Find the lowest wave with any not-green ticket, and collect that wave's
   # still-pending ticket ids (in plan order).
-  local cur="" pending="" w id
+  local cur="" pending="" parked="" w id
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
     if ! ticket_green "$id"; then
       if [ -z "$cur" ] || [ "$w" -lt "$cur" ]; then cur="$w"; pending=""; fi
-      [ "$w" = "$cur" ] && pending="${pending:+$pending }$id"
+      if [ "$w" = "$cur" ]; then
+        if ticket_parked "$id"; then
+          parked="${parked:+$parked }$id"
+        else
+          pending="${pending:+$pending }$id"
+        fi
+      fi
     fi
   done <<EOF
 $table
@@ -16700,6 +16711,13 @@ EOF
     echo "IMPLEMENT: complete"
     echo "  Every ticket in every wave is green — ready to advance to Verify."
     echo "  Run '$(drive_hint)' (or impl-advance) to move to Verify."
+    exit 0
+  fi
+
+  if [ -z "$pending" ] && [ -n "$parked" ]; then
+    echo "IMPLEMENT: parked wave $cur"
+    echo "  Dropped ticket(s): $parked — owner: main ECH, current work order."
+    echo "  Remaining wave work finished; parked work must be resolved before later waves or Verify."
     exit 0
   fi
 
@@ -24500,6 +24518,8 @@ cmd_defer_ticket() {
 cmd_implement_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    validate "$MISSION_DIR" - || exit 1
   local deferred="$MISSION_DIR/deferrals/$TICKET/deferral.json" destination
   if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
       && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
@@ -25256,6 +25276,22 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
     lastsig="$crash_stop"
     awtry="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
   fi
+  local ceiling_policy ceiling_attempt
+  ceiling_attempt="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
+  ceiling_policy="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    apply "$MISSION_DIR" "$TICKET" "$ceiling_attempt" \
+    "${lastsig:-${last_verdict:-proof gates exhausted}}")" \
+    || die "could not record the ticket ceiling policy."
+  if [ "$ceiling_policy" = park ]; then
+    emit_event ticket_flagged implement \
+      "ceiling_policy=park: ticket $TICKET dropped from wave at attempt $ceiling_attempt; owner=main ECH; reason: ${lastsig:-${last_verdict:-proof gates exhausted}}" \
+      "ticket=$TICKET" "policy=park" "attempt=$ceiling_attempt" "owner=main"
+    echo "IMPLEMENT: ticket dropped from wave — $TICKET (ceiling_policy=park, attempt $ceiling_attempt, owner=main ECH)."
+    exit 0
+  fi
+  emit_event ticket_ceiling implement \
+    "ceiling_policy=ask: ticket $TICKET at attempt $ceiling_attempt; owner=captain; awaiting-human behavior unchanged" \
+    "ticket=$TICKET" "policy=ask" "attempt=$ceiling_attempt" "owner=captain"
   local history exits
   history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
     "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
@@ -25333,6 +25369,8 @@ $decision_inputs"
 cmd_implement() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    validate "$MISSION_DIR" - || exit 1
   require_worker
 
   local crash_identity
@@ -25479,6 +25517,20 @@ cmd_implement() {
     fi
 
     case "$st" in
+      *"IMPLEMENT: parked wave "*)
+        local parked_question
+        parked_question="$(printf '%s\n' "$st" | tail -2)"
+        local parked_file; parked_file="$(mktemp)"
+        printf '%s\n' "$parked_question" >"$parked_file"
+        LCARS_PENDING_ESCALATION_TYPE=cap \
+          write_pending "$parked_file" implement
+        rm -f "$parked_file"
+        lcars_state_set "$STATE" awaitingHuman true
+        lcars_state_set_string "$STATE" pendingQuestion "$parked_question"
+        lcars_state_refusal_die "lcars run"
+        gh_relabel "lcars:awaiting-human" ""
+        printf '%s\n' "$st"
+        exit 0 ;;
       *"IMPLEMENT: complete"*)
         # Every ticket is green — advance to Verify (it re-checks all waves).
         # BUG-020: the Implement→Verify handoff is driven from the DURABLE signal
