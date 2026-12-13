@@ -82,6 +82,18 @@ NA_T3 = {
 PRE_S133_T = {"id": "t-009", "title": "Old ticket", "state": "done"}   # no proof key
 
 
+@unittest.skipUnless(NODE, "node is required")
+class RideAlongTest(unittest.TestCase):
+    def test_passenger_board_names_the_gate_and_its_recorded_reason(self):
+        card = {"id": "bug", "parentMission": "parent", "verifyWith": "parent",
+                "rideAlongReason": "Parent PR is OPEN", "stage": "verify"}
+        badge = _run("logBugBadge", card)
+        self.assertIn("verifies with parent", _flat_text(badge))
+        self.assertIn("Parent PR is OPEN", _flat_text(badge))
+        affordance = _run("verifyAffordance", card)
+        self.assertIn("Parent", affordance["label"])
+
+
 @unittest.skipUnless(NODE, "node is required to exercise the board.js DOM builders")
 class ContractAmendmentsTest(unittest.TestCase):
     def test_declared_edits_render_verbatim(self):

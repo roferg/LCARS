@@ -11552,6 +11552,8 @@ class Actions(LogFacts):
         sp = os.path.join(self.repo_root, ".git", "lcars", "missions", mid,
                           "state.json")
         pm = _read_json_key(sp, "parentMission")
+        if _read_json_key(sp, "verifyMode") == "standalone":
+            return None
         if isinstance(pm, str) and pm.strip():
             return pm.strip()
         return None

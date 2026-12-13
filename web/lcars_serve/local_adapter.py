@@ -2046,6 +2046,11 @@ class LocalAdapter(object):
             # UX-28: parent mission id for a logged-bug child (None when not a
             # logged-bug child). The github adapter forces None (ADR-006).
             "parentMission": parent_mission,
+            "verifyWith": state.get("verifyWith"),
+            "verifyMode": state.get("verifyMode"),
+            "rideAlongReason": state.get("rideAlongReason"),
+            "verifyPassengers": state.get("verifyPassengers", []),
+            "gateKind": pending.get("kind") if isinstance(pending, dict) else None,
             # BUG-033: the parent's issue number, carried on the child so its
             # "child of #<n>" badge survives the parent leaving the active board.
             "parentIssue": parent_issue,

@@ -2111,6 +2111,19 @@ class VerifyBugFoldTest(WriteEndpointBase):
         # a top-level mission must NOT route to resolve-logs complete
         self.assertTrue(self._not_invoked("resolve"))
 
+    def test_landed_parent_bug_keeps_its_independent_merge_path(self):
+        _plant_bug(self.tmp, "m-bug1", parent="m-001", issue=201, stage="verify")
+        path = os.path.join(self.tmp, ".git", "lcars", "missions", "m-bug1", "state.json")
+        with open(path) as stream:
+            state = json.load(stream)
+        state["verifyMode"] = "standalone"
+        with open(path, "w") as stream:
+            json.dump(state, stream)
+        status, _ = self._post("/api/mission/m-bug1/verify", {"decision": "approve"})
+        self.assertEqual(status, 200)
+        self.assertIn("--mission m-bug1", self._record_when("approve", "m-bug1"))
+        self.assertTrue(self._not_invoked("resolve"))
+
 
 class ApproveNonBlockingTest(WriteEndpointBase):
     """BUG-040: the Merge (approve) click must be NON-BLOCKING. When a reconcile/
