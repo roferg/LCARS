@@ -606,7 +606,8 @@ grep -q 'never turned green within the hire cap' "$SCRIPT" \
 grep -n 'The ticket FAILS this attempt' "$SCRIPT" >/dev/null \
   && bad "10b. the POST-COMMIT GATE detail still says 'FAILS this attempt'" \
   || ok "10b. the POST-COMMIT GATE detail names the worker session"
-grep -q 'The ticket FAILS this worker session' "$SCRIPT" \
+# 0eef3f5 (S397) replaced the unsupported missing-implementation inference.
+grep -q 'This is a failing test result, not evidence that the implementation is absent' "$SCRIPT" \
   && ok "10b. …in the round's vocabulary" \
   || bad "10b. the POST-COMMIT GATE replacement wording is missing"
 

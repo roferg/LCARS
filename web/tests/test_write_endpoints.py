@@ -25,7 +25,13 @@ import urllib.request
 from unittest import mock
 
 
-def _img(data=b"\x89PNG\r\n\x1a\n_S92_", ctype="image/png", name="shot.png"):
+# c3c9e25 (S169): image staging rejects damaged bytes, including magic-only PNGs.
+_IMAGE_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+    "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+
+def _img(data=_IMAGE_BYTES, ctype="image/png", name="shot.png"):
     """A {name,type,dataB64} image-paste entry (the postWrite body shape)."""
     return {"name": name, "type": ctype,
             "dataB64": base64.b64encode(data).decode("ascii")}

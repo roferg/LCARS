@@ -213,7 +213,8 @@ def main():
         paths = [path for path in sys.stdin.read().splitlines() if path]
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
-        validate(root, paths, membership(root), bool(rollout))
+        graph = membership(root)
+        validate(root, paths, graph, bool(rollout))
         if args:
             work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
             source = Path(args[2]).resolve() if len(args) > 2 and args[2] else root

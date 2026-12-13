@@ -77,6 +77,17 @@ Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is 
 - `replan` is refused at validation, naming why: no per-ticket re-plan command
   exists. The field is ready for it the day one is built.
 
+### S412: bounded triage, not a green-suite claim
+
+- Proof legs retain the measured workspace graph before checking implementation
+  scope, instead of bouncing valid work on an unassigned local variable.
+- Rejected Missions with missing or unreadable branches name the recorded tip
+  and recovery command before verification worktree setup can obscure the cause.
+- ECH status keeps rendering its board after reporting a malformed legacy work
+  order, rather than crashing while reading optional engine declarations.
+- Refresh the intact-image fixture and post-commit evidence wording to their
+  existing contracts; the unmeasured and unresolved suites remain unclaimed.
+
 ## 2026.12.8 — 2026-12-05
 
 ### S394: an abandoned drive resumes, or its stall reaches the captain

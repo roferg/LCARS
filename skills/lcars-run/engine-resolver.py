@@ -148,7 +148,9 @@ def record(outdir, resolution, binary):
 def report(root):
     root = Path(root)
     run = read(root / "autopilot.json")
-    brief = run.get("workOrder", {}).get("fields", {}).get("engines")
+    order = run.get("workOrder", {})
+    # Authority already reports malformed work orders; they declare no engines.
+    brief = object_field(order, "fields").get("engines") if isinstance(order, dict) else None
     ledger = root / "engine-spawns.jsonl"
     if "engines" not in run and not brief and not ledger.is_file():
         return

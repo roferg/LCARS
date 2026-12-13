@@ -18485,6 +18485,16 @@ cmd_impl_advance() {
 $table
 EOF
 
+  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
+  local branch tip age
+  if [ -n "$rejected_tip" ]; then
+    branch="$(json_str "$STATE" branch)"
+    [ -n "$branch" ] \
+      || die "rejected tip $rejected_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at implement."
+    tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$branch^{commit}" 2>/dev/null)" \
+      || die "rejected tip $rejected_tip (age unknown: mission branch could not be read) cannot be checked — restore mission branch '$branch' before retrying. Mission stays at implement."
+  fi
+
   # GUARDRAIL 4 (BUG-013): every ticket is individually green, but that only
   # proves each ticket's OWN suite passes. Re-run EVERY completed ticket's
   # quarantined suite together against the fully-built repo to catch a later
@@ -18521,12 +18531,7 @@ EOF
   fi
   rm -f "$fssig"
 
-  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
   if [ -n "$rejected_tip" ]; then
-    local branch tip age
-    branch="$(json_str "$STATE" branch)"
-    [ -n "$branch" ] \
-      || die "rejected tip $rejected_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at implement."
     tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$branch^{commit}" 2>/dev/null)" \
       || die "rejected tip $rejected_tip (age unknown: mission branch could not be read) cannot be checked — restore mission branch '$branch' before retrying. Mission stays at implement."
     if [ "$tip" = "$rejected_tip" ]; then
