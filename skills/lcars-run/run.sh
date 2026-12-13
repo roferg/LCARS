@@ -5726,6 +5726,7 @@ $_s178out"
   fi
 
   cp "$PLAN" "$MISSION_DIR/plan.json"
+  rm -f "$MISSION_DIR/.plan-reject-note"
   # S178: the revision has been delivered — consume the token. Anything later
   # (another Plan Review round, a `lcars feedback` send-back and re-plan) must
   # write its own or be treated as no revision at all.
@@ -5789,7 +5790,8 @@ $_s178out"
 # It hands that verdict to the one mechanical subcommand, which branches on it:
 #
 #   review-save  --mission <id> --verdict <file>
-#         passed=true  → write approved-plan.json, advance to Schedule.
+#         passed=true  → recheck the save-time contract; return failures to Plan,
+#                        otherwise write approved-plan.json, advance to Schedule.
 #         passed=false → log the round's objections to plan-review-<round>.json,
 #                        bump planReviewRound, and loop the Mission back to Plan
 #                        for revision — UNTIL the 3rd round, which escalates to
@@ -5803,6 +5805,23 @@ $_s178out"
 # --- approve: copy plan.json → approved-plan.json, advance to schedule -------
 review_pass() {
   [ -f "$MISSION_DIR/plan.json" ] || die "no plan.json to approve — has Plan run?"
+  # Existing plans can reach Review without passing the current save-time checks.
+  local PLAN="$MISSION_DIR/plan.json" _verr _vrc=0
+  _verr="$(mktemp)" || die "could not allocate Plan Review diagnostics."
+  validate_plan_contract "$_verr" || _vrc=$?
+  [ ! -s "$_verr" ] || cat "$_verr" >&2
+  if [ "$_vrc" -ne 0 ]; then
+    cp "$_verr" "$MISSION_DIR/.plan-reject-note" \
+      || die "could not persist Plan Review rejection."
+    rm -f "$_verr"
+    set_stage "plan"
+    gh_relabel "lcars:plan" "lcars:plan-review"
+    echo "PLAN-REVIEW: revise — the saved plan fails the plan check."
+    echo "  Stage:  plan (resolve .plan-reject-note and re-run)"
+    [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+    exit 0
+  fi
+  rm -f "$_verr"
   cp "$MISSION_DIR/plan.json" "$MISSION_DIR/approved-plan.json"
   # S178: no revision is outstanding any more. Clearing the token here is belt
   # and braces — cmd_plan_save already consumes it on the save that answered the
@@ -24274,6 +24293,8 @@ What is NOT fine is being over budget because the ticket BUNDLES two behaviors."
     [ -f "$rv" ] && extra="$extra
 - $rv   (reviewer objections to resolve in this revision)"
   done
+  [ -f "$MISSION_DIR/.plan-reject-note" ] && extra="$extra
+- $MISSION_DIR/.plan-reject-note   (the saved plan failed the plan check at Review; resolve the named tickets and cures before resubmitting)"
   # S178 — and the plan those objections are AGAINST, when a revision was
   # actually requested (the token review_fail writes; see the note there).
   # Without it the worker could not obey "leave the rest of the graph alone" even

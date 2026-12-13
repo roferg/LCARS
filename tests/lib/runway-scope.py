@@ -150,6 +150,53 @@ test('fed runner passes', () => {
                     "--plan", ".s396/plan.json", *flags],
                    self.repo, self.env)
 
+    def approve_existing_plan(self):
+        dump(self.md / "state.json", {
+            "id": "m-001", "stage": "plan-review", "branch": "fixture",
+            "type": "feature", "planReviewRound": 3,
+        })
+        dump(self.md / "plan.json", self.plan)
+        dump(self.repo / ".s396/verdict.json", {"passed": True, "issues": []})
+        return self.call("bash", self.run, "review-save", "--mission", "m-001",
+                         "--verdict", ".s396/verdict.json")
+
+    def test_review_approval_rechecks_legacy_ownership(self):
+        self.prepare()
+        del self.plan[0]["relevantFiles"]
+        output = self.approve_existing_plan()
+        state = json.loads((self.md / "state.json").read_text())
+        self.assertEqual(state["stage"], "plan", output)
+        self.assertFalse(state.get("awaitingHuman"), state)
+        self.assertFalse((self.md / "approved-plan.json").exists())
+        self.assertIn("ticket t-001", output)
+        self.assertIn("declare non-empty relevantFiles", output)
+        note = (self.md / ".plan-reject-note").read_text()
+        self.assertIn("ticket t-001", note)
+        self.assertIn("matching package-local testFiles", note)
+
+    def test_review_package_local_plan_control(self):
+        self.prepare()
+        saved = self.plan_save()
+        self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
+        output = self.approve_existing_plan()
+        state = json.loads((self.md / "state.json").read_text())
+        self.assertEqual(state["stage"], "schedule", output)
+        self.assertEqual(json.loads((self.md / "approved-plan.json").read_text()),
+                         self.plan)
+
+    def test_review_documentation_waiver_control(self):
+        self.prepare()
+        self.plan[0].update(
+            title="Record the package decision", testFiles=[],
+            relevantFiles=["docs/decision.md"], flipFlop="not-applicable",
+            flipFlopReason="Documentation only; no executable behavior changes.")
+        output = self.approve_existing_plan()
+        state = json.loads((self.md / "state.json").read_text())
+        self.assertEqual(state["stage"], "schedule", output)
+        self.assertEqual(json.loads((self.md / "approved-plan.json").read_text()),
+                         self.plan)
+        self.assertFalse((self.md / ".plan-reject-note").exists())
+
     def gate(self):
         dump(self.md / "approved-plan.json", self.plan)
         dump(self.md / "tickets/t-001/result.json", self.result)
