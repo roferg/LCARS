@@ -16259,8 +16259,8 @@ PC_RELS_EOF
           out="$(proof_committed_python_run "$wt" "$_pcrels")" || rc=$?
           [ "$rc" = 6 ] && zero=1
         else
-          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope" "$_pcrels")" || rc=$?
-          if [ "$rc" = 6 ] || proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
+          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope" "$_pcrels" "$t")" || rc=$?
+          if [ "$rc" = 6 ] || [ "$rc" = 9 ] || proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
         fi
         if printf '%s\n' "$out" | grep -q '^ImportError: Start directory is not importable:'; then
           zero=1
@@ -16426,7 +16426,7 @@ PCTIP_EOF
           if [ "$(proof_python_command "$cmd" "")" != "$cmd" ]; then
             tout="$(proof_committed_python_run "$twt" "$tpresent")" || trc=$?
           else
-            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope" "$tpresent")" || trc=$?
+            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope" "$tpresent" "$t")" || trc=$?
           fi
           # GREEN ON NOTHING: the same guard every other proof leg applies. A
           # tip run that SELECTED nothing is not evidence that anything landed.
@@ -16939,12 +16939,18 @@ intree_scope_for() { # tree  rels(newline) → one scope
 # Run <cmd> once per SCOPE from <run_dir>, `&&`-style: stop at the first failing
 # scope and return its rc. Echoes the combined output of the invocations that
 # ran. Directory scopes keep the original command byte-identical.
-intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) → output; rc = first failure
+intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) [ticket] → output; rc = first failure
   local run_dir="$1" cmd="$2" scopes="$3" out="" one sc scope_cmd rc=0
-  # Old proof snapshots and later edits must obey the same package boundary.
+  local ticket="${5:-${TICKET:-}}" parent="" commit=""
+  if [ -n "$ticket" ]; then
+    parent="$(cat "$(ticket_dir "$ticket")/.commit-base" 2>/dev/null || true)"
+    [ -n "$parent" ] || parent="$(json_str "$(ticket_dir "$ticket")/flip-flop.json" parentSha)"
+    commit="$(cat "$(ticket_dir "$ticket")/.commit-sha" 2>/dev/null || true)"
+  fi
+  # Validate current proof paths, but charge only this ticket's committed range.
   printf '%s\n' "$4" | "${LCARS_PYTHON_BIN:-python3}" \
     "$SKILL_DIR/workspace-scope.py" committed "$run_dir" "$MISSION_DIR" \
-    "${5:-${TICKET:-}}" 2>&1 || return 6
+    "$ticket" "$parent" "$commit" 2>&1 || return 9
   local rollout_root
   rollout_root="$("$GIT_BIN" -C "$run_dir" rev-parse --show-toplevel)" || return 6
   while IFS= read -r sc; do
@@ -16992,12 +16998,14 @@ EOF
 
 RETEST_FAILED=""     # space-separated ticket ids that failed the last retest
 RETEST_ERRORS=""     # measurement errors, never attributed as regressions
+RETEST_SCOPE=""      # proof-scope refusals, not toolchain failures
 RETEST_TAMPERED=""   # S133: ids whose COMMITTED test drifted UNDECLARED from the proof snapshot
 RETEST_CAPTURE=""    # caller may point this at a dir to capture per-ticket output
 retest_ticket_suites() { # run_dir  cmd  ordered ticketId...
   local run_dir="$1" cmd="$2"; shift 2
   RETEST_FAILED=""
   RETEST_ERRORS=""
+  RETEST_SCOPE=""
   RETEST_TAMPERED=""
   local id rc out pkg_rel trun rels scope undecl
   for id in "$@"; do
@@ -17060,6 +17068,7 @@ RT_RELS_EOF
       if [ "$rc" = 6 ] || [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
         RETEST_ERRORS="${RETEST_ERRORS:+$RETEST_ERRORS }$id"
       fi
+      [ "$rc" = 9 ] && RETEST_SCOPE="${RETEST_SCOPE:+$RETEST_SCOPE }$id"
       [ -n "$RETEST_CAPTURE" ] && { mkdir -p "$RETEST_CAPTURE"; printf '%s\n' "$out" >"$RETEST_CAPTURE/$id.log"; }
     fi
   done
@@ -17080,10 +17089,12 @@ FULL_SUITE_REGRESSED=""
 # and that case must still reach self-heal on its `unresolved-last-built` basis.
 # This flag is the FACT; the empty list is its consequence.
 FULL_SUITE_ENV_FAULT=""
+FULL_SUITE_SCOPE_REFUSAL=""
 FULL_SUITE_FILES=""
 full_suite_gate() { # ordered ticketId...
   FULL_SUITE_REGRESSED=""
   FULL_SUITE_ENV_FAULT=""
+  FULL_SUITE_SCOPE_REFUSAL=""
   FULL_SUITE_FILES=""
   local cmd; cmd="$(resolve_test_cmd)"
   FULL_SUITE_STALE_ENV=""   # reset per call — never inherit a prior gate's verdict
@@ -17137,6 +17148,16 @@ full_suite_gate() { # ordered ticketId...
     # FALLBACK (no mission branch — a branch-less / local-only mission): keep the
     # original in-tree behaviour, running each suite from $REPO_ROOT.
     RETEST_CAPTURE="$cap" retest_ticket_suites "$REPO_ROOT" "$cmd" "$@" || regressed="$RETEST_FAILED"
+  fi
+  if [ -n "$RETEST_SCOPE" ]; then
+    local scope_detail="FULL-SUITE GATE — proof-scope refusal for ticket(s): $RETEST_SCOPE. No regression verdict was measured. Correct the proof scope using the diagnosis below before rerunning the Mission.
+$(cat "$cap"/*.log 2>/dev/null | tail -20)"
+    FULL_SUITE_SCOPE_REFUSAL="$RETEST_SCOPE"
+    emit_event ticket_scope_refused implement "$scope_detail"
+    printf '  ✗ %s\n' "$scope_detail" >&2
+    [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$scope_detail" >"$FULL_SUITE_SIGNAL"
+    rm -rf "$cap"
+    return 1
   fi
   if [ -n "$RETEST_ERRORS" ]; then
     local mdetail="FULL-SUITE GATE — ERROR: could not measure a clean assertion result for ticket(s): $RETEST_ERRORS. A scope/setup error or a result requiring a rerun is not a regression or a clean pass.
@@ -17394,7 +17415,11 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
   # tried. Say plainly what it is, and name the repair the gate already
   # identified. This branch is FIRST so neither of the regression phrasings below
   # can capture the case.
-  if [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ]; then
+  if [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
+    summary="The ticket's proof scope was refused, so no regression verdict was measured and no reconcile worker was dispatched. Correct the ticket's implementation/test ownership or proof record as the diagnosis requires, then answer this gate to resume the Mission. This is a scope refusal, not a toolchain fault.
+
+$reason"
+  elif [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ]; then
     summary="The test suite could not be re-run against a trustworthy dependency environment, so the harness cannot tell whether anything regressed — this is a TOOLCHAIN fault, not broken code, and no ticket is implicated. No worker was dispatched, because no edit to any ticket can clear a stale toolchain: repair the provisioning (\`lcars update\` reinstalls when a worktree's lockfile diverges from the shared install), then run the mission again. The full diagnosis is below."
   # S157: no "the fix for X re-broke a test from Y" — that named a cause the gate
   # never established. Say what happened, who owns the broken test, and what the
@@ -17439,7 +17464,8 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
   else
     summary="A change conflicts with the rest of the branch and the harness could not auto-reconcile it. Reply with how to reconcile, or send the mission back to re-fix."
   fi
-  if [ -n "${FULL_SUITE_FILES:-}" ] && [ -z "${FULL_SUITE_ENV_FAULT:-}" ]; then
+  if [ -n "${FULL_SUITE_FILES:-}" ] && [ -z "${FULL_SUITE_ENV_FAULT:-}" ] \
+     && [ -z "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
     summary="Failing runs selected these files: $(printf '%s\n' "$FULL_SUITE_FILES" | tr '\n' ' '). The gate cannot attribute the break to a ticket or change; the cause may be elsewhere. ${dispatched} reconcile worker(s) were dispatched. Diagnose from the file-level failure output below before choosing a repair."
   fi
 
@@ -17553,6 +17579,7 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
 
   local esctype="regression"
   [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ] && esctype="environment"
+  [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ] && esctype="scope"
 
   # THE FIRST LINE HE READS. "self-heal exhausted" is TRUE only when the rounds
   # were spent on defects; on every other stop it is the pre-S310 sentence that
@@ -17601,6 +17628,8 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
   esac
   if [ "$esctype" = environment ]; then
     what="full-suite gate — environment fault, self-heal SKIPPED (no ticket to dispatch)"
+  elif [ "$esctype" = scope ]; then
+    what="full-suite gate — proof-scope refusal, self-heal SKIPPED (correct the proof scope first)"
   fi
 
   # S310 FIX 2 D4: the keyed headline LEADS the field he actually reads. stdout
@@ -18048,6 +18077,18 @@ self_heal_full_suite() { # reason  ordered ticketId...
   local ordered="$*"
   SELFHEAL_LAST_REASON="$MISSION_DIR/selfheal-last-reason.txt"
   printf '%s\n' "$reason" >"$SELFHEAL_LAST_REASON"
+
+  if [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
+    SELFHEAL_REGRESSOR=""; SELFHEAL_REGRESSOR_BASIS="scope-refusal"
+    SELFHEAL_STOP_REASON="scope-refusal"
+    SELFHEAL_ROUNDS_SPENT=0; SELFHEAL_APPLY_FAILURES=0; SELFHEAL_STALE_SKIPS=0
+    SELFHEAL_WORKERS_AVOIDED=0; SELFHEAL_MODES=""; SELFHEAL_MODE_SHIFT=""
+    SELFHEAL_DISPATCHES=0
+    emit_event selfheal_skipped implement \
+      "self-heal SKIPPED — proof-scope refusal for ticket(s): $FULL_SUITE_SCOPE_REFUSAL; correct the proof scope using the gate diagnosis before rerunning" || :
+    selfheal_ledger_write scope-refusal
+    return 1
+  fi
 
   # S157 × #93: AN ENVIRONMENT FAULT IS NOT SELF-HEALABLE. When the gate reached
   # a stale-dependency or unprovisioned-environment diagnosis it attributed the

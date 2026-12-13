@@ -218,6 +218,109 @@ test('fed runner passes', () => {
         return self.call("bash", self.run, "post-commit-gate-test",
                          "--mission", "m-001", "--ticket", "t-001")
 
+    def shared_branch(self, uncovered=False):
+        self.prepare()
+        sibling = self.repo / ".git/lcars/missions/m-002"
+        btest = self.add_test("b")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "sibling package b")
+        sibling_tip = self.call("git", "rev-parse", "HEAD").strip()
+        self.add_test()
+        if uncovered:
+            write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "ticket package a")
+        own_tip = self.call("git", "rev-parse", "HEAD").strip()
+        for mission, path, parent, tip in (
+                (self.md, self.result["newTests"][0], sibling_tip, own_tip),
+                (sibling, btest, self.parent, sibling_tip)):
+            dump(mission / "state.json", {
+                "id": mission.name, "stage": "implement", "branch": "fixture",
+                "type": "bug"})
+            plan = dict(self.plan[0], testFiles=[path],
+                        relevantFiles=[path.split("/tests/")[0] + "/value.js"])
+            dump(mission / "approved-plan.json", [plan])
+            dump(mission / "waves.json", [{"wave": 1, "tickets": [{"id": "t-001"}]}])
+            ticket = mission / "tickets/t-001"
+            dump(ticket / "result.json", dict(self.result, newTests=[path]))
+            dump(ticket / "flip-flop.json", {"parentSha": parent, "verdict": "pass"})
+            write(ticket / ".commit-base", parent + "\n")
+            write(ticket / ".commit-sha", tip + "\n")
+            write(ticket / "proof-tests.sha256",
+                  hashlib.sha256((self.repo / path).read_bytes()).hexdigest()
+                  + "  " + path + "\n")
+        return sibling
+
+    def test_committed_shared_branch_uses_each_tickets_own_range(self):
+        sibling = self.shared_branch()
+        for mission in (self.md, sibling):
+            with self.subTest(mission=mission.name):
+                output = self.call("bash", self.run, "full-suite-gate-test",
+                                   "--mission", mission.name)
+                self.assertIn("FSRC=0\n", output)
+                self.assertNotIn("proof scope refused", output)
+                output = self.call("bash", self.run, "post-commit-gate-test",
+                                   "--mission", mission.name, "--ticket", "t-001")
+                self.assertIn("PCRC=0\n", output)
+
+    def test_committed_uses_recorded_base_without_flip_flop_record(self):
+        sibling = self.shared_branch()
+        for mission in (self.md, sibling):
+            (mission / "tickets/t-001/flip-flop.json").unlink()
+            output = self.call("bash", self.run, "full-suite-gate-test",
+                               "--mission", mission.name)
+            self.assertIn("FSRC=0\n", output)
+
+    def test_committed_historical_record_uses_own_commits_parent(self):
+        sibling = self.shared_branch()
+        ticket = sibling / "tickets/t-001"
+        (ticket / "flip-flop.json").unlink()
+        (ticket / ".commit-base").unlink()
+        output = self.call("bash", self.run, "full-suite-gate-test",
+                           "--mission", sibling.name)
+        self.assertIn("FSRC=0\n", output)
+
+    def test_committed_uncovered_package_is_still_refused(self):
+        self.shared_branch(uncovered=True)
+        output = self.call("bash", self.run, "full-suite-gate-test",
+                           "--mission", self.md.name)
+        self.assertIn("FSRC=1\n", output)
+        self.assertIn("not covered by the approved tests: packages/b", output)
+
+    def test_scope_refusal_parks_as_scope_with_the_actual_cure(self):
+        self.shared_branch(uncovered=True)
+        output = self.call("bash", self.run, "impl-advance",
+                           "--mission", self.md.name)
+        pending = json.loads((self.md / "pending.json").read_text())
+        state = json.loads((self.md / "state.json").read_text())
+        self.assertTrue(state["awaitingHuman"], output)
+        self.assertEqual(pending["escalationType"], "scope", pending)
+        self.assertIn("then answer this gate", pending["humanSummary"])
+        for surface in (output, pending["humanSummary"], state["pendingQuestion"],
+                        pending["technicalDetail"]):
+            self.assertIn("scope", surface.lower())
+            self.assertIn("packages/b", surface)
+            self.assertIn("package-local tickets", surface)
+            self.assertNotIn("TOOLCHAIN", surface)
+            self.assertNotIn("lcars update", surface)
+        ledger = json.loads((self.md / "selfheal-ledger.json").read_text())
+        self.assertEqual(ledger["roundsSpent"], 0, ledger)
+        self.assertEqual(ledger["dispatches"], 0, ledger)
+        self.assertEqual(ledger["stopReason"], "scope-refusal", ledger)
+
+    def test_real_missing_runner_still_parks_as_environment(self):
+        self.shared_branch()
+        config = self.repo / ".git/lcars/config.json"
+        data = json.loads(config.read_text())
+        data["testCommand"] = "lcars_missing_runner_s417"
+        dump(config, data)
+        output = self.call("bash", self.run, "impl-advance",
+                           "--mission", self.md.name)
+        pending = json.loads((self.md / "pending.json").read_text())
+        self.assertEqual(pending["escalationType"], "environment", output)
+        self.assertIn("TOOLCHAIN", pending["humanSummary"])
+        self.assertNotIn("scope refusal", pending["humanSummary"])
+
     def test_cross_package(self):
         self.prepare()
         self.add_test()
@@ -775,8 +878,8 @@ def mutations():
         ("leg-ignores-package-graph", "test_cross_package", driver,
          'if ! scope_error="$(printf', 'if scope_error="$(printf'),
         ("committed-graph-ignored", "test_committed_cross_package", driver,
-         '"${5:-${TICKET:-}}" 2>&1 || return 6',
-         '"${5:-${TICKET:-}}" 2>&1 || true'),
+         '"$ticket" "$parent" "$commit" 2>&1 || return 9',
+         '"$ticket" "$parent" "$commit" 2>&1 || true'),
         ("edits-guard-drops-parent", "test_edits_guard_diffs_the_given_parent", driver,
          '"$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t" "$parent"',
          '"$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t"'),

@@ -155,7 +155,7 @@ def git(root, *args):
 
 
 def implementation_scope(root, paths, graph, mission, ticket, rollout,
-                         parent=None, committed=False, planned=None):
+                         parent=None, committed=False, planned=None, commit=None):
     if graph is None:
         return
     if planned is not None:
@@ -165,7 +165,7 @@ def implementation_scope(root, paths, graph, mission, ticket, rollout,
             return  # The approved plan's per-ticket surface was checked above.
     else:
         changed, previous = implementation_changes(
-            root, mission, ticket, parent, committed)
+            root, mission, ticket, parent, committed, commit)
     if rollout:
         work_order.ticket_scope(mission, ticket, sorted(changed))
         return
@@ -188,7 +188,7 @@ def implementation_scope(root, paths, graph, mission, ticket, rollout,
                       "approved tests for each changed package.")
 
 
-def implementation_changes(root, mission, ticket, parent, committed):
+def implementation_changes(root, mission, ticket, parent, committed, commit=None):
     if not parent:
         proof = mission / "tickets" / ticket / "flip-flop.json"
         if proof.is_file():
@@ -199,11 +199,14 @@ def implementation_changes(root, mission, ticket, parent, committed):
         else:
             # Historical proof records predate parentSha. Committed checks must
             # still inspect the commit, not compare its tip with itself.
-            parent = "HEAD^" if committed else "HEAD"
+            parent = f"{commit or 'HEAD'}^" if committed else "HEAD"
+    # A shared branch can contain later sibling Missions. Attribute ownership
+    # to this ticket's recorded commit, while its tests still run at branch tip.
+    candidate = [commit] if committed and commit else []
     changed = set(filter(None, git(
-        root, "diff", "--no-renames", "--name-only", "-z", parent, "--"
+        root, "diff", "--no-renames", "--name-only", "-z", parent, *candidate, "--"
     ).decode().split("\0")))
-    untracked = set(filter(None, git(
+    untracked = set() if candidate else set(filter(None, git(
         root, "ls-files", "--others", "--exclude-standard", "-z"
     ).decode().split("\0")))
     changed.update(path for path in untracked if not (root / path).is_symlink())
@@ -236,8 +239,10 @@ def main():
             # fallback diffs HEAD^, which blames an uncommitted ticket for the
             # parent commit's own changes.
             parent = args[2] if len(args) > 2 and args[2] else None
+            commit = args[3] if len(args) > 3 and args[3] else None
             implementation_scope(root, paths, graph, Path(args[0]),
-                                 args[1], rollout, parent, committed=True)
+                                 args[1], rollout, parent, committed=True,
+                                 commit=commit)
         return
     root = Path(directory).resolve()
     if action == "plan":
