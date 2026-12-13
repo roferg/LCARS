@@ -3,11 +3,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
 
 WORK_ORDER_SCHEMA = "lcars-work-order-v1"
+MIGRATE_BINDINGS_COMMAND = "migrate-bindings"
+MIGRATABLE_BINDING_FIELDS = ("ceiling_policy",)
 
 
 class WaitPermission(Exception):
@@ -44,8 +47,8 @@ def migrate_bindings(path, field, apply, operator):
     if apply and (not operator or not operator.strip()):
         raise ValueError("migration --apply requires --by <operator>; "
                          "name who explicitly authorized this migration")
-    if field != "ceiling_policy":
-        raise ValueError("migration supports only ceiling_policy; identity, schema "
+    if field not in MIGRATABLE_BINDING_FIELDS:
+        raise ValueError(f"migration supports only {', '.join(MIGRATABLE_BINDING_FIELDS)}; identity, schema "
                          "and other permission fields cannot be migrated")
     declared = read(path).get("workOrder")
     if not isinstance(declared, dict) or field not in declared:
@@ -56,10 +59,11 @@ def migrate_bindings(path, field, apply, operator):
     roots = {value["id"] for key, value in (record.get("missions") or {}).items()
              if key in scope and isinstance(value, dict)
              and isinstance(value.get("id"), str)}
-    changes = []
+    changes, missions = [], []
     for binding in sorted((path.parent / "missions").glob("*/work-order.json")):
         if not in_mission_tree(binding.parent, roots):
             continue
+        missions.append(str(binding.parent))
         bound = read(binding)
         if bound == order:
             continue
@@ -85,6 +89,11 @@ def migrate_bindings(path, field, apply, operator):
     if not apply:
         print("Preview only; nothing changed. Re-run with --apply --by <operator>.")
         return
+    guard = Path(__file__).resolve().parent.parent / "lcars-run/driver-live.sh"
+    result = subprocess.run(
+        ["bash", str(guard), *missions], check=False)
+    if result.returncode:
+        raise ValueError("driver liveness check refused migration; no bindings were changed")
     event = {"event": "work-order-bindings-migration", "ts": int(time.time()),
              "by": operator, "workOrder": order["id"], "field": field,
              "bindings": changes}
@@ -126,6 +135,17 @@ def migrate_bindings(path, field, apply, operator):
         finally:
             target.unlink(missing_ok=True)
     print(f"Migrated {len(changes)} bindings; recorded in decisions.jsonl.")
+
+
+def binding_migration_recovery():
+    commands = []
+    for field in MIGRATABLE_BINDING_FIELDS:
+        command = f"lcars-ech {MIGRATE_BINDINGS_COMMAND} --field {field}"
+        commands.append(
+            f"If only {field} is absent from an otherwise identical grant, "
+            f"preview with `{command}`; explicitly authorize the fill with "
+            f'`{command} --apply --by "$(id -un)"`.')
+    return " ".join(commands)
 
 
 def repair_order(path, order):
@@ -309,7 +329,8 @@ def bind(mission):
     path = mission / "work-order.json"
     if path.exists():
         if read(path) != order:
-            raise ValueError("Mission belongs to a different work order; no permission inherited")
+            raise ValueError("Mission belongs to a different work order; no permission inherited. "
+                             + binding_migration_recovery())
         return
     with path.open("x") as handle:
         handle.write(json.dumps(order, indent=2) + "\n")
@@ -431,8 +452,8 @@ def check(action, mission, caller):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "migrate-bindings":
-            parser = argparse.ArgumentParser(prog="lcars-ech migrate-bindings")
+        if sys.argv[1] == MIGRATE_BINDINGS_COMMAND:
+            parser = argparse.ArgumentParser(prog=f"lcars-ech {MIGRATE_BINDINGS_COMMAND}")
             parser.add_argument("path", type=Path)
             parser.add_argument("--field", required=True)
             parser.add_argument("--apply", action="store_true")

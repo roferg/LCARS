@@ -26882,12 +26882,8 @@ drive_halt_align() {
 # idempotent for free: a resume while a driver is live is a clean no-op.
 DRIVER_LOCK_DIR=""        # set once we hold the lock; "" = we hold none.
 
-# Is PID $1 a live process? Portable (kill -0). Empty/non-numeric → not alive.
-pid_alive() { # pid
-  local p="$1"
-  case "$p" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$p" 2>/dev/null
-}
+# shellcheck source=driver-live.sh
+. "$SKILL_DIR/driver-live.sh" || die "the driver liveness library is missing; reinstall LCARS."
 
 # === Stage watchdog (BUG-020) ===============================================
 # A bounded guard so a Mission can NEVER sit SILENTLY frozen between/within
@@ -27169,7 +27165,7 @@ run_worker_hang_guarded() { # outdir  cmd...
 
 # === S232 — THE DRIVE RECORD (the lock's PUBLIC half) ======================
 # `driver.lock` above is PRIVATE to run.sh: a directory whose `mkdir` is the
-# atomic win, holding nothing but a pid, and read by nothing outside this file.
+# atomic win, holding nothing but a pid. Permission migration shares its liveness check.
 # It cannot answer the question the other verbs need to ask — "is a drive already
 # running for this mission, and since when?" — which is why `lcars answer respond`
 # spent the Canvas weekend starting a SECOND driver on top of a live one
@@ -27240,8 +27236,7 @@ acquire_driver_lock() {
       return 0
     fi
     # Lock dir exists — is its owner alive?
-    local owner=""; [ -f "$pidf" ] && owner="$(cat "$pidf" 2>/dev/null)"
-    if pid_alive "$owner"; then
+    if driver_lock_live "$lock"; then
       return 1                    # a real driver holds it → caller no-ops.
     fi
     # Stale (dead/empty owner): reclaim and retry the atomic mkdir.

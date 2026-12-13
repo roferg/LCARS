@@ -9,6 +9,7 @@ import shutil
 import sys
 import time
 import pty
+import re
 
 from importlib.util import module_from_spec, spec_from_file_location
 
@@ -360,6 +361,77 @@ PY
     def migration_snapshot(self):
         return {str(path.relative_to(self.lcars)): path.read_bytes()
                 for path in self.lcars.rglob("*") if path.is_file()}
+
+    def test_migrate_bindings_refuses_live_driver_before_any_writes(self):
+        self.orphan_binding()
+        child = self.lcars / "missions/z-child"
+        child.mkdir()
+        (child / "state.json").write_text(json.dumps({
+            "id": "z-child", "parentMission": "m-order", "stage": "implement"}))
+        (child / "work-order.json").write_bytes(
+            (self.mission / "work-order.json").read_bytes())
+        driver = subprocess.Popen(["sleep", "30"])
+        try:
+            lock = child / "driver.lock"
+            lock.mkdir()
+            (lock / "pid").write_text(str(driver.pid))
+            proposal = self.home / "split.json"
+            proposal.write_text("[]")
+            correction = self.command(
+                "skills/lcars-run/run.sh", "correct-ticket", "--mission", "z-child",
+                "--ticket", "t-001", "--plan", proposal)
+            self.assertNotEqual(correction.returncode, 0, correction.stdout)
+            self.assertIn("a driver is running", correction.stdout)
+            before = self.migration_snapshot()
+            result = self.migrate_bindings("--apply", "--by", "Captain Test")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("a driver is running", result.stdout)
+            self.assertIn("z-child", result.stdout)
+            self.assertIn("pause", result.stdout)
+            self.assertEqual(self.migration_snapshot(), before)
+            self.assertIsNone(driver.poll(), "migration stopped the live driver")
+        finally:
+            driver.terminate()
+            driver.wait(timeout=5)
+
+    def test_migrate_bindings_succeeds_without_live_driver(self):
+        data, _ = self.orphan_binding()
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads((self.mission / "work-order.json").read_text()),
+                         data["workOrder"])
+        self.assertEqual(self.authority("bind").returncode, 0)
+
+    def printed_migration_commands(self):
+        refused = self.authority("bind")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("no permission inherited", refused.stdout)
+        commands = re.findall(r"`(lcars-ech migrate-bindings [^`]+)`", refused.stdout)
+        self.assertTrue(commands, refused.stdout)
+        return commands
+
+    def test_orphan_binding_refusal_names_migration(self):
+        self.orphan_binding()
+        before = self.migration_snapshot()
+        commands = self.printed_migration_commands()
+        self.assertTrue(any("--apply" not in command for command in commands), commands)
+        self.assertTrue(any("--apply" in command for command in commands), commands)
+        self.assertEqual(self.migration_snapshot(), before)
+
+    def test_orphan_binding_printed_migration_command_clears_lockup(self):
+        self.orphan_binding()
+        commands = self.printed_migration_commands()
+        prefix = self.home / "install"
+        path = str(prefix / "bin") + ":" + os.environ["PATH"]
+        installed = self.command("install.sh", LCARS_INSTALL_PREFIX=str(prefix), PATH=path)
+        self.assertEqual(installed.returncode, 0, installed.stdout)
+        command = next(command for command in commands if "--apply" in command)
+        script = self.home / "printed-migration"
+        script.write_text("#!/usr/bin/env bash\n" + command + "\n")
+        result = self.command(script, LCARS_INSTALL_PREFIX=str(prefix), PATH=path)
+        self.assertEqual(result.returncode, 0, command + "\n" + result.stdout)
+        self.assertEqual(self.authority("bind").returncode, 0)
+        self.assertEqual(self.authority(action="approve").returncode, 0)
 
     def test_migrate_bindings_refuses_other_grants_before_touching_any_binding(self):
         for difference in ({"id": "another-job"}, {"merge_policy": "wait"},
