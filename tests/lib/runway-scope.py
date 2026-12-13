@@ -382,6 +382,28 @@ test('fed runner passes', () => {
         self.assertNotIn("PCRC=0", output)
         self.assertIn("cross-package", output)
 
+    # Captain's ruling 2026-12-13. Shared test data and decision notes the REPO
+    # ROOT owns are not implementation and need no test that owns them — the root
+    # has no runner, so they could NEVER be covered and any ticket touching one was
+    # unbuildable however it was split. Seven tickets plus a Mission were stranded.
+    # The third case is the whole point: this is NOT a blanket root exemption.
+    def test_root_owned_notes_and_fixtures_need_no_test_owner(self):
+        self.prepare()
+        self.add_test()
+        write(self.repo / "docs/adr/0010-decision.md", "# a decision record\n")
+        write(self.repo / "fixtures/sample.csv", "date,amount\n2026-01-01,1\n")
+        write(self.repo / "fixtures/MANIFEST", "sample.csv\n")
+        output = self.committed_gate()
+        self.assertNotIn("not covered", output)
+        self.assertIn("PCRC=0", output)
+
+    def test_root_owned_SOURCE_is_still_charged(self):
+        self.prepare()
+        self.add_test()
+        write(self.repo / "scripts/build-everything.ts", "export const go = 1;\n")
+        output = self.committed_gate()
+        self.assertIn("not covered", output)
+
     def test_committed_single_package_surface_drift(self):
         self.prepare()
         self.plan[0]["relevantFiles"] = ["packages/a/value.js"]

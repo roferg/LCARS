@@ -87,6 +87,36 @@ def membership(root):
     return graph
 
 
+# Captain's ruling, 2026-12-13: shared test data and decision notes that the REPO
+# ROOT owns are not implementation and do not need a test that owns them.
+#
+# Why the rule existed and why it had to bend: the guard demands every changed
+# package root be covered by the ticket's approved tests. A file outside every
+# package.json directory is owned by ".", and a repo root with no test runner can
+# NEVER be covered — so any ticket that also refreshed a shared fixture or wrote a
+# decision record was unbuildable no matter how it was split. Measured three ways
+# on the captain's monorepo: generator + generated fixtures REFUSED, the same cut
+# without them PASSED, an ADR-only ticket proven by a real package test REFUSED.
+# Seven tickets plus a whole Mission were stranded on it.
+#
+# He was offered three ways out and chose the narrowest. This is deliberately NOT
+# a blanket root exemption: a root-owned SOURCE file is still charged, because
+# that is real code whose change nothing would be proving. Only non-code the root
+# owns is forgiven, and only at the root — inside a real package nothing changes.
+CODE_SUFFIXES = frozenset({
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rb", ".rs",
+    ".java", ".kt", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".php",
+    ".sh", ".bash", ".zsh", ".sql", ".vue", ".svelte",
+})
+
+
+def charged(path, package):
+    """Is this changed path one the approved tests must cover?"""
+    if package != ".":
+        return True                      # inside a real package: unchanged
+    return Path(path).suffix.lower() in CODE_SUFFIXES
+
+
 def owner(root, path):
     directory = (root / safe_path(path)).parent
     while directory != root:
@@ -161,7 +191,8 @@ def implementation_scope(root, paths, graph, mission, ticket, rollout,
 
     tested = {owner(root, path) for path in paths}
     changed_owners = {package for path in changed
-                      for package in (owner(root, path), previous_owner(path))}
+                      for package in (owner(root, path), previous_owner(path))
+                      if charged(path, package)}
     uncovered = changed_owners - tested
     if uncovered:
         raise Refusal("changed implementation package roots are not covered by "
