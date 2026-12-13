@@ -1043,6 +1043,62 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertNotIn("replan", result.stdout)
         self.assertEqual((self.state.read_bytes(), self.ap.read_bytes()), before)
 
+    # S411 shipped `park` with NO way out: lcars-brief/SKILL.md promised "retry the
+    # ticket explicitly" and no command did it, so within one work order a parked
+    # ticket was parked forever AND blocked later waves and Verify. Found by a
+    # delegate on live state with two real tickets stranded. These four cases are
+    # the contract for the cure, and the two refusals are what prove the release
+    # is a decision somebody owns rather than a silent escape hatch.
+    def ceiling_release(self, *args):
+        script = PRODUCT / "skills/lcars-run/ceiling-policy.py"
+        return subprocess.run([sys.executable, str(script), "release", *map(str, args)],
+                              capture_output=True, text=True)
+
+    def parked_mission(self, attempt=15):
+        home = self.home / f"rel{attempt}"
+        (home / "tickets" / "t-cap").mkdir(parents=True, exist_ok=True)
+        (home / "tickets" / "t-cap" / "ceiling.json").write_text(json.dumps({
+            "ts": 1, "policy": "park", "ticket": "t-cap", "attempt": attempt,
+            "owner": "main", "workOrderId": "wo-1", "reason": "worker crashed twice",
+            "detail": "parked"}))
+        (home / "decisions.json").write_text(json.dumps({"decisions": []}))
+        return home
+
+    def test_release_without_a_reason_is_refused(self):
+        mission = self.parked_mission()
+        result = self.ceiling_release(mission, "t-cap", "   ")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must carry a reason", result.stderr)
+        self.assertTrue((mission / "tickets/t-cap/ceiling.json").exists(),
+                        "a refused release must leave the park in place")
+
+    def test_release_of_an_unparked_ticket_is_refused(self):
+        mission = self.parked_mission()
+        result = self.ceiling_release(mission, "t-other", "cause repaired")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not parked", result.stderr)
+
+    def test_release_returns_the_ticket_and_records_who_and_why(self):
+        mission = self.parked_mission()
+        result = self.ceiling_release(mission, "t-cap", "the reporter bug is fixed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((mission / "tickets/t-cap/ceiling.json").exists(),
+                         "the ticket must return to its wave")
+        ledger = json.loads((mission / "decisions.json").read_text())["decisions"]
+        entry = [row for row in ledger if row.get("policy") == "release"]
+        self.assertEqual(len(entry), 1, "the release must be recorded, never silent")
+        self.assertEqual(entry[0]["attempt"], 15, "it must carry the attempt it was parked at")
+        self.assertEqual(entry[0]["owner"], "main")
+        self.assertIn("reporter bug", entry[0]["reason"])
+        self.assertIn("NOT marked green", entry[0]["detail"])
+
+    def test_release_twice_is_refused_rather_than_silently_repeated(self):
+        mission = self.parked_mission()
+        self.assertEqual(self.ceiling_release(mission, "t-cap", "first").returncode, 0)
+        again = self.ceiling_release(mission, "t-cap", "second")
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("is not parked", again.stderr)
+
     def test_replan_ceiling_policy_refuses_before_creating_a_job(self):
         fields = self.home / "fields.json"
         fields.write_text('{"merge_policy":"merge","ceiling_policy":"replan"}')

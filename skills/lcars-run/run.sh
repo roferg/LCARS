@@ -24484,6 +24484,22 @@ cmd_declare_rollout() {
     declare "$MISSION_DIR" "$PLAN" "$EV_DETAIL" || exit 1
 }
 
+# S411 shipped `park` with no way out. `lcars-brief/SKILL.md` told the captain to
+# "retry the ticket explicitly after repairing its cause" and NO command did that:
+# within one work order a parked ticket stayed parked forever, and because parked
+# work also blocks later waves and Verify, the whole Mission stranded. Found by a
+# delegate on live state with two real tickets parked and no way to resume them.
+# The release is recorded in the same append-only ledger as the park and does NOT
+# mark the ticket green — it returns it to its wave for the gates to judge again.
+cmd_release_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "${EV_DETAIL//[[:space:]]/}" ] || die "a release needs a reason — pass --detail <reason>. It is recorded beside the park, because releasing work a gate refused is a decision somebody owns."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    release "$MISSION_DIR" "$TICKET" "$EV_DETAIL" || exit 1
+}
+
 cmd_defer_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
@@ -28035,6 +28051,7 @@ case "$SUB" in
   implement-ticket) cmd_implement_ticket ;;
   declare-rollout)  cmd_declare_rollout ;;
   defer-ticket)     cmd_defer_ticket ;;
+  release-ticket)   cmd_release_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one
   # question). No --mission — research_agent_worker reaches no mission artifacts.

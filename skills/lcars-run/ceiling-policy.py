@@ -44,6 +44,44 @@ def parked(mission, ticket):
             and decision.get("workOrderId") == order["id"])
 
 
+def release(mission, ticket, reason):
+    """Undo a park so the ticket can be built again.
+
+    S411 shipped `park` with NO way out: `lcars-brief/SKILL.md` told the captain to
+    "retry the ticket explicitly after repairing its cause" and no command did that.
+    Within one work order a parked ticket was parked FOREVER, and since a parked
+    ticket also blocks later waves and Verify, that quietly stranded the Mission.
+    Found by delegate d8 on live state, with two real tickets parked and no way to
+    resume them.
+
+    The release is RECORDED, never silent: the decision is appended to the same
+    append-only ledger the park was, so the board and the standup show that someone
+    released it and why. It does NOT mark the ticket green — it only returns it to
+    the pending wave so the gates can judge it again on its merits.
+    """
+    if not reason.strip():
+        raise ValueError("a release must carry a reason; it is recorded beside the park")
+    path = mission / "tickets" / ticket / "ceiling.json"
+    if not path.exists():
+        raise ValueError(f"ticket {ticket} is not parked; nothing to release")
+    parked_decision = authority["read"](path)
+    decision = {"ts": time.time(), "policy": "release", "ticket": ticket,
+                "attempt": parked_decision.get("attempt"), "owner": "main",
+                "workOrderId": parked_decision.get("workOrderId"),
+                "reason": reason,
+                "detail": (f"release: ticket {ticket} returned to its wave after being "
+                           f"parked at attempt {parked_decision.get('attempt')}; "
+                           f"NOT marked green, the gates judge it again; reason: {reason}")}
+    with (mission / "ceiling-policy.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ledger_path = mission / "decisions.json"
+        ledger = authority["read"](ledger_path) if ledger_path.exists() else {"decisions": []}
+        ledger["decisions"].append(decision)
+        save(ledger_path, ledger)
+        path.unlink()
+    print("released")
+
+
 def apply(mission, ticket, attempt, reason):
     order = order_for(mission)
     policy = order["ceiling_policy"] if order else "ask"
@@ -76,6 +114,8 @@ if __name__ == "__main__":
             sys.exit(0 if parked(mission, ticket) else 1)
         elif action == "apply":
             apply(mission, ticket, int(sys.argv[4]), sys.argv[5])
+        elif action == "release":
+            release(mission, ticket, sys.argv[4])
         elif action == "validate":
             order_for(mission)
         else:

@@ -165,7 +165,9 @@ ticket-ceiling human gate; `park` drops the capped ticket from its wave so its
 siblings proceed, with the main ECH owning the unresolved ticket in the same
 Mission. Its decision records policy, ticket, lifetime attempt and reason for
 the board and standup. Unresolved parked work blocks later waves and Verify;
-retry the ticket explicitly after repairing its cause. It is not marked green,
+release it explicitly once you have repaired its cause, with
+`lcars run release-ticket --mission <id> --ticket <id> --detail "<why>"`. The
+release is recorded beside the park and does NOT mark the ticket green. It is not marked green,
 re-filed, or granted permission by another order.
 `replan` is a reserved policy value, refused at validation: **No per-ticket
 re-plan command exists.** Choose `ask` or `park`; no substitute is run.
