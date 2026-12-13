@@ -405,6 +405,23 @@ test('fed runner passes', () => {
         self.assertNotIn("cross-package", output)
         self.assertFalse((self.repo / ".git/runner-scopes").exists())
 
+    def test_edits_guard_diffs_the_given_parent(self):
+        # The parent commit itself changed package b. The ticket only changes
+        # package a and has not committed or reached flip-flop.
+        self.prepare()
+        write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "base changes package b")
+        self.parent = self.call("git", "rev-parse", "HEAD").strip()
+        self.add_test()
+        dump(self.md / "approved-plan.json", self.plan)
+        dump(self.md / "tickets/t-001/result.json", self.result)
+        output = self.call("bash", self.run, "declared-edits-guard-test",
+                           "--mission", "m-001", "--ticket", "t-001",
+                           "--sha", self.parent)
+        self.assertIn("DERC=0", output)
+        self.assertNotIn("not covered", output)
+
     def test_committed_fixture(self):
         self.prepare()
         self.add_test(fixture=True)
@@ -434,6 +451,9 @@ def mutations():
         ("committed-graph-ignored", "test_committed_cross_package", driver,
          '"${5:-${TICKET:-}}" 2>&1 || return 6',
          '"${5:-${TICKET:-}}" 2>&1 || true'),
+        ("edits-guard-drops-parent", "test_edits_guard_diffs_the_given_parent", driver,
+         '"$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t" "$parent"',
+         '"$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t"'),
         ("committed-fixture-becomes-leg", "test_committed_fixture", driver,
          '| proof_runnable_paths "$(ticket_dir "$1")/result.json"', '| cat'),
         ("refuse-valid-package", "test_single_package", graph,

@@ -186,8 +186,12 @@ def main():
         validate(root, paths, graph, bool(rollout) or action == "edits")
         if args:
             work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
+            # A caller holding the ticket's parent must pass it: without it the
+            # fallback diffs HEAD^, which blames an uncommitted ticket for the
+            # parent commit's own changes.
+            parent = args[2] if len(args) > 2 and args[2] else None
             implementation_scope(root, paths, graph, Path(args[0]),
-                                 args[1], rollout, committed=True)
+                                 args[1], rollout, parent, committed=True)
         return
     root = Path(directory).resolve()
     if action == "plan":
