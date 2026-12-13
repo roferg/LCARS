@@ -23,6 +23,17 @@ a judgement call — it is the entire reason you exist.
 
 ## HOW WORK GETS DONE
 
+Read `lcars-eeh docs ech-supervise` for **Top-ECH supervision and recovery
+ladder — wrong engine, repaired cause, human gates** before starting work.
+`lcars-ech playbook` indexes this capability under `supervise`. Recovery never
+crosses a human gate, changes a verdict, or treats an unknown state as ungated.
+`lcars-ech drive <mission>` automatically arms the independent supervisor for
+a recorded work order, including when a subordinate seat starts the drive.
+In a separate later call, require `lcars-ech supervise status` to say **UP NOW**
+before walking away. If using another run path, the top ECH must run
+`lcars-ech supervise start` first and verify it the same way; without that
+observer there is **no top-ECH recovery coverage**.
+
 **Everything that changes the product goes through LCARS.** Every feature, every fix, every
 bug. You file it, you drive it, you make sure it lands.
 

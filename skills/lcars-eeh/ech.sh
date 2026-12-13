@@ -1702,6 +1702,7 @@ PB_drive='## 5. Drive it — backgrounded, with a waiter that watches the proces
 PB_verify_gate='## 6. The Verify gate — Number One, then the live check'
 PB_land='## 7. Land it — approve, then the hygiene that always follows'
 PB_wait='## 8. Waiting, two missions at a time, and the crontab heartbeat'
+PB_supervise='## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates'
 PB_answer_pending='## 9. The interrupt budget — what actually reaches the captain'
 PB_done='## 10. Wrap-up — lead with the time the captain got back'
 
@@ -1760,6 +1761,7 @@ playbook_heading_verbatim() {
     verify-gate)    printf '%s' "$PB_verify_gate" ;;
     land)           printf '%s' "$PB_land" ;;
     wait)           printf '%s' "$PB_wait" ;;
+    supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
   esac
@@ -1772,7 +1774,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -5101,6 +5103,10 @@ cmd_drive() {
       die "drive: $used/$MAX_SLOTS parallel slots already in use across ALL seats; this drive is not queued. Use \`$SELF_CMD exec --await --limit 600\`: exit 0 observes a free slot, not a reservation; retry your own drive. Exit 124 ends the wait: send one \`$SELF_CMD beat $ECH_AS \"BLOCKED: parallel cap still full\"\` and hand it back to the main ECH, not another wait." 11
     fi
     die "drive: $used/$MAX_SLOTS parallel slots already in use — two missions at a time is the ceiling (three drove load to 170 and killed workers)." 11
+  fi
+  if [ -n "$(ap_j workOrder.id)" ]; then
+    LCARS_ECH_AS= LCARS_ECH_CALLER=main "$PY" "$SELF_DIR/ech-supervisor.py" \
+      --root "$LCARS_DIR" start || return $?
   fi
   mkdir -p "$APDIR"
   local log="$APDIR/drive-$m.log"

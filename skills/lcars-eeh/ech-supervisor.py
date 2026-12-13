@@ -168,12 +168,31 @@ def available(executable):
     return Path(executable).is_file() and os.access(executable, os.X_OK)
 
 
+def recovery_state(root, mission, allow_cap=False):
+    state = read(mission / "state.json")
+    record = snapshot(root)[mission.name]
+    pending_path = mission / "pending.json"
+    pending = read(pending_path) if pending_path.exists() else {}
+    cap = (allow_cap and state["stage"] == "implement"
+           and pending.get("stage") == "implement"
+           and pending.get("escalationType") == "cap")
+    if (state["stage"] not in {"research", "validate", "plan", "plan-review",
+                              "schedule", "implement"}
+            or any(state.get(flag, False) is not False
+                   for flag in ("prdPending", "paused"))
+            or type(state.get("awaitingHuman", False)) is not bool
+            or (state.get("awaitingHuman") and not cap)
+            or (record["gate"] != "none"
+                and not (cap and record["gate"].startswith("awaiting-human:")))
+            or (pending and not cap)
+            or (mission / "xo-stop").exists() or driver_pid(mission)):
+        raise ValueError("Mission not affirmatively ungated; captain required")
+    return state
+
+
 def launch_seat(root, job, delegate, children):
     seat, mission = target_mission(root, job, delegate)
-    state = read(mission / "state.json")
-    if (state["stage"] in {"verify", "done"} or state.get("awaitingHuman")
-            or state.get("paused") or (mission / "xo-stop").exists() or driver_pid(mission)):
-        raise ValueError("Mission is gated, paused, at verify or done; refusing to hire")
+    recovery_state(root, mission)
     engine, model = seat["engine"], seat["model"]
     if engine not in {"claude", "copilot"} or not isinstance(model, str) or not model.strip():
         raise ValueError("seat needs an explicit supported engine and model")
@@ -235,14 +254,12 @@ def recover(root, job, records, observed, children):
             if digest(park) != cause["parkDigest"]:
                 deferred = None, "Recorded park changed; its repaired cause is not proven"
                 continue
-            state = read(mission / "state.json")
-            pending_path = mission / "pending.json"
-            pending = read(pending_path) if pending_path.exists() else {}
-            if (state["stage"] != "implement" or state.get("paused")
-                    or (mission / "xo-stop").exists()
-                    or driver_pid(mission)
-                    or (state.get("awaitingHuman") and pending.get("escalationType") != "cap")
-                    or (pending and pending.get("escalationType") != "cap")):
+            try:
+                state = recovery_state(root, mission, allow_cap=True)
+            except ValueError as error:
+                deferred = None, str(error)
+                continue
+            if state["stage"] != "implement":
                 deferred = None, "Park sits behind a different gate; captain required"
                 continue
             key = digest([job["workOrder"]["id"], mid, path.parent.name,
@@ -273,10 +290,10 @@ def recover(root, job, records, observed, children):
         if job["delegates"][delegate].get("status") == "done" or not (directory / "OPEN").exists():
             continue
         seat, mission = target_mission(root, job, delegate)
-        if (records[mission.name]["gate"] != "none"
-                or records[mission.name]["stage"] in {"verify", "done"}
-                or driver_pid(mission)):
-            deferred = None, "Mission gated, at verify or done; no recovery hire permitted"
+        try:
+            recovery_state(root, mission)
+        except ValueError as error:
+            deferred = None, str(error)
             continue
         if (seat.get("engineSubstituted")
                 or seat.get("engineRecorded", seat["engine"]) != seat["engine"]):
@@ -368,6 +385,9 @@ def observe(root, args, journal, children):
         raise ValueError("work order has ended; recovery permission expired")
     records = snapshot(root)
     if records and all(row["stage"] == "done" for row in records.values()):
+        escalate(root, journal, digest([job["workOrder"]["id"], "complete"]),
+                 "Work complete: every in-scope Mission is Done; no recovery permitted.",
+                 {"missions": records})
         return
     current = digest(records)
     now = time.time()

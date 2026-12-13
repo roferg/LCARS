@@ -6,6 +6,11 @@ file owns **the loop** (implementor → fresh tester → fix rounds → teardown
 commit → readout). This file owns **the sizing judgement** that happens before
 the loop starts, and the contract a delegate is handed.
 
+**Top-ECH supervision and recovery ladder — wrong engine, repaired cause,
+human gates:** read `lcars-eeh docs ech-supervise` before starting seats. This
+is the independent observer of the top ECH, not the Mission watcher; only its
+closed, bounded ladder may recover a seat or repaired park.
+
 **Where this file comes from.** It was written on 2026-11-11 (S350) because the
 rules in it had never been written down anywhere. `HOLOGRAM-COMMAND-MODE.md` was
 1,507 lines and the words *sub-agent*, *spawn* and *delegate* appeared in it

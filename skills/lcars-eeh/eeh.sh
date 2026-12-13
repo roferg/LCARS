@@ -136,6 +136,7 @@ ech-drive	## 4a. Drive through the HUMAN interfaces — never hand-step the stag
 ech-verify	## 6. The Verify gate — Number One, then the live check
 ech-land	## 7. Land it — approve, then the hygiene that always follows
 ech-wait	## 8. Waiting, two missions at a time, and the crontab heartbeat
+ech-supervise	## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates
 ech-report	## 9. The interrupt budget — what actually reaches the captain
 HCM_PARTS
   }

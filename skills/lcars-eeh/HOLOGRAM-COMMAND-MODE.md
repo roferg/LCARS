@@ -1457,9 +1457,24 @@ only its recorded pid and confirms termination before reporting success, leaving
 the heartbeat and drivers alone. If termination cannot be confirmed, it reports
 the failure and retains the recorded pid.
 
-### The top ECH also needs an independent observer
+Why a crontab line and not the host harness's own cron tool: LCARS ships to
+people who are not inside Claude Code, so a harness-only tool cannot be this
+mode's heartbeat — on their machine it does not exist. A crontab line is on
+every POSIX box, it outlives the session, and the captain can read and delete it
+himself. Remove it when the run ends.
 
-Before walking away, run `lcars-ech supervise start`. In a **separate later
+---
+
+## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates
+
+Reach this ladder with `lcars-eeh docs ech-supervise`; `lcars-ech playbook`
+indexes it under `supervise`.
+
+`lcars-ech drive <mission>` automatically arms this observer when the run has
+a recorded work order, including a drive started by a subordinate seat. A
+launch failure stops the drive rather than silently leaving it uncovered.
+For other run paths, the top ECH must run `lcars-ech supervise start` before
+starting work. In a **separate later
 call**, require `lcars-ech supervise status` to say **UP NOW**. This is separate
 from the Mission watcher above: it stays awake at gates, observes the TOP ECH,
 and does not need another ECH turn to act. Without it there is **no top-ECH
@@ -1501,7 +1516,10 @@ the attempt is appended to `decisions.jsonl` **before** the action.
    While the executable is absent, register the observation using
    `supervise blocked --mission <id> --ticket <id> --executable <path>`.
    Registration binds the whole park record; any subsequent change refuses.
-   A non-cap gate is never cleared. Release returns work to its wave, **not green**.
+   Recovery requires an affirmatively ungated, recognized Mission state; only
+   the matching Implement cap park may be released. A PRD gate, any other
+   human gate, or an unknown state escalates without recovery. Release returns
+   work to its wave, **not green**.
 
 These are deliberately narrow evidence types, not permission to run arbitrary
 "repair probes". A genuine test failure, LCARS bug, missing diagnosis, legacy
@@ -1511,12 +1529,6 @@ The observer cannot change a verdict, edit a plan, waive a gate or patch LCARS.
 Its append-only intent/result/escalation entries carry the rung, action, reason
 and observations. Read them in the board's activity feed, the standup's decisions,
 or `.git/lcars/decisions.jsonl`; logs alone are not the recovery record.
-
-Why a crontab line and not the host harness's own cron tool: LCARS ships to
-people who are not inside Claude Code, so a harness-only tool cannot be this
-mode's heartbeat — on their machine it does not exist. A crontab line is on
-every POSIX box, it outlives the session, and the captain can read and delete it
-himself. Remove it when the run ends.
 
 ---
 

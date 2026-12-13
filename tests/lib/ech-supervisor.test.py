@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -52,7 +53,8 @@ class Supervisor(unittest.TestCase):
         self.env = dict(os.environ, LCARS_ECH_CWD=str(self.repo),
                         LCARS_NOTIFY=str(self.hook), LCARS_ECH_AS="",
                         LCARS_ECH_CALLER="", LCARS_VERSION_CHECK="0",
-                        PYTHONDONTWRITEBYTECODE="1")
+                        PYTHONDONTWRITEBYTECODE="1",
+                        LCARS_RUN_BIN=str(PRODUCT / "skills/lcars-run/run.sh"))
         self.processes = []
         self.addCleanup(self.stop)
 
@@ -122,6 +124,73 @@ class Supervisor(unittest.TestCase):
     def repair(self, executable):
         executable.write_text("#!/bin/sh\nexit 0\n")
         executable.chmod(0o755)
+
+    def install(self):
+        prefix = self.repo / "installed"
+        result = self.call(["bash", str(PRODUCT / "install.sh")],
+                           env=dict(self.env, LCARS_INSTALL_PREFIX=str(prefix),
+                                    LCARS_COPILOT_BIN="s416-no-cli",
+                                    PATH=str(prefix / "bin") + os.pathsep + self.env["PATH"]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return prefix
+
+    def docs(self, prefix, name, *args):
+        result = self.call(["bash", str(prefix / "claude-skills/lcars-eeh/eeh.sh"),
+                            "docs", *args, name], env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_installed_agent_and_indexes_resolve_to_recovery_ladder(self):
+        prefix = self.install()
+        agent = (prefix / "claude-agents/ech.md").read_text()
+        self.assertIn("lcars-eeh docs ech-supervise", agent)
+        ladder = self.docs(prefix, "ech-supervise")
+        self.assertIn("wrong engine", ladder.lower())
+        self.assertIn("supervise blocked", ladder)
+        for name in ("delegation", "orchestration"):
+            document = self.docs(prefix, name)
+            self.assertIn("lcars-eeh docs ech-supervise", document)
+        headings = [line for line in ladder.splitlines() if line.startswith("## ")]
+        table = self.ech("playbook")
+        self.assertEqual(table.returncode, 0, table.stderr)
+        rows = dict(line.split("\t", 1) for line in table.stdout.splitlines())
+        self.assertIn("supervise", rows)
+        self.assertIn(rows["supervise"], headings)
+        whole = self.docs(prefix, "ech")
+        for heading in rows.values():
+            self.assertIn(heading, whole.splitlines())
+            part = self.docs(prefix, heading, "--part-of").strip()
+            self.assertIn(heading, self.docs(prefix, part).splitlines())
+        for name in set(re.findall(r"lcars-eeh docs ([a-z-]+)", agent)):
+            self.assertTrue(self.docs(prefix, name).strip())
+
+    def test_cold_drive_automatically_starts_responsive_supervision(self):
+        prefix = self.install()
+        self.seat()
+        (self.mission / "prd.md").write_text("# Supervisor proof\n")
+        run = self.repo / "run"
+        run.write_text("#!/bin/sh\nexit 0\n")
+        run.chmod(0o755)
+        self.env.update(LCARS_ECH_AS="d1", LCARS_RUN_BIN=str(run))
+        self.addCleanup(lambda: self.call(
+            ["bash", str(prefix / "claude-skills/lcars-eeh/ech.sh"), "supervise", "stop"],
+            env=dict(self.env, LCARS_ECH_AS="", LCARS_ECH_CALLER="")))
+        self.assertFalse((self.root / "ech-supervisor-owner.json").exists())
+        result = self.call(
+            ["bash", str(prefix / "claude-skills/lcars-eeh/ech.sh"), "drive", "m-416"],
+            env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        time.sleep(0.8)
+        status = self.call(
+            ["bash", str(prefix / "claude-skills/lcars-eeh/ech.sh"), "supervise", "status"],
+            env=dict(self.env, LCARS_ECH_AS="", LCARS_ECH_CALLER=""))
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn("UP NOW", status.stdout)
+        journal = json.loads((self.root / "ech-supervisor.json").read_text())
+        checked = journal["checkedAt"]
+        time.sleep(5.2)
+        self.assertGreater(json.loads((self.root / "ech-supervisor.json").read_text())["checkedAt"],
+                           checked)
 
     def test_repaired_seat_restarts_once_unattended_and_keeps_verdict(self):
         self.seat()
@@ -215,6 +284,52 @@ class Supervisor(unittest.TestCase):
         self.assertEqual([row["policy"] for row in releases], ["release"])
         self.assertTrue(any(row.get("rung") == 3 and row["what"] == "ech-recovery"
                             for row in self.records()))
+
+    def test_prd_gate_refuses_repaired_park_and_preserves_artifacts(self):
+        ticket, executable = self.park()
+        self.state.update(awaitingHuman=False, prdPending=True)
+        self.save_state()
+        (self.mission / "approved-plan.json").write_text('[{"id":"t-park"}]\n')
+        registered = self.ech("supervise", "blocked", "--mission", "m-416",
+                              "--ticket", "t-park", "--executable", executable)
+        self.assertEqual(registered.returncode, 0, registered.stdout + registered.stderr)
+        protected = [ticket / "ceiling.json", ticket / "result.json",
+                     self.mission / "state.json", self.mission / "pending.json",
+                     self.mission / "approved-plan.json"]
+        before = {path: path.read_bytes() for path in protected}
+        self.start()
+        self.repair(executable)
+        time.sleep(1.3)
+        self.assertEqual({path: path.read_bytes() for path in protected}, before)
+        rows = self.records()
+        self.assertFalse(any(row["what"] == "ech-recovery" for row in rows))
+        escalations = [row for row in rows if row["what"] == "ech-escalation"]
+        self.assertEqual(len(escalations), 1)
+        self.assertEqual(escalations[0]["observed"]["missions"]["m-416"]["gate"],
+                         "PRD required")
+
+    def test_unknown_stage_refuses_repaired_seat(self):
+        self.seat()
+        executable = self.missing_cause("--delegate", "d1")
+        self.state["stage"] = "unrecognized-stage"
+        self.save_state()
+        self.start()
+        self.repair(executable)
+        time.sleep(1.3)
+        self.assertFalse(self.engine_calls.exists())
+        self.assertFalse(any(row["what"] == "ech-recovery" for row in self.records()))
+        self.assertTrue(any(row["what"] == "ech-escalation" for row in self.records()))
+
+    def test_done_only_mission_reports_completion_without_recovery(self):
+        self.state["stage"] = "done"
+        self.save_state()
+        self.start()
+        time.sleep(1.2)
+        escalations = [row for row in self.records() if row["what"] == "ech-escalation"]
+        self.assertEqual(len(escalations), 1)
+        self.assertIn("complete", escalations[0]["why"].lower())
+        self.assertFalse(any(row["what"] == "ech-recovery" for row in self.records()))
+        self.assertEqual(len(self.notifications.read_text().splitlines()), 1)
 
     def test_looping_top_beats_are_not_forward_progress(self):
         beat = self.ech("beat", "main", "rechecking the same gate")

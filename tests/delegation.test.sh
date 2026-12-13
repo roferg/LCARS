@@ -4734,8 +4734,40 @@ reason = 'a beat without a step proves you are alive, not that you are getting a
 assert s.count(reason) == 1 and reason in section
 assert 'LCARS_ECH_STEP_STALL_BEATS' in section and '--step K/N' in section
 PY"
+  # Keep this legacy ID: S416 changes supervision discovery, not the motion
+  # rule. Every line outside that named surface remains locked to the baseline.
   check "S354/10 ORCHESTRATION.md and HCM are UNTOUCHED" \
-    "git -C '$REPO_ROOT' diff --exit-code HEAD -- skills/lcars-eeh/ORCHESTRATION.md skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md"
+    "python3 - '$REPO_ROOT' <<'PY'
+from pathlib import Path
+import subprocess, sys
+root = Path(sys.argv[1])
+def baseline(path):
+    return subprocess.check_output(['git', '-C', str(root), 'show', '1d00924:' + path], text=True)
+path = 'skills/lcars-eeh/ORCHESTRATION.md'
+pointer = '''**Top-ECH supervision and recovery ladder — wrong engine, repaired cause,
+human gates:** read \`lcars-eeh docs ech-supervise\` before starting a run.
+The independent top-ECH observer is distinct from the Mission watcher and
+never crosses a human gate or changes a verdict.
+
+'''
+current = (root / path).read_text()
+assert current.count(pointer) == 1
+assert current.replace(pointer, '') == baseline(path)
+path = 'skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md'
+old, current = baseline(path), (root / path).read_text()
+def outside(text, heading):
+    before, rest = text.split(heading, 1)
+    section, after = rest.split('\n---\n', 1)
+    cron = '''Why a crontab line and not the host harness's own cron tool: LCARS ships to
+people who are not inside Claude Code, so a harness-only tool cannot be this
+mode's heartbeat — on their machine it does not exist. A crontab line is on
+every POSIX box, it outlives the session, and the captain can read and delete it
+himself. Remove it when the run ends.'''
+    return [line for line in (before + after).replace(cron, '').splitlines()
+            if line.strip() and line != '---']
+assert outside(old, '### The top ECH also needs an independent observer') == outside(
+    current, '## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates')
+PY"
 fi
 
 if s354_case 11; then

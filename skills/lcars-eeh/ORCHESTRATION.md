@@ -4,6 +4,11 @@ This is the **one** statement of the orchestration loop: implementor (TDD) →
 a fresh tester at the declared proof surface → fix rounds with a regression
 guard → teardown → commit → readout.
 
+**Top-ECH supervision and recovery ladder — wrong engine, repaired cause,
+human gates:** read `lcars-eeh docs ech-supervise` before starting a run.
+The independent top-ECH observer is distinct from the Mission watcher and
+never crosses a human gate or changes a verdict.
+
 **Where these rules come from.** They were written on 2026-08-02 after the S163
 post-mortem (`lcars-dev/s163-post-mortem.md`) and a review of every session from
 S140 on, and were extracted into this shared file on 2026-09-11 (S197) because
