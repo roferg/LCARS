@@ -79,7 +79,37 @@ def release(mission, ticket, reason):
         ledger["decisions"].append(decision)
         save(ledger_path, ledger)
         path.unlink()
+        clear_cap_gate(mission)
     print("released")
+
+
+def clear_cap_gate(mission):
+    """Take down the cap gate once nothing is parked behind it.
+
+    Found by delegate d8 within an hour of `release-ticket` shipping: releasing the
+    park removed `ceiling.json` but left the `cap` escalation standing in
+    pending.json, so the very next drive stopped again on a question about a ticket
+    that was no longer parked. The release looked like it worked and the run went
+    nowhere — which is the stall this round exists to kill, reintroduced by its own
+    cure.
+
+    Deliberately conservative. It clears ONLY an escalation whose type is `cap`,
+    and only when NO ticket is still parked. Another parked ticket means the gate is
+    still telling the truth, and a different escalation is not this function's
+    business — a release must not silently answer a question somebody else asked.
+    """
+    if any((mission / "tickets").glob("*/ceiling.json")):
+        return
+    pending = mission / "pending.json"
+    if pending.is_file() and authority["read"](pending).get("escalationType") == "cap":
+        pending.unlink()
+    state_path = mission / "state.json"
+    if state_path.is_file():
+        state = authority["read"](state_path)
+        if state.get("awaitingHuman"):
+            state["awaitingHuman"] = False
+            state.pop("humanWaitStartedAt", None)
+            save(state_path, state)
 
 
 def apply(mission, ticket, attempt, reason):

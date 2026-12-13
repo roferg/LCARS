@@ -1099,6 +1099,48 @@ with open(os.environ["WORKER_LOG"], "a") as f:
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("is not parked", again.stderr)
 
+    # Found by a delegate within an hour of release-ticket shipping: the release
+    # removed the park but left the `cap` escalation standing, so the next drive
+    # stopped again on a question about a ticket that was no longer parked. These
+    # three cases are the contract: clear it when nothing is parked, LEAVE it when
+    # something still is, and never touch an escalation somebody else raised.
+    def cap_gate(self, mission, ticket="t-cap", escalation="cap"):
+        (mission / "pending.json").write_text(json.dumps(
+            {"stage": "implement", "escalationType": escalation,
+             "questions": [f"  Dropped ticket(s): {ticket}"]}))
+        (mission / "state.json").write_text(json.dumps(
+            {"stage": "implement", "awaitingHuman": True, "humanWaitStartedAt": 1}))
+
+    def test_release_takes_down_the_cap_gate_when_nothing_is_parked(self):
+        mission = self.parked_mission(attempt=21)
+        self.cap_gate(mission)
+        self.assertEqual(self.ceiling_release(mission, "t-cap", "cause repaired").returncode, 0)
+        self.assertFalse((mission / "pending.json").exists(),
+                         "a stale cap gate stops the very next drive")
+        state = json.loads((mission / "state.json").read_text())
+        self.assertFalse(state["awaitingHuman"])
+        self.assertNotIn("humanWaitStartedAt", state)
+
+    def test_release_leaves_the_cap_gate_up_while_another_ticket_is_parked(self):
+        mission = self.parked_mission(attempt=22)
+        other = mission / "tickets" / "t-two"
+        other.mkdir(parents=True)
+        (other / "ceiling.json").write_text(json.dumps(
+            {"policy": "park", "ticket": "t-two", "attempt": 4, "owner": "main",
+             "workOrderId": "wo-1", "reason": "still stuck"}))
+        self.cap_gate(mission)
+        self.assertEqual(self.ceiling_release(mission, "t-cap", "cause repaired").returncode, 0)
+        self.assertTrue((mission / "pending.json").exists(),
+                        "the gate is still telling the truth while t-two is parked")
+        self.assertTrue(json.loads((mission / "state.json").read_text())["awaitingHuman"])
+
+    def test_release_never_answers_an_escalation_it_did_not_raise(self):
+        mission = self.parked_mission(attempt=23)
+        self.cap_gate(mission, escalation="scope-change")
+        self.assertEqual(self.ceiling_release(mission, "t-cap", "cause repaired").returncode, 0)
+        self.assertTrue((mission / "pending.json").exists(),
+                        "a scope-change question belongs to somebody else")
+
     def test_replan_ceiling_policy_refuses_before_creating_a_job(self):
         fields = self.home / "fields.json"
         fields.write_text('{"merge_policy":"merge","ceiling_policy":"replan"}')
