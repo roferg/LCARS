@@ -102,6 +102,18 @@ Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is 
   cause-preserving recovery contract, not a reset through this unstarted-only
   split.
 
+### S415: the captain can explicitly migrate orphaned work-order bindings
+
+- `lcars-ech migrate-bindings --field ceiling_policy` previews the declared
+  value and every existing scoped binding it would change. Applying requires
+  `--apply --by "<operator>"`; driving and repair never migrate implicitly.
+- Only an absent field on an otherwise identical live grant may be filled.
+  Different ids, other grant drift, existing choices and undeclared permissions
+  refuse before any binding is changed.
+- The append-only decision ledger retains attributed, timestamped old/new
+  migration intent. Atomic binding writes can resume after an I/O interruption
+  without duplicating that record; a completed rerun is a byte-identical no-op.
+
 ## 2026.12.8 — 2026-12-05
 
 ### S394: an abandoned drive resumes, or its stall reaches the captain

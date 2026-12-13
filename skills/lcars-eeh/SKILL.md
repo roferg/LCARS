@@ -50,6 +50,34 @@ delete branches, close issues/PRs, merge, or decide how to re-file the work.
 hiding healthy queue entries. Inspect and repair the named state record, or
 escalate it; UNKNOWN is not an empty queue or permission to land.
 
+### Explicit migration of pre-ceiling-policy bindings
+
+If a current work order declares `ceiling_policy` but its older Mission
+bindings do not, normal gates still refuse with "Mission belongs to a different
+work order; no permission inherited". Neither driving nor repair silently
+adopts the permission. Stop the job's drivers before migrating.
+
+Run `lcars-ech migrate-bindings --field ceiling_policy` to preview the field,
+the order's declared value, and every existing scoped binding it would touch
+(including descendants). After reviewing that list, explicitly invoke
+`lcars-ech migrate-bindings --field ceiling_policy --apply --by "<operator>"`.
+This is a main-seat/operator command, not a delegated seat's repair.
+
+Only an **absent** `ceiling_policy` may be filled. Every other grant field,
+including the id, must match the current live order exactly. Existing choices
+(even null or malformed ones), undeclared values, expired orders and other
+fields are refused; this command neither mints a grant nor edits the order.
+Unbound and out-of-scope Missions are not adopted.
+
+The append-only `.git/lcars/decisions.jsonl` records the operator, timestamp,
+work-order id, field, binding paths and full old/new grants as durable migration
+intent **before** binding writes. Each binding is replaced atomically. An I/O
+interruption may leave a partially applied migration; retry the same explicit
+command to finish its remaining bindings without duplicating that intent.
+An already completed migration changes and records nothing. A busy order
+refuses without stealing its writer lock; damaged ledgers must be restored
+before applying.
+
 The brief opens by announcing itself as the Emergency Engineering Hologram.
 `LCARS_EEH_QUIET=1` turns that one line off (and `LCARS_ECH_QUIET=1` does the
 same for the ECH's); every other value, including `0`, leaves it on.

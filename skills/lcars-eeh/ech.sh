@@ -188,6 +188,9 @@ usage() {
                        archive intact under .git/lcars/archived-missions and release
                        only this Mission's chunk claim; never delete or merge
   retire --list        enumerate canonical and legacy retired Missions, with reasons
+  migrate-bindings --field ceiling_policy [--apply --by "<operator>"]
+                       preview every orphaned binding and the order's declared value;
+                       explicitly fill ABSENT ceiling_policy only, never overwrite
   usage <read|gate|config|help> [options]
                        the product Claude allowance reader, from any cwd;
                        gate exits 0 GO / 2 HOLD / 3 ASK / 4 UNKNOWN / 64 bad input
@@ -11878,6 +11881,7 @@ case "$SUB" in
 esac
 case "$SUB" in
   init)        cmd_init "$@" ;;
+  migrate-bindings) "$PY" "$SELF_DIR/work-order.py" migrate-bindings "$APJSON" "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
   landing)     cmd_landing "$@" ;;

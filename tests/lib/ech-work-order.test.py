@@ -303,6 +303,172 @@ PY
         (self.mission / "work-order.json").write_text(json.dumps(data["workOrder"]))
         return data
 
+    def orphan_binding(self):
+        data = self.order("merge")
+        old = dict(data["workOrder"])
+        del old["ceiling_policy"]
+        (self.mission / "work-order.json").write_text(json.dumps(old))
+        return data, old
+
+    def migrate_bindings(self, *args, **env):
+        return self.command("skills/lcars-eeh/ech.sh", "migrate-bindings",
+                            "--field", "ceiling_policy", *args, **env)
+
+    def test_migrate_bindings_previews_explicit_fill_records_and_is_idempotent(self):
+        data, old = self.orphan_binding()
+        binding = self.mission / "work-order.json"
+        ledger = self.lcars / "decisions.jsonl"
+        ledger.write_text('{"event":"existing decision","ts":1}\n')
+        before = self.ap.read_bytes(), self.state.read_bytes(), binding.read_bytes()
+        preview = self.migrate_bindings()
+        self.assertEqual(preview.returncode, 0, preview.stdout)
+        self.assertIn("ceiling_policy", preview.stdout)
+        self.assertIn('"ask"', preview.stdout)
+        self.assertIn("missions/m-order/work-order.json", preview.stdout)
+        self.assertIn("<absent>", preview.stdout)
+        self.assertEqual((self.ap.read_bytes(), self.state.read_bytes(),
+                          binding.read_bytes()), before)
+        self.assertEqual(ledger.read_text(), '{"event":"existing decision","ts":1}\n')
+        self.assertNotEqual(self.authority("bind").returncode, 0)
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertLess(result.stdout.index("<absent>"), result.stdout.index("Migrated"))
+        self.assertEqual(json.loads(binding.read_text()), data["workOrder"])
+        self.assertEqual((self.ap.read_bytes(), self.state.read_bytes()), before[:2])
+        self.assertEqual(self.authority("bind").returncode, 0)
+        self.assertEqual(self.authority(action="approve").returncode, 0)
+        rows = ledger.read_text().splitlines()
+        self.assertEqual(rows[0], '{"event":"existing decision","ts":1}')
+        self.assertEqual(len(rows), 2)
+        event = json.loads(rows[1])
+        self.assertEqual(event["event"], "work-order-bindings-migration")
+        self.assertEqual(event["by"], "Captain Test")
+        self.assertIsInstance(event["ts"], int)
+        self.assertGreater(event["ts"], 0)
+        self.assertEqual(event["workOrder"], "job-one")
+        self.assertEqual(event["field"], "ceiling_policy")
+        self.assertEqual(event["bindings"], [{
+            "path": "missions/m-order/work-order.json",
+            "old": old, "new": data["workOrder"],
+        }])
+        after = binding.read_bytes(), ledger.read_bytes()
+        again = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertIn("No bindings need migration", again.stdout)
+        self.assertEqual((binding.read_bytes(), ledger.read_bytes()), after)
+
+    def migration_snapshot(self):
+        return {str(path.relative_to(self.lcars)): path.read_bytes()
+                for path in self.lcars.rglob("*") if path.is_file()}
+
+    def test_migrate_bindings_refuses_other_grants_before_touching_any_binding(self):
+        for difference in ({"id": "another-job"}, {"merge_policy": "wait"},
+                           {"extra": "not the same grant"}, {"endedAt": 123}):
+            with self.subTest(difference=difference):
+                data, old = self.orphan_binding()
+                child = self.lcars / "missions/z-child"
+                child.mkdir(exist_ok=True)
+                (child / "state.json").write_text(json.dumps({
+                    "id": "z-child", "parentMission": "m-order", "stage": "verify"}))
+                (child / "work-order.json").write_text(json.dumps(old | difference))
+                before = self.migration_snapshot()
+                for args in ((), ("--apply", "--by", "Captain Test")):
+                    result = self.migrate_bindings(*args)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("not otherwise the same grant", result.stdout)
+                    self.assertIn("z-child", result.stdout)
+                    self.assertEqual(self.migration_snapshot(), before)
+
+    def test_migrate_bindings_never_overwrites_an_existing_permission(self):
+        for value in ("park", None, "", False, [], {"policy": "ask"}):
+            with self.subTest(value=value):
+                data, old = self.orphan_binding()
+                old["ceiling_policy"] = value
+                (self.mission / "work-order.json").write_text(json.dumps(old))
+                before = self.migration_snapshot()
+                result = self.migrate_bindings("--apply", "--by", "Captain Test")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("ceiling_policy already exists", result.stdout)
+                self.assertIn("will not overwrite", result.stdout)
+                self.assertEqual(self.migration_snapshot(), before)
+
+    def test_migrate_bindings_refuses_undeclared_or_nonpermission_fields(self):
+        self.orphan_binding()
+        for field in ("undeclared_policy", "id", "schema", "merge_policy"):
+            with self.subTest(field=field):
+                before = self.migration_snapshot()
+                result = self.command("skills/lcars-eeh/ech.sh", "migrate-bindings",
+                                      "--field", field, "--apply", "--by", "Captain Test")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("only ceiling_policy", result.stdout)
+                self.assertEqual(self.migration_snapshot(), before)
+        data = json.loads(self.ap.read_text())
+        del data["workOrder"]["ceiling_policy"]
+        self.ap.write_text(json.dumps(data))
+        before = self.migration_snapshot()
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("not declared on the work order", result.stdout)
+        self.assertEqual(self.migration_snapshot(), before)
+
+    def test_migrate_bindings_apply_requires_named_operator(self):
+        for args in (("--apply",), ("--apply", "--by", ""),
+                     ("--apply", "--by", " \t")):
+            with self.subTest(args=args):
+                self.orphan_binding()
+                before = self.migration_snapshot()
+                result = self.migrate_bindings(*args)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("--by <operator>", result.stdout)
+                self.assertEqual(self.migration_snapshot(), before)
+
+    def test_migrate_bindings_interrupted_apply_resumes_without_duplicate_ledger(self):
+        data, old = self.orphan_binding()
+        child = self.lcars / "missions/z-child"
+        child.mkdir()
+        (child / "state.json").write_text(json.dumps({
+            "id": "z-child", "parentMission": "m-order", "stage": "verify"}))
+        binding = child / "work-order.json"
+        binding.write_text(json.dumps(old))
+        # A real filesystem failure after the first binding, not a private mock.
+        binding.chmod(0o444)
+        child.chmod(0o555)
+        try:
+            result = self.migrate_bindings("--apply", "--by", "Captain Test")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Permission denied", result.stdout)
+            self.assertEqual(json.loads(binding.read_text()), old)
+        finally:
+            child.chmod(0o755)
+            binding.chmod(0o644)
+        ledger = self.lcars / "decisions.jsonl"
+        authorized = ledger.read_bytes()
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(binding.read_text()), data["workOrder"])
+        self.assertEqual(ledger.read_bytes(), authorized)
+        self.assertEqual(len(authorized.splitlines()), 1)
+
+    def test_migrate_bindings_refuses_busy_order_without_stealing_its_lock(self):
+        self.orphan_binding()
+        lock = self.lcars / "autopilot.json.lock"
+        lock.mkdir()
+        (lock / "owner").write_text("another operator\n")
+        before = self.migration_snapshot()
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("work order is busy", result.stdout)
+        self.assertEqual(self.migration_snapshot(), before)
+
+    def test_migrate_bindings_refuses_unterminated_ledger_before_writing(self):
+        self.orphan_binding()
+        (self.lcars / "decisions.jsonl").write_text('{"event":"saved without newline"}')
+        before = self.migration_snapshot()
+        result = self.migrate_bindings("--apply", "--by", "Captain Test")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("decisions.jsonl must end with a newline", result.stdout)
+        self.assertEqual(self.migration_snapshot(), before)
+
     def authority(self, mode="check", action="drive"):
         wrapper = self.home / "authority"
         wrapper.write_text("""#!/usr/bin/env bash

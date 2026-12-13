@@ -1,8 +1,10 @@
 """The job's permission, never a repo preference or an inferred prose grant."""
+import argparse
 import json
 import os
 from pathlib import Path
 import sys
+import time
 
 
 WORK_ORDER_SCHEMA = "lcars-work-order-v1"
@@ -36,6 +38,94 @@ def validate_ceiling_policy(order):
         raise ValueError("ceiling_policy replan is unavailable: No per-ticket re-plan "
                          "command exists. Choose ceiling_policy: ask or park.")
     return policy
+
+
+def migrate_bindings(path, field, apply, operator):
+    if apply and (not operator or not operator.strip()):
+        raise ValueError("migration --apply requires --by <operator>; "
+                         "name who explicitly authorized this migration")
+    if field != "ceiling_policy":
+        raise ValueError("migration supports only ceiling_policy; identity, schema "
+                         "and other permission fields cannot be migrated")
+    declared = read(path).get("workOrder")
+    if not isinstance(declared, dict) or field not in declared:
+        raise ValueError(f"{field} is not declared on the work order; "
+                         "no permission is defaulted")
+    record, order = recorded_order(path)
+    scope = recorded_scope(record)
+    roots = {value["id"] for key, value in (record.get("missions") or {}).items()
+             if key in scope and isinstance(value, dict)
+             and isinstance(value.get("id"), str)}
+    changes = []
+    for binding in sorted((path.parent / "missions").glob("*/work-order.json")):
+        if not in_mission_tree(binding.parent, roots):
+            continue
+        bound = read(binding)
+        if bound == order:
+            continue
+        if ({key: value for key, value in bound.items() if key != field}
+                != {key: value for key, value in order.items() if key != field}):
+            raise ValueError(f"{binding}: not otherwise the same grant; "
+                             "no bindings were changed")
+        if field in bound:
+            raise ValueError(f"{binding}: {field} already exists; will not overwrite "
+                             "an existing permission. No bindings were changed")
+        updated = dict(bound)
+        updated[field] = order[field]
+        changes.append({"path": str(binding.relative_to(path.parent)),
+                        "old": bound, "new": updated})
+    if not changes:
+        print("No bindings need migration.")
+        return
+    print(f"Work order {order['id']}: fill {field} = {json.dumps(order[field])}",
+          flush=True)
+    for change in changes:
+        print(f"  {change['path']}: <absent> -> {json.dumps(order[field])}",
+              flush=True)
+    if not apply:
+        print("Preview only; nothing changed. Re-run with --apply --by <operator>.")
+        return
+    event = {"event": "work-order-bindings-migration", "ts": int(time.time()),
+             "by": operator, "workOrder": order["id"], "field": field,
+             "bindings": changes}
+    ledger = path.parent / "decisions.jsonl"
+    previous = []
+    if ledger.exists():
+        source = ledger.read_text()
+        if source and not source.endswith("\n"):
+            raise ValueError("decisions.jsonl must end with a newline; restore the "
+                             "ledger before retrying. No bindings were changed")
+        previous = [json.loads(line) for line in source.splitlines()]
+    # The append is the operator's durable intent, before any binding changes.
+    # A retry after an I/O failure reuses it for the unfinished subset.
+    recorded = any(
+        isinstance(entry, dict)
+        and entry.get("event") == event["event"]
+        and entry.get("workOrder") == order["id"]
+        and entry.get("field") == field
+        and isinstance(entry.get("bindings"), list)
+        and all(change in entry["bindings"] for change in changes)
+        for entry in previous)
+    if not recorded:
+        with ledger.open("a") as handle:
+            handle.write(json.dumps(event, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    print("Migration intent recorded in decisions.jsonl; interrupted applies may "
+          "be retried without another record.", flush=True)
+    for change in changes:
+        binding = path.parent / change["path"]
+        target = binding.with_name(binding.name + f".tmp.{os.getpid()}")
+        try:
+            with target.open("x") as handle:
+                handle.write(json.dumps(change["new"], indent=2) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(target, binding.stat().st_mode)
+            os.replace(target, binding)
+        finally:
+            target.unlink(missing_ok=True)
+    print(f"Migrated {len(changes)} bindings; recorded in decisions.jsonl.")
 
 
 def repair_order(path, order):
@@ -341,7 +431,27 @@ def check(action, mission, caller):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "repair":
+        if sys.argv[1] == "migrate-bindings":
+            parser = argparse.ArgumentParser(prog="lcars-ech migrate-bindings")
+            parser.add_argument("path", type=Path)
+            parser.add_argument("--field", required=True)
+            parser.add_argument("--apply", action="store_true")
+            parser.add_argument("--by")
+            args = parser.parse_args(sys.argv[2:])
+            if args.apply:
+                lock = args.path.with_name(args.path.name + ".lock")
+                try:
+                    lock.mkdir()
+                except FileExistsError as exc:
+                    raise ValueError("work order is busy; retry migration when its "
+                                     "writer has finished. No bindings were changed") from exc
+                try:
+                    migrate_bindings(args.path, args.field, True, args.by)
+                finally:
+                    lock.rmdir()
+            else:
+                migrate_bindings(args.path, args.field, False, args.by)
+        elif sys.argv[1] == "repair":
             repair_order(Path(sys.argv[2]), json.loads(sys.argv[3]))
         elif sys.argv[1] == "status":
             recorded_order(Path(sys.argv[2]))
