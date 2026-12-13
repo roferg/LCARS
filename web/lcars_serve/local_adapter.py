@@ -2284,6 +2284,21 @@ class LocalAdapter(object):
                 "bot": "number-one",
             }
             feed.append(entry)
+        supervisor_ledger = os.path.join(
+            os.path.dirname(self.missions_dir), "decisions.jsonl")
+        for event in _load_jsonl(supervisor_ledger):
+            if (not isinstance(event, dict)
+                    or event.get("what") not in (
+                        "ech-recovery", "ech-recovery-result", "ech-escalation")
+                    or event.get("mission") not in (None, os.path.basename(d))):
+                continue
+            text = "%s; observed: %s" % (
+                event.get("why", ""), json.dumps(event.get("observed", {}), sort_keys=True))
+            feed.append({
+                "ts": event.get("ts"), "stage": event.get("stage"),
+                "type": event["what"], "head": "ECH supervisor (rung %s)" % event.get("rung"),
+                "detail": text, "text": text, "data": event,
+            })
         feed.sort(key=_activity_sort_key)
         return feed
 

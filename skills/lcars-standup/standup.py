@@ -421,6 +421,16 @@ def collect(root, mission):
             question_sources = [record.source(state_path, "/awaitingHuman")]
         elif pending.get("questions") == [] and not state.get("pendingQuestion"):
             question_sources = [record.source(pending_path, "/questions")]
+    if (root / "decisions.jsonl").is_file():
+        entries = record.source("decisions.jsonl", kind="jsonl")["value"]
+        for index, entry in enumerate(entries):
+            if (isinstance(entry, dict)
+                    and entry.get("what") in (
+                        "ech-recovery", "ech-recovery-result", "ech-escalation")
+                    and (run_mode or entry.get("mission") in (None, mission))):
+                decisions.append({
+                    "record": entry, "sources": [
+                        record.source("decisions.jsonl", f"/{index}", kind="jsonl")]})
     figures = {
         "missionsShipped": {
             "label": "Missions shipped (recorded done)", **fact(

@@ -210,6 +210,9 @@ usage() {
                        managed observer; foreground smoke before launch, later PID probe
                        advanced/no change per cycle; 30 min without progress notifies, exits 10
                        all Missions on forbidden gates: CANNOT ACT AT START, NOT COVERAGE
+  supervise [--interval <s>] [--quiet-seconds <s>] [--progress-seconds <s>]
+                       independent TOP ECH observer; fixed recovery ladder only;
+                       unknown causes escalate once, never change a verdict
   playbook             the action -> heading table the contract test locks
   record <k.k> <v>     write one key (JSON value if it parses; empty value deletes)
   chunking --chunks <n> --trigger <axis|none> --why "<reason>"
@@ -11633,6 +11636,15 @@ k, n = map(int, s.split("/"))
 sys.exit(0 if 1 <= k <= n <= 1000000 else 1)
 PY
   fi
+  if [ "$did" = main ]; then
+    [ -z "$ECH_AS" ] || die "beat main: a delegated seat cannot impersonate the top ECH."
+    [ "$line_set" = 1 ] && [ -n "${line//[[:space:]]/}" ] \
+      || die "beat main: one nonblank line is required."
+    [ "$(printf '%s' "$line" | wc -l | tr -d ' ')" = 0 ] \
+      || die "beat main: the beat must be one line."
+    "$PY" "$SELF_DIR/ech-supervisor.py" --root "$LCARS_DIR" touch --line "$line"
+    return $?
+  fi
 
   # EVERY REFUSAL HAPPENS BEFORE ANY WRITE (the `tier` rule). A half-recorded
   # beat is worse than none: later it reads as progress somebody actually made.
@@ -11873,6 +11885,14 @@ ceiling_read
 # verb added tomorrow is refused to a sub-ECH until somebody grants it: that is
 # what makes this a boundary instead of a twenty-first check.
 subech_boundary_or_die "$SUB"
+if [ -z "$ECH_AS" ] && [ -f "$LCARS_DIR/top-ech.json" ] \
+    && [ "${LCARS_ECH_SUPERVISOR_CHILD:-0}" != 1 ]; then
+  case "$SUB" in
+    next|drive|delegate|tier|exec|land|live-check|policy|record|answered)
+      "$PY" "$SELF_DIR/ech-supervisor.py" --root "$LCARS_DIR" touch --line "$SUB" \
+        || die "could not record top-ECH activity." ;;
+  esac
+fi
 case "$SUB" in
   stalled|delegates)
     (cd "$CWD" && "$PY" "$SKILLS_DIR/lcars-status/merge-health.py" "$MISSIONS") \
@@ -11889,6 +11909,9 @@ case "$SUB" in
   next)        cmd_next_chunking "$@" ;;
   await)       cmd_await "$@" ;;
   watch)       cmd_watch "$@" ;;
+  supervise)
+    require_state
+    exec "$PY" "$SELF_DIR/ech-supervisor.py" --root "$LCARS_DIR" "$@" ;;
   playbook)    cmd_playbook "$@" ;;
   record)      cmd_record "$@" ;;
   engines)     cmd_engines "$@" ;;

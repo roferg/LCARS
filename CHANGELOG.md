@@ -9,6 +9,17 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S416: the top ECH has an independent, bounded recovery ladder
+
+- `ech supervise start/status/stop` observes top-ECH silence and lack of
+  recorded progress independently of delegate beats, and remains awake at gates.
+- Only repaired missing-executable seat blocks, observed engine/model mismatches
+  and typed repaired parks are recoverable. Park release calls `release-ticket`;
+  no recovery changes a verdict, plan or gate permission.
+- Each cause gets one durable attempt per rung and target per work order.
+  Unknown causes, exhausted attempts and LCARS errors escalate once. Intents,
+  results and observations append to the ledger and appear on the board and standup.
+
 ### S401: the stall alarm can actually speak
 
 - The stalled-notifier no longer dies on its own bookkeeping. A short signature

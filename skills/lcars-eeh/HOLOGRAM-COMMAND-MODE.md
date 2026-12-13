@@ -1457,6 +1457,61 @@ only its recorded pid and confirms termination before reporting success, leaving
 the heartbeat and drivers alone. If termination cannot be confirmed, it reports
 the failure and retains the recorded pid.
 
+### The top ECH also needs an independent observer
+
+Before walking away, run `lcars-ech supervise start`. In a **separate later
+call**, require `lcars-ech supervise status` to say **UP NOW**. This is separate
+from the Mission watcher above: it stays awake at gates, observes the TOP ECH,
+and does not need another ECH turn to act. Without it there is **no top-ECH
+recovery coverage**. `supervise stop` stops only its recorded, identity-checked
+process and the seat groups it started; it still works with corrupt Mission
+state or an ended work order.
+
+The default quiet and no-progress limits are both 1800 seconds, measured by
+elapsed time, with a five-second poll. Normal top-ECH actions record activity;
+`lcars-ech beat main "<one line>"` can record a long-running top turn explicitly.
+Delegate beats and supervisor actions cannot refresh that clock. Activity
+alone never resets the no-progress clock: the observer reuses the Mission
+watcher's recorded stage, gate, ticket verdict and commit snapshot. All three
+timings can be supplied to `supervise start` for a disposable proof; each must
+be finite, positive and at most 1800 seconds.
+
+The recovery ladder is **closed**, with **one attempt per rung, target and
+cause per work order**, including refused/interrupted attempts. Restarting the
+observer, rewriting a beat or re-recording a cause cannot buy another attempt:
+the attempt is appended to `decisions.jsonl` **before** the action.
+
+1. Restart an open, idle seat after an executable it was recorded blocked on
+   becomes an executable file. Record the observed absence, **while absent**:
+   `lcars-ech supervise blocked --delegate d1 --executable <path>`.
+   A live seat, paused Mission, human gate, Verify or Done never buys a hire.
+2. Relaunch a registered seat whose observed engine/model differs from its
+   minted engine/model. Register the actual, separately grouped CLI process
+   with `lcars-ech supervise register --delegate d1 --pid <pid> --engine copilot`.
+   Registration measures argv and process identity; it cannot assert a model.
+   Recovery stops only that identity-checked group, checks the existing budget,
+   and uses the existing worker adapter with the minted engine and explicit model.
+   There is no engine substitution and no changed brief or newly minted seat.
+   A minted seat already marked as engine-substituted escalates instead: its
+   resolved engine is not proof of the captain's intended placement.
+3. Release a park with the same repaired-executable evidence, **only through
+   `ech exec lcars-run/run.sh release-ticket`**, retaining that command's refusals.
+   The park must already record
+   `recoveryCause: {"kind":"missing-executable","executable":"<absolute path>"}`.
+   While the executable is absent, register the observation using
+   `supervise blocked --mission <id> --ticket <id> --executable <path>`.
+   Registration binds the whole park record; any subsequent change refuses.
+   A non-cap gate is never cleared. Release returns work to its wave, **not green**.
+
+These are deliberately narrow evidence types, not permission to run arbitrary
+"repair probes". A genuine test failure, LCARS bug, missing diagnosis, legacy
+park without typed evidence, different repair shape, or exhausted bound goes to
+the captain once through the notification hook and the escalation ledger.
+The observer cannot change a verdict, edit a plan, waive a gate or patch LCARS.
+Its append-only intent/result/escalation entries carry the rung, action, reason
+and observations. Read them in the board's activity feed, the standup's decisions,
+or `.git/lcars/decisions.jsonl`; logs alone are not the recovery record.
+
 Why a crontab line and not the host harness's own cron tool: LCARS ships to
 people who are not inside Claude Code, so a harness-only tool cannot be this
 mode's heartbeat — on their machine it does not exist. A crontab line is on
