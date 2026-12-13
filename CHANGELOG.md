@@ -88,6 +88,20 @@ Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is 
 - Refresh the intact-image fixture and post-commit evidence wording to their
   existing contracts; the unmeasured and unresolved suites remain unclaimed.
 
+### S414: a recorded ticket split cannot edit past a proof gate
+
+- `correct-ticket` splits one unstarted Implement ticket, preserving delivery
+  scope, all original tests, dependency barriers, other tickets' exact JSON
+  bytes, and all delivered proof artifacts. Delivered/committed or attempted
+  tickets, scope edits, silent/delegated edits and dirty/in-flight work refuse.
+- Corrections share the complete fresh-plan validation contract, including
+  S413 coverage, and record author, time, reason and before/after in the
+  decision ledger, board activity and standup. Exact artifact archives and an
+  incomplete-transaction interlock guard interrupted publication.
+- `ceiling_policy: replan` still refuses: attempted tickets need a separate
+  cause-preserving recovery contract, not a reset through this unstarted-only
+  split.
+
 ## 2026.12.8 — 2026-12-05
 
 ### S394: an abandoned drive resumes, or its stall reaches the captain

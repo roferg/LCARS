@@ -857,6 +857,51 @@ is the **reference** for what that subcommand composes; you do not normally run
 the `impl-*` subcommands by hand. The script owns every mechanical, testable
 handoff.
 
+### Correct one unstarted ticket without replanning delivered work
+
+```bash
+bash skills/lcars-run/run.sh correct-ticket --mission <id> \
+  --ticket <ticket-id> --plan <split.json> --detail "<why>"
+```
+
+`split.json` is an array replacing **only the named ticket**, not a new Mission
+plan. This is a package-local split, not a general plan editor. Run it at
+Implement, as the captain or main, with the driver stopped and a clean committed
+tree. The command refuses workers/delegates, delivered results, recorded commits,
+and **any existing attempt/proof artifacts**. It never clears a human gate,
+releases a park, resets attempts, or marks work green.
+
+Copy the original ticket into each part. Only `id`, `dependencies`,
+`relevantFiles`, `testFiles`, and `acceptanceCriteria` may differ. Distribute the
+exact existing criteria (including structured provenance) without adding or
+removing any. The union of implementation paths must be identical; no original
+test path may disappear. Every other field, including gate waivers, seams and
+delivery descriptions, is immutable. Use fresh IDs for earlier parts and keep
+the **original ID last**, so every existing dependent still waits for the whole
+delivery. The first part retains the original dependencies; every subsequent
+part depends on the preceding part.
+
+The entire candidate passes the same `plan-check` contract used by `plan-save`,
+including S413's workspace coverage rule. New proof legs enter separate waves
+before the original ticket. Other tickets' JSON bytes and proof files are
+preserved, not reserialized. Each new leg must earn the ordinary parent-red,
+tip-green and committed/full-suite gates.
+
+The append-only decision ledger and board activity record who (Git author
+identity), when, why, and the complete before/after tickets. Standup reads the
+same decision. `corrections/<record-id>/` holds exact before/after artifacts.
+The audit feeds are published before any active plan changes. A record denotes
+the recorded correction, not permission to ignore an incomplete publication.
+An interrupted publish leaves `correction-pending.json`; Mission runner commands
+refuse until an operator inspects that archive and restores or finishes the
+transaction. Do not remove the marker merely to get past the refusal.
+
+**`ceiling_policy: replan` remains unavailable.** A ceiling ticket already has
+attempt/proof history, which this deliberately narrow command refuses to reset.
+Automatic correction would need a separate, cause-preserving recovery protocol;
+mapping it to this command would strand the wave or launder failed proof.
+Continue to choose `ask` or `park`.
+
 ### Defer an unlanded ticket instead of retrying it
 
 ```bash

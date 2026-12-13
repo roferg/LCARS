@@ -615,6 +615,8 @@ locate_mission() {
   REPO_ROOT="$("$GIT_BIN" rev-parse --show-toplevel 2>/dev/null)"; [ -n "$REPO_ROOT" ] || REPO_ROOT="$PWD"
   [ -d "$MISSION_DIR" ] || die "no mission '$id' under .git/lcars/missions/ — check the id (or run \`lcars file\` first)."
   [ -f "$STATE" ]       || die "mission '$id' has no state.json — its state is corrupt."
+  [ ! -e "$MISSION_DIR/correction-pending.json" ] \
+    || die "incomplete correction: inspect correction-pending.json and its archived before/after files; restore or finish that transaction before running this Mission."
   # Resolve the work before checking pickup, before any lock, claim or worker.
   # Verification/read surfaces intentionally do not enter this build boundary.
   case "$SUB" in
@@ -5502,6 +5504,43 @@ S178_PY
 }
 
 # --- subcommand: plan-save -------------------------------------------------
+validate_plan_contract() {
+  local _vrc=0 _verr="$1"
+  validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
+    2>>"$_verr" || _vrc=$?
+  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
+      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
+      plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/failure-report.py" \
+      plan "$REPO_ROOT" "$PLAN" "$LCARS_CFG" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    validate_plan_seams "$PLAN" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ] && grep -q '"inputPaths"[[:space:]]*:' "$PLAN"; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
+      "$REPO_ROOT" "$PLAN" "$MISSION_DIR" "" validate 2>>"$_verr" || _vrc=$?
+  fi
+  return "$_vrc"
+}
+
+cmd_plan_check() {
+  locate_mission "$MISSION_ID"
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "plan-check requires --plan <file>."
+  local _verr _vrc=0
+  _verr="$(mktemp)" || die "could not allocate plan-check diagnostics."
+  validate_plan_contract "$_verr" || _vrc=$?
+  [ ! -s "$_verr" ] || cat "$_verr" >&2
+  rm -f "$_verr"
+  return "$_vrc"
+}
+
 cmd_plan_save() {
   locate_mission "$MISSION_ID"
   require_stage plan
@@ -5523,31 +5562,8 @@ cmd_plan_save() {
   # note is a COPY, filling a channel that was empty.
   local _verr; _verr="$(mktemp)"
   local _vrc=0 _lock_refused=0
-  validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
-    2>"$_verr" || _vrc=$?
+  validate_plan_contract "$_verr" || _vrc=$?
   [ "$_vrc" -eq 8 ] && _lock_refused=1
-  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
-      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ]; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
-      plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ]; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/failure-report.py" \
-      plan "$REPO_ROOT" "$PLAN" "$LCARS_CFG" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ]; then
-    # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
-    # half-formed plan is never failed twice for the same thing, and so a
-    # missing-field message is never buried under a page of seam advice.
-    validate_plan_seams "$PLAN" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ] && grep -q '"inputPaths"[[:space:]]*:' "$PLAN"; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
-      "$REPO_ROOT" "$PLAN" "$MISSION_DIR" "" validate 2>>"$_verr" || _vrc=$?
-  fi
   # ALWAYS replay what the validators said. On a clean pass that is nothing; it
   # is NOT always nothing, because validate_plan_seams reports an UNCHECKED
   # check (no interpreter, a crash) while still passing the plan — and a warning
@@ -24486,6 +24502,16 @@ cmd_declare_rollout() {
     declare "$MISSION_DIR" "$PLAN" "$EV_DETAIL" || exit 1
 }
 
+cmd_correct_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "correction requires --plan <split.json>."
+  acquire_driver_lock || die "a driver is running; pause it and wait before correcting a ticket."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/correct-ticket.py" \
+    "$MISSION_DIR" "$TICKET" "$PLAN" "$EV_DETAIL" "$SELF" || exit 1
+}
+
 # S411 shipped `park` with no way out. `lcars-brief/SKILL.md` told the captain to
 # "retry the ticket explicitly after repairing its cause" and NO command did that:
 # within one work order a parked ticket stayed parked forever, and because parked
@@ -28032,6 +28058,7 @@ case "$SUB" in
   validate-pause)   cmd_validate_pause ;;
   validate-advance) cmd_validate_advance ;;
   plan-save)        cmd_plan_save ;;
+  plan-check)       cmd_plan_check ;;
   review-save)      cmd_review_save ;;
   schedule)         cmd_schedule ;;
   impl-save-result) cmd_impl_save_result ;;
@@ -28054,6 +28081,7 @@ case "$SUB" in
   declare-rollout)  cmd_declare_rollout ;;
   defer-ticket)     cmd_defer_ticket ;;
   release-ticket)   cmd_release_ticket ;;
+  correct-ticket)   cmd_correct_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one
   # question). No --mission — research_agent_worker reaches no mission artifacts.
