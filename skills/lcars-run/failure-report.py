@@ -11,9 +11,11 @@ import xml.etree.ElementTree as ET
 
 
 RAW_NOTICE = "failures could not be extracted; this is the raw tail."
-RUNNERS = ("playwright", "vitest", "jest", "pytest")
+REPORTER_RUNNERS = ("playwright", "vitest", "jest", "pytest")
+RUNNERS = (*REPORTER_RUNNERS, "node", "node:test")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RUNNER_IMPORTS = (
+    ("node", r"""(?:from\s*|require\s*\(|import\s*\()\s*['"]node:test['"]"""),
     ("vitest", r"""(?:from\s*|require\s*\()\s*['"]vitest['"]"""),
     ("playwright", r"""(?:from\s*|require\s*\()\s*['"](?:@playwright/test|playwright/test)['"]"""),
     ("jest", r"""(?:from\s*|require\s*\()\s*['"]@jest/globals['"]"""),
@@ -49,7 +51,7 @@ def declaration(config, plan, ticket):
 
 
 def runner_warning(runner, plan, ticket, root, paths):
-    if runner not in RUNNERS:
+    if runner not in REPORTER_RUNNERS:
         return ""
     if Path(plan).is_file():
         items = json.loads(Path(plan).read_text())
@@ -107,11 +109,13 @@ def infer(command, root, ref, directory=".", depth=0):
             or any(token in ("&&", "||", ";", "|") for token in tokens)):
         return ""
     executable = Path(tokens[0]).name
-    if executable in RUNNERS:
+    if executable in REPORTER_RUNNERS:
         return executable
     if executable in ("python", "python3") and tokens[1:3] == ["-m", "pytest"]:
         return "pytest"
     if executable == "node" and len(tokens) > 1:
+        if tokens[1] == "--test":
+            return "node"
         paths = {
             "@playwright/test/cli.js": "playwright", "playwright/cli.js": "playwright",
             "vitest/vitest.mjs": "vitest", "jest/bin/jest.js": "jest",
@@ -124,7 +128,7 @@ def infer(command, root, ref, directory=".", depth=0):
         explicit_exec = arguments[:1] in (["exec"], ["dlx"])
         if explicit_exec:
             arguments = arguments[1:]
-        if (arguments and arguments[0] in RUNNERS
+        if (arguments and arguments[0] in REPORTER_RUNNERS
                 and (executable != "npm" or explicit_exec)):
             return arguments[0]
         if executable != "npx" and (arguments[:1] == ["test"]
@@ -143,7 +147,6 @@ def infer(command, root, ref, directory=".", depth=0):
 def plan_runners(root, plan, config):
     root, plan = Path(root), Path(plan)
     tickets = json.loads(plan.read_text())
-    settings = json.loads(Path(config).read_text()) if Path(config).is_file() else {}
     changed = False
     for ticket in tickets:
         paths = [path for path in (ticket.get("testFiles") or [])
@@ -162,7 +165,7 @@ def plan_runners(root, plan, config):
             evidence = {name for name, pattern in RUNNER_IMPORTS
                         if re.search(pattern, source)}
             directory = file.parent
-            while not evidence and directory.is_relative_to(root):
+            while not evidence and directory != root and directory.is_relative_to(root):
                 manifest = directory / "package.json"
                 if manifest.is_file():
                     script = json.loads(manifest.read_text()).get("scripts", {}).get("test", "")
@@ -172,10 +175,6 @@ def plan_runners(root, plan, config):
                         evidence.add(runner)
                     break
                 directory = directory.parent
-            if not evidence:
-                runner = infer(settings.get("testCommand") or "", str(root), "HEAD")
-                if runner:
-                    evidence.add(runner)
             if len(evidence) != 1:
                 raise ValueError(f"ticket {ticket.get('id')}: cannot infer testRunner "
                                  f"for spec {path}. Declare this ticket's testRunner "
@@ -355,7 +354,7 @@ def validate_success(runner, report):
 
 
 def reruns(runner, report):
-    if runner not in RUNNERS:
+    if runner not in REPORTER_RUNNERS:
         return 0
     validate_success(runner, report)
     if runner == "pytest":
@@ -419,7 +418,7 @@ def feedback(runner, report, root, raw, rc):
             "rawTail": "\n".join(raw.splitlines()[-20:]),
         }
     reason = f"no structured reporter declared for {runner or 'this runner'}"
-    if runner in RUNNERS:
+    if runner in REPORTER_RUNNERS:
         try:
             records = failures(runner, report, root)
         except (OSError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError) as error:

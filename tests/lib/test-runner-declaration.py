@@ -112,7 +112,7 @@ esac
         self.assertEqual(self.promote(declaration="jest").get("testRunner"), "jest")
 
     def test_unsupported_not_inferred(self):
-        self.assertIsNone(self.promote("node --test").get("testRunner"))
+        self.assertIsNone(self.promote("mocha").get("testRunner"))
 
     def test_compound_not_inferred(self):
         self.assertIsNone(self.promote("playwright test;vitest run").get("testRunner"))
@@ -163,8 +163,8 @@ def mutations(work, names):
     approve = "lcars-approve/approve.sh"
     update = "lcars-update/update.sh"
     init = "lcars-init/init.sh"
-    direct = ('    if executable in RUNNERS:\n        return executable',
-              '    if executable in RUNNERS:\n        return ""')
+    direct = ('    if executable in REPORTER_RUNNERS:\n        return executable',
+              '    if executable in REPORTER_RUNNERS:\n        return ""')
     variants = {
         "test_update_extracts": (
             helper, '.get("testRunner", "")', '.get("unusedTestRunner", "")'),
@@ -180,8 +180,8 @@ def mutations(work, names):
             'tokens[1:3] == ["-m", "unused"]'),
         "test_explicit_kept": (approve, 'if [ -z "$runner" ]; then', 'if true; then'),
         "test_unsupported_not_inferred": (
-            helper, '    return ""\n\n\ndef adapted',
-            '    return "playwright"\n\n\ndef adapted'),
+            helper, '    return ""\n\n\ndef plan_runners',
+            '    return "playwright"\n\n\ndef plan_runners'),
         "test_compound_not_inferred": (
             helper, 'or any(token in ("&&", "||", ";", "|") for token in tokens)',
             'or False'),

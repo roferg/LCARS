@@ -3,6 +3,7 @@ import json
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -257,6 +258,38 @@ test('fed runner passes', () => {
         admitted = self.plan_save()
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
 
+    def test_plan_node_spec_runner(self):
+        self.prepare()
+        path = "packages/a/rounding.spec.cjs"
+        write(self.repo / path,
+              "const {test} = require('node:test');\n"
+              "const assert = require('node:assert/strict');\n"
+              "test('rounding', () => assert.equal(require('./value.js'), 2));\n")
+        write(self.repo / "packages/a/value.js", "module.exports = 2;\n")
+        dump(self.repo / ".git/lcars/config.json", {
+            "testRunner": "node", "testCommand": 'node --test "$LCARS_TESTS_DIR"',
+            "gateTimeout": 30,
+        })
+        self.plan[0]["testFiles"] = [path]
+        self.result["newTests"] = [path]
+        for runner in (None, "node", "node:test"):
+            with self.subTest(runner=runner):
+                dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                              "branch": "fixture", "type": "feature"})
+                if runner is None:
+                    self.plan[0].pop("testRunner", None)
+                else:
+                    self.plan[0]["testRunner"] = runner
+                admitted = self.plan_save()
+                self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+                saved = json.loads((self.md / "plan.json").read_text())
+                self.assertIn(saved[0]["testRunner"], ("node", "node:test"))
+                self.plan[0]["testRunner"] = saved[0]["testRunner"]
+                proof, output = self.gate()
+                self.assertEqual(proof["verdict"], "pass", output)
+                self.assertNotEqual(proof["parent"]["rc"], 0, proof)
+                self.assertEqual(proof["tip"]["rc"], 0, proof)
+
     def test_plan_spec_runner_unknown(self):
         self.prepare()
         self.plan[0]["testFiles"] = ["packages/a/tests/value.spec.js"]
@@ -268,6 +301,57 @@ test('fed runner passes', () => {
         self.assertIn("testRunner", output)
         self.assertIn("infer", output)
         self.assertFalse((self.md / "plan.json").exists())
+        cure = re.search(r"explicitly \(([^)]+)\)", output)
+        self.assertIsNotNone(cure, output)
+        for runner in cure.group(1).split(", "):
+            with self.subTest(runner=runner):
+                dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                              "branch": "fixture", "type": "feature"})
+                self.plan[0]["testRunner"] = runner
+                admitted = self.plan_save()
+                self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+                saved = json.loads((self.md / "plan.json").read_text())
+                self.assertEqual(saved[0]["testRunner"], runner)
+
+    def test_plan_unrelated_root_runner_is_not_spec_evidence(self):
+        self.prepare(workspace=False)
+        path = "rounding.spec.cjs"
+        self.plan[0]["testFiles"] = [path]
+        for origin in ("config", "manifest"):
+            dump(self.repo / ".git/lcars/config.json", {
+                "testCommand": "vitest run" if origin == "config" else "",
+                "testRunner": "vitest",
+            })
+            dump(self.repo / "package.json", {
+                "name": "root", "private": True,
+                "scripts": {"test": "vitest run"} if origin == "manifest" else {},
+            })
+            for source, expected in (
+                    ("const {test} = require('node:test');\n", "node"),
+                    ("check('rounding', () => {});\n", None)):
+                with self.subTest(origin=origin, expected=expected):
+                    write(self.repo / path, source)
+                    dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                                  "branch": "fixture", "type": "feature"})
+                    admitted = self.plan_save()
+                    output = admitted.stdout + admitted.stderr
+                    if expected is None:
+                        self.assertNotEqual(admitted.returncode, 0, output)
+                        self.assertIn("cannot infer testRunner", output)
+                    else:
+                        self.assertEqual(admitted.returncode, 0, output)
+                        saved = json.loads((self.md / "plan.json").read_text())
+                        self.assertEqual(saved[0]["testRunner"], expected)
+
+    def test_plan_package_local_vitest_spec_control(self):
+        self.prepare()
+        path = "packages/a/rounding.spec.js"
+        write(self.repo / path, "import {test, expect} from 'vitest';\n")
+        self.plan[0]["testFiles"] = [path]
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        saved = json.loads((self.md / "plan.json").read_text())
+        self.assertEqual(saved[0]["testRunner"], "vitest")
 
     def test_plan_spec_runner_inferred(self):
         self.prepare()
