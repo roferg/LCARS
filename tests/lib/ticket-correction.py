@@ -161,6 +161,63 @@ class Correction(unittest.TestCase):
         self.parts[1]["relevantFiles"] = []
         self.refused("changed implementation package roots are not covered")
 
+    def seamed_plan(self):
+        declarations = {
+            "seams": [{
+                "producer": "value writer emits {value}",
+                "consumer": "value reader parses {value}",
+                "roundTripTest": "tests/value-roundtrip.test.js",
+                "roundTripProof": "Calls the real writer and gives its output to the real reader.",
+            }],
+            "entrypoints": [{
+                "kind": "cli", "path": "bin/value",
+                "realRunTest": "tests/value-cli.test.js",
+                "realRunProof": "Runs the real CLI from the repository root.",
+            }],
+        }
+        for ticket in self.plan + self.parts:
+            ticket.update(copy.deepcopy(declarations))
+        for name in ("plan.json", "approved-plan.json"):
+            write(self.md / name, "[\n" + ",\n".join(
+                "{\n" + ",\n".join(
+                    f"  {json.dumps(key)}: {json.dumps(value)}"
+                    for key, value in ticket.items()) + "\n}"
+                for ticket in self.plan) + "\n]\n")
+
+    def plan_check(self):
+        return self.run_command(
+            "bash", self.script, "plan-check", "--mission", "m-correct",
+            "--plan", str(Path(".git/lcars/missions/m-correct/approved-plan.json")))
+
+    def test_seams_and_entrypoints_round_trip_through_correction(self):
+        self.ticket["relevantFiles"] = ["packages/a/value.js"]
+        self.parts[1].update(
+            relevantFiles=["packages/a/value.js"],
+            testFiles=["packages/a/tests/value.test.js"])
+        self.seamed_plan()
+        original = self.plan_check()
+        self.assertEqual(original.returncode, 0, original.stdout + original.stderr)
+        result = self.correct()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        checked = self.plan_check()
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        saved = json.loads((self.md / "approved-plan.json").read_text())
+        self.assertEqual(saved, self.plan[:-1] + self.parts)
+
+    def test_seamed_correction_still_refuses_missing_required_field(self):
+        self.seamed_plan()
+        for name in ("plan.json", "approved-plan.json"):
+            path = self.md / name
+            path.write_text(path.read_text().replace('  "rationale": "One behavior",', "", 1))
+        checked = self.plan_check()
+        self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn('missing "rationale"', checked.stdout + checked.stderr)
+        before = self.snapshot()
+        result = self.correct()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('missing "rationale"', result.stdout + result.stderr)
+        self.assertEqual(before, self.snapshot())
+
     def test_recorded_split_preserves_other_ticket_bytes_and_ledger(self):
         dump(self.md / "decisions.json", {"decisions": [
             {"detail": "Previous captain decision", "ts": 1}]})

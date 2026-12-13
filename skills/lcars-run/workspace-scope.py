@@ -257,9 +257,19 @@ def main():
                     if rollout:
                         work_order.ticket_scope(mission, ticket["id"], paths, plan)
                     validate(root, paths, graph, bool(rollout))
+                    planned = ticket.get("relevantFiles")
+                    if graph is not None and (
+                            not isinstance(planned, list)
+                            or (not planned and ticket.get("estimatedNewLoc") != 0)):
+                        raise Refusal(
+                            "cannot check implementation ownership: declare "
+                            "non-empty relevantFiles naming the implementation "
+                            "paths and matching package-local testFiles. A "
+                            "test-only ticket must explicitly declare "
+                            "relevantFiles: [] and estimatedNewLoc: 0.")
                     implementation_scope(
                         root, paths, graph, mission, ticket.get("id"), rollout,
-                        planned=ticket.get("relevantFiles") or [])
+                        planned=planned if planned is not None else [])
                 except Refusal as error:
                     raise Refusal(f"ticket {ticket.get('id')}: {error}") from error
     elif action == "leg":

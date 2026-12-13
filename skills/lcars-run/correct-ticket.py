@@ -19,6 +19,13 @@ def encoded(value):
     return json.dumps(value, indent=2, ensure_ascii=True)
 
 
+def encoded_ticket(ticket):
+    # The plan validator needs ticket fields on separate lines, nested objects inline.
+    return "{\n" + ",\n".join(
+        f"  {json.dumps(key)}: {json.dumps(value, ensure_ascii=True)}"
+        for key, value in ticket.items()) + "\n}"
+
+
 def durable_write(path, value):
     with path.open("xb") as stream:
         stream.write(value)
@@ -59,7 +66,7 @@ def replace_ticket(text, ticket_id, parts):
     if len(matches) != 1:
         raise ValueError(f"expected exactly one {ticket_id} in plan")
     start, end = matches[0]
-    return text[:start] + ",\n".join(encoded(t) for t in parts) + text[end:]
+    return text[:start] + ",\n".join(encoded_ticket(t) for t in parts) + text[end:]
 
 
 def split_waves(text, ticket_id, parts):
@@ -157,10 +164,10 @@ def correction(mission, ticket_id, proposal, reason, run_script):
                              "is not repairing its cause")
         if field == "relevantFiles" and before != after:
             raise ValueError("scope is immutable: no new implementation paths")
-    candidate = [part for t in plan for part in (parts if t["id"] == ticket_id else [t])]
     with tempfile.TemporaryDirectory(prefix=".correction-", dir=mission.parent) as tmp:
         path = Path(tmp) / "candidate.json"
-        path.write_text(json.dumps(candidate, indent=2) + "\n")
+        path.write_text(replace_ticket(
+            (mission / "approved-plan.json").read_bytes().decode(), ticket_id, parts))
         result = subprocess.run(
             ["bash", run_script, "plan-check", "--mission", mission.name,
              "--plan", str(path)], text=True, capture_output=True, timeout=90)

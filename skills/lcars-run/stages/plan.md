@@ -42,6 +42,10 @@ every changed package must be covered by that ticket's own `testFiles`, not a
 sibling ticket's tests. Root-owned non-code notes and shared fixtures remain
 exempt; root-owned source is not. Plan admission enforces the same package
 coverage rule as Implement.
+Omitted, null or non-array `relevantFiles` cannot be checked and are refused.
+Implementation tickets need a non-empty array. A genuinely test-only ticket
+may explicitly declare `relevantFiles: []` with `estimatedNewLoc: 0`; this does
+not waive the existing standalone regression-lock rule or the test declaration.
 
 For JavaScript/TypeScript `*.spec.*` tests, declare the ticket's `testRunner`
 (`playwright`, `vitest`, `jest` or `pytest`). When omitted, Plan records a runner

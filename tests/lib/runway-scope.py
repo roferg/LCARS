@@ -110,6 +110,7 @@ class Scope(unittest.TestCase):
             "acceptanceCriteria": ["Value is two"], "dependencies": [],
             "estimatedReadLoc": 10, "estimatedTestLoc": 10, "estimatedNewLoc": 1,
             "rationale": "One behavior", "testFiles": ["packages/a/tests/value.test.js"],
+            "relevantFiles": ["packages/a/value.js"],
         }]
         self.result = {
             "ticketId": "t-001", "passed": True, "attempts": 1, "summary": "Value",
@@ -229,8 +230,34 @@ test('fed runner passes', () => {
 
     def test_plan_null_relevant_files_control(self):
         self.prepare()
-        self.plan[0]["relevantFiles"] = None
-        write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
+        for value in (None, [], "packages/a/value.js", {"path": "packages/a/value.js"}):
+            with self.subTest(relevantFiles=value):
+                dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                              "branch": "fixture", "type": "feature"})
+                self.plan[0]["relevantFiles"] = value
+                admitted = self.plan_save()
+                output = admitted.stdout + admitted.stderr
+                self.assertNotEqual(admitted.returncode, 0, output)
+                self.assertIn("ticket t-001", output)
+                self.assertIn("relevantFiles", output)
+                self.assertIn("declare", output)
+                self.assertFalse((self.md / "plan.json").exists())
+
+    def test_plan_missing_relevant_files_refused(self):
+        self.prepare()
+        del self.plan[0]["relevantFiles"]
+        admitted = self.plan_save()
+        output = admitted.stdout + admitted.stderr
+        self.assertNotEqual(admitted.returncode, 0, output)
+        self.assertIn("ticket t-001", output)
+        self.assertIn("declare non-empty relevantFiles", output)
+        self.assertFalse((self.md / "plan.json").exists())
+
+    def test_plan_explicit_test_only_scope_control(self):
+        self.prepare()
+        self.plan[0].update(
+            title="Exercise the existing value API", estimatedNewLoc=0,
+            relevantFiles=[])
         admitted = self.plan_save()
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
 

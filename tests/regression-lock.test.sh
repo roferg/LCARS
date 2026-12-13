@@ -431,7 +431,7 @@ fi
 [ "${SHIM_CALLS:-0}" -ge 1 ] \
   && ok "E7. positive control: the PATH-shimmed planner was really invoked ($SHIM_CALLS call(s))" \
   || bad "E7. the worker shim was never called — the Plan path did not run"
-if printf '%s' "$PLAN_PROMPT" | grep -qi 'regression-lock'; then
+if grep -qi 'regression-lock' <<< "$PLAN_PROMPT"; then
   ok "E8. and the refusal still reached the retrying worker's prompt"
 else
   bad "E8. the non-final refusal never reached a retry prompt"

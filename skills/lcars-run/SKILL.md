@@ -585,6 +585,12 @@ required field, including the rationale, so the Stage will re-dispatch the worke
 and ultimately stop rather than advance on a half-formed plan. On success the
 driver prints `PLAN: advanced` and a `⊘ isolated` marker.
 
+Workspace tickets also require explicit `relevantFiles` so ownership can be
+checked against their package-local `testFiles`. Missing or null scope is refused;
+implementation scope must be non-empty. Test-only work may declare
+`relevantFiles: []` and `estimatedNewLoc: 0`, without waiving the standalone
+regression-lock rule. The explicit no-test waiver remains unchanged.
+
 For initialization missions, `plan-save` refuses non-scaffold flip-flop waivers
 before persisting the plan. Test-only browser journeys also need an explicit
 red-on-parent proof plan (`flipFlop: "expected"` plus `flipFlopReason`), or must
