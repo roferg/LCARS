@@ -19206,7 +19206,8 @@ cmd_open_pr() {
   # the PR-open entirely (no pr_opened, no degraded gate) — resolve-logs drives it
   # to the parent's single consolidated re-verify gate.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  if [ -n "$parent" ] && [ "$parent" != "null" ]; then
+  if [ -n "$parent" ] && [ "$parent" != "null" ] \
+     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
     echo "OPEN-PR: skipped — Mission-Log bug child (parent $parent); its fix folds onto the parent's branch (no per-bug PR)."
     exit 0
   fi
@@ -26565,6 +26566,10 @@ drive_report_merge_bypass() {
 #                      ONCE, when the PR is first opened). Driver STOPS.
 drive_verify() { # accumulated-summary
   local summary="$1"
+  if grep -q '"verifyPassengers"' "$STATE"; then
+    bash "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$MISSION_ID" \
+      || { echo "Could not refresh this Mission's passenger coverage." >&2; return 1; }
+  fi
 
   # === S188 TRANSFER POINT 2 of 2: VERIFY ENTRY =============================
   # The other end of the pipeline. Whoever arrives at this issue now — a
@@ -26588,8 +26593,15 @@ drive_verify() { # accumulated-summary
   # raises the parent's single consolidated re-verify gate. The child simply parks
   # at verify with no PR affordance and no degraded gate.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  if [ -n "$parent" ] && [ "$parent" != "null" ]; then
-    emit_event gate verify "bug fix folds onto parent $parent — run: $(resolve_logs_hint "$parent")"
+  if [ -n "$parent" ] && [ "$parent" != "null" ] \
+     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
+    if [ "$(json_str "$STATE" verifyWith)" = "$parent" ]; then
+      bash "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$parent" \
+        || { echo "Verify coverage could not be refreshed for parent $parent." >&2; return 1; }
+      emit_event passenger_verify verify "fix verification reported to $parent; no independent human gate"
+    else
+      emit_event gate verify "bug fix folds onto parent $parent — run: $(resolve_logs_hint "$parent")"
+    fi
     drive_print_summary "$summary"
     printf 'verify       ◇  bug fix folds onto parent %s — no per-bug PR (parent carries it)\n' "$parent"
     printf '⏹ stopped at: verify (folds onto the parent) — run: %s\n' "$(resolve_logs_hint "$parent")"
@@ -27352,7 +27364,8 @@ drive_number_one_verify() {
   [ "$(drive_xo_field status)" = "engaged" ] || return 1
   # A bug child has no build of its own — see the header.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  [ -n "$parent" ] && [ "$parent" != "null" ] && return 1
+  [ -n "$parent" ] && [ "$parent" != "null" ] \
+    && [ "$(json_str "$STATE" verifyMode)" != "standalone" ] && return 1
   # ALREADY LOOKED — the one fact that makes a second look pure spend.
   #
   # …UNLESS THE LOOK NEVER HAPPENED (S264 change 4). `xo_finish` records

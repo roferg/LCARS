@@ -160,6 +160,7 @@ cmd_list() {
       fi
       printf '    → answer (lcars answer respond) — run: bash %q answer --mission %q --answer "<your answer>"\n' "$RESPOND_SCRIPT" "$id"
     elif [ "$stage" = "verify" ]; then
+      [ -z "$(json_str "$s" verifyWith)" ] || continue
       # The Verify gate — ship or send back.
       found=$((found + 1)); [ "$found" -eq 1 ] && echo "LCARS — Inbox (decisions waiting on you)"
       echo

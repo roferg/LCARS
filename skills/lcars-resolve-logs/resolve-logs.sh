@@ -126,7 +126,7 @@ json_escape() {
 # on the parent is ACCEPTED (respond.sh calls it after clearing the gate).
 SUBCOMMAND=""
 case "${1:-}" in
-  complete) SUBCOMMAND="complete"; shift ;;
+  complete|attach|backfill|refresh|check) SUBCOMMAND="$1"; shift ;;
 esac
 
 PARENT_SEL=""
@@ -150,6 +150,7 @@ LCARS_DIR="$GITDIR/lcars"
 MISSIONS_DIR="$LCARS_DIR/missions"
 CONFIG="$LCARS_DIR/config.json"
 [ -d "$MISSIONS_DIR" ] || die "no missions yet — run \`lcars init\` and file a parent Mission first."
+python3 "$SKILL_DIR/ridealong.py" paths "$MISSIONS_DIR" || exit 1
 
 # --- the active Mission table (id, title, stage, issue) --------------------
 active_table() { # -> id<TAB>title<TAB>stage<TAB>issue
@@ -183,8 +184,10 @@ if [ -z "$PARENT_SEL" ]; then
   exit 1
 fi
 
+PARENT_POLICY=active
+case "$SUBCOMMAND" in attach|backfill|refresh|check) PARENT_POLICY=logged-parent ;; esac
 PARENT_RESOLUTION="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/../lcars-eeh/mission-selector.py" \
-  "$MISSIONS_DIR" active "$PARENT_SEL")" || {
+  "$MISSIONS_DIR" "$PARENT_POLICY" "$PARENT_SEL")" || {
   list_active
   exit 1
 }
@@ -443,6 +446,24 @@ child_fix_on_branch() { # bug-id branch
   grep -qF "lcars($bid)" <<<"$subjects"
 }
 
+ridealong_ready() { # bug-id
+  local bid="$1" s="$MISSIONS_DIR/$1/state.json" owner branch
+  [ "$(json_str "$s" stage)" = "verify" ] || {
+    echo "not verified: stage $(json_str "$s" stage)"; return 1;
+  }
+  . "$SKILL_DIR/../lcars-eeh/chunk-owners.sh" || return 1
+  owner="$(lcars_chunk_owner "$LCARS_DIR" "$bid")"
+  [ -n "$owner" ] || { echo "not verified: no live fix owner"; return 1; }
+  python3 "$SKILL_DIR/ridealong.py" proof "$MISSIONS_DIR/$bid" 2>&1 || return 1
+  branch="$(json_str "$PARENT_STATE" branch)"
+  if child_recorded_a_commit "$bid"; then
+    "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
+      && child_fix_on_branch "$bid" "$branch" \
+      || { echo "not verified: fix is not on the parent branch"; return 1; }
+  fi
+  echo "GREEN - own fix proof passed; owner $owner"
+}
+
 # fold_one_child — the per-bug fold-to-Done step, shared by the bulk and the
 # single-bug (BUG-032) complete paths so the fold logic is authored ONCE. Given a
 # child bug id whose stage is verify, flips it to done on disk and moves its board
@@ -469,6 +490,9 @@ fold_one_child() { # bug-id
   # Only fold children that reached their Verify gate. A child still mid-flight
   # (escalated / earlier stage) is left untouched — it is not "resolved" yet.
   [ "$stage" = "verify" ] || return 1
+  if [ -n "${PARENT_ID:-}" ] && [ "$(json_str "$cstate" verifyWith)" = "$PARENT_ID" ]; then
+    ridealong_ready "$bid" >&2 || return 2
+  fi
   # REFUSE to call it Done when its fix is not where the whole model says it is.
   cbranch="$(json_str "$cstate" branch)"
   if child_recorded_a_commit "$bid" && ! child_fix_on_branch "$bid" "$cbranch"; then
@@ -1059,6 +1083,113 @@ cmd_complete() {
   exit 0
 }
 
+raise_reverify_gate() {
+  if [ "${RIDEALONG_GATE:-0}" = "1" ]; then
+    ASK="$(python3 "$SKILL_DIR/ridealong.py" gate "$MISSIONS_DIR" "$PARENT_ID" "$ASK")" \
+      || die "could not write passenger coverage."
+    if python3 - "$PARENT_STATE" "$ASK" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+sys.exit(0 if state.get("pendingQuestion") == sys.argv[2]
+         and state.get("awaitingHuman") is True else 1)
+PY
+    then
+      return 0
+    fi
+  else
+    {
+    echo '{'
+    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
+    echo '  "kind": "reverify",'
+    echo '  "questions": ['
+    printf '    "%s"\n' "$(json_escape "$ASK")"
+    echo '  ]'
+    echo '}'
+    } >"$PARENT_DIR/pending.json"
+  fi
+  lcars_state_set "$PARENT_STATE" awaitingHuman true
+  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ASK"
+  case "$PARENT_ISSUE" in
+    ''|null) : ;;
+    *) if command -v "$GH_BIN" >/dev/null 2>&1; then
+         "$GH_BIN" issue edit "$PARENT_ISSUE" --add-label "lcars:awaiting-human" >/dev/null 2>&1 || true
+       fi ;;
+  esac
+  if [ "${RIDEALONG_GATE:-0}" != "1" ] || [ "${all_ready:-0}" -eq 1 ]; then
+    LCARS_CFG="$CONFIG" "$NOTIFY_BIN" "$PARENT_ID" "awaiting-human" "$ASK" >/dev/null 2>&1 || true
+  fi
+  lcars_state_refusal_die "lcars resolve-logs"
+}
+
+if [ "$SUBCOMMAND" = "attach" ] || [ "$SUBCOMMAND" = "backfill" ] \
+   || [ "$SUBCOMMAND" = "refresh" ] || [ "$SUBCOMMAND" = "check" ]; then
+  [ "$SUBCOMMAND" != "attach" ] || [ -n "$BUG_SEL" ] || die "attach needs --bug."
+  if [ -n "$BUG_SEL" ]; then
+    case "$BUG_SEL" in */*|.|..) die "invalid bug id." ;; esac
+    [ -f "$MISSIONS_DIR/$BUG_SEL/state.json" ] \
+      && child_parent_matches "$MISSIONS_DIR/$BUG_SEL/state.json" \
+      && [ "$(json_str "$MISSIONS_DIR/$BUG_SEL/state.json" type)" = "bug" ] \
+      || die "$BUG_SEL is not a logged bug of $PARENT_ID."
+  fi
+  . "$SKILL_DIR/parent-open.sh" || exit 1
+  if ! reason="$(parent_ride_reason "$PARENT_STATE")"; then
+    [ "$SUBCOMMAND" = "attach" ] || die "REFUSED: $reason"
+    python3 "$SKILL_DIR/ridealong.py" standalone "$MISSIONS_DIR" "$PARENT_ID" "$BUG_SEL" "$reason" \
+      || die "could not record independent Verify routing for $BUG_SEL."
+    echo "$BUG_SEL keeps its own Mission and Verify gate: $reason"
+    exit 0
+  fi
+  for s in "$MISSIONS_DIR"/*/state.json; do
+    [ -f "$s" ] || continue
+    bid="$(json_str "$s" id)"
+    child_parent_matches "$s" || continue
+    [ "$(json_str "$s" type)" = "bug" ] || continue
+    [ -z "$BUG_SEL" ] || [ "$BUG_SEL" = "$bid" ] || continue
+    case "$SUBCOMMAND" in refresh|check) continue ;; esac
+    python3 "$SKILL_DIR/ridealong.py" "$MISSIONS_DIR" "$PARENT_ID" "$bid" "$reason" \
+      || die "could not declare ride-along for $bid."
+  done
+  passenger_ids="$(python3 - "$PARENT_STATE" <<'PY'
+import json, sys
+print("\n".join(json.load(open(sys.argv[1])).get("verifyPassengers", [])))
+PY
+)" || die "could not read passenger declarations."
+  [ -n "$passenger_ids" ] || { echo "No declared passengers for $PARENT_ID."; exit 0; }
+  ASK="Passenger Verify coverage for $PARENT_ID - $reason
+Approve parent + verified passengers together: lcars approve $PARENT_ID.
+Send ONE passenger back: lcars feedback --mission <bug-id> --feedback <correction>.
+Passengers: ${passenger_ids//$'\n'/, }"
+  all_ready=1
+  while IFS= read -r bid; do
+    [ -n "$bid" ] || continue
+    if [ "$(json_str "$MISSIONS_DIR/$bid/state.json" stage)" = "done" ]; then
+      status="Done - previously completed"
+    else
+      status="$(ridealong_ready "$bid")" || all_ready=0
+    fi
+    title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title", ""))' \
+      "$MISSIONS_DIR/$bid/state.json")" || die "could not read passenger title for $bid."
+    ASK="$ASK
+  $bid - $title - $status"
+  done <<<"$passenger_ids"
+  if [ "$SUBCOMMAND" = "check" ]; then
+    printf '%s\n' "$ASK"
+    [ "$all_ready" -eq 1 ]
+    exit $?
+  fi
+  if [ "$(json_str "$PARENT_STATE" stage)" != "verify" ] \
+     && [ "$(json_raw "$PARENT_STATE" awaitingHuman)" != "true" ]; then
+    lcars_state_set_string "$PARENT_STATE" passengerCoverage "$ASK"
+    lcars_state_refusal_die "lcars resolve-logs"
+    printf '%s\n' "$ASK"
+    exit 0
+  fi
+  RIDEALONG_GATE=1
+  raise_reverify_gate
+  printf '%s\n' "$ASK"
+  exit 0
+fi
+
 if [ "$SUBCOMMAND" = "complete" ]; then
   if [ -n "$BUG_SEL" ]; then
     cmd_complete_single "$BUG_SEL"
@@ -1421,6 +1552,11 @@ if [ -n "$WAVE_ERRORED" ]; then
 fi
 
 # --- THE SINGLE RE-VERIFY ASK ----------------------------------------------
+if grep -q '"verifyPassengers"' "$PARENT_STATE"; then
+  bash "$SELF" refresh --parent "$PARENT_ID" || exit $?
+  hand_back_to_number_one detached
+  exit 0
+fi
 n="${#resolved[@]}"
 [ "$n" -gt 0 ] || { echo "lcars resolve-logs: nothing reached a Verify gate — nothing to ask."; exit 0; }
 
@@ -1448,30 +1584,7 @@ ASK="$n $noun resolved on $PARENT_ID ($PARENT_TITLE)'s branch — ready for your
 # prose freely; a matcher over that prose eventually meets a question that
 # contains its vocabulary and answers it with the wrong verb. So the PRODUCER
 # records the fact and the CONSUMER reads it, and the wording is free to change.
-{
-  echo '{'
-  printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-  echo '  "kind": "reverify",'
-  echo '  "questions": ['
-  printf '    "%s"\n' "$(json_escape "$ASK")"
-  echo '  ]'
-  echo '}'
-} >"$PARENT_DIR/pending.json"
-
-# Overlay the awaiting-human gate on the parent's state.
-lcars_state_set "$PARENT_STATE" awaitingHuman true
-lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ASK"
-
-# Best-effort board label: add lcars:awaiting-human to the parent issue.
-case "$PARENT_ISSUE" in
-  ''|null) : ;;
-  *) if command -v "$GH_BIN" >/dev/null 2>&1; then
-       "$GH_BIN" issue edit "$PARENT_ISSUE" --add-label "lcars:awaiting-human" >/dev/null 2>&1 || true
-     fi ;;
-esac
-
-# ONE notification (env-injected hook), keyed to the PARENT.
-LCARS_CFG="$CONFIG" "$NOTIFY_BIN" "$PARENT_ID" "awaiting-human" "$ASK" >/dev/null 2>&1 || true
+raise_reverify_gate
 
 # --- summary ---------------------------------------------------------------
 case "$PARENT_ISSUE" in ''|null) plabel="$PARENT_ID" ;; *) plabel="#$PARENT_ISSUE" ;; esac

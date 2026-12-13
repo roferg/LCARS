@@ -7,7 +7,7 @@ import sys
 
 
 def resolve(directory, policy, selector):
-    if policy != "active":
+    if policy not in ("active", "logged-parent"):
         raise ValueError("unknown Mission resolution policy: " + policy)
     root = Path(directory).resolve()
     binding = {"directory": str(root), "policy": policy, "selector": selector}
@@ -15,7 +15,10 @@ def resolve(directory, policy, selector):
     if handoff:
         result = json.loads(handoff)
         if not isinstance(result, dict) or any(
-            result.get(key) != value for key, value in binding.items()
+            result.get(key) != value
+            and not (key == "policy" and policy == "logged-parent"
+                     and result.get(key) == "active")
+            for key, value in binding.items()
         ):
             raise ValueError("Mission resolution does not match this target's selector")
         if not isinstance(result.get("id"), str) or not isinstance(result.get("mission"), dict):
@@ -27,7 +30,7 @@ def resolve(directory, policy, selector):
     needle = selector.removeprefix("#").lower()
     for path in sorted(root.glob("*/state.json")):
         mission = json.loads(path.read_text())
-        if mission.get("stage") == "done":
+        if policy == "active" and mission.get("stage") == "done":
             continue
         mid = mission.get("id") or path.parent.name
         issue = str(mission.get("githubIssue", ""))

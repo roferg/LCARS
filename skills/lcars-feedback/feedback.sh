@@ -227,6 +227,9 @@ TYPE="$(json_str "$STATE" type)"
 PARENT="$(json_str "$STATE" parentMission)"
 
 if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
+  if [ "$(json_str "$STATE" verifyMode)" = "standalone" ]; then
+    close_open_pr
+  fi
   # Do NOT touch any PR: a logged bug has no PR of its own (its fix rides the
   # PARENT's PR), so close_open_pr is skipped here explicitly.
 
@@ -249,6 +252,10 @@ if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
 
   set_stage "research"
   gh_relabel "lcars:research" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
+  if [ "$(json_str "$STATE" verifyWith)" = "$PARENT" ]; then
+    bash "$SELF_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$PARENT" \
+      || die "sent $MISSION_ID back, but could not refresh its parent's passenger coverage."
+  fi
 
   # S207 fix round 1 (D2): the state writer now REFUSES a state.json it will
   # not touch, and returns non-zero. Ask before announcing anything — a verb
@@ -259,7 +266,12 @@ if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
   echo "  Appended your note to feedback.md and folded it into prd.md."
   echo "  Stage:  research (was ${PREV_STAGE:-unknown})"
   echo "  Cleared the stale plan/schedule/implement artifacts so Research re-runs against the corrected PRD."
-  echo "  Its fix rides the parent's PR — no PR was touched. \`lcars run $MISSION_ID\` re-enters Research headlessly."
+  if [ "$(json_str "$STATE" verifyMode)" = "standalone" ]; then
+    echo "  This bug keeps its independent PR and Verify path; no parent PR was touched."
+    [ -z "$PR_NOTE" ] || echo "$PR_NOTE"
+  else
+    echo "  Its fix rides the parent's PR — no PR was touched. \`lcars run $MISSION_ID\` re-enters Research headlessly."
+  fi
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
   exit 0
 fi
