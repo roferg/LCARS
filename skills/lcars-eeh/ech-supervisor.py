@@ -430,6 +430,7 @@ def manage(root, args):
         responsive = live and time.time() - fresh <= 2 * owner["interval"] + 5
         print(f"supervise: {'UP NOW' if responsive else 'DOWN / NOT RESPONSIVE'} "
               f"(recorded pid {owner.get('pid', 'none')})")
+        return 0 if responsive else 1
     elif args.action == "stop":
         if live:
             os.kill(owner["pid"], signal.SIGTERM)
@@ -452,6 +453,7 @@ def manage(root, args):
                         "--log", str(root / "ech-supervisor.log"), "--", *command],
                        check=True, timeout=15)
         print("supervise: LAUNCHED, not yet verified; run supervise status in a later call")
+    return 0
 
 
 def main():
@@ -480,8 +482,7 @@ def main():
                 "LCARS_ECH_CALLER", "") not in ("", "main") or os.environ.get("LCARS_WORKER_ROLE"):
             raise ValueError("only the top ECH may supervise or recover; delegates report upward")
         if args.action in {"stop", "status"}:
-            manage(root, args)
-            return 0
+            return manage(root, args)
         job, order = authority["recorded_order"](root / "autopilot.json")
         if job["workOrder"].get("endedAt"):
             raise ValueError("work order has ended; recovery permission expired")

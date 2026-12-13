@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -383,19 +384,50 @@ class Supervisor(unittest.TestCase):
         self.assertIsNone(live.poll())
         self.assertTrue(any(row["what"] == "ech-escalation" for row in self.records()))
 
+    def test_status_without_a_supervisor_reports_down_and_fails(self):
+        status = self.ech("supervise", "status")
+        self.assertEqual(status.stdout,
+                         "supervise: DOWN / NOT RESPONSIVE (recorded pid none)\n")
+        self.assertEqual(status.stderr, "")
+        self.assertNotEqual(status.returncode, 0)
+
+    def test_status_with_a_live_but_unresponsive_supervisor_fails(self):
+        process = self.start(quiet="10", progress="10")
+        time.sleep(0.8)
+        os.kill(process.pid, signal.SIGSTOP)
+        try:
+            journal_path = self.root / "ech-supervisor.json"
+            journal = json.loads(journal_path.read_text())
+            journal["checkedAt"] = 0
+            journal_path.write_text(json.dumps(journal))
+            status = self.ech("supervise", "status")
+            self.assertEqual(status.stdout,
+                             "supervise: DOWN / NOT RESPONSIVE "
+                             f"(recorded pid {process.pid})\n")
+            self.assertEqual(status.stderr, "")
+            self.assertNotEqual(status.returncode, 0)
+        finally:
+            os.kill(process.pid, signal.SIGCONT)
+
     def test_managed_supervisor_is_responsive_and_stop_reaps_it(self):
         launched = self.ech("supervise", "start", "--interval", "0.05",
                             "--quiet-seconds", "0.2", "--progress-seconds", "0.3")
         self.addCleanup(lambda: self.ech("supervise", "stop"))
         self.assertEqual(launched.returncode, 0, launched.stdout + launched.stderr)
         time.sleep(0.8)
+        pid = json.loads((self.root / "ech-supervisor-owner.json").read_text())["pid"]
         status = self.ech("supervise", "status")
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
-        self.assertIn("UP NOW", status.stdout)
+        self.assertEqual(status.stdout, f"supervise: UP NOW (recorded pid {pid})\n")
+        self.assertEqual(status.stderr, "")
         (self.mission / "state.json").write_text('{"stage":')
         stopped = self.ech("supervise", "stop")
         self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
-        self.assertIn("DOWN", self.ech("supervise", "status").stdout)
+        status = self.ech("supervise", "status")
+        self.assertEqual(status.stdout,
+                         f"supervise: DOWN / NOT RESPONSIVE (recorded pid {pid})\n")
+        self.assertEqual(status.stderr, "")
+        self.assertNotEqual(status.returncode, 0)
 
     def test_recovery_ledger_is_visible_on_board_and_standup(self):
         self.seat()
