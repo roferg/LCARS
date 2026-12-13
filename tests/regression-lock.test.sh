@@ -227,6 +227,13 @@ mixed="$TMPROOT/plan-mixed.json"
 # THE CONTROL FOR THE WHOLE ADVISORY RULING (section E): on a NON-FINAL
 # attempt — every attempt but the planner's last — this rule still REFUSES.
 r1="$(plan_repo)"; plan_save "$r1" "$mixed"
+LOCK_REFUSAL="$POUT"
+if [ "$PRC" = 1 ] && [ ! -f "$r1/.git/lcars/missions/test-001/pending.json" ] \
+   && ! grep -q '"awaitingHuman": true' "$r1/.git/lcars/missions/test-001/state.json"; then
+  ok "A1c. a NON-FINAL refusal keeps the old exit and does not park"
+else
+  bad "A1c. a NON-FINAL refusal changed its exit or wrote a human gate"
+fi
 if [ "$PRC" != 0 ]; then
   ok "A1. a NON-FINAL attempt REFUSES a plan carrying a standalone regression-lock ticket"
 else
@@ -295,13 +302,15 @@ fi
 # N1 REGRESSION: an HONEST plan installs on EVERY attempt, final or not. The
 # advisory ruling must not be readable from an honest plan at all.
 r3b="$(plan_repo)"; plan_save "$r3b" "$plain"
-if [ "$PRC" = 0 ] && [ -f "$r3b/.git/lcars/missions/test-001/plan.json" ]; then
+if [ "$PRC" = 0 ] && cmp -s "$plain" "$r3b/.git/lcars/missions/test-001/plan.json" \
+   && [ ! -f "$r3b/.git/lcars/missions/test-001/pending.json" ]; then
   ok "A8b. an ordinary plan installs on a NON-FINAL attempt too"
 else
   bad "A8b. an ordinary plan was refused on a non-final attempt (rc=$PRC): $POUT"
 fi
 r3c="$(plan_repo)"; plan_save "$r3c" "$plain" final
-if [ "$PRC" = 0 ] && [ -f "$r3c/.git/lcars/missions/test-001/plan.json" ] \
+if [ "$PRC" = 0 ] && cmp -s "$plain" "$r3c/.git/lcars/missions/test-001/plan.json" \
+   && [ ! -f "$r3c/.git/lcars/missions/test-001/pending.json" ] \
    && ! printf '%s' "$POUT" | grep -qi 'regression-lock'; then
   ok "A8c. and on the FINAL attempt, with no lock-shape warning attached"
 else
@@ -384,19 +393,40 @@ if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"]
 else
   bad "E4. the refused Mission advanced: $POUT"
 fi
+if python3 - "$r7/.git/lcars/missions/test-001" "$LOCK_REFUSAL" "$POUT" "$PRC" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is True, state
+assert state["stage"] == "plan", state
+assert "fold" in state["pendingQuestion"].lower(), state
+pending = json.loads((mission / "pending.json").read_text())
+assert pending["stage"] == "plan", pending
+assert pending["questions"], pending
+assert "FOLD IT" in "\n".join(pending["questions"]), pending
+for line in sys.argv[2].splitlines():
+    assert line in pending["questions"], (line, pending)
+assert sys.argv[3].startswith(sys.argv[2] + "\n"), sys.argv[3]
+assert sys.argv[4] == "7", sys.argv[4]
+PY
+then
+  ok "E9. the FINAL refusal parks visibly with the unchanged diagnosis and fold cure"
+else
+  bad "E9. the FINAL refusal left no visible, answerable Plan gate"
+fi
 # A stubborn planner exhausts its bounded retries without installing the lock.
 r8="$(plan_repo)"; run_plan "$r8" "$mixed" 3
-if [ "$PRC" != 0 ] && [ ! -f "$r8/.git/lcars/missions/test-001/plan.json" ] \
+if [ "$PRC" = 0 ] && [ ! -f "$r8/.git/lcars/missions/test-001/plan.json" ] \
    && printf '%s' "$POUT" | grep -q 'STANDALONE REGRESSION-LOCK'; then
   ok "E5. the real Plan STAGE refuses a planner that never folds"
 else
   bad "E5. the Plan stage did not refuse the lock shape (rc=$PRC): $POUT"
 fi
-if printf '%s' "$POUT" | grep -q 'failed validation after 3 attempt(s)' \
+if ! printf '%s' "$POUT" | grep -q 'Stage stopped' \
    && printf '%s' "$POUT" | grep -q 'FOLD IT'; then
-  ok "E6. the bounded stop retains the true cure"
+  ok "E6. the bounded gate retains the true cure without a stage stop"
 else
-  bad "E6. the bounded stop lost its diagnosis: $POUT"
+  bad "E6. the bounded gate stopped or lost its diagnosis: $POUT"
 fi
 [ "${SHIM_CALLS:-0}" -ge 1 ] \
   && ok "E7. positive control: the PATH-shimmed planner was really invoked ($SHIM_CALLS call(s))" \
@@ -405,6 +435,41 @@ if printf '%s' "$PLAN_PROMPT" | grep -qi 'regression-lock'; then
   ok "E8. and the refusal still reached the retrying worker's prompt"
 else
   bad "E8. the non-final refusal never reached a retry prompt"
+fi
+if python3 - "$r8/.git/lcars/missions/test-001" "$LOCK_REFUSAL" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is True, state
+assert state["stage"] == "plan", state
+assert "fold" in state["pendingQuestion"].lower(), state
+pending = json.loads((mission / "pending.json").read_text())
+assert pending["stage"] == "plan", pending
+for line in sys.argv[2].splitlines():
+    assert line in pending["questions"], (line, pending)
+PY
+then
+  ok "E10. the real retry loop leaves a visible Plan gate with the complete cure"
+else
+  bad "E10. the real retry loop left a dead Mission"
+fi
+RESPOND="$REPO_ROOT/skills/lcars-respond/respond.sh"
+if ( cd "$r7" && LCARS_RESPOND_RESUME=0 LCARS_GH_BIN=true \
+    bash "$RESPOND" answer --mission test-001 \
+      --answer 'Fold t-002 into t-005, keeping every golden test.' >/dev/null 2>&1 ) \
+   && python3 - "$r7/.git/lcars/missions/test-001" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is not True, state
+assert not state.get("pendingQuestion"), state
+assert state["stage"] == "plan", state
+assert "Fold t-002 into t-005" in (mission / "answers.json").read_text()
+PY
+then
+  ok "E11. the existing answer command records the fold and clears the Plan gate"
+else
+  bad "E11. the existing answer command could not clear the regression-lock gate"
 fi
 
 # ==========================================================================

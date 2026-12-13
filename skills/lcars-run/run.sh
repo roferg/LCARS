@@ -3893,7 +3893,7 @@ LCARS_AWK_CRIT_EOF
 # plan_mockup_contract_block).
 validate_plan_json() { # file [mockup-basenames] [mockup-place-names]
   awk -v mock="${2:-}" -v places="${3:-}" "$LCARS_AWK_CRIT"'
-    function fail(msg) { failed=1; printf "lcars run: %s\n", msg > "/dev/stderr"; exit 1 }
+    function fail(msg, status) { failed=1; printf "lcars run: %s\n", msg > "/dev/stderr"; exit (status ? status : 1) }
     # === S313: DOES THIS TICKET NAME ITSELF A REGRESSION LOCK? ===============
     # The vocabulary a planner uses when it writes a characterisation / golden /
     # snapshot ticket. This is HALF of a two-signal rule and it is deliberately
@@ -4435,7 +4435,9 @@ validate_plan_json() { # file [mockup-basenames] [mockup-place-names]
           rl_cure = "  NOT THIS MISSION SCOPE — read this answer FIRST. NO ticket in this plan declares any dependency relationship to the lock ticket(s) above, so nothing you have written says this Mission touches the behaviour those goldens guard. If it does not, then locking that behaviour is not work this Mission was asked for: retire the lock ticket, note in the ticket you do emit that the behaviour is left exactly as it is, and do not invent a ticket to hold the lock.\n  FOLD IT — only if one of the other tickets here (" rl_targets ") DOES change the behaviour those goldens guard. Then move those acceptance criteria, and the golden tests themselves as supporting tests riding along, INTO that ticket: its own new tests flip red on the parent and green on the tip, the goldens ride along declared, and the guard is still committed and still guarding. Guard preserved, proof honest. Then retire the now-empty lock ticket and re-point any dependency that named it.\n  Either way, keep every golden you wrote. Relocating the guard is the cure; losing it is not."
         # Refuse on every attempt: saving this shape only postpones the same
         # unavoidable refusal until Implement, after workers have been spent.
-        fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure)
+        # Status 8 lets plan-save park this refusal on exhaustion without
+        # classifying human-facing diagnosis text.
+        fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure, 8)
       }
       if (sdbad != "" && !failed)
         fail("this plan links a criterion to a requirement with \"serves\" but does not STATE which way round it is. Every acceptanceCriteria entry that carries \"serves\" MUST also carry \"direction\": \"delivers\" (the criterion makes that requirement true) or \"direction\": \"removes\" (it deliberately takes that requirement away) — nothing reads your prose to decide polarity, because that guess has been wrong before. Add the missing field on:" sdbad "\n  A criterion that links to no single requirement stays a plain string and declares neither.")
@@ -4750,6 +4752,16 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   # A question file that came out empty would write a gate nobody can answer.
   [ -s "$qf" ] || printf 'the Plan worker could not place %s in the drawing; which anchor does it sit at (%s), or is it notDrawn/notVisual?\n' "$2" "$3" > "$qf"
 
+  plan_park_awaiting "$qf" \
+    "the anchors could not be placed after $MAX_WORKER_TRIES attempt(s)" \
+    "$MAX_WORKER_TRIES fresh Plan workers could not say where these criteria live in the drawing." \
+    "Plan needs an anchor"
+  rm -f "$qf"
+}
+
+# Shared Plan gate: exit 7 from plan-save tells cmd_plan this parked, not failed.
+plan_park_awaiting() { # questions-file summary detail notification-title
+  local qf="$1"
   anchor_patch_state_clear
   write_pending "$qf" "plan"
 
@@ -4759,8 +4771,8 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written => no gate
   gh_relabel "lcars:plan lcars:awaiting-human" ""
 
-  echo "PLAN: parked — the anchors could not be placed after $MAX_WORKER_TRIES attempt(s)"
-  echo "  $MAX_WORKER_TRIES fresh Plan workers could not say where these criteria live in the drawing."
+  echo "PLAN: parked — $2"
+  echo "  $3"
   echo "  This is the one question only you can answer, so the Mission is waiting on you:"
   while IFS= read -r q; do
     [ -n "$q" ] && echo "    • $q"
@@ -4768,8 +4780,7 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   echo "  Stage:  plan (awaiting-human)"
   echo "  Answer with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
-  notify_gate awaiting-human "Plan needs an anchor — $first — run: $(respond_hint)"
-  rm -f "$qf"
+  notify_gate awaiting-human "$4 — $first — run: $(respond_hint)"
 }
 
 # anchor_patch_state_clear — drop this Plan run's patch baseline. Called at the
@@ -5511,9 +5522,10 @@ cmd_plan_save() {
   # byte-for-byte, so nothing a human or a test reads off this path changes; the
   # note is a COPY, filling a channel that was empty.
   local _verr; _verr="$(mktemp)"
-  local _vrc=0
+  local _vrc=0 _lock_refused=0
   validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
     2>"$_verr" || _vrc=$?
+  [ "$_vrc" -eq 8 ] && _lock_refused=1
   if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
       "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
@@ -5542,6 +5554,17 @@ cmd_plan_save() {
   # that only prints on the failure path is a warning nobody ever reads.
   [ -s "$_verr" ] && cat "$_verr" >&2
   if [ "$_vrc" -ne 0 ]; then
+    if [ "$_lock_refused" -eq 1 ] && [ "${FINAL_ATTEMPT:-0}" = "1" ]; then
+      local _rq; _rq="$(mktemp)"
+      printf 'How should this standalone regression-lock be folded into the ticket that changes the guarded behaviour? Keep every golden test; the diagnosis and FOLD IT cure follow.\n' > "$_rq"
+      cat "$_verr" >> "$_rq"
+      plan_park_awaiting "$_rq" \
+        "the standalone regression-lock still cannot be proved" \
+        "The final Plan attempt was refused; resolve the fold before spending Implement workers." \
+        "Plan needs a regression-lock fold"
+      rm -f "$_rq" "$_verr"
+      exit 7
+    fi
     # S237 — IS THIS THE ANCHOR FAILURE? If so it PATCHES (and on the last
     # attempt PARKS) instead of bouncing blind and then stopping the Stage.
     # Everything else falls through to the pre-S237 path untouched.
@@ -5575,8 +5598,8 @@ cmd_plan_save() {
       rm -f "$_verr"
       exit 1
     fi
-    # NOT an anchor failure ⇒ byte-for-byte the pre-S237 path, stage stop and
-    # all. A patch baseline from an earlier anchor bounce is dropped: the next
+    # Other validation failures keep the pre-S237 path, stage stop and all.
+    # A patch baseline from an earlier anchor bounce is dropped: the next
     # worker is being asked for a whole plan again, so holding it to a patch it
     # was never told about would deadlock the Stage.
     anchor_patch_state_clear
@@ -24325,7 +24348,8 @@ What is NOT fine is being over budget because the ticket BUNDLES two behaviors."
         --mission "$MISSION_ID" --plan "$odir/plan.json" --manifests "$odir/manifests" $final_flag || rc=$?
       if [ "$rc" -eq 0 ]; then isolated_line plan 1; rm -rf "$odir"; exit 0; fi
       # S237 — 7 means plan-save PARKED this Mission at an awaiting-human gate
-      # for an anchor it cannot resolve. That is a GATE, not a Stage failure:
+      # for an anchor or regression-lock it cannot resolve. That is a GATE,
+      # not a Stage failure:
       # the card is labelled, the question is on disk, notify has fired and
       # `lcars answer` resumes it. Falling through to the `die` below would
       # print "Stage stopped, no advance" over a Mission that is in fact parked
