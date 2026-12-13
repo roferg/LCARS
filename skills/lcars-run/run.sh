@@ -3891,8 +3891,8 @@ LCARS_AWK_CRIT_EOF
 # non-empty, three further DECLARATION checks apply; none of them reads a
 # ticket's prose to decide anything (see the design note above
 # plan_mockup_contract_block).
-validate_plan_json() { # file [mockup-basenames] [mockup-place-names] [final-attempt]
-  awk -v mock="${2:-}" -v places="${3:-}" -v rl_final="${4:-0}" "$LCARS_AWK_CRIT"'
+validate_plan_json() { # file [mockup-basenames] [mockup-place-names]
+  awk -v mock="${2:-}" -v places="${3:-}" "$LCARS_AWK_CRIT"'
     function fail(msg) { failed=1; printf "lcars run: %s\n", msg > "/dev/stderr"; exit 1 }
     # === S313: DOES THIS TICKET NAME ITSELF A REGRESSION LOCK? ===============
     # The vocabulary a planner uses when it writes a characterisation / golden /
@@ -4433,35 +4433,9 @@ validate_plan_json() { # file [mockup-basenames] [mockup-place-names] [final-att
           rl_cure = "  FOLD IT — the guard is real and it must SURVIVE, and this plan already says where it goes: the planner declared a dependency edge between the lock ticket(s) above and " rl_linked ", which is its own statement that they are about the same behaviour. Move those acceptance criteria, and the golden tests themselves as supporting tests riding along, INTO the ticket that CHANGES the behaviour they guard. That ticket has its own new tests to flip red on the parent and green on the tip, the goldens ride along declared, and the guard is still committed and still guarding. Guard preserved, proof honest.\n  Then retire the now-empty lock ticket and re-point any dependency that named it.\n  NOT THIS MISSION SCOPE is the other answer, and it is the right one if NO ticket here really changes the behaviour these goldens guard: say so in the ticket you do emit, and do not invent a ticket to hold the lock.\n  Either way, keep every golden you wrote. Relocating the guard is the cure; losing it is not."
         else
           rl_cure = "  NOT THIS MISSION SCOPE — read this answer FIRST. NO ticket in this plan declares any dependency relationship to the lock ticket(s) above, so nothing you have written says this Mission touches the behaviour those goldens guard. If it does not, then locking that behaviour is not work this Mission was asked for: retire the lock ticket, note in the ticket you do emit that the behaviour is left exactly as it is, and do not invent a ticket to hold the lock.\n  FOLD IT — only if one of the other tickets here (" rl_targets ") DOES change the behaviour those goldens guard. Then move those acceptance criteria, and the golden tests themselves as supporting tests riding along, INTO that ticket: its own new tests flip red on the parent and green on the tip, the goldens ride along declared, and the guard is still committed and still guarding. Guard preserved, proof honest. Then retire the now-empty lock ticket and re-point any dependency that named it.\n  Either way, keep every golden you wrote. Relocating the guard is the cure; losing it is not."
-        # ADVISORY ON THE LAST ATTEMPT, and this is not a softening — it is the
-        # SAME ruling, for the same reason, as the S178 over-correction guard
-        # below: a valid plan must never deadlock the Stage on a guard it cannot
-        # be rescued from. MEASURED (fix round 1): a worker that kept emitting
-        # the standalone-lock plan burned all three attempts — the refusal DID
-        # reach attempts 2 and 3 — and then the Stage died with "failed
-        # validation after 3 attempt(s) — Stage stopped, no advance", stage
-        # still `plan`, no awaitingHuman, no pendingQuestion. The card read "in
-        # Plan" over a Mission that was dead: precisely the invisibility S312
-        # had just finished curing.
-        #
-        # SAFE BECAUSE THIS RULE IS PREVENTIVE, NOT THE ENFORCEMENT. If the
-        # shape does install on the last attempt, the ticket still meets the
-        # flip-flop no-red refusal, which since S313 names this same fold and
-        # forecloses `not-applicable` by name. The shape is still caught; it is
-        # caught one step later, by the gate that was always going to catch it.
-        # So an honest plan can never be deadlocked here, and a dishonest one
-        # still cannot land.
-        #
-        # IT SAYS SO OUT LOUD. This goes down the channel cmd_plan_save ALWAYS
-        # replays (`[ -s "$_verr" ] && cat "$_verr" >&2`, which exists for
-        # exactly this case — a check that passes the plan while having
-        # something to report), so the plan is recorded as installed WITH the
-        # lock-shape warning rather than silently passing. `failed` is NOT set
-        # and nothing exits: every later check in this END block still runs.
-        if (rl_final+0 == 1)
-          printf "lcars run: %s\n", "⚠ REGRESSION-LOCK SHAPE UNRESOLVED — the last planning attempt still carries a standalone regression-lock ticket. The plan is otherwise VALID, so it is SAVED and handed to Plan Review WITH THIS WARNING rather than deadlocking the Mission here:" rl_msg rl_why "  WHY IT IS SAVED AND NOT REFUSED: this rule is PREVENTIVE, not the enforcement, and refusing a valid plan on the final attempt is how a preventive guard becomes a permanent deadlock. NOTHING IS WAIVED — if this shape really is unprovable, the Implement stage flip-flop refusal still catches it and names this same cure, one step later. Plan Review sees this plan and this warning.\n" rl_cure > "/dev/stderr"
-        else
-          fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure)
+        # Refuse on every attempt: saving this shape only postpones the same
+        # unavoidable refusal until Implement, after workers have been spent.
+        fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure)
       }
       if (sdbad != "" && !failed)
         fail("this plan links a criterion to a requirement with \"serves\" but does not STATE which way round it is. Every acceptanceCriteria entry that carries \"serves\" MUST also carry \"direction\": \"delivers\" (the criterion makes that requirement true) or \"direction\": \"removes\" (it deliberately takes that requirement away) — nothing reads your prose to decide polarity, because that guess has been wrong before. Add the missing field on:" sdbad "\n  A criterion that links to no single requirement stays a plain string and declares neither.")
@@ -5538,14 +5512,8 @@ cmd_plan_save() {
   # note is a COPY, filling a channel that was empty.
   local _verr; _verr="$(mktemp)"
   local _vrc=0
-  # The 4th argument is WHICH ATTEMPT THIS IS. Only the S313 regression-lock
-  # rule reads it, and only to go advisory on the last one — see the long note
-  # at that rule, and the identical reason given at the S178 over-correction
-  # guard below: a valid plan must never deadlock the Stage on a PREVENTIVE
-  # guard. Absent (a hand-run plan-save) it is 0, i.e. not the last attempt,
-  # which is the strict reading.
   validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
-    "${FINAL_ATTEMPT:-0}" 2>"$_verr" || _vrc=$?
+    2>"$_verr" || _vrc=$?
   if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
       "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
@@ -5553,6 +5521,10 @@ cmd_plan_save() {
   if [ "$_vrc" -eq 0 ]; then
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
       plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/failure-report.py" \
+      plan "$REPO_ROOT" "$PLAN" "$LCARS_CFG" 2>>"$_verr" || _vrc=$?
   fi
   if [ "$_vrc" -eq 0 ]; then
     # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
@@ -14024,6 +13996,12 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       # legacy reader for unchanged commands and their existing scope control.
       if [ "$scope_cmd" != "$cmd" ]; then
         one_exec="$(proof_executed_count_ext "$one_out")"
+      fi
+      # Playwright's own JSON stats include executed tests and exclude skips.
+      # Its line reporter is not one of the legacy summary grammars above.
+      if [ "$declared_runner" = playwright ]; then
+        one_exec="$(python3 "$SKILL_DIR/failure-report.py" executed \
+          "$declared_runner" "$report_file")"
       fi
       observed_exec="$(proof_executed_count_ext "$one_out")"
       if [ -f "$scope" ] && [ "$rc" -eq 0 ] && [ "$one_exec" = "unittest 0" ] \

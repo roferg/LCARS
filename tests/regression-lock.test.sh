@@ -98,7 +98,7 @@ plan_repo() { # → echoes repo dir, one mission parked at stage `plan`
       && git config user.email t@t && git config user.name t \
       && printf '# fixture\n' > README.md \
       && printf '# Context\n\nA fixture repo.\n' > CONTEXT.md \
-      && git add -A && git commit -qm init
+      && git add -A && git commit -qm init && git branch lcars/test-001
   ) >/dev/null 2>&1
   local m="$repo/.git/lcars/missions/test-001"; mkdir -p "$m"
   printf '{ "model": "claude-sonnet", "projectName": "fixture", "contextFile": "CONTEXT.md" }\n' \
@@ -356,60 +356,47 @@ else
 fi
 
 # ==========================================================================
-# E. THE RULE CANNOT DEADLOCK THE STAGE — advisory on the LAST attempt
+# E. THE LAST ATTEMPT STILL REFUSES AN UNBUILDABLE LOCK
 # ==========================================================================
-# MEASURED (fix round 1): with a worker that keeps emitting the standalone-lock
-# plan and LCARS_WORKER_TRIES=3, the refusal correctly reached attempts 2 and 3
-# and the Stage then DIED — "failed validation after 3 attempt(s) — Stage
-# stopped, no advance", stage still `plan`, NO awaitingHuman, NO pendingQuestion.
-# The card read "in Plan" while the Mission was dead: exactly the invisibility
-# S312 had just cured.
-#
-# THE RULING: gate the rule on FINAL_ATTEMPT, matching its neighbour. run.sh
-# says why in its own words at the over-correction guard — "a valid plan must
-# never deadlock the Stage on this guard". Safe because this rule is PREVENTIVE,
-# not the enforcement: if a lock plan does install on the last attempt, the
-# ticket still meets the flip-flop refusal, which since S313 names the fold and
-# forecloses `not-applicable` by name. Caught one step later, by the gate that
-# was always going to catch it.
-echo "== E. the lock-shape rule goes ADVISORY on the final attempt =="
+# S413: admitting the shape on exhaustion only moves its unavoidable refusal
+# into Implement. Keep the existing cure and refuse before spending builders.
+echo "== E. the lock-shape rule REFUSES on the final attempt =="
 r7="$(plan_repo)"; plan_save "$r7" "$mixed" final
-if [ "$PRC" = 0 ] && [ -f "$r7/.git/lcars/missions/test-001/plan.json" ]; then
-  ok "E1. on the FINAL attempt the plan INSTALLS — the Stage is not deadlocked"
+if [ "$PRC" != 0 ] && [ ! -f "$r7/.git/lcars/missions/test-001/plan.json" ]; then
+  ok "E1. on the FINAL attempt the impossible plan is still REFUSED"
 else
-  bad "E1. the final attempt still refused (rc=$PRC) — this is the deadlock: $POUT"
+  bad "E1. the final attempt installed an unbuildable lock (rc=$PRC): $POUT"
 fi
-if printf '%s' "$POUT" | grep -qi 'regression-lock' \
-   && printf '%s' "$POUT" | grep -qiE 'unresolved|saved|warning'; then
-  ok "E2. and it SAYS SO — installed with the lock-shape warning, not silently"
+if printf '%s' "$POUT" | grep -q 'STANDALONE REGRESSION-LOCK' \
+   && ! printf '%s' "$POUT" | grep -q 'WHY IT IS SAVED'; then
+  ok "E2. the shape is a refusal, not a save-with-warning"
 else
-  bad "E2. the advisory pass is silent — the plan slipped through unrecorded: $POUT"
+  bad "E2. the lock shape was not refused by name: $POUT"
 fi
 if printf '%s' "$POUT" | grep -qi 'fold' && printf '%s' "$POUT" | grep -q 't-002'; then
-  ok "E3. the warning still names the shape, the ticket and the cure"
+  ok "E3. the refusal still names the shape, the ticket and the cure"
 else
-  bad "E3. the warning drops the diagnosis: $POUT"
+  bad "E3. the refusal drops the diagnosis: $POUT"
 fi
-if printf '%s' "$POUT" | grep -qi 'plan-review' \
-   || [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"])' \
-          "$r7/.git/lcars/missions/test-001/state.json" 2>/dev/null)" = plan-review ]; then
-  ok "E4. the Mission advanced to Plan Review, which gets the plan AND the warning"
+if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"])' \
+          "$r7/.git/lcars/missions/test-001/state.json" 2>/dev/null)" = plan ]; then
+  ok "E4. the refused Mission does not advance to Plan Review"
 else
-  bad "E4. the Mission did not advance on the advisory pass: $POUT"
+  bad "E4. the refused Mission advanced: $POUT"
 fi
-# AND THE WHOLE STAGE, END TO END, with a worker that never folds: three
-# attempts, the refusal carried into 2 and 3, then an advisory save. No
-# "Stage stopped, no advance".
+# A stubborn planner exhausts its bounded retries without installing the lock.
 r8="$(plan_repo)"; run_plan "$r8" "$mixed" 3
-if [ "$PRC" = 0 ] && [ -f "$r8/.git/lcars/missions/test-001/plan.json" ]; then
-  ok "E5. the real Plan STAGE now completes against an unfolding planner"
+if [ "$PRC" != 0 ] && [ ! -f "$r8/.git/lcars/missions/test-001/plan.json" ] \
+   && printf '%s' "$POUT" | grep -q 'STANDALONE REGRESSION-LOCK'; then
+  ok "E5. the real Plan STAGE refuses a planner that never folds"
 else
-  bad "E5. the Plan stage still dies on a stubborn planner (rc=$PRC): $POUT"
+  bad "E5. the Plan stage did not refuse the lock shape (rc=$PRC): $POUT"
 fi
-if ! printf '%s' "$POUT" | grep -qi 'Stage stopped, no advance'; then
-  ok "E6. and never prints \"Stage stopped, no advance\" over a live Mission"
+if printf '%s' "$POUT" | grep -q 'failed validation after 3 attempt(s)' \
+   && printf '%s' "$POUT" | grep -q 'FOLD IT'; then
+  ok "E6. the bounded stop retains the true cure"
 else
-  bad "E6. the silent hard stop survives: $POUT"
+  bad "E6. the bounded stop lost its diagnosis: $POUT"
 fi
 [ "${SHIM_CALLS:-0}" -ge 1 ] \
   && ok "E7. positive control: the PATH-shimmed planner was really invoked ($SHIM_CALLS call(s))" \
@@ -544,10 +531,9 @@ ff_reason() { # flip-flop.json
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reason"])' "$1" 2>/dev/null
 }
 
-# The pre-S313 green-parent rejection sentence, verbatim. The ESCAPE is added
-# AROUND the recorded reason, never inside it: tests/proof-gates.test.sh pins
-# this string byte for byte (C5b) and that pin must keep holding.
-LEGACY_GREEN_PARENT_REASON="the ticket's tests PASS on the PARENT commit — red-on-parent is not proven (a test that asserts pre-existing behavior is not proof of work)"
+# The known parent-green failure, including the gate's outcome prefix.
+# The fold cure is printed alongside it, not substituted for the measured fact.
+LEGACY_GREEN_PARENT_REASON="FAILURE — the ticket's tests PASS on the PARENT commit — red-on-parent is not proven (a test that asserts pre-existing behavior is not proof of work)"
 
 # --- the GOLDEN corpus + the behaviour test it rides along with -------------
 write_golden() { # repo — a CHARACTERISATION test: true on the parent already
@@ -627,7 +613,7 @@ else
 fi
 ffj="$(TD "$lockrepo")/flip-flop.json"
 [ "$(ff_reason "$ffj")" = "$LEGACY_GREEN_PARENT_REASON" ] \
-  && ok "C4. the RECORDED reason is still byte-identical to pre-S313" \
+  && ok "C4. the RECORDED reason names the known parent-green FAILURE" \
   || bad "C4. the recorded reason drifted: $(ff_reason "$ffj")"
 
 # The other half of the vice: the result-v2 refusal.

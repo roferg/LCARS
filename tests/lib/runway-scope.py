@@ -142,10 +142,10 @@ test('fed runner passes', () => {
         write(self.repo / (directory + "value.js"), "module.exports = 2;\n")
         return path
 
-    def plan_save(self):
+    def plan_save(self, *flags):
         dump(self.repo / ".s396/plan.json", self.plan)
         return run(["bash", self.run, "plan-save", "--mission", "m-001",
-                    "--plan", ".s396/plan.json"],
+                    "--plan", ".s396/plan.json", *flags],
                    self.repo, self.env)
 
     def gate(self):
@@ -205,6 +205,152 @@ test('fed runner passes', () => {
         self.assertEqual(proof["testFiles"], self.result["newTests"])
         self.assertEqual(proof["executed"]["tip"], "1", proof)
         self.assertIn("FFRC=0", out)
+
+    def test_plan_package_control(self):
+        self.prepare()
+        self.plan[0]["relevantFiles"] = [
+            "packages/a/value.js", "docs/decision.md", "fixtures/sample.csv"]
+        self.plan.append({
+            **self.plan[0], "id": "t-002",
+            "relevantFiles": ["packages/b/value.js"],
+            "testFiles": ["packages/b/tests/value.test.js"],
+        })
+        # Planning checks each declared slice, not unrelated checkout changes.
+        write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+
+    def test_plan_null_legacy_test_scope_control(self):
+        self.prepare(workspace=False)
+        self.plan[0]["testFiles"] = None
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+
+    def test_plan_null_relevant_files_control(self):
+        self.prepare()
+        self.plan[0]["relevantFiles"] = None
+        write(self.repo / "packages/b/value.js", "module.exports = 3;\n")
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+
+    def test_plan_uncovered_implementation(self):
+        self.prepare()
+        for path, package in (("packages/b/value.js", "packages/b"),
+                              ("scripts/build.ts", ".")):
+            with self.subTest(path=path):
+                dump(self.md / "state.json", {"id": "m-001", "stage": "plan",
+                                              "branch": "fixture", "type": "feature"})
+                self.plan[0]["relevantFiles"] = ["packages/a/value.js", path]
+                admitted = self.plan_save()
+                output = admitted.stdout + admitted.stderr
+                self.assertNotEqual(admitted.returncode, 0, output)
+                self.assertIn("ticket t-001", output)
+                self.assertIn("not covered", output)
+                self.assertIn(package, output)
+                self.assertIn("package-local tickets", output)
+                self.assertFalse((self.md / "plan.json").exists())
+
+    def test_plan_spec_runner_control(self):
+        self.prepare()
+        self.plan[0]["testFiles"] = ["packages/a/tests/value.spec.js"]
+        self.plan[0]["testRunner"] = "playwright"
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+
+    def test_plan_spec_runner_unknown(self):
+        self.prepare()
+        self.plan[0]["testFiles"] = ["packages/a/tests/value.spec.js"]
+        admitted = self.plan_save()
+        output = admitted.stdout + admitted.stderr
+        self.assertNotEqual(admitted.returncode, 0, output)
+        self.assertIn("ticket t-001", output)
+        self.assertIn("value.spec.js", output)
+        self.assertIn("testRunner", output)
+        self.assertIn("infer", output)
+        self.assertFalse((self.md / "plan.json").exists())
+
+    def test_plan_spec_runner_inferred(self):
+        self.prepare()
+        path = "packages/a/tests/value.spec.js"
+        write(self.repo / path, "import {test, expect} from '@playwright/test';\n")
+        self.plan[0]["testFiles"] = [path]
+        admitted = self.plan_save()
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        saved = json.loads((self.md / "plan.json").read_text())
+        self.assertEqual(saved[0]["testRunner"], "playwright")
+
+    def test_plan_folded_lock_control(self):
+        self.prepare()
+        self.plan[0]["title"] = "Value is two with golden regression lock"
+        self.plan[0]["acceptanceCriteria"].append(
+            "The golden test keeps the existing value rendering guarded")
+        admitted = self.plan_save("--final-attempt")
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+
+    def test_plan_final_standalone_lock_refused(self):
+        self.prepare()
+        self.plan.append({
+            **self.plan[0], "id": "t-002",
+            "title": "Lock existing rendering with golden tests",
+            "estimatedNewLoc": 0, "dependencies": ["t-001"],
+        })
+        admitted = self.plan_save("--final-attempt")
+        output = admitted.stdout + admitted.stderr
+        self.assertNotEqual(admitted.returncode, 0, output)
+        self.assertIn("STANDALONE REGRESSION-LOCK", output)
+        self.assertIn("FOLD IT", output)
+        self.assertIn("t-002", output)
+        self.assertIn("t-001", output)
+        self.assertFalse((self.md / "plan.json").exists())
+
+    def playwright_gate(self, expected=1, actual=1, skipped=False, broken=False):
+        self.prepare()
+        path = "packages/a/tests/value.spec.js"
+        callback = "test.skip" if skipped else "test"
+        write(self.repo / path,
+              "const {test, expect} = require('@playwright/test');\n"
+              + ("throw new Error('test setup failed');\n" if broken else "")
+              + f"{callback}('value', () => expect(require('../value.js')).toBe({expected}));\n"
+              + "test.skip('not executed', () => expect(false).toBe(true));\n")
+        write(self.repo / "packages/a/value.js", f"module.exports = {actual};\n")
+        dump(self.repo / ".git/lcars/config.json", {
+            "stack": "js", "testRunner": "playwright",
+            "testCommand": 'node ../../node_modules/@playwright/test/cli.js test '
+                           '--workers=1 "$LCARS_TESTS_DIR"',
+            "gateTimeout": 30,
+            "worktreeSetupCommand": 'ln -s "$(git rev-parse --git-common-dir)/../node_modules" node_modules',
+        })
+        self.plan[0]["testFiles"] = self.result["newTests"] = [path]
+        self.plan[0]["testRunner"] = "playwright"
+        return self.gate()
+
+    def test_parent_pass_truth(self):
+        proof, out = self.playwright_gate()
+        self.assertEqual(proof["verdict"], "fail", proof)
+        self.assertIn("tests PASS on the PARENT", proof["reason"])
+        self.assertNotIn("could not measure", proof["reason"])
+        self.assertIn("FOLD", out)
+        self.assertEqual(proof["parent"]["rc"], 0, proof)
+        self.assertEqual(proof["executed"]["parent"], "1", proof)
+
+    def test_playwright_parent_red_control(self):
+        proof, out = self.playwright_gate(expected=2, actual=2)
+        self.assertEqual(proof["verdict"], "pass", proof)
+        self.assertEqual(proof["executed"]["parent"], "1", proof)
+        self.assertEqual(proof["executed"]["tip"], "1", proof)
+        self.assertIn("FFRC=0", out)
+
+    def test_playwright_skipped_control(self):
+        proof, _ = self.playwright_gate(skipped=True)
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertNotIn("tests PASS on the PARENT", proof["reason"])
+        self.assertEqual(proof["executed"]["tip"], "0", proof)
+
+    def test_playwright_setup_error_control(self):
+        proof, _ = self.playwright_gate(broken=True)
+        self.assertEqual(proof["verdict"], "inconclusive", proof)
+        self.assertNotIn("tests PASS on the PARENT", proof["reason"])
+        self.assertIn("runner reported error", proof["reason"])
 
     def test_fixture_input(self):
         self.prepare()
@@ -547,7 +693,7 @@ def main():
     os.environ["TMPDIR"] = str((SCRATCH / "tmp").resolve())
     TOOLS.mkdir(exist_ok=True)
     dump(TOOLS / "package.json", {"private": True, "dependencies": {
-        "vitest": "3.2.4", "pnpm": "10.24.0"}})
+        "vitest": "3.2.4", "pnpm": "10.24.0", "@playwright/test": "1.57.0"}})
     installed = run(["npm", "install", "--no-audit", "--no-fund", "--silent"], TOOLS)
     if installed.returncode:
         raise RuntimeError(installed.stdout + installed.stderr)

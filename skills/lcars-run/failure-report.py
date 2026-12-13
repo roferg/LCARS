@@ -13,6 +13,11 @@ import xml.etree.ElementTree as ET
 RAW_NOTICE = "failures could not be extracted; this is the raw tail."
 RUNNERS = ("playwright", "vitest", "jest", "pytest")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+RUNNER_IMPORTS = (
+    ("vitest", r"""(?:from\s*|require\s*\()\s*['"]vitest['"]"""),
+    ("playwright", r"""(?:from\s*|require\s*\()\s*['"](?:@playwright/test|playwright/test)['"]"""),
+    ("jest", r"""(?:from\s*|require\s*\()\s*['"]@jest/globals['"]"""),
+)
 
 
 def assertion_kind(message, details=None):
@@ -60,11 +65,7 @@ def runner_warning(runner, plan, ticket, root, paths):
             continue
         source = file.read_text(errors="replace")
         evidence = set()
-        for name, pattern in (
-            ("vitest", r"""(?:from\s*|require\s*\()\s*['"]vitest['"]"""),
-            ("playwright", r"""(?:from\s*|require\s*\()\s*['"](?:@playwright/test|playwright/test)['"]"""),
-            ("jest", r"""(?:from\s*|require\s*\()\s*['"]@jest/globals['"]"""),
-        ):
+        for name, pattern in RUNNER_IMPORTS:
             if re.search(pattern, source):
                 evidence.add(name)
         directory = file.parent
@@ -139,6 +140,57 @@ def infer(command, root, ref, directory=".", depth=0):
     return ""
 
 
+def plan_runners(root, plan, config):
+    root, plan = Path(root), Path(plan)
+    tickets = json.loads(plan.read_text())
+    settings = json.loads(Path(config).read_text()) if Path(config).is_file() else {}
+    changed = False
+    for ticket in tickets:
+        paths = [path for path in (ticket.get("testFiles") or [])
+                 if re.search(r"\.spec\.[cm]?[jt]sx?$", path)]
+        if not paths:
+            continue
+        if "testRunner" in ticket:
+            if ticket["testRunner"] not in RUNNERS:
+                raise ValueError(f"ticket {ticket.get('id')}: unknown testRunner "
+                                 f"{ticket['testRunner']!r}; use {', '.join(RUNNERS)}")
+            continue
+        runners = set()
+        for path in paths:
+            file = root / path
+            source = file.read_text(errors="replace") if file.is_file() else ""
+            evidence = {name for name, pattern in RUNNER_IMPORTS
+                        if re.search(pattern, source)}
+            directory = file.parent
+            while not evidence and directory.is_relative_to(root):
+                manifest = directory / "package.json"
+                if manifest.is_file():
+                    script = json.loads(manifest.read_text()).get("scripts", {}).get("test", "")
+                    runner = infer(script, str(root), "HEAD",
+                                   directory.relative_to(root).as_posix())
+                    if runner:
+                        evidence.add(runner)
+                    break
+                directory = directory.parent
+            if not evidence:
+                runner = infer(settings.get("testCommand") or "", str(root), "HEAD")
+                if runner:
+                    evidence.add(runner)
+            if len(evidence) != 1:
+                raise ValueError(f"ticket {ticket.get('id')}: cannot infer testRunner "
+                                 f"for spec {path}. Declare this ticket's testRunner "
+                                 f"explicitly ({', '.join(RUNNERS)}); the repository "
+                                 "default is not proof of this spec's runner.")
+            runners.update(evidence)
+        if len(runners) != 1:
+            raise ValueError(f"ticket {ticket.get('id')}: specs use different runners; "
+                             "split them into runner-local tickets with explicit testRunner.")
+        ticket["testRunner"] = runners.pop()
+        changed = True
+    if changed:
+        plan.write_text(json.dumps(tickets, indent=2) + "\n")
+
+
 def adapted(runner, command, report):
     path = shlex.quote(report)
     if runner == "playwright":
@@ -156,6 +208,17 @@ def adapted(runner, command, report):
     if runner == "pytest":
         return f"{command} -o junit_family=xunit1 --junitxml={path}"
     return command
+
+
+def executed(runner, report):
+    if runner != "playwright" or not Path(report).is_file():
+        return ""
+    data = json.loads(Path(report).read_text())
+    counts = [data.get("stats", {}).get(key)
+              for key in ("expected", "unexpected", "flaky")]
+    if any(type(value) is not int or value < 0 for value in counts):
+        raise ValueError("Playwright report has no usable executed-test counts")
+    return f"playwright {sum(counts)}"
 
 
 def relative_file(file, root):
@@ -397,6 +460,12 @@ if __name__ == "__main__":
         except (OSError, ValueError, TypeError, AttributeError) as error:
             print(f"test runner inference unavailable: {error}", file=sys.stderr)
             sys.exit(1)
+    elif action == "plan":
+        try:
+            plan_runners(*args)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"plan runner refused: {error}", file=sys.stderr)
+            sys.exit(1)
     elif action == "declaration":
         try:
             print(declaration(*args))
@@ -404,6 +473,12 @@ if __name__ == "__main__":
             print(f"unreadable testRunner declaration: {error}")
     elif action == "command":
         print(adapted(*args))
+    elif action == "executed":
+        try:
+            print(executed(*args))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"test count unavailable: {error}", file=sys.stderr)
+            sys.exit(1)
     elif action == "warning":
         print(runner_warning(*args))
     elif action == "feedback":

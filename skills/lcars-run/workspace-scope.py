@@ -155,9 +155,40 @@ def git(root, *args):
 
 
 def implementation_scope(root, paths, graph, mission, ticket, rollout,
-                         parent=None, committed=False):
+                         parent=None, committed=False, planned=None):
     if graph is None:
         return
+    if planned is not None:
+        changed = {safe_path(path) for path in planned}
+        previous = None
+        if rollout:
+            return  # The approved plan's per-ticket surface was checked above.
+    else:
+        changed, previous = implementation_changes(
+            root, mission, ticket, parent, committed)
+    if rollout:
+        work_order.ticket_scope(mission, ticket, sorted(changed))
+        return
+
+    def previous_owner(path):
+        if previous is None:
+            return owner(root, path)
+        return next((str(directory) for directory in Path(path).parents
+                     if str(directory) in previous), ".")
+
+    tested = {owner(root, path) for path in paths}
+    changed_owners = {package for path in changed
+                      for package in (owner(root, path), previous_owner(path))
+                      if charged(path, package)}
+    uncovered = changed_owners - tested
+    if uncovered:
+        raise Refusal("changed implementation package roots are not covered by "
+                      "the approved tests: " + ", ".join(sorted(uncovered))
+                      + ". Split the change into package-local tickets with "
+                      "approved tests for each changed package.")
+
+
+def implementation_changes(root, mission, ticket, parent, committed):
     if not parent:
         proof = mission / "tickets" / ticket / "flip-flop.json"
         if proof.is_file():
@@ -176,29 +207,13 @@ def implementation_scope(root, paths, graph, mission, ticket, rollout,
         root, "ls-files", "--others", "--exclude-standard", "-z"
     ).decode().split("\0")))
     changed.update(path for path in untracked if not (root / path).is_symlink())
-    if rollout:
-        work_order.ticket_scope(mission, ticket, sorted(changed))
-        return
     # Keep deleted/renamed packages owned by their original package, even when
     # their manifest no longer exists in the candidate tree.
     previous = {str(Path(path).parent) for path in git(
         root, "ls-tree", "-r", "--name-only", "-z", parent
     ).decode().split("\0") if Path(path).name == "package.json"}
 
-    def previous_owner(path):
-        return next((str(directory) for directory in Path(path).parents
-                     if str(directory) in previous), ".")
-
-    tested = {owner(root, path) for path in paths}
-    changed_owners = {package for path in changed
-                      for package in (owner(root, path), previous_owner(path))
-                      if charged(path, package)}
-    uncovered = changed_owners - tested
-    if uncovered:
-        raise Refusal("changed implementation package roots are not covered by "
-                      "the approved tests: " + ", ".join(sorted(uncovered))
-                      + ". Split the change into package-local tickets with "
-                      "approved tests for each changed package.")
+    return changed, previous
 
 
 def main():
@@ -242,6 +257,9 @@ def main():
                     if rollout:
                         work_order.ticket_scope(mission, ticket["id"], paths, plan)
                     validate(root, paths, graph, bool(rollout))
+                    implementation_scope(
+                        root, paths, graph, mission, ticket.get("id"), rollout,
+                        planned=ticket.get("relevantFiles") or [])
                 except Refusal as error:
                     raise Refusal(f"ticket {ticket.get('id')}: {error}") from error
     elif action == "leg":

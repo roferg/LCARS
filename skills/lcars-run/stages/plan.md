@@ -37,6 +37,18 @@ single-package proofs keep their current narrowing. For work with no testable
 behavior, `testFiles: []` is legal only beside `flipFlop: "not-applicable"` and
 a non-blank `flipFlopReason`; the existing audited no-test waiver still applies.
 
+Declare each ticket's changed file surface in `relevantFiles`. In a workspace,
+every changed package must be covered by that ticket's own `testFiles`, not a
+sibling ticket's tests. Root-owned non-code notes and shared fixtures remain
+exempt; root-owned source is not. Plan admission enforces the same package
+coverage rule as Implement.
+
+For JavaScript/TypeScript `*.spec.*` tests, declare the ticket's `testRunner`
+(`playwright`, `vitest`, `jest` or `pytest`). When omitted, Plan records a runner
+it can infer from the spec's imports, its package's test script or the configured
+test command. If none identifies the runner, the plan is refused rather than
+silently inheriting a repository default that may belong to a different suite.
+
 **Acceptance criteria must be OBJECTIVE — split out human judgment.** Write
 each criterion so a machine can check it: placement in a named container,
 visibility rules, state transitions, persistence, stated properties
