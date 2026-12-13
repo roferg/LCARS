@@ -490,7 +490,14 @@ grep -q '"awaitingHuman": *true' "$(MD "$repo")/state.json" \
 echo "== 6. serial re-run on the updated tip — no stale-contract reuse =="
 repo="$(new_repo)"; sd="$(new_stub_dir good good2)"
 run_ticket "$repo" "$sd"
-[ "$RC" -eq 0 ] || bad "6-pre. first build failed (rc=$RC: $(printf '%s' "$OUT" | tail -3))"
+# S412 fix round 1: emit on BOTH outcomes. As a failure-only guard this printed
+# nothing once the setup succeeded, so curing the setup silently moved the suite
+# total 81 -> 79 and the record could not tell "passed" from "never ran".
+if [ "$RC" -eq 0 ]; then
+  ok "6-pre. first build succeeded"
+else
+  bad "6-pre. first build failed (rc=$RC: $(printf '%s' "$OUT" | tail -3))"
+fi
 first_tip="$( cd "$repo" && git rev-parse lcars/m1 )"
 # the wave-conflict rebuild re-invokes implement-ticket on the SAME ticket with
 # the (now inert) LCARS_REUSE_TESTS=1 the old path used to short-circuit on.
@@ -513,7 +520,12 @@ second_tip="$( cd "$repo" && git rev-parse lcars/m1 )"
 echo "== 7. LCARS_SELFHEAL_FEEDBACK rides the unified worker's prompt =="
 repo="$(new_repo)"; sd="$(new_stub_dir good)"
 run_ticket "$repo" "$sd" LCARS_SELFHEAL_FEEDBACK="suite t-000 regressed: expected 4 got 5. Command run: node --test"
-[ "$RC" -eq 0 ] || bad "7-pre. selfheal-feedback run failed (rc=$RC)"
+# S412 fix round 1: emit on BOTH outcomes (see 6-pre).
+if [ "$RC" -eq 0 ]; then
+  ok "7-pre. selfheal-feedback run succeeded"
+else
+  bad "7-pre. selfheal-feedback run failed (rc=$RC)"
+fi
 if grep -q 'FULL-SUITE RECONCILE FEEDBACK' "$sd/prompt-1.txt" \
    && grep -q 'suite t-000 regressed' "$sd/prompt-1.txt"; then
   ok "7a. the reconcile feedback block + verdict ride the prompt"
