@@ -4,6 +4,79 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## Unreleased
+
+Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
+`VERSION` is bumped and this heading is dated when the round lands.
+
+### S401: the stall alarm can actually speak
+
+- The stalled-notifier no longer dies on its own bookkeeping. A short signature
+  tuple raised `IndexError` before any notification was sent, so the one alarm
+  that exists to say "nothing is moving" was itself silent.
+- Both signature producers now emit the same arity, and delivery keeps its
+  timeout and process-group kill.
+
+### S402: the standup arrives on a clock the ECH cannot forget
+
+- A standup cadence is read from the work order and ticked by a clock, instead
+  of depending on the orchestrator remembering to publish.
+
+### S403: the standup reads like a ship's log, and fits a phone
+
+- Narrative standup copy, verified in a real browser at phone width.
+
+### S404: the first hologram cannot build, and that is a refusal
+
+- The main ECH refuses to implement work itself and spawns a delegate. The depth
+  cap is stated where a delegate reads it, not only where it is enforced.
+
+### S405: the recorded worker split drives spawns
+
+- One role resolver enforces saved brief and run worker declarations before
+  model translation and again at the adapter. Explicit worker-bin overrides
+  survive; contradictory uniform defaults and incomplete orchestrator-only
+  tables refuse without spawning. Mixed splits require explicit role routing.
+- Every spawn records its CLI engine beside argv and in a repository ledger
+  before execution. ECH status and standup publication expose declared versus
+  observed engines without changing standup collection or figures.
+
+### S406: a logged bug rides in its parent, and no bug rides for free
+
+- A logged bug attaches to the ROOT of its chain and verifies with its parent,
+  so one root gets one human gate. A failing bug at any depth refuses the root's
+  approval and names the obligation. The walk is bounded: cycle set, 64-Mission
+  cap, id validator.
+- `resolve-logs.sh` is reused rather than reimplemented, and backfill is an
+  explicit idempotent verb that refuses landed parents without mutating state.
+- The fold predicate asks whether the parent has LANDED, not whether a PR is
+  open, because a landed parent has no PR to ride.
+
+### S407: a loop that cannot progress escalates instead of spinning
+
+- Repeated no-progress rounds are detected and escalated rather than retried.
+
+### S408: the ECH lands what the captain already approved
+
+- The ECH acts as the captain's stand-in with the permission he actually gave,
+  and an identity cannot be forged.
+
+### S409: the gate hands over what it reads, and counts from disk
+
+- A reviewer reads the artifact before ruling, and counts come from disk rather
+  than from narration. `lcars replan` is named honestly as not existing.
+
+### S411: a ticket at its ceiling parks, and the wave proceeds
+
+- Work orders must declare `ceiling_policy` beside `merge_policy`; no permission
+  is defaulted and none is inherited from another order.
+- `park` drops a capped ticket from its wave so its siblings proceed, records
+  policy, ticket, attempt and reason for the board and standup, and leaves the
+  ticket OWNED — not delivered, and still blocking later waves and Verify.
+- `ask` preserves today's human gate, now with an audit record of why.
+- `replan` is refused at validation, naming why: no per-ticket re-plan command
+  exists. The field is ready for it the day one is built.
+
 ## 2026.12.8 — 2026-12-05
 
 ### S394: an abandoned drive resumes, or its stall reaches the captain
