@@ -798,7 +798,10 @@ def render(document, output):
         active = [source for source in state_sources
                   if source["value"].get("stage") != "done"
                   and Path(source["path"]).parent.name not in {row["mission"] for row in waiting}]
-        run_content = section("Shipped so far", '<ul class="stand">$figures</ul>')
+        # Recorded titles, ids and readings are data: they reach the page only as
+        # the value of $run_now, never as template text, so a "$7,315.00" in a
+        # record is not read as a placeholder.
+        run_now = ""
         if waiting:
             wait_rows = []
             for row in sorted(waiting, key=lambda row: (
@@ -818,17 +821,19 @@ def render(document, output):
                     age=("age not recorded" if row["elapsedSeconds"] is None else
                          duration(row["elapsedSeconds"]) + " at collection"),
                     action=text(action)))
-            run_content += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)))
+            run_now += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)))
         if active:
-            run_content += section("In flight", "<ul>" + "".join(
+            run_now += section("In flight", "<ul>" + "".join(
                 "<li>" + text(source["value"].get("title") or Path(source["path"]).parent.name) +
                 ": " + text(source["value"].get("stage")) + "</li>" for source in active) + "</ul>")
-        run_content += '<ul class="stand">' + "".join(
+        run_now += '<ul class="stand">' + "".join(
             fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
             for key, item in doc["rightNow"].items()
             if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
-        run_content += fragment("scope", count=text(len(doc["scope"])),
-                                ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        run_now += fragment("scope", count=text(len(doc["scope"])),
+                            ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        values["run_now"] = run_now
+        run_content = section("Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
         original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
         for part in re.split(r"(?=<h2)", original_main):
             match = re.search(r'\$(flow|work|stages|gates|suites|decisions|answers|questions|feed)\b', part)
