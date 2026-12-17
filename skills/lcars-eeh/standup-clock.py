@@ -85,17 +85,52 @@ def unmet(root):
         return ""
     target = report.get("destination", read(root / "config.json").get("standup", "file"))
     scope = "run:" + str(run["startedAt"])
-    saved = read(root / "standups/destinations.json").get(scope, {}).get(target)
-    if saved:
-        for path in (root / "standups").glob("*/publish.json"):
-            receipt = read(path)
-            snapshot = read(path.with_name("standup.json"))
-            if (receipt.get("status") == "published" and receipt.get("destination") == target
-                    and receipt.get("url") == saved.get("url")
-                    and timestamp(snapshot["collectedAt"]) >= timestamp(run["startedAt"])):
-                return ""
+    saved = read(root / "standups/destinations.json").get(scope, {}).get(target) or {}
+    queue, fault = None, ""
+    for path in (root / "standups").glob("*/publish.json"):
+        receipt = read(path)
+        snapshot = read(path.with_name("standup.json"))
+        # Published by this process (ledger) or by the orchestrator (queue record).
+        # The queue is read only for a receipt that was handed to it; its fault is
+        # named beside the answer, never instead of it.
+        if receipt.get("queued") and queue is None:
+            try:
+                queue = {entry.get("id"): entry for entry in
+                         read(root / "standups/publish-queue.json").get("entries", [])}
+            except Exception as error:  # any failure to read the queue, one condition
+                queue, fault = {}, f" (WARNING publish queue unreadable — {error})"
+        handed = (queue or {}).get(receipt.get("queued")) or {}
+        url = handed.get("url") if handed.get("status") == "published" else saved.get("url")
+        if (url and receipt.get("status") == "published"
+                and receipt.get("destination") == target and receipt.get("url") == url
+                and timestamp(snapshot["collectedAt"]) >= timestamp(run["startedAt"])):
+            return ""
     return (f"unmet reporting obligation: required published standup to {target}; "
-            "run `lcars standup --run` before reporting done")
+            "run `lcars standup --run` before reporting done" + fault)
+
+
+def handed_off(receipt, target):
+    """Queued for the orchestrator: a hand-off to report, not a failure to retry."""
+    return bool(receipt.get("queued")) and receipt.get("destination") == target \
+        and receipt.get("status") != "published"
+
+
+def report_queue(root, waiting, in_use=False):
+    try:
+        if not (root / "standups/publish-queue.json").exists():
+            return
+        count = len(waiting(root))
+    except Exception as fault:  # any failure to read the queue, one condition
+        # A side-file fault never fails the heartbeat. It is the headline only when
+        # the current standup was handed to the queue; otherwise a warning beside it.
+        print(f"PUBLISH QUEUE: WARNING publish queue unreadable — {fault}",
+              file=sys.stdout if in_use else sys.stderr, flush=True)
+        return
+    if count:
+        selfcmd = os.environ.get("LCARS_SELF_CMD") or "lcars-ech"
+        print(f"PUBLISH QUEUE: {count} standup{'s' if count != 1 else ''} waiting for the "
+              f"orchestrator to publish; run `{selfcmd} publish-queue`, publish each with "
+              f"your own tool, then `{selfcmd} publish-queue record <id> <url>`.", flush=True)
 
 
 def tick(root, skills):
@@ -112,7 +147,7 @@ def tick(root, skills):
                        timestamp(latest["collectedAt"]) if latest else 0)
         interval = cadence_seconds(cadence(run))
         sys.path.insert(0, str(skills / "lcars-standup"))
-        from publish import destination, publish
+        from publish import destination, publish, waiting
         if run.get("report", {}).get("destination",
                read(root / "config.json").get("standup", "file")) == "off":
             return
@@ -123,10 +158,11 @@ def tick(root, skills):
                         or receipt.get("destination") != target))
         if current - previous < interval:
             if not pending:
-                return
-            print("UNPUBLISHED STANDUP: published standup obligation is unmet; "
-                  "run `lcars standup --run`.", flush=True)
-            publish(root, "run", (root / "standups/latest").resolve(), target)
+                return report_queue(root, waiting)
+            if not handed_off(receipt, target):
+                print("UNPUBLISHED STANDUP: published standup obligation is unmet; "
+                      "run `lcars standup --run`.", flush=True)
+                publish(root, "run", (root / "standups/latest").resolve(), target)
         else:
             print(f"OVERDUE STANDUP: standup is {int((current - previous - interval) // 60)} "
                   "minutes overdue; run `lcars standup --run`.", flush=True)
@@ -141,6 +177,9 @@ def tick(root, skills):
                 raise ValueError(f"automatic standup failed (exit {result.returncode}); "
                                  "run `lcars standup --run`")
         receipt = read(root / "standups/latest/publish.json")
+        if (receipt.get("status") == "published" and receipt.get("destination") == target) \
+                or handed_off(receipt, target):
+            return report_queue(root, waiting, handed_off(receipt, target))
         if receipt.get("status") != "published" or receipt.get("destination") != target:
             raise ValueError(f"required published standup to {target} is unmet: "
                              f"{receipt.get('reason', 'no publication receipt')}; "

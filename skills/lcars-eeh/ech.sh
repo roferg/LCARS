@@ -280,6 +280,10 @@ usage() {
 
   drive <mission>      run.sh drive --mission, backgrounded, waiter on the PROCESS
   stalled              what the crontab heartbeat calls; decides from recorded pids
+  publish-queue [list] | publish-queue record <id> <url>
+                       standups the driver could not publish (an artifact is YOUR
+                       tool, not a binary): list them, publish each yourself, record
+                       the URL back. Recording the same standup twice is a no-op
   land <mission>       approve.sh --mission + hygiene; exit 10 = a question was written
   push-gated           run the recorded testCommand, push ONLY on exit 0
   exec --refresh <mission>
@@ -4955,6 +4959,17 @@ cmd_status() {
   else
     say "  landing queue: empty"
   fi
+  # Standups the driver could not publish, handed to the orchestrator. Printed
+  # only once a queue exists, so a run that never queued keeps its frozen board.
+  # An unreadable queue is a named fault on the board, never a reason to stop it.
+  local pq pq_err
+  if pq="$("$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" count 2>&1)"; then
+    pq_err=""
+  else
+    pq_err="$pq"; pq=""
+    say "  standup publish queue: WARNING publish queue unreadable — ${pq_err#lcars publish-queue: }"
+  fi
+  [ -z "$pq" ] || say "  standup publish queue: $pq waiting — \`$SELF_CMD publish-queue\` lists them; publish each with your own tool, then \`$SELF_CMD publish-queue record <id> <url>\`"
   # EVERY open question, with its id. The old screen said "1" and printed the
   # single `.pending` slot, which is the surface that silently lost one.
   local qs; qs="$(open_questions)"
@@ -5220,6 +5235,14 @@ cmd_waiter() {
 # NOTHING NEEDS AN ACKNOWLEDGEMENT TO GO QUIET, deliberately: a mission that is
 # still failed and still idle an hour later is still a mission nobody is
 # advancing, and a human promising to look is not a mission being advanced.
+# publish-queue — standups a driver could not publish, for the orchestrator to drain.
+# An artifact is a tool the orchestrator calls inside its own turn, not a binary a
+# driver can block on, so the driver queues and this verb closes the loop: list,
+# publish with your own tool, record the URL. Recording twice is a no-op.
+cmd_publish_queue() {
+  "$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" "$@"
+}
+
 cmd_stalled() {
   require_state
   local stall_count="" stall_excerpt stall_priority stall_failures stall_notify_cure stall_escalation
@@ -12030,6 +12053,7 @@ case "$SUB" in
   drive)       cmd_drive "$@" ;;
   _waiter)     cmd_waiter "$@" ;;
   stalled)     cmd_stalled "$@" ;;
+  publish-queue) cmd_publish_queue "$@" ;;
   land)        cmd_land "$@" ;;
   push-gated)  cmd_push_gated "$@" ;;
   worktree)    cmd_worktree "$@" ;;

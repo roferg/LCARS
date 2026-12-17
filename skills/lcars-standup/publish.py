@@ -1,5 +1,8 @@
 """Optional last-hop publishers. The collector and renderer never choose an engine."""
 import base64
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
 from html import escape, unescape
 import json
 import mimetypes
@@ -13,6 +16,17 @@ from urllib.request import urlopen
 
 
 DESTINATIONS = ("off", "file", "gist", "artifact", "viewscreen")
+QUEUE = "standups/publish-queue.json"
+QUEUE_HINT = ("list with `lcars-ech publish-queue`; after publishing with your own "
+              "tool, `lcars-ech publish-queue record <id> <url>`")
+
+
+class Unavailable(ValueError):
+    """No publisher this process can call; the orchestrator must publish it in its turn.
+
+    An orchestrator's artifact capability is a tool inside its own turn, not an
+    executable, so a driver cannot block on it. It queues instead.
+    """
 
 
 def destination(root):
@@ -38,6 +52,129 @@ def write_object(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, indent=2) + "\n")
     os.replace(temporary, path)
+
+
+def stamp():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class QueueBusy(ValueError):
+    """Another process holds the queue lock; the caller must not wait for it."""
+
+
+@contextmanager
+def queue_lock(root):
+    # One non-blocking attempt, never a wait: a driver that waited here could hang
+    # the factory. On contention the caller defers; it never sleeps or retries.
+    (root / "standups").mkdir(parents=True, exist_ok=True)
+    with (root / "standups/.publish-queue.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise QueueBusy(f"publish queue busy: {root / 'standups/.publish-queue.lock'} "
+                            "is held by another process") from None
+        yield
+
+
+class QueueUnreadable(ValueError):
+    """The queue cannot be read, for any reason; one condition, whatever its cause."""
+
+
+def queue_entries(root):
+    path = root / QUEUE
+    try:
+        record = read_object(path)
+        entries = record.get("entries", [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+            raise ValueError(f"{path} entries must be a list of objects")
+        return entries
+    except json.JSONDecodeError as error:
+        raise QueueUnreadable(f"{path} is not valid JSON: {error}") from error
+    except Exception as error:
+        # Deliberately not a list of kinds (a directory, mode 000, binary, wrong
+        # shape...): any failure to read the queue is the same named fault.
+        detail = str(error) or type(error).__name__
+        raise QueueUnreadable(detail if str(path) in detail
+                              else f"{path} cannot be read: {detail}") from error
+
+
+def waiting(root):
+    return [entry for entry in queue_entries(root) if entry.get("status") == "pending"]
+
+
+def queued_entry(root, directory):
+    """The queue entry for this standup snapshot, if one was ever recorded."""
+    for entry in queue_entries(root):
+        if entry.get("id") == directory.name:
+            return entry
+    return None
+
+
+def enqueue(root, mission, scope, directory, target, reason):
+    """Record a pending publish; one entry per standup snapshot, never a second."""
+    with queue_lock(root):
+        entries = queue_entries(root)
+        entry = next((e for e in entries if e.get("id") == directory.name), None)
+        if entry is None:
+            entry = {"id": directory.name, "status": "pending", "destination": target,
+                     "standup": str((directory / "index.html").resolve()),
+                     "mission": mission, "scope": scope, "queuedAt": stamp(),
+                     "reason": reason}
+            entries.append(entry)
+            write_object(root / QUEUE, {"entries": entries})
+        return entry, sum(e.get("status") == "pending" for e in entries)
+
+
+def record_published(root, ident, url):
+    """Mark one entry published at url. Returns False when it already was (no-op)."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise ValueError(f"not an http(s) URL: {url!r}")
+    with queue_lock(root):
+        entries = queue_entries(root)
+        entry = next((e for e in entries if e.get("id") == ident), None)
+        if entry is None:
+            raise ValueError(f"no queued standup {ident!r}; list with `lcars-ech publish-queue`")
+        if entry.get("status") == "published":
+            if entry.get("url") == url:
+                return entry, False
+            raise ValueError(f"{ident} is already published at {entry.get('url')}; "
+                             "refusing to record a second publish of the same standup")
+        entry.update(status="published", url=url, publishedAt=stamp())
+        write_object(root / QUEUE, {"entries": entries})
+        directory = Path(entry["standup"]).parent
+        if directory.is_dir():
+            write_object(directory / "publish.json",
+                         {"destination": entry.get("destination", "artifact"),
+                          "status": "published", "url": url, "queued": ident})
+        return entry, True
+
+
+def queue_main(root, args):
+    verb = args[0] if args else "list"
+    if verb == "list" and len(args) <= 1:
+        pending = waiting(root)
+        print(f"standup publish queue: {len(pending)} waiting")
+        for entry in pending:
+            print(f"  {entry.get('id')}\t{entry.get('standup')}\t"
+                  f"mission={entry.get('mission')}\tscope={entry.get('scope')}\t"
+                  f"queued={entry.get('queuedAt')}")
+        if pending:
+            print("  publish each file with your own artifact tool, then record it: "
+                  "`lcars-ech publish-queue record <id> <url>`")
+    elif verb == "count" and len(args) == 1:
+        if (root / QUEUE).exists():
+            print(len(waiting(root)))
+    elif verb == "record" and len(args) == 3:
+        entry, changed = record_published(root, args[1], args[2])
+        if changed:
+            print(f"standup {entry['id']} published at {entry['url']}; "
+                  f"{len(waiting(root))} still waiting")
+        else:
+            print(f"standup {entry['id']} already published at {entry['url']}; "
+                  "nothing recorded")
+    else:
+        raise ValueError("usage: publish-queue [list] | publish-queue record <id> <url>")
 
 
 def command(binary, *args):
@@ -125,10 +262,10 @@ def artifact(root, run, directory, previous):
     engine = engines.get("orchestrator", {}).get("engine") \
         or run.get("engine") or config.get("engine") or "unrecorded"
     if engine != "claude":
-        raise ValueError(f"artifact requires a Claude orchestrator; recorded engine is {engine}")
+        raise Unavailable(f"artifact requires a Claude orchestrator; recorded engine is {engine}")
     binary = os.environ.get("LCARS_ARTIFACT_BIN")
     if not binary:
-        raise ValueError("Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)")
+        raise Unavailable("Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)")
     args = ["update", previous["id"]] if previous else ["create"]
     result = json.loads(command(binary, *args, directory / "index.html"))
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) \
@@ -157,7 +294,21 @@ def viewscreen(root, directory):
 
 
 def publish(root, mission, directory, target):
+    # A corrupt queue is a side-file fault: reported beside the outcome, never instead
+    # of it. The publish proceeds (or fails for its own reason) as if no queue existed.
+    warning = None
     try:
+        try:
+            entry = queued_entry(root, directory) if target == "artifact" else None
+        except ValueError as fault:
+            entry, warning = None, str(fault)
+        if entry and entry.get("status") == "published":
+            # The orchestrator already published this snapshot; never a second time.
+            write_object(directory / "publish.json",
+                         {"destination": target, "status": "published",
+                          "url": entry["url"], "queued": entry["id"]})
+            print(entry["url"])
+            return
         run = read_object(root / "autopilot.json")
         if run.get("engines") or (root / "engine-spawns.jsonl").is_file():
             resolver = Path(__file__).parent / "../lcars-run/engine-resolver.py"
@@ -201,9 +352,50 @@ def publish(root, mission, directory, target):
             if not isinstance(privacy, dict) or privacy.get("public") is not False:
                 raise ValueError("gist privacy could not be verified")
         report = {"destination": target, "status": "published", "url": result["url"]}
+        if warning:
+            report["queueWarning"] = warning
         write_object(directory / "publish.json", report)
         print(result["url"])
+        if warning:
+            print(f"lcars standup: WARNING publish queue unreadable — {warning}",
+                  file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         report = {"destination": target, "status": "file", "reason": str(error)}
+        queued, busy = None, False
+        if isinstance(error, Unavailable):
+            try:
+                queued, count = enqueue(root, mission, scope, directory, target, str(error))
+                report["queued"] = queued["id"]
+            except (OSError, ValueError) as failure:
+                # Not queued, but not lost: this receipt stays unpublished and un-queued,
+                # so the standup clock's next tick re-publishes and re-queues it (a busy
+                # lock clears itself; a corrupt queue needs repair first).
+                report["queueError"] = str(failure)
+                busy = isinstance(failure, QueueBusy)
+        if warning and "queueError" not in report:
+            report["queueWarning"] = warning
         (directory / "publish.json").write_text(json.dumps(report, indent=2) + "\n")
         print(f"lcars standup: {error}; kept file {directory / 'index.html'}", file=sys.stderr)
+        if queued:
+            print(f"lcars standup: queued {queued['id']} for the orchestrator to publish "
+                  f"({count} waiting); {QUEUE_HINT}", file=sys.stderr)
+        elif "queueError" in report:
+            retry = ("NOT queued yet — the standup clock re-queues it on its next tick, "
+                     "or rerun `lcars standup --run`") if busy else \
+                (f"NOT queued — repair or remove {root / QUEUE}, then rerun "
+                 "`lcars standup --run`")
+            print(f"lcars standup: WARNING could not queue for the orchestrator: "
+                  f"{report['queueError']}; {retry}", file=sys.stderr)
+        elif warning:
+            print(f"lcars standup: WARNING publish queue unreadable — {warning}",
+                  file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) < 3 or sys.argv[1] != "queue":
+            raise ValueError("usage: publish.py queue <lcars-dir> [list|count|record <id> <url>]")
+        queue_main(Path(sys.argv[2]), sys.argv[3:])
+    except (OSError, ValueError) as error:
+        print(f"lcars publish-queue: {error}", file=sys.stderr)
+        sys.exit(1)

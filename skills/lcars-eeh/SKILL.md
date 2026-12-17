@@ -402,6 +402,16 @@ installed**. The command starts the timerless watcher instead and prints
 Full Disk Access for the writing terminal/process. A refusal or timeout is not
 installation success; there is no need to manufacture CPU load to diagnose it.
 
+**Standups waiting on you.** A driver cannot call your artifact tool — it is a
+tool inside your turn, not a binary — so a standup it cannot publish is kept
+and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status`
+prints `standup publish queue: N waiting` once anything has queued. Drain it:
+`lcars-ech publish-queue` lists the files; publish each with your own tool, then
+`lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op.
+**A Copilot orchestrator cannot drain its own queue** — it has no artifact tool
+— so under Copilot the queue only grows, as a quiet line where the run used to
+fail loudly every tick; pick another standup destination there.
+
 `stalled` keeps its existing stdout report and exit status 0. When Missions
 need attention it also sends **one concise summary** through
 `LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per

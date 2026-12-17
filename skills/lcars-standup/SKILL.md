@@ -112,7 +112,9 @@ used on its own:
   read it. Do not choose this destination for sensitive records.
 - **artifact** requires a recorded Claude orchestrator and a host publishing
   plug-in, `LCARS_ARTIFACT_BIN`. Copilot, an unrecorded orchestrator, or an
-  unavailable plug-in produces an explicit reason and keeps the file.
+  unset plug-in produces an explicit reason, keeps the file, and **queues** it
+  for the orchestrator (see *Publish queue*). A plug-in that is set but fails
+  is a fault, not a hand-off: it keeps the file and says why, unqueued.
 - **viewscreen** reuses the already-running local daemon, at
   `/standup/latest/index.html`. The daemon records its address in
   `.git/lcars/viewscreen.json`; the publisher verifies it serves the current
@@ -153,6 +155,63 @@ exit, timeout, malformed output or an identity change falls back explicitly
 to the file. The verb does not invent an artifact API when the host has none.
 The orchestrator is read from `autopilot.json.engines.orchestrator.engine`,
 then its legacy `engine`, then `config.json.engine` — never the worker pin.
+
+### Publish queue
+
+A Claude orchestrator's artifact capability is a tool it calls **inside its own
+turn**, not an executable on `PATH`; no shell shim can reach it, and the standup
+runs from a driver that must never wait on a turn. So when no publisher is
+callable, the standup writes its file exactly as before and records one pending
+entry per snapshot in `.git/lcars/standups/publish-queue.json` — `id` (the
+snapshot directory name), `standup` (its `index.html`), `mission`, `scope`,
+`queuedAt`, `reason` — and the snapshot's `publish.json` names it in `queued`.
+Nothing outward is contacted; the driver continues at once.
+
+`lcars-ech status` and the heartbeat (`lcars-ech stalled`) say how many are
+waiting. The orchestrator drains it:
+
+```text
+lcars-ech publish-queue                      # list pending entries
+lcars-ech publish-queue record <id> <url>    # after publishing with its own tool
+```
+
+Recording marks the entry `published` with its `url` and `publishedAt`, and
+rewrites that snapshot's `publish.json` to `published`, which satisfies a
+required-report obligation. Recording the same URL again is a no-op; a
+different URL for a published entry is refused, so a standup is never
+published twice. The heartbeat never re-queues or re-publishes a queued
+snapshot.
+
+The queue lock (`standups/.publish-queue.lock`) is **never waited on**: the
+standup tries it once, non-blockingly. If another process holds it, the
+standup keeps its file, writes `queueError: "publish queue busy …"` (and no
+`queued`) into that snapshot's `publish.json`, prints `NOT queued yet` on
+stderr, and continues. The entry is deferred, not lost: the un-queued,
+unpublished receipt makes the standup clock's next tick publish again, which
+queues it then — or rerun `lcars standup --run`.
+
+A `publish-queue.json` that cannot be read — for **any** reason (invalid or
+empty JSON, `null`, wrong shape, binary, a directory in its place, no read
+permission) — is one named fault, not a stopped
+board: `lcars-ech status` prints `standup publish queue: WARNING publish queue
+unreadable — <reason>` and renders the rest of the board in full.
+
+That fault is a **warning beside the answer, never the answer**. A publish that
+would succeed still succeeds (its `publish.json` carries `queueWarning`); a
+publish that fails keeps its own `reason`, with the queue fault in `queueError`
+and printed after it. A run that never handed a standup to the queue — a `file`
+destination, say — is unaffected: `stalled` exits as it would with no queue and
+prints the warning on stderr only. The fault becomes the heartbeat's headline
+only when the current standup was handed to the queue.
+
+> ⚠️ **A Copilot orchestrator cannot drain its own queue.** Copilot has no
+> artifact tool, so with `artifact` selected under a Copilot orchestrator every
+> standup is queued and **nothing will ever drain it**. Before this queue, that
+> run failed **loudly** on every heartbeat tick (`required published standup …
+> is unmet`); it now reports one quiet `PUBLISH QUEUE: N standups waiting` line
+> and keeps going. That is a real behaviour change: under Copilot, choose
+> `file` (or an explicit `gist`) instead, or have a Claude session drain the
+> queue.
 
 ## Record contract
 
