@@ -1324,6 +1324,49 @@ refused by name. A brief that sent a stuck delegate at `--prd <f>` without
 saying what goes in the file was sending it at a door with no handle, so every
 brief now names the staged `bug-prd.md` to copy.
 
+#### THE BAR THAT PRESSURE IMPLIES — measured, 2026-12-13
+
+**The sentence above already says a delegate that escalates every stumble is
+worth nothing over T0. It was a PARENTHETICAL, and that is why it never bound.**
+Five delegates on unit C10 of Runway Phase 1 handed back four times in four
+hours; the orchestrator answered all four; the captain's words were *"if I'm
+getting bothered every 40 minutes that to me is like a failure point."*
+
+**Classified from their own hand-backs, NOT ONE gave up early.** Three of the
+four named a verb the product refuses to that actor by name, and the fourth was
+a defect in LCARS itself. So the failure was never nerve — **it was that the
+pressure had no operational form.** Here it is.
+
+**THESE ARE THE DELEGATE'S OWN. IT GRINDS THEM.**
+
+- a red test, however many times it goes red
+- a ticket that bounces at a gate
+- a premise in its brief that turns out to be wrong — **re-measure and proceed**
+- a plan that needs re-cutting, when it holds the verb to re-cut it
+
+An earlier ticket in this factory took **nineteen attempts** and woke nobody.
+**Attempt count is not a reason to escalate; it is the job.**
+
+**ONLY THESE GO UP.**
+
+- the factory itself is broken in a way the delegate cannot route around
+- it needs a verb its brief NAMED that it is refused BY NAME
+- every remaining item in its queue is blocked on one of the above — that is,
+  there is genuinely no work left it is permitted to do
+
+**AND A `BLOCKED:` BEAT STATES ALL FOUR OF THESE, OR IT IS NOT ONE.** A beat
+missing any one of them is a QUESTION, and § *An incomplete hand-back is
+bounced* in `ORCHESTRATION.md` is the ECH's duty to send it straight back:
+
+1. **what it tried** — the approaches, not the conclusion
+2. **what it observed** each time, with the real output
+3. **why the next attempt fails the same way** — not merely that this one did
+4. **the ONE thing it needs** — a decision, a verb, or a code change, NAMED
+
+**The line this draws.** *"This is awkward, please advise"* is not a hand-back.
+*"I tried three approaches, here is what each printed, the fourth fails for the
+same reason, and what I need is X"* is.
+
 ### EVERY SEAT A DELEGATE OPENS TAKES THE `delegate` ROW
 
 A delegate opens seats of its own — a worker, a tester, a second window — and

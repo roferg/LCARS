@@ -264,6 +264,39 @@ the two options and park it for the morning.
 
 ---
 
+### An incomplete hand-back is bounced, not answered
+
+**Measured, 2026-12-13, and this is the orchestrator's half of the rule the
+delegate brief now states in its § 6.** Five delegates on one unit handed back
+four times in four hours; every one was answerable in a line, and the
+orchestrator answered all four. **That is the failure.** The captain's words:
+
+> *"if I'm getting bothered every 40 minutes that to me is like a failure
+> point … one of the reasons I made the ECH was I realize that like there's a
+> large amount of work that I want to get done on these bigger things and I
+> don't want to sit there and have to file everything."*
+
+**An orchestrator that answers every hand-back has become the thing the ECH
+exists to replace.** It is one layer further from the captain and no better.
+
+**So: a `BLOCKED:` hand-back that does not state all four of § 6's facts — what
+was tried, what was observed, why the next attempt fails the same way, and the
+ONE thing needed — is SENT BACK to that delegate with the missing fact named.**
+Re-brief it; do not solve it. A delegate that cannot state why the next attempt
+fails the same way has not finished trying.
+
+**The two exceptions, and only these.** Send nothing back when the hand-back
+names a verb the product refuses that actor by name, or a defect in LCARS
+itself — a delegate cannot patch the factory, so those are genuinely the
+orchestrator's. **Fix them in the product, not around them**, and count them:
+*interventions per chunk* is the measure of an autonomy round, above any
+defect count. A round that found thirteen defects and needed seven human
+answers did not demonstrate autonomy.
+
+⛔ **And never widen a delegate's reach to dodge this.** The answer to "it had
+no verb for that" is to give the product the verb, with its refusals, in its
+own session — never to hand one seat an exception.
+
 ## Inherited defects are ledgered
 
 If a defect **predates this work**, the default is: write it up, file it, ledger

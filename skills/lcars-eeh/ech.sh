@@ -10290,6 +10290,33 @@ a ticket, not the Mission. That is § 5, and it is the hardest rule in this brie
 
 $f_absorb
 
+### WHEN YOU MAY RAISE IT — and when you may NOT
+
+**A delegate that escalates every stumble is worth nothing over T0.** Measured
+2026-12-13: five delegates on one unit raised four blocks in four hours and
+every one was answerable in a line. **THESE ARE YOURS. GRIND THEM:**
+
+- a red test, however many times it goes red
+- a ticket that bounces at a gate
+- a premise in this brief that turns out wrong — **re-measure and proceed**
+- a plan that needs re-cutting, when you hold the verb to re-cut it
+
+An earlier ticket here took **nineteen attempts** and woke nobody.
+**Attempt count is not a reason to escalate; it is the job.**
+
+**ONLY THESE GO UP:** the factory is broken in a way you cannot route around; you
+need a verb this brief NAMED that you are refused BY NAME; or every remaining
+item in your queue is blocked on one of those, so there is no work left you may
+do.
+
+**AND YOUR BEAT STATES ALL FOUR OF THESE, OR IT IS NOT A HAND-BACK — it is a
+question, and the ECH will send it straight back to you:**
+
+1. **what you tried** — the approaches, not the conclusion
+2. **what you observed** each time, with the real output
+3. **why the next attempt fails the same way** — not merely that this one did
+4. **the ONE thing you need** — a decision, a verb, or a code change, NAMED
+
 ### RAISING IT — THIS IS THE CHANNEL, and it is the only one you have
 
 One beat, whose line **opens with \`BLOCKED:\`**:
