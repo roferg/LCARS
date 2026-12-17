@@ -8908,6 +8908,73 @@ brief_say() {
   esac
 }
 
+# cmd_own <mission> <delegate> --why "<reason>" [--reassign] — RE-ASSIGN an already
+# filed logged bug to an OPEN seat. The inverse of `lcars_chunk_release`.
+#
+# WHY THIS EXISTS, MEASURED 2026-12-17. Runway's C10 finished — 29 of 29 defects
+# resolved and proven, round C 8 of 8 with every control shown failing, branch
+# pushed — and could not be landed. The gate refused with "BLOCKED BY UNOWNED
+# LOGGED BUG(S)" naming 27, because `chunk-owners` was ZERO BYTES.
+#
+# THE CAUSE, READ FROM THE CODE. `lcars_chunk_own` is called at FILING time only
+# (`cmd_file_bug`, and `cmd_exec`'s filing door). `delegate close` calls
+# `lcars_chunk_release`, which drops EVERY claim that seat held. So closing a seat
+# permanently orphans every bug it ever filed, and nothing could re-claim them:
+# `delegate` opens a seat but writes no claim, `adopt` is the cross-laptop
+# portability verb, and resolve-logs routes back through the same adjudicator.
+# A bug could therefore become unownable through no fault of anyone.
+#
+# ⛔ THE GATE IS NOT THE BUG AND IS NOT TOUCHED. "Somebody is accountable for this
+# bug" is correct and stays exactly as it was. What was missing is the legitimate
+# way to BECOME that somebody after the original seat closed. This writes the same
+# record `lcars_chunk_own` always wrote, through a door that refuses the ways it
+# could be abused, and records who, when and why.
+cmd_own() {
+  local bug="" did="" why="" reassign=0 cur
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --why)      why="${2:-}"; shift 2 ;;
+      --reassign) reassign=1; shift ;;
+      -*)         die "own: unknown option $1 — own <mission> <delegate> --why \"<reason>\" [--reassign]" ;;
+      *)          if [ -z "$bug" ]; then bug="$1"; elif [ -z "$did" ]; then did="$1";
+                  else die "own: unexpected argument $1"; fi; shift ;;
+    esac
+  done
+  [ -n "$bug" ] && [ -n "$did" ] \
+    || die "own: <mission> <delegate> --why \"<reason>\" [--reassign]"
+  # A claim with no recorded reason is the stale claim this record exists to stop.
+  [ -n "${why//[[:space:]]/}" ] \
+    || die "own: a claim needs a recorded reason — pass --why \"<why this seat is accountable>\". It is written beside the claim, because an unexplained claim is how a false accept gets bought."
+  require_state
+  [ -d "$MISSIONS/$bug" ] \
+    || die "own: no Mission $bug in $MISSIONS — \`$SELF_CMD status\` lists them."
+  [ -d "$LCARS_DIR/delegates/$did" ] \
+    || die "own: no delegate $did — \`$SELF_CMD delegates\` lists the real ids."
+  # A closed seat drives nothing; giving it a bug recreates the stale claim.
+  [ -f "$LCARS_DIR/delegates/$did/OPEN" ] \
+    || die "own: delegate $did is CLOSED and a closed seat drives nothing. Mint an open seat (\`$SELF_CMD delegate <unit>\`) and give it to that one."
+  cur="$(lcars_chunk_owner "$LCARS_DIR" "$bug" 2>/dev/null || true)"
+  if [ -n "$cur" ] && [ "$cur" != "$did" ] && [ "$reassign" -ne 1 ]; then
+    die "own: $bug is already owned by $cur. Hand it over deliberately with --reassign, or leave it with the seat that is driving it."
+  fi
+  if [ "$cur" = "$did" ]; then
+    say "$bug is already owned by $did — nothing changed."
+    return 0
+  fi
+  [ -z "$cur" ] || lcars_chunk_forget "$LCARS_DIR" "$bug"
+  lcars_chunk_own "$LCARS_DIR" "$bug" "$did" \
+    || die "own: could not record the claim for $bug."
+  printf '{"event":"ech-own","ts":%s,"mission":"%s","delegate":"%s","previousOwner":"%s","why":%s}\n' \
+    "$(now)" "$bug" "$did" "${cur:-}" "$("$PY" -c 'import json,sys;sys.stdout.write(json.dumps(sys.argv[1]))' "$why")" \
+    >>"$LCARS_DIR/decisions.jsonl" 2>/dev/null || true
+  if [ -n "$cur" ]; then
+    say "$bug: ownership moved $cur -> $did. Recorded: $why"
+  else
+    say "$bug is now owned by $did. Recorded: $why"
+  fi
+  return 0
+}
+
 cmd_delegate() {
   case "${1:-}" in
     close) shift; cmd_delegate_close "$@"; return $? ;;
@@ -11925,6 +11992,7 @@ case "$SUB" in
   chunking)    cmd_chunking "$@" ;;
   tier)        cmd_tier "$@" ;;
   delegate)    cmd_delegate "$@" ;;
+  own)         cmd_own "$@" ;;
   delegates)   cmd_delegates "$@" ;;
   request-validator) cmd_request_validator "$@" ;;
   revalidate)  cmd_revalidate "$@" ;;
