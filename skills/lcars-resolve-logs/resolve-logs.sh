@@ -148,6 +148,8 @@ GITDIR="$("$GIT_BIN" rev-parse --git-common-dir 2>/dev/null)" \
 case "$GITDIR" in /*) : ;; *) GITDIR="$PWD/$GITDIR" ;; esac
 LCARS_DIR="$GITDIR/lcars"
 MISSIONS_DIR="$LCARS_DIR/missions"
+# `retire` archives here and leaves the id in the parent's verifyPassengers (S-2026-12-17).
+ARCHIVED_DIR="$LCARS_DIR/archived-missions"
 CONFIG="$LCARS_DIR/config.json"
 [ -d "$MISSIONS_DIR" ] || die "no missions yet — run \`lcars init\` and file a parent Mission first."
 python3 "$SKILL_DIR/ridealong.py" paths "$MISSIONS_DIR" || exit 1
@@ -1162,13 +1164,39 @@ Passengers: ${passenger_ids//$'\n'/, }"
   all_ready=1
   while IFS= read -r bid; do
     [ -n "$bid" ] || continue
-    if [ "$(json_str "$MISSIONS_DIR/$bid/state.json" stage)" = "done" ]; then
+    local_state="$MISSIONS_DIR/$bid/state.json"
+    retired_reason=""
+    if [ ! -f "$local_state" ]; then
+      # RETIRED PASSENGER (measured on Runway 2026-12-17). `retire` archives the
+      # Mission directory and leaves its id here, so this used to resolve to
+      # nothing and CRASH — `sed: no such file`, then a Python FileNotFoundError,
+      # then "could not read passenger title" — and the parent could never be
+      # approved by any path. A retirement IS an accounting: `retire` records its
+      # reason in retirement.json. So a retired passenger is SETTLED and named
+      # with that reason. An archive with no retirement.json is a disappearance,
+      # not a disposition, and is still fatal.
+      if [ -f "$ARCHIVED_DIR/$bid/retirement.json" ]; then
+        local_state="$ARCHIVED_DIR/$bid/state.json"
+        retired_reason="$(json_str "$ARCHIVED_DIR/$bid/retirement.json" reason)"
+        status="Retired - settled, not driven - $retired_reason"
+      elif [ -d "$ARCHIVED_DIR/$bid" ]; then
+        status="MISSING - archived with no retirement.json; nothing records why"
+        all_ready=0
+      else
+        status="MISSING - no Mission and no archive for this id"
+        all_ready=0
+      fi
+    elif [ "$(json_str "$local_state" stage)" = "done" ]; then
       status="Done - previously completed"
     else
       status="$(ridealong_ready "$bid")" || all_ready=0
     fi
-    title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title", ""))' \
-      "$MISSIONS_DIR/$bid/state.json")" || die "could not read passenger title for $bid."
+    if [ -f "$local_state" ]; then
+      title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title", ""))' \
+        "$local_state")" || die "could not read passenger title for $bid."
+    else
+      title="(no readable record)"
+    fi
     ASK="$ASK
   $bid - $title - $status"
   done <<<"$passenger_ids"
