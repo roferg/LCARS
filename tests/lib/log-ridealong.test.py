@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1]
+SOURCE = Path(__file__).resolve().parents[2]  # tests/lib/<file> -> repo root
 
 
 class RideAlong(unittest.TestCase):
