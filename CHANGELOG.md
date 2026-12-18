@@ -158,6 +158,12 @@ The difference is that the rule finally lives in the product.
   what is waiting on **you**, kept separate from the landings waiting on the
   **ECH**, then the work breakdown and real progress — no more "44 of 44 · 100%"
   on an unfinished unit.
+- **The rule that keeps workers out of your checkout can no longer be deleted
+  quietly.** It was added in November and nothing ever proved it still refused;
+  the suite would have gone green with it removed. Seven controls now fail the
+  moment it is gone. Finding that also turned up two places where the tests had
+  not caught up with the product: opening a job now needs an explicit permission
+  record and a running clock, exactly as intended.
 - **The docs say how to use all of it**: `lcars brief` → `lcars-ech` for long
   work, the autonomy levels (merge as it goes, or wait for you), the standup's
   cadence and destinations, and that you can still drive every Stage by hand.
