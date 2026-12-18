@@ -376,7 +376,29 @@ check "11a. lcars-ech next (no autopilot.json) is byte-identical to the script" 
 # 11b. an initialised repo — the §-heading line `next` prints must come through
 # the launcher unchanged (this is the line the model acts on).
 printf 'a spec\n' >"$AP_REPO/spec.md"
-LCARS_ECH_CWD="$AP_REPO" bash "$AP_SRC" init --spec "$AP_REPO/spec.md" --scope M0 >/dev/null 2>&1
+# `init` refuses without BOTH an explicit work order — it records the operator's
+# merge/ceiling permission, and nothing here is defaulted — and an installed
+# heartbeat clock. The clock is ONE crontab line, so `crontab` is a STATEFUL
+# FAKE backed by a file: a suite may not edit the captain's real crontab, and an
+# exit-0 stub that forgets the line is not enough, because `init` verifies the
+# clock by reading the table back.
+export CRONFILE="$AP_REPO/crontab.txt"; : >"$CRONFILE"
+cat >"$AP_REPO/crontab" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-l" ]; then cat "$CRONFILE"; exit 0; fi
+if [ "${1:-}" = "-" ]; then cat >"$CRONFILE"; exit 0; fi
+if [ "${1:-}" = "-r" ]; then : >"$CRONFILE"; exit 0; fi
+cat >"$CRONFILE"
+SH
+chmod +x "$AP_REPO/crontab"
+cat >"$AP_REPO/fields.work-order.json" <<'WO'
+{"schema": "lcars-work-order-v1", "id": "install-suite-job", "merge_policy": "wait", "ceiling_policy": "ask"}
+WO
+LCARS_CRONTAB_BIN="$AP_REPO/crontab" LCARS_ECH_CWD="$AP_REPO" \
+  bash "$AP_SRC" heartbeat install >/dev/null 2>&1
+LCARS_CRONTAB_BIN="$AP_REPO/crontab" LCARS_ECH_CWD="$AP_REPO" bash "$AP_SRC" init \
+  --spec "$AP_REPO/spec.md" --scope M0 \
+  --work-order "$AP_REPO/fields.work-order.json" >/dev/null 2>&1
 direct_b="$(LCARS_ECH_CWD="$AP_REPO" bash "$AP_SRC" next 2>&1)"; drc_b=$?
 launch_b="$(LCARS_ECH_CWD="$AP_REPO" "$e1/bin/lcars-ech" next 2>&1)"; lrc_b=$?
 check "11b. lcars-ech next prints the PLAYBOOK heading, byte-identical" \
