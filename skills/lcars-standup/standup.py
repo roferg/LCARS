@@ -110,6 +110,117 @@ class Record:
         return fact(source["value"], [source])
 
 
+def pointer_key(key):
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def work_breakdown(record, root, scope, states):
+    """Group every Mission in scope under its recorded unit, else its parent tree.
+
+    Counts are taken only from recorded stages; a group whose total or stages the
+    record does not hold carries None, never a guessed zero.
+    """
+    by_id = {Path(source["path"]).parent.name: source for source in states}
+    autopilot = record.source("autopilot.json")["value"] if (root / "autopilot.json").is_file() else {}
+    if not isinstance(autopilot, dict):
+        autopilot = {}
+    units, unit_sources, unit_mission = [], {}, {}
+    declared = autopilot.get("scope")
+    for i, key in enumerate(declared if isinstance(declared, list) else []):
+        if recorded_string(key) and key not in unit_sources:
+            units.append(key)
+            unit_sources[key] = [record.source("autopilot.json", f"/scope/{i}")]
+    for ledger in ("missions", "units"):
+        table = autopilot.get(ledger)
+        for key, value in (table.items() if isinstance(table, dict) else []):
+            pointer = f"/{ledger}/{pointer_key(key)}"
+            if key not in unit_sources:
+                units.append(key)
+                unit_sources[key] = []
+            if ledger == "missions" and key not in unit_mission:
+                if isinstance(value, dict) and recorded_string(value.get("id")):
+                    unit_mission[key] = (value["id"], record.source("autopilot.json", pointer + "/id"))
+                elif recorded_string(value):
+                    unit_mission[key] = (value, record.source("autopilot.json", pointer))
+            if not unit_sources[key]:
+                unit_sources[key] = [record.source("autopilot.json", pointer)]
+    in_scope = set(scope)
+
+    def parent(mid):
+        value = by_id[mid]["value"] if mid in by_id else {}
+        up = value.get("parentMission")
+        # A deferred ticket's Mission records where it came from instead.
+        if not recorded_string(up) and isinstance(value.get("deferredFrom"), dict):
+            up = value["deferredFrom"].get("fromMission")
+        return up if recorded_string(up) and up in in_scope and up != mid else None
+
+    def member(mid):
+        source = by_id.get(mid)
+        value = source["value"] if source else {}
+        entry = {"id": mid, "parent": parent(mid), "sources": []}
+        for field in ("stage", "title"):
+            entry[field] = value[field] if recorded_string(value.get(field)) else None
+            if entry[field] is not None:
+                entry["sources"].append(record.source(source["path"], f"/{field}"))
+        return entry
+
+    owner = {}
+    for unit in units:
+        mid = unit_mission.get(unit, (None,))[0]
+        if mid in in_scope:
+            owner.setdefault(mid, unit)
+    children = {}
+    for mid in scope:
+        if parent(mid):
+            children.setdefault(parent(mid), []).append(mid)
+    placed = {}
+    for mid in scope:
+        chain, seen, cursor = [], set(), mid
+        while cursor is not None and cursor not in seen:
+            seen.add(cursor)
+            chain.append(cursor)
+            if cursor in owner:
+                break
+            cursor = parent(cursor)
+        top = chain[-1]
+        placed[mid] = (("unit", owner[top]) if top in owner else
+                       ("tree", top) if children.get(top) else ("standalone", None))
+    groups = []
+
+    def group(kind, unit, root_id, members, total_known=True, note=None, sources=()):
+        entries = [member(mid) for mid in sorted(
+            members, key=lambda mid: (mid != root_id, mid))]
+        total = len(entries) if total_known else None
+        stages_known = all(entry["stage"] is not None for entry in entries)
+        groups.append({
+            "kind": kind, "unit": unit, "root": root_id,
+            "rootTitle": member(root_id)["title"] if root_id in in_scope else None,
+            "missions": entries, "total": total,
+            "done": sum(entry["stage"] == "done" for entry in entries)
+            if total is not None and stages_known else None,
+            "note": note, "sources": list(sources)})
+
+    for unit in units:
+        mid, source = unit_mission.get(unit, (None, None))
+        members = [m for m in scope if placed[m] == ("unit", unit)]
+        if mid is None:
+            note = "No Mission recorded for this unit"
+        elif mid not in in_scope:
+            note = f"Mission {mid} is not among the repository's Mission directories"
+        elif owner.get(mid) != unit:
+            note = f"Mission {mid} is recorded for unit {owner[mid]} as well; counted there"
+        else:
+            note = None
+        group("unit", unit, mid, members, total_known=note is None, note=note,
+              sources=[*unit_sources[unit], *([source] if source else [])])
+    for top in sorted({key for kind, key in placed.values() if kind == "tree"}):
+        group("tree", None, top, [m for m in scope if placed[m] == ("tree", top)])
+    standalone = [m for m in scope if placed[m] == ("standalone", None)]
+    if standalone:
+        group("standalone", None, None, standalone)
+    return {"groups": groups, "units": units}
+
+
 def collect(root, mission):
     run_mode = mission is None
     now = float(os.environ.get("LCARS_WAIT_NOW", datetime.now(timezone.utc).timestamp()))
@@ -534,8 +645,16 @@ def collect(root, mission):
         elapsed = now - started if known else None
         status = ("unknown" if not known else
                   "overdue" if elapsed >= HUMAN_WAIT_THRESHOLD_SECONDS else "normal")
+        # Who acts is what the state records: an explicit human gate
+        # (awaitingHuman / prdPending) is the captain's; a bare Verify landing
+        # is the ECH's landing verb.
+        gate = ("awaitingHuman" if value.get("awaitingHuman") is True else
+                "prdPending" if value.get("prdPending") is True else "stage")
         waits.append({
             "mission": Path(source["path"]).parent.name, "owner": "ECH / captain",
+            **({"waitingOn": "captain" if decision else "ECH",
+                "waitingOnEvidence": record.source(source["path"], f"/{gate}")}
+               if run_mode else {}),
             "reason": "decision" if decision else "landing",
             "startedAt": started, "elapsedSeconds": elapsed,
             "thresholdSeconds": HUMAN_WAIT_THRESHOLD_SECONDS, "status": status,
@@ -545,6 +664,9 @@ def collect(root, mission):
     right_now["humanWaits"] = {
         "label": "Waiting on ECH / captain (seconds at collection)",
         **fact({"measuredMissions": len(states), "waitingMissions": len(waits),
+                **({"captainMissions": sum(w["waitingOn"] == "captain" for w in waits),
+                    "echMissions": sum(w["waitingOn"] == "ECH" for w in waits)}
+                   if run_mode else {}),
                 "missions": waits}, states),
     }
     if state.get("awaitingHuman") is True and not question_sources:
@@ -617,6 +739,7 @@ def collect(root, mission):
             f"../{Path(previous).parent.name}/index.html",
             [record.source(previous, "/mission")]) if previous else fact(None, []),
         "feed": feed, "assets": assets,
+        **({"breakdown": work_breakdown(record, root, run_scope, states)} if run_mode else {}),
     }
 
 
@@ -787,9 +910,217 @@ def render(document, output):
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
     if doc["mission"] is None:
-        def section(title, body):
-            return ('<h2><span class="k">' + title +
+        def section(title, body, anchor=None):
+            return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
                     '</span><span class="b"></span><span class="n"></span></h2>' + body)
+
+        def counted(value):
+            return type(value) is int and value >= 0
+
+        def meter(kind, done, total, noun, why_unknown):
+            # A percentage only from two recorded counts; otherwise say unknown.
+            if counted(done) and counted(total) and total > 0 and done <= total:
+                pct = done * 100 // total
+                return (f'<div class="meter" data-progress="{kind}" data-done="{done}" '
+                        f'data-total="{total}" data-pct="{pct}"><i style="width:{pct}%"></i></div>'
+                        f'<p class="meter-line">{done} of {total} {noun}done · '
+                        f'{total - done} outstanding · {pct}%</p>')
+            shown = lambda value: str(value) if counted(value) else "unknown"
+            return (f'<div class="meter unknown" data-progress="{kind}" data-done="{shown(done)}" '
+                    f'data-total="{shown(total)}" data-pct="unknown"></div>'
+                    '<p class="meter-line">Progress unknown — ' + text(why_unknown) + '</p>')
+
+        def plural(count, word):
+            return f"{count} {word}{'' if count == 1 else 's'}"
+
+        def topline():
+            waits = doc["rightNow"].get("humanWaits", {}).get("value", {})
+            rows = waits.get("missions", [])
+            # Older snapshots carry no waitingOn; leave those on the captain, never hide them.
+            mine = [row for row in rows if row.get("waitingOn", "captain") != "ECH"]
+            ech = [row for row in rows if row.get("waitingOn") == "ECH"]
+            waiting = len(mine)
+            overdue = sum(row.get("status") == "overdue" for row in rows)
+            unclocked = sum(row.get("status") == "unknown" for row in rows)
+            questions = doc["rightNow"].get("openQuestions", {}).get("value")
+            # States the record leaves ambiguous are named, never folded into all-clear.
+            waiting_ids = {row.get("mission") for row in rows}
+            flagged_done = sorted(
+                Path(source["path"]).parent.name
+                for source in doc["rightNow"].get("humanWaits", {}).get("sources", [])
+                if isinstance(source.get("value"), dict) and source["value"].get("stage") == "done"
+                and (source["value"].get("awaitingHuman") is True
+                     or source["value"].get("prdPending") is True))
+            no_stage = sorted(entry["id"] for g in doc.get("breakdown", {}).get("groups", [])
+                              for entry in g["missions"]
+                              if entry["stage"] is None and entry["id"] not in waiting_ids)
+            unclear = []
+            if flagged_done:
+                unclear.append(plural(len(flagged_done), "Mission") +
+                               " marked done but still flagged awaiting a human (" +
+                               ", ".join(flagged_done) + ")")
+            if no_stage:
+                unclear.append(plural(len(no_stage), "Mission") +
+                               " with no recorded stage, so whether it waits is unknown (" +
+                               ", ".join(no_stage) + ")")
+            if waiting or (counted(questions) and questions):
+                needs = "yes"
+                verdict = plural(waiting, "Mission") + " waiting on you" if waiting else \
+                    "No Mission waiting on you"
+                if counted(questions) and questions:
+                    verdict += " · " + plural(questions, "open question")
+            elif unclear:
+                needs, verdict = "unknown", "Not confirmed clear — the record is unclear (below)"
+            elif counted(questions):
+                needs, verdict = "no", "Nothing is waiting on you."
+            else:
+                needs, verdict = "unknown", "No Mission waiting on you; open questions not recorded"
+            detail = []
+            if any(row.get("status") == "overdue" for row in mine):
+                detail.append(f"{sum(row.get('status') == 'overdue' for row in mine)} overdue")
+            if any(row.get("status") == "unknown" for row in mine):
+                detail.append(f"{sum(row.get('status') == 'unknown' for row in mine)} "
+                              "with no recorded start")
+            ech_line = ""
+            if ech:
+                ech_detail = [f"{n} {label}" for n, label in (
+                    (sum(row.get("status") == "overdue" for row in ech), "overdue"),
+                    (sum(row.get("status") == "unknown" for row in ech), "with no recorded start"))
+                    if n]
+                ech_line = (f'<p class="verdict-ech" data-ech-waiting="{len(ech)}">' + text(
+                    plural(len(ech), "landing") + " waiting on the ECH, not on you" +
+                    (" · " + " · ".join(ech_detail) if ech_detail else "")) + '</p>')
+            shipped = doc["figures"].get("missionsShipped", {}).get("value")
+            scope = len(doc["scope"])
+            work = meter("overall", shipped, scope or None, "Missions ",
+                         "no Missions recorded" if not scope else
+                         "a Mission's stage is not recorded")
+            unstaged = sum(entry["stage"] is None for g in doc.get("breakdown", {}).get("groups", [])
+                           for entry in g["missions"])
+            problems = [plural(overdue, "overdue wait")] if overdue else []
+            if unclocked:
+                problems.append(plural(unclocked, "wait") + " with no recorded start")
+            if unstaged:
+                problems.append(plural(unstaged, "Mission") + " with no recorded stage")
+            health = ("Attention — " + " · ".join(problems)) if problems else \
+                "Steady — no overdue waits and every stage recorded"
+            jumps = ([('waiting', 'Waiting list')] if rows else []) + \
+                ([('breakdown', 'Work breakdown')] if doc.get("breakdown") else [])
+            return (f'<section class="topline" data-topline data-waiting="{waiting}" '
+                    f'data-ech-waiting="{len(ech)}" data-unclear="{len(flagged_done) + len(no_stage)}" '
+                    f'data-needs="{needs}"><p class="verdict">' + text(verdict) + '</p>'
+                    + ('<p class="verdict-detail">' + text(" · ".join(detail)) + '</p>' if detail else '')
+                    + ('<p class="verdict-unclear">Unclear: ' + text(" · ".join(unclear)) + '</p>'
+                       if unclear else '')
+                    + ech_line
+                    + '<ul class="tiles">'
+                    '<li style="--c:var(--teal)"><span class="k">Work done vs outstanding</span>'
+                    + work + '</li>'
+                    '<li style="--c:var(--' + ('gold' if problems else 'blue') + ')">'
+                    '<span class="k">Run health</span><p class="meter-line">' + text(health) +
+                    '</p></li></ul>'
+                    + ('<p class="jump">' + " · ".join(
+                        f'<a href="#{anchor}">{label}</a>' for anchor, label in jumps) + '</p>'
+                       if jumps else '')
+                    + '</section>')
+
+        def breakdown():
+            groups = doc.get("breakdown", {}).get("groups", [])
+            if not groups:
+                return ""
+            body = ""
+            for g in groups:
+                if g["kind"] == "unit":
+                    key, title = g["unit"], g["rootTitle"] or g["root"]
+                elif g["kind"] == "tree":
+                    key, title = "Mission tree", g["rootTitle"] or g["root"]
+                else:
+                    key, title = "Standalone Missions", None
+                tally = {}
+                for entry in g["missions"]:
+                    stage = entry["stage"] or "stage not recorded"
+                    tally[stage] = tally.get(stage, 0) + 1
+                chips = "".join(
+                    '<span class="chip"' + (' style="--c:var(--teal)"' if stage == "done" else "")
+                    + '>' + text(stage) + f' {count}</span>'
+                    for stage, count in sorted(tally.items(), key=lambda kv: (kv[0] == "done", kv[0])))
+                members = "".join(
+                    '<li data-member="' + text(entry["id"]) + '"><code>' + text(entry["id"]) +
+                    '</code> · ' + text(entry["stage"]) +
+                    (' — ' + text(entry["title"]) if entry["title"] else '') + '</li>'
+                    for entry in g["missions"])
+                why = g["note"] or "a Mission's stage is not recorded"
+                body += ('<section class="unit" data-group data-unit="' +
+                         text(g["unit"] or "") + '"><h3><span class="unit-key">' + text(key) +
+                         '</span>' + (' ' + text(title) if title else '') + '</h3>' +
+                         meter("group", g["done"], g["total"], "", why) +
+                         ('<p class="tally">' + chips + '</p>' if chips else '') +
+                         ('<details><summary>' + plural(len(g["missions"]), "Mission") +
+                          '</summary><ul class="members">' + members + '</ul></details>'
+                          if members else '<p class="meter-line">' + text(g["note"]) + '</p>') +
+                         '</section>')
+            return section("Work breakdown", body, anchor="breakdown")
+
+        def outline(value, depth=0):
+            # Same human formatting as field rows (durations, Yes/No, timestamps), as
+            # indented lines; ids used as keys are kept verbatim, not re-labelled.
+            if not isinstance(value, (dict, list)):
+                return ["  " * depth + text(value)]
+            if not value:
+                return ["  " * depth + "None recorded"]
+            lines = []
+            pairs = value.items() if isinstance(value, dict) else \
+                ((None, entry) for entry in value)
+            for key, item in pairs:
+                label = ("-" if key is None else field_label(key)
+                         if re.fullmatch(r"[a-z][a-zA-Z0-9]*", str(key)) else escape(str(key)))
+                inline = not isinstance(item, (dict, list)) or not item or (
+                    isinstance(item, list) and all(
+                        not isinstance(c, (dict, list))
+                        and len(str(c)) <= INLINE_SCALAR_MAX_CHARS for c in item))
+                if inline:
+                    try:
+                        nested = isinstance(item, str) and isinstance(json.loads(item), (dict, list))
+                    except (ValueError, TypeError):
+                        nested = False
+                    shown = ("None recorded" if isinstance(item, (dict, list)) and not item else
+                             escape(item) if nested else
+                             text(item) if key is None else field_value(item, key))
+                    lines.append("  " * depth + label + (" " if key is None else ": ") + shown)
+                else:
+                    lines.append("  " * depth + label + ("" if key is None else ":"))
+                    lines.extend(outline(item, depth + 1))
+            return lines
+
+        def decisions():
+            kinds = {}
+            for item in doc["decisions"]:
+                entry = item["record"]
+                kind = entry.get("what") if isinstance(entry, dict) else None
+                kinds.setdefault(kind, []).append(entry)
+            body = ""
+            for kind, entries in kinds.items():
+                rows = []
+                for entry in sorted(entries, key=lambda e: -(e.get("ts") or 0)
+                                    if isinstance(e, dict) and type(e.get("ts")) in (int, float) else 0):
+                    head = entry if isinstance(entry, dict) else {}
+                    line = " · ".join(part for part in (
+                        field_value(head.get("ts"), "ts") if "ts" in head else "",
+                        text(head.get("mission")) if recorded_string(head.get("mission")) else "",
+                        text(head.get("why") or head.get("detail") or "reason not recorded"),
+                    ) if part)
+                    # The full record stays on the page, collapsed, in readable form.
+                    rows.append('<li data-decision><details><summary>' + line + '</summary>'
+                                '<pre class="raw">' + "\n".join(outline(entry)) +
+                                '</pre></details></li>')
+                body += ('<li class="decision-group"><details><summary>' +
+                         text(kind or "kind not recorded") + ' — ' +
+                         plural(len(entries), "recorded entry").replace("entrys", "entries") +
+                         '</summary><ul>' + "".join(rows) + '</ul></details></li>')
+            return body
+
+        values["decisions"] = decisions()
+        values["topline"] = topline()
 
         waiting = doc["rightNow"].get("humanWaits", {}).get("value", {}).get("missions", [])
         state_sources = doc["rightNow"].get("humanWaits", {}).get("sources", [])
@@ -817,11 +1148,14 @@ def render(document, output):
                     "wait_row", id=text(row["mission"]), token=text(token),
                     title=text(states_by_id.get(row["mission"], {}).get("title") or "Title not recorded"),
                     reason=text({"decision": "Awaiting a decision", "landing": "Awaiting a landing"}
-                                .get(row["reason"], "Reason not recorded")),
+                                .get(row["reason"], "Reason not recorded") +
+                                {"captain": " — yours", "ECH": " — the ECH's, not yours"}
+                                .get(row.get("waitingOn"), "")),
                     age=("age not recorded" if row["elapsedSeconds"] is None else
                          duration(row["elapsedSeconds"]) + " at collection"),
                     action=text(action)))
-            run_now += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)))
+            run_now += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)),
+                               anchor="waiting")
         if active:
             run_now += section("In flight", "<ul>" + "".join(
                 "<li>" + text(source["value"].get("title") or Path(source["path"]).parent.name) +
@@ -832,8 +1166,10 @@ def render(document, output):
             if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
         run_now += fragment("scope", count=text(len(doc["scope"])),
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        run_now += breakdown()
         values["run_now"] = run_now
-        run_content = section("Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
+        run_content = "$topline" + section(
+            "Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
         original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
         for part in re.split(r"(?=<h2)", original_main):
             match = re.search(r'\$(flow|work|stages|gates|suites|decisions|answers|questions|feed)\b', part)

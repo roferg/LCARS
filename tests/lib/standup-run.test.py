@@ -271,8 +271,9 @@ class RunStandup(unittest.TestCase):
                 self.assertNotIn("The goal", metrics["sections"])
                 self.assertNotIn("Work plan", metrics["sections"])
                 self.assertFalse(metrics["reading"]["railBeforeContent"])
+                # S422: the top-line banner now leads; the rail must not rise above it.
                 self.assertGreaterEqual(metrics["reading"]["railTop"],
-                                        metrics["reading"]["firstHeadingTop"])
+                                        metrics["reading"]["firstContentTop"])
                 self.assertEqual(metrics["visibleText"].upper().count("LCARS STANDUP"), 0)
         _, raw, _ = self.snapshot("--mission", "active")
         self.assertEqual(raw, BASELINE.read_bytes())

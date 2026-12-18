@@ -245,7 +245,29 @@ record yields unknown totals, never invented zeroes. Run-wide human waits and
 shipment feed use all recorded states; Mission-specific goal, plan and flow are
 not synthesized into one fictional Mission.
 
-The run page leads with shipped figures, a single human-wait table when there
+The run page opens with a top-line banner before any section: how many Missions
+(and open questions) wait on the captain — or plainly **Nothing is waiting on
+you.** — work done versus outstanding as an LCARS meter, and run health
+(overdue waits, waits with no recorded start). The headline count is only the
+waits the record gives the captain: a recorded `awaitingHuman` or `prdPending`
+gate, at any stage. A bare Verify landing is the ECH's; those are counted on a
+separate, labelled line ("N landings waiting on the ECH, not on you"), each wait
+row says whose it is, and the frozen JSON carries `waitingOn` (`captain`/`ECH`)
+with the state field that decided it, plus `captainMissions`/`echMissions`. The
+banner never asserts all-clear over an ambiguous record: a Mission marked `done`
+but still flagged awaiting a human, or one with no recorded stage, is named on
+an **Unclear** line instead. A **Work breakdown** section
+groups every Mission in scope under the unit that owns it (`autopilot.json`
+`scope`/`missions`/`units`, followed through `parentMission`, or
+`deferredFrom.fromMission` for a deferred ticket's Mission, so deferred work
+stays in its unit's total), each with a
+done-of-total meter, stage chips and a collapsed member list. Meter figures are
+counted from the record only; an unknown total or stage shows **Progress
+unknown**, never 0% or 100%. Run decisions are grouped by kind and collapsed,
+each keeping its full recorded content as a readable outline (durations, Yes/No,
+timestamps; ids used as keys verbatim), so nothing is dropped.
+
+After the banner, the run page shows shipped figures, a single human-wait table when there
 are waits, and recorded in-flight Missions when present. It omits the Mission
 goal and empty sections; missing readings still say **not recorded**. Each
 figure reads as one label/value/delta line and retains its provenance link.

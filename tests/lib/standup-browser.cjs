@@ -204,6 +204,7 @@ async function key(key, code, number) {
           railBeforeContent: !!(rail.compareDocumentPosition(document.querySelector('main h2')) &
             Node.DOCUMENT_POSITION_FOLLOWING),
           firstHeadingTop: document.querySelector('main h2').getBoundingClientRect().top,
+          firstContentTop: document.querySelector('main').firstElementChild.getBoundingClientRect().top,
           railTop: rail.getBoundingClientRect().top,
           waits: [...document.querySelectorAll('table[data-waits] tbody tr')].map(row => ({
             id: row.dataset.mission,
