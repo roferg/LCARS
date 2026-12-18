@@ -125,6 +125,53 @@ Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is 
   migration intent. Atomic binding writes can resume after an I/O interruption
   without duplicating that record; a completed rerun is a byte-identical no-op.
 
+## 2026.12.9 — 2026-12-18
+
+**The ECH stops interrupting you, and the standup is worth reading.**
+
+The run that measured it: a delegate handed the product's own brief and nothing
+else ran three and a half hours on real work and asked for a human **zero
+times**. The week before, it was reaching for one roughly every forty minutes.
+The difference is that the rule finally lives in the product.
+
+- **The escalation bar is in the brief every delegate reads.** `DELEGATION.md`
+  always said "a delegate that escalates every stumble is worth nothing over
+  T0" — as a parenthetical with no operational form, which is why it never
+  bound. It now says what a delegate grinds, the only three things that go up,
+  and the four facts a `BLOCKED:` beat must carry. The orchestrator's half is in
+  `ORCHESTRATION.md`: a hand-back missing any of them is sent back, not answered.
+- **`lcars-ech own`** re-assigns a filed bug to an open seat. Closing a seat used
+  to orphan every bug it had ever filed, permanently, with no verb able to
+  re-claim them — a finished chunk could not be landed through nobody's fault.
+- **A retired passenger no longer blocks a merge.** `retire` archived the Mission
+  and left its id on the parent, so the coverage check crashed on a path that was
+  no longer there and the parent could never be approved again.
+- **The standup renders when a record contains money.** It went through
+  `string.Template`, where `$` before a digit is an invalid placeholder — so a
+  money app was exactly the project whose standup could not render. 58 of 518
+  snapshots were dying on it.
+- **A standup you cannot publish is queued, not lost.** `status` and the
+  heartbeat now say how many are waiting, and `lcars-ech publish-queue` drains
+  them and records the URL back. The heartbeat also stopped exiting 1 on every
+  tick.
+- **The Ship's log is readable.** 8,630 repeated rows became 2. It opens with
+  what is waiting on **you**, kept separate from the landings waiting on the
+  **ECH**, then the work breakdown and real progress — no more "44 of 44 · 100%"
+  on an unfinished unit.
+- **The docs say how to use all of it**: `lcars brief` → `lcars-ech` for long
+  work, the autonomy levels (merge as it goes, or wait for you), the standup's
+  cadence and destinations, and that you can still drive every Stage by hand.
+
+Six new scoped suites, each written failing-first with controls that must fail.
+Every change was checked by an independent pass before it landed, and those
+passes found real defects each time — including three introduced by a fix round.
+
+**Ledgered, not fixed:** a malformed template placeholder is dropped silently in
+11 of 19 positions; a corrupt publish queue disguises a genuine programming error
+as "queue unreadable"; and a live check can still write its evidence into another
+Mission's directory, which blocks every standup in the repository until it is
+re-run.
+
 ## 2026.12.8 — 2026-12-05
 
 ### S394: an abandoned drive resumes, or its stall reaches the captain
