@@ -66,8 +66,7 @@ You need **one** of Claude Code or the GitHub Copilot CLI, plus the GitHub CLI.
 - [Claude Code](https://claude.com/claude-code) **or**
   [GitHub Copilot CLI](https://github.com/features/copilot/cli) — LCARS uses
   whichever it finds installed. Both is fine; you pick per Mission.
-- [`gh`](https://cli.github.com), signed in (`gh auth login`) — for issues,
-  labels and pull requests.
+- [`gh`](https://cli.github.com), signed in — for issues, labels and pull requests.
 
 ```bash
 git clone https://github.com/roferg/LCARS.git
@@ -75,19 +74,13 @@ cd LCARS
 ./install.sh
 ```
 
-`./install.sh` links the commands into the Claude Code skills directory, and
-registers this clone as a Copilot CLI plugin too when Copilot is installed, and
-drops five real programs on your `PATH` at `~/.local/bin`: **`lcars-viewscreen`**
-(alias **`lcars-serve`**) opens the board, **`lcars-launch`** runs a Mission's
-app, **`lcars-eeh`** is the Emergency Engineering Hologram that rides along, and
-**`lcars-ech`** is the Emergency Command Hologram you hand the loop to. If
-`~/.local/bin` is not on your `PATH`, the installer says so and prints the exact
-line to add to your shell profile.
-
-The closing verdict is the exit contract — **READY exits 0; NOT READY exits 1**,
-so `./install.sh && next-command` never continues with unusable commands. **PARTIAL
-exits 0** too — the commands work, but
-something is unfinished, such as a refused Copilot registration.
+`./install.sh` links the commands into the Claude Code skills directory, registers
+this clone as a Copilot CLI plugin when Copilot is installed, and drops five programs
+on your `PATH` at `~/.local/bin`: **`lcars-viewscreen`** (alias **`lcars-serve`**)
+opens the board, **`lcars-launch`** runs a Mission's app, **`lcars-eeh`** rides along
+as the Emergency Engineering Hologram, and **`lcars-ech`** is the Emergency Command
+Hologram you hand the loop to. If `~/.local/bin` is not on your `PATH`, the installer
+prints the exact line to add.
 
 Then, **inside the project you want to ship work in** (not this repo):
 
@@ -108,12 +101,9 @@ lcars init          # one-time — per-repo state + the GitHub labels
 place. Re-run `./install.sh` only for brand-new commands, and `lcars update`
 inside a project to absorb new labels and config keys.
 
-To **try LCARS without touching HOME**, set `LCARS_INSTALL_PREFIX`: it redirects
-all five install destinations beneath that one directory. Get its `bin` onto
-`PATH` **before** installing so readiness can pass, and `unset` the five
-individual overrides — each wins over the prefix — for a genuinely isolated
-trial. [This page in LCARS livery](docs/index.html) names all five and their
-defaults.
+To **try LCARS without touching HOME**, set `LCARS_INSTALL_PREFIX`.
+[This page in LCARS livery](docs/index.html) names all five destinations, their
+defaults, and the installer's exit contract.
 
 ## Five minutes
 
@@ -169,11 +159,8 @@ In the order you meet them. `lcars-…` are programs; the rest are skills.
 - `lcars pause` / `lcars resume` — stop at the next safe boundary, and go again.
 - `lcars adopt <issue>` — take a Mission over on this machine from its issue alone.
 - `lcars xo` — engage or stand down Number One, and read its report.
-- `lcars brief` → `lcars-ech` — **the route for long-running work**: one interview
-  turns your spec into a work order, and the ECH runs it. Both below are optional;
-  every command here works by hand too.
-- `lcars standup` — the run's progress as a page, rendered from its own records;
-  written every 30 minutes on a long run, to a file, a Claude artifact or the viewscreen.
+- `lcars brief` → `lcars-ech` — **the route for long-running work**, and optional.
+- `lcars standup` — progress as a page from its own records; every 30 min on a long run.
 - `lcars-eeh` / `lcars-ech` — the ride-along, and handing it the loop.
 - `lcars update` / `lcars version` — absorb a `git pull`, and say where you are.
 
@@ -226,12 +213,9 @@ rather than beside it. Fix them all for **one** re-verify gate, not one per bug.
 
 ### The ECH — handing over the loop
 
-**For anything that will run longer than you want to sit with it, this is the
-route: `lcars brief`, then `lcars-ech`.** The brief interviews you once and turns
-your spec into a work order; the ECH takes that work order and runs the floor.
-Everything below describes what that gets you. You never have to use it — the
-whole factory is yours to drive by hand, Stage by Stage, and every command in the
-list above works the same whether a human or an ECH is typing it.
+**For work longer than you want to sit with: `lcars brief` → `lcars-ech`.** One
+interview becomes a work order the ECH runs. Optional — every command above still
+works by hand.
 
 Normally you run the floor — you write the work orders, answer what the line
 asks, and take final inspection. The ECH is what lets you hand the *running* of
@@ -253,36 +237,18 @@ claimed to ship with nobody there.
 A big ask gets **split** across helpers one layer deep, and finished work
 **cannot merge while a bug is logged against it** — merging early orphans the fix.
 
+**You set how much rope it gets:** `merge` lands work it judges ready, `wait` stops
+at the edge for your approval; `ask`/`park` do the same for a capped ticket. Both are
+recorded with their reason, and merge permission never outlives its work order.
+
 ![The ECH's own status in a terminal — the spec it is working to, the missions in scope with their stages and gates, the parallel slots in use, and the one question it has parked for you.](docs/assets/ech-status.png)
 
-Ask it for a **standup** and you get a page, not prose — rendered from the run's
-own ledgers, so every figure on it carries the file it came from. On a long run it
-writes one **every thirty minutes** by default, so there is always a current answer
-to *"what is happening and does it need me?"* — it opens with what is waiting on
-**you**, kept separate from what is waiting on the **factory**, then the work
-breakdown and progress. Point it at a file, a Claude artifact, or the viewscreen,
-and **pop the viewscreen open any time** to watch the board move live and read the
-latest standup beside it.
+Ask it for a **standup** and you get a page, not prose — every figure carrying the
+file it came from. On a long run it writes one **every thirty minutes**, leading with
+what waits on **you**, apart from what waits on the **factory**. Send it to a file, a
+Claude artifact, or the viewscreen you can pop open any time to watch work live.
 
 ![A rendered LCARS standup — the goal and the spec link, counters for what has shipped so far beside what is happening right now, the chunk flow as coloured blocks, tables of work, gates and suite times, and a feed of changed screens with before and after.](docs/assets/standup.png)
-
-### How much rope it gets — you choose
-
-The work order carries the ECH's autonomy, and you set it when the brief
-interviews you. It is not all-or-nothing:
-
-| You set | What it means |
-|---|---|
-| **merge** | It lands finished work itself, when *it* judges the quality is there. |
-| **wait** | It takes everything to the edge of landing and stops for your approval. |
-
-The same choice exists for a capped ticket — **ask** keeps the human gate, **park**
-drops that one ticket from its wave so its siblings carry on and the ECH owns the
-unresolved one. Both are recorded in the run's own record with the reason, so a
-week later you can see which setting was in force and why.
-
-**Merge permission is scoped to one work order and is never inherited.** A run
-that was allowed to land does not pass that permission to the next one.
 
 ### Knowing the cost before you spend it
 
