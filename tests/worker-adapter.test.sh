@@ -368,19 +368,139 @@ AI3j="$(LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS= bash "$ADAPTER" argv claude
 check "I3c. claude argv with NO input dirs = the session-18 argv (unchanged)" \
   "[ \"\$AI3j\" = \"\$EXPECT_1\" ]"
 
+# ----------------------------------------------------------------------------
+# THE WORKER-WORKTREE FENCE (S399) — fixture support, added S423.
+#
+# adapter_spawn refuses to hire a `repo-write` / `number-one-live` worker unless
+# the CALLER'S CWD is a linked Git worktree carrying a factory ownership receipt
+# (skills/lcars-run/worktree-owner.py). It is the thing that keeps factory
+# workers out of the captain's checkout, so a spawn test of those roles has to
+# STAND one up rather than route around the fence.
+#
+# worktree-owner.py `check <path>` resolves the target's `--git-common-dir` AND
+# the CALLER's (`git -C . rev-parse --git-common-dir`) and demands they match —
+# which is why the invocation cwd matters, not just the path argument. A target
+# it accepts needs ALL of: a linked worktree whose `gitdir` file resolves to
+# <root>/.git, the path given being the worktree ROOT, an lcars-owner.json in the
+# admin dir whose root/admin/common match exactly with a known `kind` and a
+# non-empty `owner`, and (for every kind but landing/reconcile) a DETACHED HEAD.
+#
+# These fixtures build that on a THROWAWAY repo, never on the repo under test,
+# so this repo's `git worktree list` is identical before and after the suite.
+# temp_guard.py deliberately RETAINS any Git fixture it finds under a temp root,
+# so the suite tears its own repos down itself, before test_cleanup runs.
+OWNER="$(dirname "$ADAPTER")/worktree-owner.py"
+# The registry is a FILE, not an array: these helpers echo their worktree root,
+# so callers reach them through `$( … )` — a subshell, where an array append
+# would be thrown away and the fixture would survive the suite.
+OWNED_BASES="$TMPROOT/.owned-bases"
+: >"$OWNED_BASES"
+
+# A throwaway PRIMARY checkout with one commit, at <base>/prim.
+make_scratch_repo() { # base
+  mkdir -p "$1/prim"
+  printf '%s\n' "$1" >>"$OWNED_BASES"
+  git -C "$1/prim" init -q . >/dev/null 2>&1
+  git -C "$1/prim" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+}
+
+# …plus a DETACHED LINKED worktree of it at <base>/wt. Echoes the worktree root.
+make_linked_worktree() { # base
+  make_scratch_repo "$1"
+  git -C "$1/prim" worktree add -q --detach "$1/wt" HEAD
+  printf '%s\n' "$1/wt"
+}
+
+# …plus the factory ownership receipt the fence demands. Echoes the root, which
+# is the cwd a repo-write spawn must be invoked from.
+make_owned_worktree() { # base [kind] [owner]
+  local root
+  root="$(make_linked_worktree "$1")" || return 1
+  ( cd "$1/prim" && python3 "$OWNER" record "$root" "${2:-ticket}" "${3:-s423-suite}" ) \
+    >/dev/null || return 1
+  printf '%s\n' "$root"
+}
+
+# Remove every worktree + throwaway repo the suite registered, so TMPROOT is
+# repo-free by the time temp_guard.py sees it (it refuses, and keeps, repos).
+owned_worktrees_cleanup() {
+  local base
+  [ -f "$OWNED_BASES" ] || return 0
+  while IFS= read -r base; do
+    [ -n "$base" ] || continue
+    case "$base" in "$TMPROOT"/*) ;; *) continue ;; esac   # never outside TMPROOT
+    [ -d "$base/wt" ] && git -C "$base/prim" worktree remove --force "$base/wt" >/dev/null 2>&1
+    rm -rf "$base"
+  done <"$OWNED_BASES"
+  : >"$OWNED_BASES"
+}
+trap 'owned_worktrees_cleanup; test_cleanup "$TMPROOT"' EXIT
+
 # --- I4. spawn threads the input dirs end-to-end (copilot Implement path) -------
+# S423 — run from inside a factory-owned worktree so the S399 fence lets the hire
+# through. A subshell carries the cd, so the suite's own cwd never moves, and
+# every path asserted on stays ABSOLUTE (TMPROOT is realpath'd above).
 dI4="$(mktemp -d "$TMPROOT/d.XXXX")"
 make_copilot_stub "$dI4/copilot"
 export COPILOT_ARGV="$dI4/argv.log" COPILOT_ENV="$dI4/env.log"
-LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS="$IN1
+WT_I4="$(make_owned_worktree "$dI4/fence")"
+( cd "$WT_I4" && LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS="$IN1
 $IN2" LCARS_WORKER_BIN="$dI4/copilot" \
-  bash "$ADAPTER" spawn copilot repo-write "$dI4/out" "THE PROMPT BODY"
+  bash "$ADAPTER" spawn copilot repo-write "$dI4/out" "THE PROMPT BODY" )
 check "I4a. spawn copilot grants the scratch outdir --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$dI4/out\")\" ]"
 check "I4b. spawn copilot grants input dir 1 --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$IN1\")\" ]"
 check "I4c. spawn copilot grants input dir 2 --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$IN2\")\" ]"
+
+# --- I4-control. the fence still REFUSES (S423) --------------------------------
+# I4a–c now prove a repo-write spawn SUCCEEDS from an owned worktree. On their
+# own that is only half the fence: delete adapter_spawn's worktree case entirely
+# and I4a–c stay green, because an unfenced spawn succeeds from anywhere. These
+# three controls are the other half — each hires the SAME worker from a cwd the
+# fence MUST reject, and asserts a non-zero exit with the fence's own refusal on
+# stderr. They are the fence, not a description of one.
+dF="$(mktemp -d "$TMPROOT/fence.XXXX")"
+make_copilot_stub "$dF/copilot"
+
+# Spawn repo-write with cwd=$1 and outdir=$2; print the spawn's STDERR, and exit
+# with the spawn's own status (stdout is dropped so only the refusal is read).
+fence_spawn() { # cwd outdir
+  ( cd "$1" && COPILOT_ARGV="$dF/argv.log" COPILOT_ENV="$dF/env.log" \
+      LCARS_WORKER_MODEL= LCARS_WORKER_BIN="$dF/copilot" \
+      bash "$ADAPTER" spawn copilot repo-write "$2" "THE PROMPT BODY" 2>&1 >/dev/null )
+}
+
+# (a) a PRIMARY checkout — the captain's own tree shape.
+make_scratch_repo "$dF/primary"
+FC_A="$(fence_spawn "$dF/primary/prim" "$dF/out-a")"; FC_A_RC=$?
+check "I4-control-a. the fence still refuses a repo-write spawn from a PRIMARY checkout" \
+  "[ \"\$FC_A_RC\" -ne 0 ]"
+check "I4-control-a2. …saying so on stderr (the primary-checkout refusal)" \
+  "printf '%s' \"\$FC_A\" | grep -q 'REFUSING to hire in the primary checkout'"
+
+# (b) a linked worktree with NO ownership receipt — a bare `git worktree add`.
+WT_B="$(make_linked_worktree "$dF/unowned")"
+FC_B="$(fence_spawn "$WT_B" "$dF/out-b")"; FC_B_RC=$?
+check "I4-control-b. the fence still refuses a linked worktree with NO ownership receipt" \
+  "[ \"\$FC_B_RC\" -ne 0 ]"
+check "I4-control-b2. …saying so on stderr (a linked checkout alone is not ownership)" \
+  "printf '%s' \"\$FC_B\" | grep -q 'a linked checkout alone is not factory ownership'"
+
+# (c) an OWNED worktree whose receipt no longer matches its Git registration —
+# re-attached to a branch, so the detached-HEAD term of the receipt is broken.
+WT_C="$(make_owned_worktree "$dF/mismatch")"
+git -C "$WT_C" checkout -q -b s423-reattached
+FC_C="$(fence_spawn "$WT_C" "$dF/out-c")"; FC_C_RC=$?
+check "I4-control-c. the fence still refuses an owned worktree whose receipt NO LONGER MATCHES" \
+  "[ \"\$FC_C_RC\" -ne 0 ]"
+check "I4-control-c2. …saying so on stderr (a worker worktree must remain detached)" \
+  "printf '%s' \"\$FC_C\" | grep -q 'worker-worktree rule' && printf '%s' \"\$FC_C\" | grep -q 'must remain detached'"
+
+# All three must refuse BEFORE anything is hired: no argv recorded, no outdir.
+check "I4-control-d. …and in none of the three did the worker binary run at all" \
+  "[ ! -e \"$dF/argv.log\" ] && [ ! -d \"$dF/out-a\" ] && [ ! -d \"$dF/out-b\" ] && [ ! -d \"$dF/out-c\" ]"
 
 # ============================================================================
 # LAUNCH role (session 108, RE-POSTURED at S168) — the `lcars launch`
