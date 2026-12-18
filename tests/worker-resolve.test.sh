@@ -517,15 +517,20 @@ check "5e. no model anywhere ⇒ model unset (printed as -)" \
 # session-18 eight lines (no --model).
 # S168 added the --disallowedTools pair and the headless --dangerously-skip-permissions flag.
 A_NOMODEL="$(env -u LCARS_WORKER_MODEL bash "$ADAPTER" argv claude repo-read "$TMPROOT")"
-EXPECT_NOMODEL='-p
+# S399 appends an isolation pair so a factory worker never reads the captain's
+# own settings. It is deliberate, so the lock includes it rather than pinning a
+# stale eight lines; the path is derived, never hardcoded.
+EXPECT_NOMODEL="-p
 --allowedTools
 Read,Grep,Glob,Write
 --disallowedTools
 Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
---dangerously-skip-permissions'
-check "5f. adapter: unset model ⇒ exactly the session-18 8 lines (no --model)" \
+--dangerously-skip-permissions
+--settings
+$TMPROOT/.load-policy/settings.json"
+check "5f. adapter: unset model ⇒ the locked argv incl. the S399 isolation pair, no --model" \
   "[ \"\$A_NOMODEL\" = \"\$EXPECT_NOMODEL\" ]"
 
 # With a model env set, the adapter appends --model <m> for claude.
@@ -534,8 +539,11 @@ check "5g. adapter: set model ⇒ argv appends '--model'" \
   "printf '%s' \"\$A_MODEL\" | qgrep -qx -- '--model'"
 check "5h. adapter: set model ⇒ argv appends the model value" \
   "printf '%s' \"\$A_MODEL\" | qgrep -qx 'opus-x'"
-check "5i. adapter: --model is the LAST flag pair (appended, not reordered)" \
-  "[ \"\$(printf '%s\n' \"\$A_MODEL\" | tail -2)\" = \"\$(printf '%s\n' '--model' 'opus-x')\" ]"
+# The intent is that --model is APPENDED, never reordered among the others. Since
+# S399 the isolation pair follows it, so the lock is its position relative to that
+# pair, not a literal tail -2.
+check "5i. adapter: --model is appended in place, before the S399 isolation pair" \
+  "[ \"\$(printf '%s\n' \"\$A_MODEL\" | tail -4 | head -2)\" = \"\$(printf '%s\n' '--model' 'opus-x')\" ]"
 
 # --- 6. the resolution log line names the winning SOURCE for a human ----------
 check "6a. log line names env source" \
