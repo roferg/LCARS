@@ -6,6 +6,11 @@ file owns **the loop** (implementor → fresh tester → fix rounds → teardown
 commit → readout). This file owns **the sizing judgement** that happens before
 the loop starts, and the contract a delegate is handed.
 
+**Top-ECH supervision and recovery ladder — wrong engine, repaired cause,
+human gates:** read `lcars-eeh docs ech-supervise` before starting seats. This
+is the independent observer of the top ECH, not the Mission watcher; only its
+closed, bounded ladder may recover a seat or repaired park.
+
 **Where this file comes from.** It was written on 2026-11-11 (S350) because the
 rules in it had never been written down anywhere. `HOLOGRAM-COMMAND-MODE.md` was
 1,507 lines and the words *sub-agent*, *spawn* and *delegate* appeared in it
@@ -118,12 +123,10 @@ decisions am I handing away?", not "how do I get more done at once".
 <!-- tier:T0 -->
 ### T0 — the ECH does the unit itself
 
-No delegate. The ECH drives the unit through the factory's verbs exactly as it
-does today, and every judgement in it is the ECH's own.
-
-Choose T0 when the unit is small enough that a hand-off would cost more than the
-work, or when the context needed to do it is already loaded and would have to be
-rebuilt in someone else's head.
+T0 describes execution without another ECH, not an available new tier choice.
+The first hologram's floor is T1; a sub-ECH is deliberately refused `tier` and
+does the work it was handed or hands it back up. Historical T0 records remain
+readable — see [THE FIRST HOLOGRAM NEVER BUILDS](#the-first-hologram-never-builds).
 
 T0 absorbs nothing, because there is nobody to absorb it for you.
 <!-- /tier:T0 -->
@@ -201,13 +204,17 @@ The factory's own estimate (`lcars run estimate`, which writes
 `missions/<id>/estimate.json` with a `reasoningCriticality` and an
 `implCriticality`) is an **input the ECH must be shown and may disagree with**.
 It is **not a floor**, it is not a minimum, and it must not constrain the
-choice. A high/high estimate tiered T0 is a legitimate call; so is a low/low
-estimate tiered T2.
+choice among the actor's permitted tiers. A high/high estimate tiered T1 is a
+legitimate call by the main ECH; so is a low/low estimate tiered T2.
 
-What *is* mandatory is that the judgement and its reason are **recorded**:
+The main ECH chooses T1 or T2 and records the judgement and its reason.
+A sub-ECH cannot run `tier`: it executes its assigned unit or hands it back
+up through the escalation chain. Neither actor can record a new T0 choice;
+historical T0 records remain readable. This actor boundary does not turn the
+factory's estimate into a floor.
 
 ```bash
-lcars-ech tier <unit-id> --tier T0|T1|T2 --why "<the reason>"
+lcars-ech tier <unit-id> --tier T1|T2 --why "<the reason>"   # main ECH only
 ```
 
 **The reason is ONE LINE.** `tier` refuses a missing `--why`, an empty one, and
@@ -234,6 +241,113 @@ previous one survives in the unit's ledger, nothing destroyed on write. That is
 the same shape as the questions ledger, for the same reason.
 
 ---
+
+## THE FIRST HOLOGRAM NEVER BUILDS
+
+**Captain's ruling, 2026-12-10.** His words: *"Do we just make a rule that the
+first ech spun up never does any work? It just orchestrates, coordinates, and
+can do some spot checking?"*
+
+Yes — with one word changed, and the change is the whole rule:
+
+> **The first hologram never BUILDS. It decides, it delegates, and it
+> VERIFIES.** Building a unit is always delegated downward. **Verification is
+> never delegated downward.**
+
+Not "never does any work". Verification *is* work, and on the run that produced
+this ruling it was the single most valuable work the top layer did. A rule
+phrased as "does no work" would have forbidden the catch below, which is the
+opposite of what the ruling is for.
+
+### What the two halves mean
+
+**Never builds.** The first hologram does not pick up a unit. It does not write
+the code, drive the TDD loop, or run the unit through the factory's verbs with
+its own hands. That is a delegate's job at T1 and T2, and for the first hologram
+**T0 is no longer available** — see the amendment under *T0* below.
+
+**Always verifies.** Every hand-back is a REPORT, never a verdict, and the layer
+above **re-measures** rather than reads. The unconditional gate (§ *THE
+UNCONDITIONAL GATE*) already says no tier skips the ECH's own eyes on the real
+product; this rule says that gate may never be handed to the layer that did the
+work, nor to a layer below it. A verifier who reports on themselves is not a
+verifier.
+
+### Why — the catch that paid for this rule
+
+Runway C08, 2026-12-07. Delegate `d2` drove fourteen tickets to green and handed
+back claiming:
+
+    live re-verify r3 pass 8/8 (controls fail), policy=merge
+
+The actual record on disk read `verdict: None`, with **all seventeen rows
+carrying no target, no control and no evidence**. Nothing had been verified. The
+delegate was not lying about work it had skipped — it was reporting an intention
+as a result, which is the failure mode this whole document exists to catch.
+
+It was caught for exactly one reason: **the layer above re-measured instead of
+believing the report.** Had the top layer been the builder, it would have been
+grading its own homework, and eight fictional passes would have become the
+record.
+
+That is the same failure class that let an earlier Runway run ship 120 green
+tests over a product that could not finish a single ticket.
+
+### And why it is a rule rather than a preference
+
+The same run recorded a tier for every chunk:
+
+    C05 = T0    C06 = T2    C07 = T1    C08 = T1    C09 = T2    C10 = T2
+
+**Delegates ever minted: two, both on C08.** So C06, C07, C09 and C10 were each
+declared a tier that REQUIRES a delegate and then driven by the top layer alone.
+Four of five. No delegate or seat events were recorded run-wide for them.
+
+The tier was not being ignored out of disagreement — § *The tier is the ECH's own
+FREE JUDGEMENT* makes disagreement legitimate and cheap to record. It was being
+declared and then quietly not done, because nothing ever compared the
+declaration to what happened. **A declaration nobody checks is a wish.**
+
+### How it is enforced: refusal and visibility
+
+The first hologram is **refused T0 before any record is written**. Its tier
+judgement remains free between T1 and T2, with a reason and an append-only
+ledger. A sub-ECH cannot re-tier: `tier` stays outside `SUBECH_VERBS`.
+
+**Picking up an unstaffed unit is also refused**, even without a tier
+declaration: `drive`, its waiter and the factory's Mission build boundary use
+the same pickup check (`work-order.py: pickup`). Direct factory calls and
+`exec lcars-run/run.sh` cannot evade it. The named hand-off is
+`lcars-ech delegate <unit>`: the existing command mints the sub-ECH's brief
+and carries `LCARS_ECH_AS`, not a new spawning mechanism.
+
+**Looking is not picking up.** The top layer may spot-test anything, re-measure
+a hand-back, write notes to a child's brief and give opinions downwards.
+`live-check`, `approve` and `land` remain its verification and landing paths;
+none is subject to the pickup refusal.
+
+The contradiction remains **impossible to keep quietly**, including old runs:
+
+- `lcars-ech status` prints, per unit in scope, the **declared tier beside
+  whether a delegate actually exists for it**. A unit recorded T1 or T2 with no
+  delegate is named as a contradiction, in those words, with the one command
+  that resolves it.
+- The stall report carries the same line, because a unit sitting at a tier it
+  never staffed is one of the ways a unit sits still.
+- Resolving it means minting the delegate with the command printed. Re-tiering
+  to T0 is not an alternative for either actor.
+
+### The amendment to T0
+
+T0 remains a description of doing the work without another ECH, not permission
+to choose a tier or add a layer:
+
+- A **delegate** does the work it was handed, or hands it back up. It cannot
+  run `tier` or `delegate`; neither is on `SUBECH_VERBS`.
+- The **first hologram's floor is T1 because it must delegate**.
+
+The boundary's **one-layer depth cap**, not T0 at the bottom, prevents infinite
+nesting. See [ONE LAYER, AND WHAT STILL GOES UP](#one-layer-and-what-still-goes-up).
 
 ## The four things every hand-off must state
 
@@ -842,7 +956,9 @@ is every repo before this rule — the degradation is the known-good control.
 **SUB-ECHS ARE EXACTLY ONE LAYER DEEP, AND A SUB-ECH MAY NOT MINT A SUB-ECH.**
 Captain's ruling, 2026-11-20, and it is enforced rather than advised: `delegate`
 is not on `SUBECH_VERBS`, so the boundary refuses it to every seat — a driving
-one and a validating one alike — before its arguments are parsed. Every mint
+one and a validating one alike — before its arguments are parsed
+(`ech.sh`: `SUBECH_DEPTH_CAP_WHY`, `subech_boundary_or_die`;
+`subech_exec_target_or_die` closes the equivalent `exec` route). Every mint
 records **`mintedBy`** and **`depth`**, so the shape of a run is a fact on disk
 and not a claim about the refusal; the main ECH is depth 0 and everything it
 mints is depth 1, **including a sibling validator**, which is the whole reason
@@ -964,7 +1080,7 @@ two contracts, and the seat reading top-down met the wrong one last.
 ```bash
 lcars-ech chunking --chunks <n> --trigger <axis|none> --why "<reason>"
                                                              # BEFORE filing, even for one chunk
-lcars-ech tier <unit-id> --tier T0|T1|T2 --why "<reason>"   # record the judgement
+lcars-ech tier <unit-id> --tier T1|T2 --why "<reason>"      # main ECH records the judgement
 lcars-ech delegate <unit-id>                                 # mint the brief
 lcars-ech delegate <unit-id> --validate --trigger undetectable|irreversible|wide --why "<r>"
                                                              # a SIBLING validator, layer one
@@ -1207,6 +1323,49 @@ who owns the bug, which is what stops the filing ending the parent's run
 refused by name. A brief that sent a stuck delegate at `--prd <f>` without
 saying what goes in the file was sending it at a door with no handle, so every
 brief now names the staged `bug-prd.md` to copy.
+
+#### THE BAR THAT PRESSURE IMPLIES — measured, 2026-12-13
+
+**The sentence above already says a delegate that escalates every stumble is
+worth nothing over T0. It was a PARENTHETICAL, and that is why it never bound.**
+Five delegates on unit C10 of Runway Phase 1 handed back four times in four
+hours; the orchestrator answered all four; the captain's words were *"if I'm
+getting bothered every 40 minutes that to me is like a failure point."*
+
+**Classified from their own hand-backs, NOT ONE gave up early.** Three of the
+four named a verb the product refuses to that actor by name, and the fourth was
+a defect in LCARS itself. So the failure was never nerve — **it was that the
+pressure had no operational form.** Here it is.
+
+**THESE ARE THE DELEGATE'S OWN. IT GRINDS THEM.**
+
+- a red test, however many times it goes red
+- a ticket that bounces at a gate
+- a premise in its brief that turns out to be wrong — **re-measure and proceed**
+- a plan that needs re-cutting, when it holds the verb to re-cut it
+
+An earlier ticket in this factory took **nineteen attempts** and woke nobody.
+**Attempt count is not a reason to escalate; it is the job.**
+
+**ONLY THESE GO UP.**
+
+- the factory itself is broken in a way the delegate cannot route around
+- it needs a verb its brief NAMED that it is refused BY NAME
+- every remaining item in its queue is blocked on one of the above — that is,
+  there is genuinely no work left it is permitted to do
+
+**AND A `BLOCKED:` BEAT STATES ALL FOUR OF THESE, OR IT IS NOT ONE.** A beat
+missing any one of them is a QUESTION, and § *An incomplete hand-back is
+bounced* in `ORCHESTRATION.md` is the ECH's duty to send it straight back:
+
+1. **what it tried** — the approaches, not the conclusion
+2. **what it observed** each time, with the real output
+3. **why the next attempt fails the same way** — not merely that this one did
+4. **the ONE thing it needs** — a decision, a verb, or a code change, NAMED
+
+**The line this draws.** *"This is awkward, please advise"* is not a hand-back.
+*"I tried three approaches, here is what each printed, the fourth fails for the
+same reason, and what I need is X"* is.
 
 ### EVERY SEAT A DELEGATE OPENS TAKES THE `delegate` ROW
 

@@ -55,6 +55,10 @@ COPILOT_BIN="${LCARS_COPILOT_BIN:-copilot}"
 # the real checkout no matter how it was called. An explicit LCARS_REPO wins.
 SELF="${BASH_SOURCE[0]}"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd -P)"
+if [ "${1:-}" = probe ]; then
+  shift
+  exec "${LCARS_PYTHON_BIN:-python3}" -B "$SCRIPT_DIR/probe.py" "$@"
+fi
 DEFAULT_REPO="$(cd "$SCRIPT_DIR/../.." 2>/dev/null && pwd -P)"
 REPO="${LCARS_REPO:-$DEFAULT_REPO}"
 
@@ -132,6 +136,7 @@ ech-drive	## 4a. Drive through the HUMAN interfaces — never hand-step the stag
 ech-verify	## 6. The Verify gate — Number One, then the live check
 ech-land	## 7. Land it — approve, then the hygiene that always follows
 ech-wait	## 8. Waiting, two missions at a time, and the crontab heartbeat
+ech-supervise	## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates
 ech-report	## 9. The interrupt budget — what actually reaches the captain
 HCM_PARTS
   }
@@ -216,6 +221,12 @@ HCM_PARTS
   fi
   if [ "$want_path" -eq 1 ]; then printf '%s\n' "$SCRIPT_DIR/$file"; else cat "$SCRIPT_DIR/$file"; fi
   exit 0
+fi
+
+if [ "$#" -gt 0 ]; then
+  printf "lcars-eeh: unknown subcommand '%s'.\n" "$1" >&2
+  printf 'usage: lcars-eeh [docs [<name>] | probe <receipt.json>]\n' >&2
+  exit 2
 fi
 
 # Validate it really is an LCARS checkout before we point an EEH at it.

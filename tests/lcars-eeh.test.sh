@@ -16,6 +16,7 @@
 #
 # Usage: bash tests/lcars-eeh.test.sh
 set -uo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 
 # qgrep reads stdin ONLY when no FILE operand was given. Draining stdin first
 # is what keeps a piped `grep -q` from SIGPIPE-ing a still-writing producer and
@@ -42,9 +43,9 @@ SCRIPT="${LCARS_EEH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/eeh.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-.}/lcars-eeh.XXXXXX")"
+test_temp_dir TMPROOT "${TMPDIR:-.}/lcars-eeh.XXXXXX"
 TMPROOT="$(cd "$TMPROOT" && pwd)"
-trap 'rm -rf "$TMPROOT"' EXIT
+trap 'test_cleanup "$TMPROOT"' EXIT
 # S277 — FENCE THE SECOND FARM FOR THE WHOLE FILE. eeh.sh now reports Copilot's
 # plugin mount as well as Claude's skill farm, and its default is
 # $HOME/.copilot/installed-plugins/_direct — the captain's REAL one, which points
@@ -1708,8 +1709,8 @@ check "S306-8C. NEGATIVE CONTROL: the \$HOME predicates still go RED on an injec
 # pre-split file. Its sha256 is pinned here, not computed, so a later edit that
 # quietly drops a reason cannot move the goalposts with it.
 S358_HCM="$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md"
-# S371 intentionally updates the OFF ruling and required-review contract.
-S358_SHA='718a8de97fe0e247990bc9183e9f76464b023d83235ebe67b5f87d88fad99c80'
+# S402 intentionally covers both job-owned and repository-wide landing alarms.
+S358_SHA='adf71003e87d9ecf93162f39526ad7335c6a9585f0a8b8c797216b81ac780cb7'
 S358_WANT='ech-preflight ech-intake ech-drive ech-verify ech-land ech-wait ech-report'
 
 s358_sha() { shasum -a 256 "$1" | awk '{print $1}'; }

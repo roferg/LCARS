@@ -101,6 +101,10 @@ if (mode === "renderEvent") {
 } else if (mode === "contract") {
   need("contractAmendments");
   out = project(sandbox.contractAmendments(input));   // may be null → JSON null
+} else if (mode === "logBugBadge") {
+  out = project(sandbox.logBugBadge(input));
+} else if (mode === "verifyAffordance") {
+  out = sandbox.verifyAffordance(input);
 } else {
   process.stderr.write("unknown mode: " + mode + "\n");
   process.exit(2);

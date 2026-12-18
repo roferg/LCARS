@@ -51,6 +51,7 @@
 #
 # Usage: bash tests/stage-failed-state.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,7 +67,7 @@ export LCARS_WORKER_CLI=claude
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 # Every process this suite starts is recorded here and killed BY PID on the way
 # out (S208/S209: a leaky suite left daemons behind). No pattern matching: a
 # `pkill -f` in a suite that drives real workers can reach the captain's own.
@@ -74,7 +75,7 @@ BG_PIDS=""
 teardown() {
   local p
   for p in $BG_PIDS; do kill -9 "$p" 2>/dev/null || true; done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 

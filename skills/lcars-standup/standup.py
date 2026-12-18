@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Collect a ledger snapshot, then render that document without reading the run."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import fcntl
 import hashlib
 from html import escape
 import json
 import math
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -14,11 +16,15 @@ import shutil
 from string import Template
 import subprocess
 import sys
+from xml.etree import ElementTree
+import zlib
 from publish import destination as standup_destination, publish
 
 
 HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
+HUMAN_WAIT_THRESHOLD_SECONDS = 1800
+IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
 
 
 def load(path):
@@ -31,6 +37,49 @@ def fact(value, sources):
 
 def recorded_string(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def picture_mime(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        offset, compressed = 8, bytearray()
+        if (data[12:16] != b"IHDR" or len(data) < 33
+                or not int.from_bytes(data[16:20], "big")
+                or not int.from_bytes(data[20:24], "big")):
+            return None
+        while offset + 12 <= len(data):
+            size = int.from_bytes(data[offset:offset + 4], "big")
+            kind = data[offset + 4:offset + 8]
+            end = offset + 12 + size
+            if end > len(data):
+                return None
+            if kind == b"IDAT":
+                compressed.extend(data[offset + 8:end - 4])
+            if kind == b"IEND":
+                try:
+                    return "image/png" if zlib.decompress(compressed) else None
+                except zlib.error:
+                    return None
+            offset = end
+        return None
+    if (data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 14
+            and int.from_bytes(data[6:8], "little")
+            and int.from_bytes(data[8:10], "little")
+            and b"\x2c" in data[13:] and data.endswith(b"\x3b")):
+        return "image/gif"
+    if data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"):
+        return "image/jpeg"
+    if (data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+            and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
+            and 20 < int.from_bytes(data[4:8], "little") + 8 <= len(data)):
+        return "image/webp"
+    if data.lstrip().startswith(b"<"):
+        try:
+            root = ElementTree.fromstring(data)
+        except ElementTree.ParseError:
+            return None
+        if root.tag in ("svg", "{http://www.w3.org/2000/svg}svg"):
+            return "image/svg+xml"
+    return None
 
 
 class Record:
@@ -61,14 +110,129 @@ class Record:
         return fact(source["value"], [source])
 
 
+def pointer_key(key):
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def work_breakdown(record, root, scope, states):
+    """Group every Mission in scope under its recorded unit, else its parent tree.
+
+    Counts are taken only from recorded stages; a group whose total or stages the
+    record does not hold carries None, never a guessed zero.
+    """
+    by_id = {Path(source["path"]).parent.name: source for source in states}
+    autopilot = record.source("autopilot.json")["value"] if (root / "autopilot.json").is_file() else {}
+    if not isinstance(autopilot, dict):
+        autopilot = {}
+    units, unit_sources, unit_mission = [], {}, {}
+    declared = autopilot.get("scope")
+    for i, key in enumerate(declared if isinstance(declared, list) else []):
+        if recorded_string(key) and key not in unit_sources:
+            units.append(key)
+            unit_sources[key] = [record.source("autopilot.json", f"/scope/{i}")]
+    for ledger in ("missions", "units"):
+        table = autopilot.get(ledger)
+        for key, value in (table.items() if isinstance(table, dict) else []):
+            pointer = f"/{ledger}/{pointer_key(key)}"
+            if key not in unit_sources:
+                units.append(key)
+                unit_sources[key] = []
+            if ledger == "missions" and key not in unit_mission:
+                if isinstance(value, dict) and recorded_string(value.get("id")):
+                    unit_mission[key] = (value["id"], record.source("autopilot.json", pointer + "/id"))
+                elif recorded_string(value):
+                    unit_mission[key] = (value, record.source("autopilot.json", pointer))
+            if not unit_sources[key]:
+                unit_sources[key] = [record.source("autopilot.json", pointer)]
+    in_scope = set(scope)
+
+    def parent(mid):
+        value = by_id[mid]["value"] if mid in by_id else {}
+        up = value.get("parentMission")
+        # A deferred ticket's Mission records where it came from instead.
+        if not recorded_string(up) and isinstance(value.get("deferredFrom"), dict):
+            up = value["deferredFrom"].get("fromMission")
+        return up if recorded_string(up) and up in in_scope and up != mid else None
+
+    def member(mid):
+        source = by_id.get(mid)
+        value = source["value"] if source else {}
+        entry = {"id": mid, "parent": parent(mid), "sources": []}
+        for field in ("stage", "title"):
+            entry[field] = value[field] if recorded_string(value.get(field)) else None
+            if entry[field] is not None:
+                entry["sources"].append(record.source(source["path"], f"/{field}"))
+        return entry
+
+    owner = {}
+    for unit in units:
+        mid = unit_mission.get(unit, (None,))[0]
+        if mid in in_scope:
+            owner.setdefault(mid, unit)
+    children = {}
+    for mid in scope:
+        if parent(mid):
+            children.setdefault(parent(mid), []).append(mid)
+    placed = {}
+    for mid in scope:
+        chain, seen, cursor = [], set(), mid
+        while cursor is not None and cursor not in seen:
+            seen.add(cursor)
+            chain.append(cursor)
+            if cursor in owner:
+                break
+            cursor = parent(cursor)
+        top = chain[-1]
+        placed[mid] = (("unit", owner[top]) if top in owner else
+                       ("tree", top) if children.get(top) else ("standalone", None))
+    groups = []
+
+    def group(kind, unit, root_id, members, total_known=True, note=None, sources=()):
+        entries = [member(mid) for mid in sorted(
+            members, key=lambda mid: (mid != root_id, mid))]
+        total = len(entries) if total_known else None
+        stages_known = all(entry["stage"] is not None for entry in entries)
+        groups.append({
+            "kind": kind, "unit": unit, "root": root_id,
+            "rootTitle": member(root_id)["title"] if root_id in in_scope else None,
+            "missions": entries, "total": total,
+            "done": sum(entry["stage"] == "done" for entry in entries)
+            if total is not None and stages_known else None,
+            "note": note, "sources": list(sources)})
+
+    for unit in units:
+        mid, source = unit_mission.get(unit, (None, None))
+        members = [m for m in scope if placed[m] == ("unit", unit)]
+        if mid is None:
+            note = "No Mission recorded for this unit"
+        elif mid not in in_scope:
+            note = f"Mission {mid} is not among the repository's Mission directories"
+        elif owner.get(mid) != unit:
+            note = f"Mission {mid} is recorded for unit {owner[mid]} as well; counted there"
+        else:
+            note = None
+        group("unit", unit, mid, members, total_known=note is None, note=note,
+              sources=[*unit_sources[unit], *([source] if source else [])])
+    for top in sorted({key for kind, key in placed.values() if kind == "tree"}):
+        group("tree", None, top, [m for m in scope if placed[m] == ("tree", top)])
+    standalone = [m for m in scope if placed[m] == ("standalone", None)]
+    if standalone:
+        group("standalone", None, None, standalone)
+    return {"groups": groups, "units": units}
+
+
 def collect(root, mission):
+    run_mode = mission is None
+    now = float(os.environ.get("LCARS_WAIT_NOW", datetime.now(timezone.utc).timestamp()))
+    if not math.isfinite(now) or now < 0:
+        raise ValueError("collection clock must be finite non-negative Unix seconds")
     record = Record(root)
-    mdir = root / "missions" / mission
+    mdir = root / "missions" / mission if not run_mode else None
     state_path = f"missions/{mission}/state.json"
-    state = record.source(state_path)["value"]
+    state = record.source(state_path)["value"] if not run_mode else {}
     prd_path = f"missions/{mission}/prd.md"
     goal = {"text": None, "sources": [], "links": []}
-    if (root / prd_path).is_file():
+    if not run_mode and (root / prd_path).is_file():
         source = record.source(prd_path, kind="text")
         goal.update(text=source["value"], sources=[source])
     for i, attachment in enumerate(state.get("attachments", [])):
@@ -83,13 +247,22 @@ def collect(root, mission):
             "sources": [record.source(state_path, f"/attachments/{i}")],
         })
     states = []
-    for path in sorted((root / "missions").glob("*/state.json")):
+    run_scope = sorted(path.name for path in (root / "missions").glob("*")
+                       if path.is_dir()) if run_mode else []
+    state_files = ([root / "missions" / name / "state.json" for name in run_scope]
+                   if run_mode else sorted((root / "missions").glob("*/state.json")))
+    for path in state_files:
         source = record.source(path.relative_to(root).as_posix())
         value = source["value"]
-        if path.parent.name == mission or value.get("parentMission") == mission:
+        if run_mode or path.parent.name == mission or value.get("parentMission") == mission:
+            for field in ("awaitingHuman", "prdPending"):
+                if field in value and type(value[field]) is not bool:
+                    raise ValueError(f"{source['path']}: {field} must be a boolean")
             states.append(source)
     shipped = [s for s in states if s["value"].get("stage") == "done"]
     stages_complete = all(recorded_string(s["value"].get("stage")) for s in states)
+    if run_mode:
+        stages_complete = stages_complete and bool(states) and len(states) == len(run_scope)
     bug_types_complete = stages_complete and all(
         recorded_string(s["value"].get("type")) for s in shipped)
     merged_sources = list(states)
@@ -101,6 +274,14 @@ def collect(root, mission):
     selected_events_source = None
     question_sources = []
     feed, assets = [], {}
+
+    def mission_questions(state_path, pending_path, pending):
+        entries = [record.field(pending_path, f"/questions/{i}")
+                   for i, _ in enumerate(pending.get("questions") or [])]
+        mission_state = record.source(state_path)["value"]
+        if not entries and mission_state.get("pendingQuestion"):
+            entries.append(record.field(state_path, "/pendingQuestion"))
+        return entries
 
     def moment(entry, source, kind, evidence=()):
         payload = entry if isinstance(entry, dict) else {}
@@ -127,7 +308,12 @@ def collect(root, mission):
             role = picture.get("role", "new")
             if role not in ("before", "after", "new"):
                 raise ValueError(f"{source['path']}: invalid picture role")
-            digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            try:
+                digest = hashlib.sha256(original.read_bytes()).hexdigest()
+            except OSError as error:
+                pictures.append({**picture, "src": None, "role": role,
+                                 "unavailable": f"image unavailable, not recorded: {error.strerror}"})
+                continue
             target = f"img/{digest}{suffix}"
             assets[target] = original.relative_to(root).as_posix()
             pictures.append({**picture, "src": target, "role": role})
@@ -143,9 +329,66 @@ def collect(root, mission):
             "pictures": pictures,
         }, "sources": [source, *evidence]})
 
+    def evidence_moment(original, source, mission_dir, title, detail, path):
+        if original is None:
+            feed.append({"record": {"kind": "screen_changed", "ts": None,
+                                   "title": title, "detail": detail + " — evidence not recorded",
+                                   "pictures": []}, "sources": [source]})
+            return
+        if not original.resolve().is_relative_to(mission_dir.resolve()):
+            raise ValueError(f"{source['path']}: evidence escapes the Mission")
+        mime = mimetypes.guess_type(original.name)[0]
+        pictures = []
+        modified = None
+        if mime and mime.startswith("image/"):
+            picture = {"path": path, "src": None, "role": "new",
+                       "alt": title, "caption": detail}
+            try:
+                digest = hashlib.sha256(original.read_bytes()).hexdigest()
+                modified = original.stat().st_mtime
+            except OSError:
+                picture["unavailable"] = "image unavailable, not recorded"
+            else:
+                target = f"img/{digest}{original.suffix.lower()}"
+                assets[target] = original.resolve().relative_to(root.resolve()).as_posix()
+                picture["src"] = target
+            pictures.append(picture)
+        else:
+            detail += f" — Local path (will not open remotely): {path}"
+        entry = {"kind": "screen_changed", "ts": None, "title": title,
+                 "detail": detail, "pictures": pictures}
+        if modified is not None:
+            entry["evidenceModifiedAt"] = modified
+        feed.append({"record": entry, "sources": [source]})
+
     for source in states:
         mid = Path(source["path"]).parent.name
         prefix = f"missions/{mid}"
+        for i, attachment in enumerate(source["value"].get("attachments", [])):
+            if not isinstance(attachment, str) or Path(attachment).is_absolute():
+                raise ValueError(f"{source['path']}: attachment must be a Mission-relative path")
+            evidence_moment(
+                root / prefix / attachment,
+                record.source(source["path"], f"/attachments/{i}"),
+                root / prefix, f"Mission {mid} attachment", attachment, attachment)
+        checks_path = f"{prefix}/live-check/checks.json"
+        if (root / checks_path).is_file():
+            checks = record.source(checks_path)["value"]
+            if not isinstance(checks, list):
+                raise ValueError(f"{checks_path}: expected target/control rows")
+            for i, check in enumerate(checks):
+                for role in ("target", "control"):
+                    result = check.get(role, {})
+                    path = result.get("evidence")
+                    original = Path(path) if recorded_string(path) else None
+                    if original is not None and not original.is_absolute():
+                        original = root / Path(checks_path).parent / original
+                    evidence_moment(
+                        original, record.source(checks_path, f"/{i}/{role}"),
+                        root / prefix,
+                        f"Live check {check.get('id', 'not recorded')} — {role}",
+                        f"{role}: {result.get('verdict') or 'not recorded'} — "
+                        f"{result.get('observation') or 'not recorded'}", path)
         events_path = f"{prefix}/events.jsonl"
         events = []
         events_source = None
@@ -174,6 +417,13 @@ def collect(root, mission):
             merged_tickets.update((mid, e["ticket"]) for e in events
                                   if e.get("type") == "ticket_green"
                                   and recorded_string(e.get("ticket")))
+        if run_mode and source["value"].get("awaitingHuman") is True:
+            pending_path = f"{prefix}/pending.json"
+            pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
+            entries = mission_questions(source["path"], pending_path, pending)
+            questions.extend(entries)
+            question_sources.extend(
+                evidence for question in entries for evidence in question["sources"])
         if mid != mission:
             continue
         for i, event in enumerate(events):
@@ -275,18 +525,23 @@ def collect(root, mission):
         pending_path = f"{prefix}/pending.json"
         pending = record.source(pending_path)["value"] if (root / pending_path).is_file() else {}
         if state.get("awaitingHuman") is True:
-            if pending:
-                for i, question in enumerate(pending.get("questions") or []):
-                    questions.append(fact(question, [
-                        record.source(pending_path, f"/questions/{i}")]))
-            if not questions and state.get("pendingQuestion"):
-                questions.append(record.field(state_path, "/pendingQuestion"))
+            questions.extend(mission_questions(state_path, pending_path, pending))
             if all(q["value"] is not None for q in questions):
                 question_sources = [s for q in questions for s in q["sources"]]
         elif state.get("awaitingHuman") is False:
             question_sources = [record.source(state_path, "/awaitingHuman")]
         elif pending.get("questions") == [] and not state.get("pendingQuestion"):
             question_sources = [record.source(pending_path, "/questions")]
+    if (root / "decisions.jsonl").is_file():
+        entries = record.source("decisions.jsonl", kind="jsonl")["value"]
+        for index, entry in enumerate(entries):
+            if (isinstance(entry, dict)
+                    and entry.get("what") in (
+                        "ech-recovery", "ech-recovery-result", "ech-escalation")
+                    and (run_mode or entry.get("mission") in (None, mission))):
+                decisions.append({
+                    "record": entry, "sources": [
+                        record.source("decisions.jsonl", f"/{index}", kind="jsonl")]})
     figures = {
         "missionsShipped": {
             "label": "Missions shipped (recorded done)", **fact(
@@ -321,11 +576,104 @@ def collect(root, mission):
         "openQuestions": {"label": "Open questions", **fact(
             len(questions) if question_sources else None, question_sources)},
     }
+    if run_mode:
+        right_now["scope"] = {
+            "label": "Scope (all repository Mission directories)", **fact(run_scope, states)}
+        if (root / "autopilot.json").is_file():
+            autopilot = record.source("autopilot.json")["value"]
+            if "questions" in autopilot:
+                ledger = autopilot["questions"]
+                if not isinstance(ledger, dict):
+                    raise ValueError("autopilot.json: expected the questions object")
+                for qid, question in ledger.items():
+                    if not isinstance(question, dict):
+                        raise ValueError("autopilot.json: expected a question object")
+                    if "answer" in question or question.get("answeredAt") is not None:
+                        continue
+                    pointer = qid.replace("~", "~0").replace("/", "~1")
+                    lines = question.get("what")
+                    first_line = (lines.splitlines()[0] if lines.splitlines() else "") \
+                        if isinstance(lines, str) else None
+                    questions.append(fact(
+                        {"id": question.get("id", qid), "firstLine": first_line},
+                        [record.source("autopilot.json", f"/questions/{pointer}")]))
+                right_now["openQuestions"] = {
+                    "label": "Open questions", **fact(
+                        len(questions), [
+                            record.source("autopilot.json", "/questions"), *question_sources])}
+            start = autopilot.get("startedAt")
+            if (type(start) in (int, float) and math.isfinite(start) and 0 <= start <= now
+                    and (root / "decisions.jsonl").is_file()):
+                source = record.source("decisions.jsonl", kind="jsonl")
+                entries = source["value"]
+                typed = all(isinstance(entry, dict) and recorded_string(entry.get("what"))
+                            for entry in entries)
+                landings = [entry for entry in entries
+                            if isinstance(entry, dict) and entry.get("what") == "merged"]
+                complete = typed and all(
+                    entry.get("via") == "approve.sh"
+                    and recorded_string(entry.get("mission"))
+                    and type(entry.get("ts")) in (int, float)
+                    and math.isfinite(entry["ts"]) and 0 <= entry["ts"] <= now
+                    for entry in landings)
+                if complete:
+                    # Folded bug Missions are Done, but only the parent's landing is a chunk.
+                    chunks = {entry["mission"] for entry in landings
+                              if entry["ts"] >= start and entry["mission"] in run_scope}
+                    figures["chunksMerged"] = {
+                        "label": "Chunks merged (scoped recorded landings since run start)",
+                        **fact(len(chunks), [
+                            record.source("autopilot.json", "/startedAt"), source])}
+    waits = []
+    for source in states:
+        value = source["value"]
+        if value.get("stage") == "done":
+            continue
+        decision = value.get("awaitingHuman") is True or value.get("prdPending") is True
+        if not decision and value.get("stage") != "verify":
+            continue
+        started = value.get("humanWaitStartedAt")
+        # A parked pre-PRD Mission starts waiting in its creation write.
+        if started is None and value.get("prdPending") is True and recorded_string(value.get("created")):
+            try:
+                created = datetime.fromisoformat(value["created"].replace("Z", "+00:00"))
+                if created.tzinfo is not None:
+                    started = created.timestamp()
+            except (ValueError, OverflowError, OSError):
+                started = None
+        known = type(started) in (int, float) and 0 <= started <= now and math.isfinite(started)
+        elapsed = now - started if known else None
+        status = ("unknown" if not known else
+                  "overdue" if elapsed >= HUMAN_WAIT_THRESHOLD_SECONDS else "normal")
+        # Who acts is what the state records: an explicit human gate
+        # (awaitingHuman / prdPending) is the captain's; a bare Verify landing
+        # is the ECH's landing verb.
+        gate = ("awaitingHuman" if value.get("awaitingHuman") is True else
+                "prdPending" if value.get("prdPending") is True else "stage")
+        waits.append({
+            "mission": Path(source["path"]).parent.name, "owner": "ECH / captain",
+            **({"waitingOn": "captain" if decision else "ECH",
+                "waitingOnEvidence": record.source(source["path"], f"/{gate}")}
+               if run_mode else {}),
+            "reason": "decision" if decision else "landing",
+            "startedAt": started, "elapsedSeconds": elapsed,
+            "thresholdSeconds": HUMAN_WAIT_THRESHOLD_SECONDS, "status": status,
+            "requiredAction": ("DELEGATE_OR_ESCALATE" if status == "overdue" else
+                               "RECORD_START_OR_ESCALATE" if status == "unknown" else "none"),
+        })
+    right_now["humanWaits"] = {
+        "label": "Waiting on ECH / captain (seconds at collection)",
+        **fact({"measuredMissions": len(states), "waitingMissions": len(waits),
+                **({"captainMissions": sum(w["waitingOn"] == "captain" for w in waits),
+                    "echMissions": sum(w["waitingOn"] == "ECH" for w in waits)}
+                   if run_mode else {}),
+                "missions": waits}, states),
+    }
     if state.get("awaitingHuman") is True and not question_sources:
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
                                              [record.source(state_path, "/awaitingHuman")])}
-    if (root / f"missions/{mission}/waves.json").is_file():
+    if not run_mode and (root / f"missions/{mission}/waves.json").is_file():
         activity_sources = [selected_events_source] if lifecycle_complete else []
         session_sources = [selected_events_source] if attempts_complete and all(
             n["workerSessions"]["value"] is not None for n in flow) else []
@@ -368,13 +716,20 @@ def collect(root, mission):
                             record.source(previous, f"/figures/{key}/value")],
             }
         break
-    feed.sort(key=lambda item: (
-        item["record"]["ts"] is not None, item["record"]["ts"] or 0), reverse=True)
+    def feed_time(item):
+        entry = item["record"]
+        if entry["ts"] is not None:
+            return datetime.fromisoformat(entry["ts"]).timestamp()
+        return entry.get("evidenceModifiedAt", 0)
+
+    feed.sort(key=feed_time, reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
-        "identity": fact(mission, [record.source(state_path)]),
-        "collectedAt": datetime.now(timezone.utc).isoformat(),
-        "scope": [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
+        "identity": fact("Repository run", states) if run_mode else
+                    fact(mission, [record.source(state_path)]),
+        "collectedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+        "scope": run_scope if run_mode else
+                 [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
         "goal": goal, "figures": figures,
         "rightNow": right_now, "flow": flow, "work": work, "stages": stages, "gates": gates,
         "suites": suites, "decisions": decisions, "answers": answers,
@@ -384,6 +739,7 @@ def collect(root, mission):
             f"../{Path(previous).parent.name}/index.html",
             [record.source(previous, "/mission")]) if previous else fact(None, []),
         "feed": feed, "assets": assets,
+        **({"breakdown": work_breakdown(record, root, run_scope, states)} if run_mode else {}),
     }
 
 
@@ -404,7 +760,8 @@ def render(document, output):
                              and len(str(child)) <= INLINE_SCALAR_MAX_CHARS for child in value):
                 return ", ".join(text(child) for child in value)
             return fragment("fields", fields="".join(
-                fragment("field", label=f"Item {i}", value=text(child))
+                fragment("field", label=("Recorded entry" if doc["mission"] is None else f"Item {i}"),
+                         value=text(child))
                 for i, child in enumerate(value, 1))) if value else fragment("empty")
         if isinstance(value, bool):
             return "Yes" if value else "No"
@@ -427,6 +784,8 @@ def render(document, output):
         return fragments[name].substitute(values)
 
     def field_label(key):
+        if doc["mission"] is None and key.endswith("Seconds"):
+            key = key[:-7] + "Time"
         if re.fullmatch(r"[a-z][a-zA-Z0-9_-]*", key):
             key = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", key).replace("_", " ").replace("-", " ")
             key = key[0].upper() + key[1:].lower()
@@ -436,13 +795,25 @@ def render(document, output):
         return value.astimezone(timezone.utc).strftime("%d %b %Y · %H:%M:%S UTC")
 
     def field_value(value, key):
+        if doc["mission"] is None and key.endswith("Seconds"):
+            return duration(value)
         if key in ("ts", "timestamp", "created", "updated") or key.endswith(("At", "Timestamp")):
-            if type(value) in (int, float) and math.isfinite(value):
+            if type(value) in (int, float):
                 try:
                     return timestamp(datetime.fromtimestamp(value, timezone.utc))
                 except (ValueError, OverflowError, OSError):
                     pass
         return text(value)
+
+    def duration(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            return text(None)
+        seconds = int(value)
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        readable = (f"{hours}h {minutes}m" if hours else
+                    f"{minutes}m {seconds}s" if minutes else f"{seconds}s")
+        return '<span data-duration>' + readable + '</span>'
 
     def goal_text(value):
         if not isinstance(value, str):
@@ -464,7 +835,7 @@ def render(document, output):
 
     def rows(items, columns):
         return "".join(fragment("row", cells="".join(
-            fragment("cell", value=text(item[key]["value"] if key in item else None))
+            fragment("cell", value=field_value(item[key]["value"] if key in item else None, key))
             for key in columns)) for item in items)
 
     def records(items):
@@ -490,6 +861,15 @@ def render(document, output):
 
     figures = []
     for key, item in doc["figures"].items():
+        if doc["mission"] is None:
+            figure_label = {"missionsShipped": "Missions shipped",
+                            "bugsFixed": "Bugs fixed"}.get(key, label(key))
+            delta_text = (" (delta " + text(item["delta"]["display"]) + ")"
+                          if "delta" in item else "")
+            figures.append(fragment(
+                "run_figure", key=reading_key(key),
+                line=figure_label + ": " + field_value(item["value"], key) + delta_text))
+            continue
         delta = fragment("delta", key=reading_key(key), value=text(item["delta"]["display"])) \
             if "delta" in item else ""
         figures.append(fragment("figure", key=reading_key(key), label=label(key),
@@ -503,15 +883,19 @@ def render(document, output):
         waves.setdefault(wave, []).append(fragment(
             "node", status=status, id=text(node["id"]["value"]), state=text(state)))
     values = {
-        "mission": text(doc.get("identity", {"value": doc["mission"]})["value"]),
+        "heading": ("Mission " if doc["mission"] is not None else "") +
+                   text(doc.get("identity", {"value": doc["mission"]})["value"]),
         "goal": goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
                              for key, item in doc["rightNow"].items() if "label" in item),
-        "links": "".join(fragment("link", href=text(link["href"]), label=text(link["label"]))
-                         for link in doc["goal"]["links"]),
+        "links": "".join(
+            "<p>Local path (will not open remotely): " + text(link["label"]) + "</p>"
+            if str(link.get("href", "")).startswith("file:") else
+            fragment("link", href=text(link["href"]), label=text(link["label"]))
+            for link in doc["goal"]["links"]),
         "flow": rows(doc["flow"], ("id", "title", "wave", "state",
                                    "workerSessions", "dependencies")),
         "waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values()),
@@ -525,9 +909,341 @@ def render(document, output):
     }
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
+    if doc["mission"] is None:
+        def section(title, body, anchor=None):
+            return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
+                    '</span><span class="b"></span><span class="n"></span></h2>' + body)
+
+        def counted(value):
+            return type(value) is int and value >= 0
+
+        def meter(kind, done, total, noun, why_unknown):
+            # A percentage only from two recorded counts; otherwise say unknown.
+            if counted(done) and counted(total) and total > 0 and done <= total:
+                pct = done * 100 // total
+                return (f'<div class="meter" data-progress="{kind}" data-done="{done}" '
+                        f'data-total="{total}" data-pct="{pct}"><i style="width:{pct}%"></i></div>'
+                        f'<p class="meter-line">{done} of {total} {noun}done · '
+                        f'{total - done} outstanding · {pct}%</p>')
+            shown = lambda value: str(value) if counted(value) else "unknown"
+            return (f'<div class="meter unknown" data-progress="{kind}" data-done="{shown(done)}" '
+                    f'data-total="{shown(total)}" data-pct="unknown"></div>'
+                    '<p class="meter-line">Progress unknown — ' + text(why_unknown) + '</p>')
+
+        def plural(count, word):
+            return f"{count} {word}{'' if count == 1 else 's'}"
+
+        def topline():
+            waits = doc["rightNow"].get("humanWaits", {}).get("value", {})
+            rows = waits.get("missions", [])
+            # Older snapshots carry no waitingOn; leave those on the captain, never hide them.
+            mine = [row for row in rows if row.get("waitingOn", "captain") != "ECH"]
+            ech = [row for row in rows if row.get("waitingOn") == "ECH"]
+            waiting = len(mine)
+            overdue = sum(row.get("status") == "overdue" for row in rows)
+            unclocked = sum(row.get("status") == "unknown" for row in rows)
+            questions = doc["rightNow"].get("openQuestions", {}).get("value")
+            # States the record leaves ambiguous are named, never folded into all-clear.
+            waiting_ids = {row.get("mission") for row in rows}
+            flagged_done = sorted(
+                Path(source["path"]).parent.name
+                for source in doc["rightNow"].get("humanWaits", {}).get("sources", [])
+                if isinstance(source.get("value"), dict) and source["value"].get("stage") == "done"
+                and (source["value"].get("awaitingHuman") is True
+                     or source["value"].get("prdPending") is True))
+            no_stage = sorted(entry["id"] for g in doc.get("breakdown", {}).get("groups", [])
+                              for entry in g["missions"]
+                              if entry["stage"] is None and entry["id"] not in waiting_ids)
+            unclear = []
+            if flagged_done:
+                unclear.append(plural(len(flagged_done), "Mission") +
+                               " marked done but still flagged awaiting a human (" +
+                               ", ".join(flagged_done) + ")")
+            if no_stage:
+                unclear.append(plural(len(no_stage), "Mission") +
+                               " with no recorded stage, so whether it waits is unknown (" +
+                               ", ".join(no_stage) + ")")
+            if waiting or (counted(questions) and questions):
+                needs = "yes"
+                verdict = plural(waiting, "Mission") + " waiting on you" if waiting else \
+                    "No Mission waiting on you"
+                if counted(questions) and questions:
+                    verdict += " · " + plural(questions, "open question")
+            elif unclear:
+                needs, verdict = "unknown", "Not confirmed clear — the record is unclear (below)"
+            elif counted(questions):
+                needs, verdict = "no", "Nothing is waiting on you."
+            else:
+                needs, verdict = "unknown", "No Mission waiting on you; open questions not recorded"
+            detail = []
+            if any(row.get("status") == "overdue" for row in mine):
+                detail.append(f"{sum(row.get('status') == 'overdue' for row in mine)} overdue")
+            if any(row.get("status") == "unknown" for row in mine):
+                detail.append(f"{sum(row.get('status') == 'unknown' for row in mine)} "
+                              "with no recorded start")
+            ech_line = ""
+            if ech:
+                ech_detail = [f"{n} {label}" for n, label in (
+                    (sum(row.get("status") == "overdue" for row in ech), "overdue"),
+                    (sum(row.get("status") == "unknown" for row in ech), "with no recorded start"))
+                    if n]
+                ech_line = (f'<p class="verdict-ech" data-ech-waiting="{len(ech)}">' + text(
+                    plural(len(ech), "landing") + " waiting on the ECH, not on you" +
+                    (" · " + " · ".join(ech_detail) if ech_detail else "")) + '</p>')
+            shipped = doc["figures"].get("missionsShipped", {}).get("value")
+            scope = len(doc["scope"])
+            work = meter("overall", shipped, scope or None, "Missions ",
+                         "no Missions recorded" if not scope else
+                         "a Mission's stage is not recorded")
+            unstaged = sum(entry["stage"] is None for g in doc.get("breakdown", {}).get("groups", [])
+                           for entry in g["missions"])
+            problems = [plural(overdue, "overdue wait")] if overdue else []
+            if unclocked:
+                problems.append(plural(unclocked, "wait") + " with no recorded start")
+            if unstaged:
+                problems.append(plural(unstaged, "Mission") + " with no recorded stage")
+            health = ("Attention — " + " · ".join(problems)) if problems else \
+                "Steady — no overdue waits and every stage recorded"
+            jumps = ([('waiting', 'Waiting list')] if rows else []) + \
+                ([('breakdown', 'Work breakdown')] if doc.get("breakdown") else [])
+            return (f'<section class="topline" data-topline data-waiting="{waiting}" '
+                    f'data-ech-waiting="{len(ech)}" data-unclear="{len(flagged_done) + len(no_stage)}" '
+                    f'data-needs="{needs}"><p class="verdict">' + text(verdict) + '</p>'
+                    + ('<p class="verdict-detail">' + text(" · ".join(detail)) + '</p>' if detail else '')
+                    + ('<p class="verdict-unclear">Unclear: ' + text(" · ".join(unclear)) + '</p>'
+                       if unclear else '')
+                    + ech_line
+                    + '<ul class="tiles">'
+                    '<li style="--c:var(--teal)"><span class="k">Work done vs outstanding</span>'
+                    + work + '</li>'
+                    '<li style="--c:var(--' + ('gold' if problems else 'blue') + ')">'
+                    '<span class="k">Run health</span><p class="meter-line">' + text(health) +
+                    '</p></li></ul>'
+                    + ('<p class="jump">' + " · ".join(
+                        f'<a href="#{anchor}">{label}</a>' for anchor, label in jumps) + '</p>'
+                       if jumps else '')
+                    + '</section>')
+
+        def breakdown():
+            groups = doc.get("breakdown", {}).get("groups", [])
+            if not groups:
+                return ""
+            body = ""
+            for g in groups:
+                if g["kind"] == "unit":
+                    key, title = g["unit"], g["rootTitle"] or g["root"]
+                elif g["kind"] == "tree":
+                    key, title = "Mission tree", g["rootTitle"] or g["root"]
+                else:
+                    key, title = "Standalone Missions", None
+                tally = {}
+                for entry in g["missions"]:
+                    stage = entry["stage"] or "stage not recorded"
+                    tally[stage] = tally.get(stage, 0) + 1
+                chips = "".join(
+                    '<span class="chip"' + (' style="--c:var(--teal)"' if stage == "done" else "")
+                    + '>' + text(stage) + f' {count}</span>'
+                    for stage, count in sorted(tally.items(), key=lambda kv: (kv[0] == "done", kv[0])))
+                members = "".join(
+                    '<li data-member="' + text(entry["id"]) + '"><code>' + text(entry["id"]) +
+                    '</code> · ' + text(entry["stage"]) +
+                    (' — ' + text(entry["title"]) if entry["title"] else '') + '</li>'
+                    for entry in g["missions"])
+                why = g["note"] or "a Mission's stage is not recorded"
+                body += ('<section class="unit" data-group data-unit="' +
+                         text(g["unit"] or "") + '"><h3><span class="unit-key">' + text(key) +
+                         '</span>' + (' ' + text(title) if title else '') + '</h3>' +
+                         meter("group", g["done"], g["total"], "", why) +
+                         ('<p class="tally">' + chips + '</p>' if chips else '') +
+                         ('<details><summary>' + plural(len(g["missions"]), "Mission") +
+                          '</summary><ul class="members">' + members + '</ul></details>'
+                          if members else '<p class="meter-line">' + text(g["note"]) + '</p>') +
+                         '</section>')
+            return section("Work breakdown", body, anchor="breakdown")
+
+        def outline(value, depth=0):
+            # Same human formatting as field rows (durations, Yes/No, timestamps), as
+            # indented lines; ids used as keys are kept verbatim, not re-labelled.
+            if not isinstance(value, (dict, list)):
+                return ["  " * depth + text(value)]
+            if not value:
+                return ["  " * depth + "None recorded"]
+            lines = []
+            pairs = value.items() if isinstance(value, dict) else \
+                ((None, entry) for entry in value)
+            for key, item in pairs:
+                label = ("-" if key is None else field_label(key)
+                         if re.fullmatch(r"[a-z][a-zA-Z0-9]*", str(key)) else escape(str(key)))
+                inline = not isinstance(item, (dict, list)) or not item or (
+                    isinstance(item, list) and all(
+                        not isinstance(c, (dict, list))
+                        and len(str(c)) <= INLINE_SCALAR_MAX_CHARS for c in item))
+                if inline:
+                    try:
+                        nested = isinstance(item, str) and isinstance(json.loads(item), (dict, list))
+                    except (ValueError, TypeError):
+                        nested = False
+                    shown = ("None recorded" if isinstance(item, (dict, list)) and not item else
+                             escape(item) if nested else
+                             text(item) if key is None else field_value(item, key))
+                    lines.append("  " * depth + label + (" " if key is None else ": ") + shown)
+                else:
+                    lines.append("  " * depth + label + ("" if key is None else ":"))
+                    lines.extend(outline(item, depth + 1))
+            return lines
+
+        def decisions():
+            kinds = {}
+            for item in doc["decisions"]:
+                entry = item["record"]
+                kind = entry.get("what") if isinstance(entry, dict) else None
+                kinds.setdefault(kind, []).append(entry)
+            body = ""
+            for kind, entries in kinds.items():
+                rows = []
+                for entry in sorted(entries, key=lambda e: -(e.get("ts") or 0)
+                                    if isinstance(e, dict) and type(e.get("ts")) in (int, float) else 0):
+                    head = entry if isinstance(entry, dict) else {}
+                    line = " · ".join(part for part in (
+                        field_value(head.get("ts"), "ts") if "ts" in head else "",
+                        text(head.get("mission")) if recorded_string(head.get("mission")) else "",
+                        text(head.get("why") or head.get("detail") or "reason not recorded"),
+                    ) if part)
+                    # The full record stays on the page, collapsed, in readable form.
+                    rows.append('<li data-decision><details><summary>' + line + '</summary>'
+                                '<pre class="raw">' + "\n".join(outline(entry)) +
+                                '</pre></details></li>')
+                body += ('<li class="decision-group"><details><summary>' +
+                         text(kind or "kind not recorded") + ' — ' +
+                         plural(len(entries), "recorded entry").replace("entrys", "entries") +
+                         '</summary><ul>' + "".join(rows) + '</ul></details></li>')
+            return body
+
+        values["decisions"] = decisions()
+        values["topline"] = topline()
+
+        waiting = doc["rightNow"].get("humanWaits", {}).get("value", {}).get("missions", [])
+        state_sources = doc["rightNow"].get("humanWaits", {}).get("sources", [])
+        states_by_id = {Path(source["path"]).parent.name: source["value"]
+                        for source in state_sources}
+        active = [source for source in state_sources
+                  if source["value"].get("stage") != "done"
+                  and Path(source["path"]).parent.name not in {row["mission"] for row in waiting}]
+        # Recorded titles, ids and readings are data: they reach the page only as
+        # the value of $run_now, never as template text, so a "$7,315.00" in a
+        # record is not read as a placeholder.
+        run_now = ""
+        if waiting:
+            wait_rows = []
+            for row in sorted(waiting, key=lambda row: (
+                    row["elapsedSeconds"] is None,
+                    -(row["elapsedSeconds"] or 0), row["mission"])):
+                token = row["requiredAction"]
+                action = {
+                    "DELEGATE_OR_ESCALATE": "assign a seat or escalate to the captain; do not bypass approval",
+                    "RECORD_START_OR_ESCALATE": "no start time recorded — establish it or escalate",
+                    "none": "answer the decision" if row["reason"] == "decision" else "review and approve the landing",
+                }.get(token, "action not recorded")
+                wait_rows.append(fragment(
+                    "wait_row", id=text(row["mission"]), token=text(token),
+                    title=text(states_by_id.get(row["mission"], {}).get("title") or "Title not recorded"),
+                    reason=text({"decision": "Awaiting a decision", "landing": "Awaiting a landing"}
+                                .get(row["reason"], "Reason not recorded") +
+                                {"captain": " — yours", "ECH": " — the ECH's, not yours"}
+                                .get(row.get("waitingOn"), "")),
+                    age=("age not recorded" if row["elapsedSeconds"] is None else
+                         duration(row["elapsedSeconds"]) + " at collection"),
+                    action=text(action)))
+            run_now += section("Waiting on a human", fragment("wait_table", rows="".join(wait_rows)),
+                               anchor="waiting")
+        if active:
+            run_now += section("In flight", "<ul>" + "".join(
+                "<li>" + text(source["value"].get("title") or Path(source["path"]).parent.name) +
+                ": " + text(source["value"].get("stage")) + "</li>" for source in active) + "</ul>")
+        run_now += '<ul class="stand">' + "".join(
+            fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
+            for key, item in doc["rightNow"].items()
+            if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
+        run_now += fragment("scope", count=text(len(doc["scope"])),
+                            ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        run_now += breakdown()
+        values["run_now"] = run_now
+        run_content = "$topline" + section(
+            "Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
+        original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
+        for part in re.split(r"(?=<h2)", original_main):
+            match = re.search(r'\$(flow|work|stages|gates|suites|decisions|answers|questions|feed)\b', part)
+            if match and doc.get(match[1]):
+                run_content += part.replace("$older", "").replace("$previous", "")
+        run_content += '<p><a href="standup.json">Data and provenance</a></p>$older$previous'
+        template = re.sub(r'<main class="col">.*?</main>',
+                          '<main class="col">' + run_content + '</main>', template, flags=re.DOTALL)
+        rail = re.search(r'  <div class="rail".*?<div class="fill"></div>.*?</div>',
+                         template, re.DOTALL)[0]
+        template = template.replace(rail, "").replace("</main>", "</main>\n" + rail)
+        template = template.replace('<div class="bar">LCARS standup</div>', '<div class="bar"></div>')
+        template = template.replace("</style>", """
+.stand{grid-template-columns:1fr}
+.stand li{font-size:15px;color:var(--text)}
+.figure-line{font-weight:600;color:var(--bright)}
+</style>""")
+        template = template.replace(".rail{grid-column:1;display:",
+                                    ".rail{grid-row:2;grid-column:1;display:")
+        template = template.replace(".rail{grid-column:1;flex-direction:row;",
+                                    ".rail{grid-row:auto;grid-column:1;flex-direction:row;")
     kinds = {"shipped": "ship", "screen_changed": "screen",
              "bug_fixed": "bug", "decided_alone": "call"}
     feed = doc.get("feed", [])
+    embedded_pictures = {}
+    used = 0
+    omissions = {}
+    budget_full = False
+    for item in feed:
+        candidates = []
+        pictures = item["record"].get("pictures", [])
+        pair = [p.get("role") for p in pictures] == ["before", "after"]
+        for picture in pictures:
+            if picture.get("unavailable") or not picture.get("src"):
+                omissions[id(picture)] = (picture.get("unavailable")
+                                          or "image unavailable, not recorded")
+                continue
+            asset = document.parent / picture["src"]
+            if not asset.resolve().is_relative_to(document.parent.resolve()):
+                raise ValueError("stored picture escapes the standup")
+            try:
+                data = asset.read_bytes()
+            except OSError:
+                omissions[id(picture)] = "image unavailable, not recorded"
+                continue
+            mime = picture_mime(data)
+            if mime is None:
+                omissions[id(picture)] = "image unavailable, not recorded: invalid or unsupported image"
+                continue
+            prefix = f"data:{mime};base64,"
+            size = len(prefix) + 4 * ((len(data) + 2) // 3)
+            candidates.append((picture, data, prefix, size))
+        if pair and any(id(picture) in omissions for picture in pictures):
+            omissions.update((id(picture), "image unavailable, not recorded (pair incomplete)")
+                             for picture in pictures)
+            continue
+        groups = [candidates] if pair else [[candidate] for candidate in candidates]
+        for group in groups:
+            cost = sum(candidate[3] for candidate in group)
+            if group and (budget_full or used + cost > IMAGE_BUDGET_BYTES):
+                budget_full = True
+                omissions.update((id(candidate[0]), "embedded-image budget")
+                                 for candidate in group)
+                continue
+            carried = {id(picture): prefix + base64.b64encode(data).decode()
+                       for picture, data, prefix, _ in group}
+            used += cost
+            embedded_pictures.update(carried)
+    unavailable = sum(reason.startswith("image unavailable")
+                      for reason in omissions.values())
+    image_notice = (f"<p>Pictures: {len(embedded_pictures)} embedded; {len(omissions)} omitted "
+                    f"({unavailable} unavailable, not recorded; "
+                    f"{len(omissions) - unavailable} beyond the 4 MiB embedded-image budget). "
+                    "Newest available pictures first; recorded pairs stay together.</p>")
     page_size = 20
     for offset in range(0, max(1, len(feed)), page_size):
         posts = []
@@ -538,14 +1254,33 @@ def render(document, output):
             pictures = entry.get("pictures", [])
             pair = [p.get("role") for p in pictures] == ["before", "after"]
             shots = []
+            omitted_here = []
             for picture in pictures:
+                if id(picture) not in embedded_pictures:
+                    omitted_here.append(
+                        "<p>1 omitted: " + text(picture["path"]) + " — " +
+                        text(omissions[id(picture)]) + " — Sources: " +
+                        text("; ".join(source["path"] + " " + source.get("pointer", "")
+                                       for source in item.get("sources", [])) or None) + "</p>")
+                    continue
                 role = picture.get("role")
+                embedded = embedded_pictures[id(picture)]
+                provenance = "; ".join(
+                    source["path"] + " " + source.get("pointer", "")
+                    for source in item.get("sources", []))
                 shots.append(fragment(
                     "picture", status="was" if role == "before" else "now",
-                    src=text(picture["src"]), alt=text(picture["alt"]),
-                    width=text(picture["width"]), height=text(picture["height"]),
-                    caption=fragment("before" if role == "before" else "after")
-                    if pair else text(picture["caption"])))
+                    picture_id=f"picture-{len(posts)}-{len(shots)}",
+                    src=embedded, alt=text(picture["alt"]),
+                    dimensions=(f'width="{picture["width"]}" height="{picture["height"]}"'
+                                if all(type(picture.get(d)) is int and picture[d] > 0
+                                       for d in ("width", "height")) else ""),
+                    caption=(fragment("before" if role == "before" else "after") + " — "
+                             if pair else "") + text(picture["caption"]) +
+                    " — " + text(picture["path"]) + " — Sources: " +
+                    text(provenance or None) +
+                    (" — Ordering: file modification time; observation time not recorded"
+                     if entry.get("evidenceModifiedAt") is not None else "")))
             posts.append(fragment(
                 "post", status=style, caption=caption, ts=field_value(entry.get("ts"), "ts"),
                 title=text(entry.get("title")) if entry.get("title") is not None else caption,
@@ -557,10 +1292,10 @@ def render(document, output):
                     and "detail" in source["value"]
                     and any(key not in ("ts", "type", "title", "detail", "pictures")
                             for key in source["value"])),
-                pictures=fragment(
+                pictures=(fragment(
                     "shots", status="pair" if pair else "row", pictures="".join(shots))
-                if shots else ""))
-        values["feed"] = "".join(posts)
+                if shots else "<p>no pictures</p>") + "".join(omitted_here)))
+        values["feed"] = image_notice + ("".join(posts) if posts else "<p>no pictures</p>")
         next_page = offset // page_size + 2
         values["older"] = fragment("older", href=f"feed-{next_page}.html") \
             if offset + page_size < len(feed) else ""
@@ -574,18 +1309,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--mission")
+    modes.add_argument("--run", action="store_true",
+                       help="cover all repository Mission directories, including carried work")
     modes.add_argument("--render", type=Path, metavar="STANDUP_JSON")
     args = parser.parse_args()
     if args.render is not None:
         render(args.render, args.render.with_name("index.html"))
         print(args.render.with_name("index.html"))
         return
-    if args.mission in (".", "..") or "/" in args.mission or "\\" in args.mission:
+    if args.mission is not None and (
+            args.mission in (".", "..") or "/" in args.mission or "\\" in args.mission):
         parser.error("mission must be a single mission directory name")
     result = subprocess.run(["git", "rev-parse", "--git-dir"], check=True,
                             text=True, stdout=subprocess.PIPE)
     root = Path(result.stdout.strip()) / "lcars"
-    if not (root / "missions" / args.mission / "state.json").is_file():
+    if args.mission is not None and not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
     publish_target = standup_destination(root)
     standups = root / "standups"
@@ -606,8 +1344,22 @@ def main():
         pointer = standups / f".latest-{name}"
         pointer.symlink_to(name)
         os.replace(pointer, standups / "latest")
-        publish(root, args.mission, directory, publish_target)
+        publish(root, args.mission or "run", directory, publish_target)
     print(directory / "index.html")
+    attention = doc["rightNow"]["humanWaits"]["value"]
+    for row in attention["missions"]:
+        if row["status"] == "unknown":
+            print(f"lcars standup: {row['mission']} waiting on {row['owner']}: clock unknown; "
+                  "RECORD_START_OR_ESCALATE; cannot establish age from the record.",
+                  file=sys.stderr)
+    alerts = [row for row in attention["missions"] if row["status"] == "overdue"]
+    for row in alerts:
+        print(f"lcars standup: {row['mission']} waiting on {row['owner']}: "
+              f"{row['elapsedSeconds']} seconds ({row['status']}); "
+              "DELEGATE_OR_ESCALATE: assign an authorized seat now, or escalate "
+              "to the captain; do not bypass approval.", file=sys.stderr)
+    if alerts:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

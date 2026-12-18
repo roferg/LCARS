@@ -3878,6 +3878,14 @@ function cardNode(m) {
   }
   card.appendChild(el("div", "ttl", m.title || m.id));
 
+  if (m.health && m.health.condition === "stopped") {
+    card.className += " failed";
+    card.appendChild(el("div", "no stage-failed",
+      m.health.supervised ? "STOPPED · RECOVERY SUPERVISED" : "STALLED / UNSUPERVISED"));
+  } else if (m.health && m.health.condition === "unknown") {
+    card.appendChild(el("div", "no stage-failed", "PROGRESS UNKNOWN"));
+  }
+
   // S218 fix round 1 (F1): a Stage that FAILED says so here, on the card where
   // it already sits (the column stays the label's — S191). One whole sentence;
   // the recorded sentence itself and the log path are in the detail.
@@ -4374,17 +4382,20 @@ function logBugBadge(m) {
   // UX-40: a READABLE label (not a tiny chip) — a bug glyph + "BUG · child of
   // #<parent>" at bumped size/contrast. Styling lives in .logbug-badge (CSS).
   var txt = "⊗ BUG" + (ref.text ? " · child of " + ref.text : "");
+  if (m.verifyWith) txt += " · verifies with " + m.verifyWith;
+  if (m.verifyMode === "standalone") txt += " · independent Verify";
+  var reason = m.rideAlongReason || "logged bug — child of a parent mission";
   // a link only when we can build a GitHub url (repo + numeric parent issue).
   if (detailRepo && ref.issue) {
     var a = el("a", "logbug-badge", txt);
     a.href = ghIssueUrl(detailRepo, ref.issue);
     a.target = "_blank"; a.rel = "noopener";
-    a.title = "logged bug — open the parent mission issue";
+    a.title = reason;
     a.addEventListener("click", function (e) { e.stopPropagation(); });
     return a;
   }
   var b = el("span", "logbug-badge", txt);
-  b.title = "logged bug — child of a parent mission";
+  b.title = reason;
   return b;
 }
 
@@ -8401,6 +8412,11 @@ function whyCopyForGate(type) {
 /* ════════════════ SCREEN: RESPOND GATE (#respond) ════════════════ */
 function openRespond(id) {
   fetchMission(id, function (mi) {
+    if (mi.stage === "verify" && mi.verifyPassengers && mi.verifyPassengers.length
+        && mi.gateKind === "reverify") {
+      openVerify(mi.id);
+      return;
+    }
     // UX-33: a consolidated re-verify gate gets a dedicated, CLI-free screen with
     // accept / send-back action buttons mapped to the existing endpoints.
     if (isReverifyGate(mi)) { openReverifyGate(mi); return; }
@@ -8798,6 +8814,16 @@ function launchAffordance(mi) {
 function openVerify(id) {
   fetchMission(id, function (mi) {
     var m = modal("✓ Verify Mission " + idLabel(mi), { wide: true, headClass: "teal" });
+    if (mi.verifyPassengers && mi.verifyPassengers.length) {
+      var coverage = el("div", "qtext", mi.question || "");
+      coverage.style.whiteSpace = "pre-wrap";
+      m.body.appendChild(coverage);
+      mi.verifyPassengers.forEach(function (mid) {
+        m.body.appendChild(btn("Inspect / send back " + mid, null, function () {
+          openVerify(mid);
+        }));
+      });
+    }
 
     var h = el("h4"); h.style.marginBottom = "8px";
     h.appendChild(document.createTextNode("Acceptance criteria "));
@@ -8839,7 +8865,7 @@ function openVerify(id) {
     // It offers exactly two actions — "✓ Verify" (accept the fix, which folds the
     // bug to Done via the resolve-logs complete path) and "Send Back". We branch
     // the whole PR-row + footer render on whether the mission has a parent.
-    var isBugChild = !!mi.parentMission;
+    var isBugChild = !!mi.parentMission && mi.verifyMode !== "standalone";
 
     // S75: Verify auto-opens the PR, so a (top-level) verify card is normally "in
     // review" with a recorded prUrl. Show the PR link + the in-review state, and
@@ -8951,6 +8977,14 @@ function openVerify(id) {
     //     enabled (no PR gating — there is no PR to wait on).
     //   • top-level: "✓ Merge PR" — merge the open PR (the "ship it"). Disabled
     //     gracefully when no PR is open yet.
+    if (mi.verifyWith) {
+      m.foot.appendChild(sendBack);
+      m.foot.appendChild(btn("Review parent + passengers", "go", function () {
+        openVerify(mi.verifyWith);
+      }));
+      showOverlay(m.wrap);
+      return;
+    }
     var mergeLabel = isBugChild ? "✓ Verify" : "✓ Merge PR";
     var busyLabel = isBugChild ? "Verifying…" : "Merging PR…";
     var merge = act("merge", applyWriteState(btn(mergeLabel, "go big", function () {
@@ -13657,6 +13691,10 @@ function stageLabel(stage) {
    wire their own click handlers / dispatch styles). */
 function verifyAffordance(m) {
   if (!m) return null;
+  if (m.verifyWith) {
+    return { kind: "action", label: "Parent Verify ▸", cls: "go",
+      title: m.rideAlongReason || "This fix verifies with its parent." };
+  }
   var over = shippedOnVerify(m); if (over) return over;      // S197 (see fn)
   var owned = ownerLockOnVerify(m); if (owned) return owned; // S190
   // BUG-078: an OPTIMISTIC reapprove/retry-merge dispatch is in flight (isMerging,

@@ -25,7 +25,13 @@ import urllib.request
 from unittest import mock
 
 
-def _img(data=b"\x89PNG\r\n\x1a\n_S92_", ctype="image/png", name="shot.png"):
+# c3c9e25 (S169): image staging rejects damaged bytes, including magic-only PNGs.
+_IMAGE_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+    "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+
+def _img(data=_IMAGE_BYTES, ctype="image/png", name="shot.png"):
     """A {name,type,dataB64} image-paste entry (the postWrite body shape)."""
     return {"name": name, "type": ctype,
             "dataB64": base64.b64encode(data).decode("ascii")}
@@ -2109,6 +2115,19 @@ class VerifyBugFoldTest(WriteEndpointBase):
         # asynchronously after the POST returns; poll for it.
         self.assertIn("--mission m-001", self._record_when("approve", "m-001"))
         # a top-level mission must NOT route to resolve-logs complete
+        self.assertTrue(self._not_invoked("resolve"))
+
+    def test_landed_parent_bug_keeps_its_independent_merge_path(self):
+        _plant_bug(self.tmp, "m-bug1", parent="m-001", issue=201, stage="verify")
+        path = os.path.join(self.tmp, ".git", "lcars", "missions", "m-bug1", "state.json")
+        with open(path) as stream:
+            state = json.load(stream)
+        state["verifyMode"] = "standalone"
+        with open(path, "w") as stream:
+            json.dump(state, stream)
+        status, _ = self._post("/api/mission/m-bug1/verify", {"decision": "approve"})
+        self.assertEqual(status, 200)
+        self.assertIn("--mission m-bug1", self._record_when("approve", "m-bug1"))
         self.assertTrue(self._not_invoked("resolve"))
 
 

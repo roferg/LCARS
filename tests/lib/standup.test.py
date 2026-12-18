@@ -1,5 +1,6 @@
 """Drive the standup CLI against real Git repositories; no model or network."""
 import json
+import base64
 import copy
 import functools
 from html.parser import HTMLParser
@@ -7,6 +8,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -283,10 +285,19 @@ class Standup(unittest.TestCase):
                         for i, value in enumerate(node)]
             marker = f"S391_EVIDENCE_LEAF_{len(leaves):06d}_END"
             leaves[marker] = (pointer, node, sources)
+            if re.fullmatch(r"/feed/\d+/record/pictures/\d+/src", pointer):
+                # Asset lookup must still decode the archived image while
+                # displayed captions/alt text undergo the evidence perturbation.
+                asset = directory / node
+                marked_asset = marker + asset.suffix
+                shutil.copyfile(asset, probe / marked_asset)
+                return marked_asset
             return marker
 
         probe = directory / "evidence-probe"
         probe.mkdir(exist_ok=True)
+        if (directory / "img").exists():
+            shutil.copytree(directory / "img", probe / "img")
         def rendered_pages(folder):
             return "\n".join(page.read_text() for page in sorted(folder.glob("*.html")))
         try:
@@ -344,10 +355,11 @@ class Standup(unittest.TestCase):
         self.assertEqual(doc["questions"], [])
         self.assertNotIn("inFlight", doc["rightNow"])
 
-    def browser(self, page, screenshot=None, width=400):
+    def browser(self, page, screenshot=None, width=400, interaction=None):
         result = subprocess.run(
             ["node", str(ROOT / "tests/lib/standup-browser.cjs"), page,
-             str(self.repo / "chrome"), str(screenshot) if screenshot else "-", str(width)],
+             str(self.repo / "chrome"), str(screenshot) if screenshot else "-", str(width),
+             *([interaction] if interaction else [])],
             text=True, capture_output=True, timeout=40, stdin=subprocess.DEVNULL,
             env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -442,8 +454,13 @@ class Standup(unittest.TestCase):
                 metrics = self.browser((directory / "index.html").as_uri(), width=width)
                 self.assertEqual(metrics["unsupportedContrast"], [])
                 self.assertGreater(len(metrics["contrast"]), 150)
-                self.assertEqual(sum(text["tag"] == "FIGCAPTION"
-                                     for text in metrics["contrast"]), 3)
+                captions = [text for text in metrics["contrast"]
+                            if text["tag"] == "FIGCAPTION"]
+                self.assertEqual({text["captionIndex"] for text in captions}, {0, 1, 2})
+                self.assertGreaterEqual(len(captions), 3)
+                if width == 320:
+                    self.assertGreater(len(captions), 3,
+                                       "wrapped captions need every text rectangle measured")
                 failures = [text for text in metrics["contrast"] if text["ratio"] < 4.5]
                 self.assertEqual(failures, [], "rendered text contrast below 4.5:1")
 
@@ -532,7 +549,7 @@ class Standup(unittest.TestCase):
         self.assertGreaterEqual(metrics["right"], 16, metrics)
         self.assertEqual(metrics["rail"], "row")
         self.assertEqual(metrics["splitHeaderWords"], [], "phone headers split words across lines")
-        self.assertEqual(metrics["sections"][-1], "Updates")
+        self.assertEqual(metrics["sections"][-1], "Bridge log")
         html = (directory / "index.html").read_text()
         self.assertIn('class="frame"', html)
         self.assertIn("border-left:var(--rail)", html)
@@ -605,7 +622,7 @@ class Standup(unittest.TestCase):
         self.assertAlmostEqual(extended["railBottom"], extended["contentBottom"])
         self.assertAlmostEqual(extended["footTop"] - extended["railBottom"], extended["gap"])
 
-    def picture_run(self, count=1, moments=1):
+    def picture_run(self, count=1, moments=1, unique=False):
         self.known_run()
         # A real, deliberately non-tiny PNG makes embedded payload growth observable.
         def chunk(kind, data):
@@ -621,7 +638,9 @@ class Standup(unittest.TestCase):
         images.mkdir(exist_ok=True)
         pictures = []
         for n in range(count):
-            (images / f"view-{n}.png").write_bytes(png)
+            payload = (png[:-12] + chunk(b"tEXt", f"view\0{n}".encode()) + png[-12:]
+                       if unique else png)
+            (images / f"view-{n}.png").write_bytes(payload)
             pictures.append({"path": f"screens/view-{n}.png", "alt": f"View {n}",
                              "width": 320, "height": 200, "caption": f"View {n}",
                              "role": ("before", "after")[n] if count == 2 else "new"})
@@ -631,7 +650,7 @@ class Standup(unittest.TestCase):
              "pictures": pictures if n == moments - 1 else []}
             for n in range(moments)])
 
-    def test_pictures_are_sibling_files_with_flat_html_payload(self):
+    def test_pictures_embed_recorded_bytes_with_bounded_html_payload(self):
         sizes = []
         for count in (0, 1, 20):
             with self.subTest(pictures=count):
@@ -657,30 +676,42 @@ class Standup(unittest.TestCase):
                             self.links.append(dict(attrs).get("href"))
                 page = Images()
                 page.feed(html)
-                self.assertEqual(len(page.images), count)
-                self.assertNotIn("data:image", html)
+                if count < 20:
+                    self.assertEqual(len(page.images), count)
+                else:
+                    self.assertGreater(len(page.images), 0)
+                    self.assertLess(len(page.images), count)
+                    self.assertIn(f"{count - len(page.images)} omitted", html)
+                self.assertFalse(any(link.startswith(("data:", "file:"))
+                                     for link in page.links))
+                self.assertLessEqual(sum(len(image["src"]) for image in page.images),
+                                     4 * 1024 * 1024)
                 for image in page.images:
-                    self.assertTrue(image["src"].startswith("img/"), image)
-                    self.assertTrue((directory / image["src"]).is_file(), image)
+                    self.assertTrue(image["src"].startswith("data:image/png;base64,"))
+                    self.assertEqual(base64.b64decode(image["src"].split(",", 1)[1]),
+                                     (self.mission / "screens/view-0.png").read_bytes())
                     self.assertEqual(image["loading"], "lazy")
                     self.assertEqual((image["width"], image["height"]), ("320", "200"))
-                    self.assertIn(image["src"], page.links)
+                    self.assertIn("missions/main/events.jsonl /", html)
+                    self.assertIn(image["alt"], html.split("<figcaption>", 1)[1])
                 # The renderer must need no live records or original image files.
                 shutil.rmtree(self.data / "missions")
                 self.run_cli("--render", str(directory / "standup.json"))
                 self.assertEqual((directory / "index.html").read_text(), html)
-        # Markup grows a little; image payload (over 190KB each) never enters HTML.
-        self.assertLess(max(sizes) - min(sizes), 18000, sizes)
+        self.assertGreater(sizes[1] - sizes[0], 250000, sizes)
+        self.assertLess(max(sizes) - min(sizes), 4 * 1024 * 1024 + 80000, sizes)
 
-    def test_html_size_does_not_scale_with_picture_payload(self):
+    def test_html_size_scales_with_encoded_payload_until_total_budget(self):
         sizes = []
         for count in (0, 1, 20):
             self.picture_run(count)
             directory, _ = self.snapshot()
             sizes.append((directory / "index.html").stat().st_size)
         print(f"HTML BYTES 0/1/20 pictures: {sizes}", flush=True)
-        self.assertLess(max(sizes) - min(sizes), 18000,
-                        f"HTML payload grew with image bytes: {sizes}")
+        self.assertGreater(sizes[1] - sizes[0], 250000,
+                           f"HTML must carry recorded image bytes: {sizes}")
+        self.assertLess(max(sizes) - min(sizes), 4 * 1024 * 1024 + 80000,
+                        f"HTML payload exceeded image budget plus bounded markup: {sizes}")
 
     def test_picture_sources_load_from_file_and_http(self):
         self.picture_run(2, 21)
@@ -707,14 +738,20 @@ class Standup(unittest.TestCase):
                     metrics = self.browser(url)
                     self.assertEqual(len(metrics["srcs"]), 2)
                     for image in metrics["srcs"]:
-                        self.assertTrue(image["loaded"], image)
-                        self.assertTrue(image["src"].startswith("img/"), image)
-                        self.assertTrue(image["resolved"].startswith(url.rsplit("/", 1)[0] + "/img/"))
+                        self.assertTrue(image["loaded"], "embedded picture must load")
+                        self.assertTrue(image["src"].startswith("data:image/png;base64,"))
+                        self.assertEqual(image["resolved"], image["src"])
+                        self.assertEqual(base64.b64decode(image["src"].split(",", 1)[1]),
+                                         (self.mission / "screens/view-0.png").read_bytes())
                     self.assertLessEqual(metrics["width"], metrics["clientWidth"])
                     self.assertGreaterEqual(metrics["left"], 16)
                     self.assertGreaterEqual(metrics["right"], 16)
                     before, after = metrics["pictures"]
-                    self.assertEqual((before["caption"], after["caption"]), ("Before", "After"))
+                    self.assertTrue(before["caption"].startswith("Before — View 0"))
+                    self.assertTrue(after["caption"].startswith("After — View 1"))
+                    for picture in (before, after):
+                        self.assertIn("Sources: missions/main/events.jsonl /",
+                                      picture["caption"])
                     self.assertEqual(before["y"], after["y"])
                     self.assertGreater(after["x"], before["x"])
         finally:
@@ -722,6 +759,140 @@ class Standup(unittest.TestCase):
             thread.join()
             server.server_close()
 
+    def published_picture_page(self, count=2):
+        self.picture_run(count, unique=True)
+        self.write(self.data / "autopilot.json", {
+            "startedAt": 1796590000, "scope": {"main": {}}})
+        self.run_cli("--run")
+        directory = (self.data / "standups/latest").resolve()
+        publish = runpy.run_path(str(ROOT / "skills/lcars-standup/publish.py"))
+        page = directory / "published.html"
+        page.write_text(publish["gist_files"](directory)["index.html"]["content"])
+        return page
+
+    def test_pictures_expand_offline_without_duplicate_payload_or_layout_drift(self):
+        page = self.published_picture_page()
+        html = page.read_text()
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="pointer")
+                self.assertEqual(len(metrics["expansion"]), 2)
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertLessEqual(metrics["width"], metrics["clientWidth"])
+                self.assertGreaterEqual(metrics["left"], 16)
+                self.assertGreaterEqual(metrics["right"], 16)
+                self.assertEqual(metrics["splitHeaderWords"], [])
+                for expansion in metrics["expansion"]:
+                    self.assertTrue("expanded" in expansion, "image must be activatable")
+                    before, expanded, restored = (
+                        expansion[key] for key in ("before", "expanded", "restored"))
+                    self.assertTrue(expanded["target"],
+                                    "image must navigate to its expanded figure")
+                    self.assertTrue(expanded["visible"])
+                    self.assertGreater(expanded["width"], before["width"] * 1.25)
+                    self.assertTrue(expanded["sameNode"])
+                    self.assertEqual(expanded["src"], before["src"])
+                    self.assertEqual(html.count(before["src"]), 1)
+                    self.assertEqual(expanded["caption"], before["caption"])
+                    self.assertIn("Sources: missions/main/events.jsonl /", expanded["caption"])
+                    self.assertTrue(expanded["captionUnclipped"])
+                    self.assertTrue(expanded["dismissVisible"])
+                    self.assertFalse(expanded["scrollLocked"])
+                    self.assertTrue(expanded["pageFits"])
+                    self.assertTrue(expanded["panUsable"])
+                    self.assertFalse(restored["target"])
+                    self.assertEqual(restored["width"], before["width"])
+                    self.assertTrue(restored["scrollUsable"])
+                    self.assertTrue(restored["pageFits"])
+
+    def test_picture_keyboard_open_and_dismiss_have_visible_focus(self):
+        page = self.published_picture_page()
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="keyboard")
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertEqual(len(metrics["keyboard"]), 2)
+                for picture in metrics["keyboard"]:
+                    opener, expanded, dismiss, restored = (
+                        picture[key] for key in ("opener", "expanded", "dismiss", "restored"))
+                    self.assertTrue(opener["openerFocused"])
+                    self.assertTrue(opener["focusVisible"])
+                    self.assertTrue(expanded["target"])
+                    self.assertGreater(expanded["width"], opener["width"] * 1.25)
+                    self.assertEqual(expanded["caption"], opener["caption"])
+                    self.assertTrue(dismiss["dismissFocused"],
+                                    "the next Tab after expansion must reach Return")
+                    self.assertTrue(dismiss["focusVisible"], dismiss)
+                    self.assertFalse(restored["target"])
+                    self.assertTrue(restored["openerFocused"])
+                    self.assertTrue(restored["focusVisible"])
+                    self.assertEqual(restored["width"], opener["width"])
+
+    def test_high_resolution_picture_recovers_visible_keyboard_focus_with_long_caption(self):
+        page = self.published_picture_page()
+        html = page.read_text()
+
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+
+        png = (b"\x89PNG\r\n\x1a\n" +
+               chunk(b"IHDR", struct.pack(">IIBBBBB", 2400, 1600, 8, 2, 0, 0, 0)) +
+               chunk(b"IDAT", zlib.compress((b"\0" + b"\x80" * 7200) * 1600)) +
+               chunk(b"IEND", b""))
+        image = "data:image/png;base64," + base64.b64encode(png).decode()
+        for original in re.findall(r'<img src="([^"]+)"', html):
+            html = html.replace(original, image)
+        caption = " A high-resolution product screenshot with retained provenance." * 80
+        page.write_text(html.replace("</figcaption>", caption + "</figcaption>"))
+        for width in (320, 1100):
+            with self.subTest(width=width):
+                metrics = self.browser(page.as_uri(), width=width, interaction="keyboard")
+                self.assertEqual(metrics["networkRequests"], [])
+                self.assertEqual(len(metrics["keyboard"]), 2)
+                for picture in metrics["keyboard"]:
+                    opener, expanded, dismiss, restored = (
+                        picture[key] for key in ("opener", "expanded", "dismiss", "restored"))
+                    self.assertTrue(expanded["target"])
+                    self.assertGreater(expanded["width"], opener["width"] * 1.25)
+                    self.assertEqual((expanded["naturalWidth"], expanded["naturalHeight"]),
+                                     (2400, 1600))
+                    self.assertIn(caption, expanded["caption"])
+                    self.assertEqual(expanded["caption"], restored["caption"])
+                    self.assertTrue(dismiss["dismissFocused"])
+                    self.assertTrue(dismiss["focusVisible"])
+                    self.assertFalse(restored["target"])
+                    self.assertTrue(restored["openerFocused"])
+                    self.assertTrue(restored["focusOutlineVisible"], restored["focusBox"])
+                    self.assertEqual(restored["width"], opener["width"])
+                    print(f"STRESS FOCUS {width}: {restored['focusBox']} "
+                          f"outline={restored['outline']} fully visible", flush=True)
+
+    def test_single_picture_also_enlarges_on_phone_without_page_overflow(self):
+        page = self.published_picture_page(count=1)
+        metrics = self.browser(page.as_uri(), width=320, interaction="pointer")
+        self.assertEqual(metrics["networkRequests"], [])
+        picture, = metrics["expansion"]
+        self.assertGreater(picture["expanded"]["width"], picture["before"]["width"] * 1.25)
+        self.assertTrue(picture["expanded"]["pageFits"])
+        self.assertTrue(picture["expanded"]["panUsable"])
+        self.assertTrue(picture["expanded"]["captionUnclipped"])
+        self.assertFalse(picture["expanded"]["scrollLocked"])
+        self.assertEqual(picture["expanded"]["caption"], picture["before"]["caption"])
+        self.assertEqual(picture["restored"]["width"], picture["before"]["width"])
+        self.assertTrue(picture["restored"]["scrollUsable"])
+
+    def test_picture_links_and_captions_remain_usable_without_styles(self):
+        page = self.published_picture_page(count=1)
+        metrics = self.browser(page.as_uri(), width=320, interaction="fallback")
+        self.assertEqual(metrics["networkRequests"], [])
+        picture, = metrics["expansion"]
+        self.assertTrue(picture["expanded"]["sameNode"])
+        self.assertEqual(picture["expanded"]["caption"], picture["before"]["caption"])
+        self.assertTrue(picture["expanded"]["dismissVisible"])
+        self.assertFalse(picture["expanded"]["scrollLocked"])
+        self.assertFalse(picture["restored"]["target"])
+        self.assertTrue(picture["restored"]["scrollUsable"])
     def test_feed_is_newest_first_bounded_and_links_onward(self):
         self.picture_run(0, 45)
         first, _ = self.snapshot()
@@ -781,8 +952,7 @@ class Standup(unittest.TestCase):
         path = self.mission / "events.jsonl"
         baseline = [json.loads(line) for line in path.read_text().splitlines()]
         for field, value in (("path", "../outside.png"), ("width", 0),
-                             ("alt", ""), ("role", "after"),
-                             ("path", "screens/missing.png")):
+                             ("alt", ""), ("role", "after")):
             with self.subTest(field=field, value=value):
                 events = copy.deepcopy(baseline)
                 events[0]["pictures"][0][field] = value
@@ -790,6 +960,24 @@ class Standup(unittest.TestCase):
                 result = self.run_cli("--mission", "main", ok=False)
                 self.assertIn("lcars standup:", result.stderr)
                 self.assertEqual((self.data / "standups/latest").resolve(), first)
+
+    def test_missing_picture_file_is_reported_and_advances_latest(self):
+        self.picture_run(1)
+        first, _ = self.snapshot()
+        path = self.mission / "events.jsonl"
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        events[0]["pictures"][0]["path"] = "screens/missing.png"
+        self.events(self.mission, events)
+
+        directory, doc = self.snapshot()
+        html = (directory / "index.html").read_text()
+        self.assertIn("screens/missing.png", html)
+        self.assertIn("image unavailable, not recorded", html)
+        self.assertIn("0 embedded; 1 omitted", html)
+        self.assertNotIn("<img ", html)
+        self.assert_sources(doc)
+        self.assertNotEqual(directory, first)
+        self.assertEqual((self.data / "standups/latest").resolve(), directory)
 
     def test_feed_preserves_arbitrary_recorded_decision_values(self):
         self.write(self.mission / "decisions.json", {
@@ -1605,29 +1793,34 @@ class Standup(unittest.TestCase):
              ".fields dt{font-weight:600;color:var(--bright);overflow-wrap:anywhere}",
              "test_recorded_values_are_readable_in_browser",
              "headers and field labels split words across lines"),
-            ("embedded-image-payload", "standup.py", 'src=text(picture["src"])',
-             'src="data:image/png;base64," + __import__("base64").b64encode('
-             '(output.parent / picture["src"]).read_bytes()).decode() '
-             'if picture["alt"] == "View 0" else text(picture["src"])',
-             "test_html_size_does_not_scale_with_picture_payload",
-             "HTML payload grew"),
+            ("unbounded-embedded-image-payload", "standup.py",
+             "if group and (budget_full or used + cost > IMAGE_BUDGET_BYTES):",
+             "if False:",
+             "test_html_size_scales_with_encoded_payload_until_total_budget",
+             "HTML payload exceeded image budget"),
+            ("corrupted-embedded-image-bytes", "standup.py", "src=embedded,",
+             'src="data:image/png;base64,Y29ycnVwdA==",',
+             "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
             ("pictures-not-copied", "standup.py",
              'for target, original in doc["assets"].items():',
              "for target, original in {}.items():",
-             "test_pictures_are_sibling_files_with_flat_html_payload", None),
-            ("absolute-image-reference", "standup.py", 'src=text(picture["src"])',
-             'src=text((output.parent / picture["src"]).resolve().as_uri())',
+             "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
+            ("absolute-image-reference", "standup.py", 'src=embedded,',
+             'src=text((document.parent / picture["src"]).resolve().as_uri()),',
              "test_picture_sources_load_from_file_and_http", None),
-            ("broken-relative-reference", "standup.py", 'src=text(picture["src"])',
-             'src=text("../" + picture["src"])',
+            ("broken-relative-reference", "standup.py", 'src=embedded,',
+             'src=text("../" + picture["src"]),',
              "test_picture_sources_load_from_file_and_http", None),
             ("eager-pictures", "template.html", 'loading="lazy"', 'loading="eager"',
-             "test_pictures_are_sibling_files_with_flat_html_payload", None),
-            ("wrong-picture-dimensions", "template.html", 'width="$width" height="$height"',
-             'width="1" height="1"',
-             "test_pictures_are_sibling_files_with_flat_html_payload", None),
-            ("no-full-size-link", "template.html", '<a href="$src">', '<a href="#">',
-             "test_pictures_are_sibling_files_with_flat_html_payload", None),
+             "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
+            ("wrong-picture-dimensions", "template.html", '$dimensions>',
+             'width="1" height="1">',
+             "test_pictures_embed_recorded_bytes_with_bounded_html_payload", None),
+            ("blocked-full-size-link", "template.html",
+             'href="#$picture_id" aria-label="Expand: $alt"',
+             'href="$src" aria-label="Expand: $alt"',
+             "test_pictures_expand_offline_without_duplicate_payload_or_layout_drift",
+             "image must navigate to its expanded figure"),
             ("stacked-before-after", "template.html",
              ".shots.pair{display:grid;", ".shots.pair{display:block;",
              "test_picture_sources_load_from_file_and_http", None),
@@ -1637,8 +1830,8 @@ class Standup(unittest.TestCase):
             ("unbounded-feed", "standup.py", "page_size = 20", "page_size = 20000",
              "test_feed_is_newest_first_bounded_and_links_onward", None),
             ("oldest-first-feed", "standup.py",
-             'item["record"]["ts"] or 0), reverse=True)',
-             'item["record"]["ts"] or 0), reverse=False)',
+             "feed.sort(key=feed_time, reverse=True)",
+             "feed.sort(key=feed_time, reverse=False)",
              "test_feed_is_newest_first_bounded_and_links_onward", None),
             ("missing-archive-link", "standup.py",
              'if offset + page_size < len(feed) else ""', 'if False else ""',
@@ -1670,10 +1863,10 @@ class Standup(unittest.TestCase):
              '"feed": feed, "assets": assets,',
              '"feed": [{**item, "sources": []} for item in feed], "assets": assets,',
              "test_feed_keeps_evidence_and_rejects_unsourced_claims", None),
-            ("template-sensitive-collector", "standup.py", "    feed.sort(key=lambda item:",
+            ("template-sensitive-collector", "standup.py", "    feed.sort(key=feed_time,",
              '    if \'<section class="post $status">\' in (HERE / "template.html").read_text():\n'
              '        goal["text"] = "Template-sensitive goal"\n'
-             '    feed.sort(key=lambda item:',
+             '    feed.sort(key=feed_time,',
              "test_template_swap_changes_no_collected_data", None),
             ("zero-image-width-accepted", "standup.py",
              "picture[dimension] <= 0", "picture[dimension] < 0",

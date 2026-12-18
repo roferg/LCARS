@@ -45,6 +45,7 @@
 #
 # Usage: bash tests/regression-lock.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -55,8 +56,8 @@ PLAN_MD="$REPO_ROOT/skills/lcars-run/stages/plan.md"
 # generic name, so point the cli id at the claude adapter for the whole suite —
 # the same arrangement tests/lcars-context.test.sh uses.
 export LCARS_WORKER_CLI="${LCARS_WORKER_CLI:-claude}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
@@ -97,7 +98,7 @@ plan_repo() { # → echoes repo dir, one mission parked at stage `plan`
       && git config user.email t@t && git config user.name t \
       && printf '# fixture\n' > README.md \
       && printf '# Context\n\nA fixture repo.\n' > CONTEXT.md \
-      && git add -A && git commit -qm init
+      && git add -A && git commit -qm init && git branch lcars/test-001
   ) >/dev/null 2>&1
   local m="$repo/.git/lcars/missions/test-001"; mkdir -p "$m"
   printf '{ "model": "claude-sonnet", "projectName": "fixture", "contextFile": "CONTEXT.md" }\n' \
@@ -226,6 +227,13 @@ mixed="$TMPROOT/plan-mixed.json"
 # THE CONTROL FOR THE WHOLE ADVISORY RULING (section E): on a NON-FINAL
 # attempt — every attempt but the planner's last — this rule still REFUSES.
 r1="$(plan_repo)"; plan_save "$r1" "$mixed"
+LOCK_REFUSAL="$POUT"
+if [ "$PRC" = 1 ] && [ ! -f "$r1/.git/lcars/missions/test-001/pending.json" ] \
+   && ! grep -q '"awaitingHuman": true' "$r1/.git/lcars/missions/test-001/state.json"; then
+  ok "A1c. a NON-FINAL refusal keeps the old exit and does not park"
+else
+  bad "A1c. a NON-FINAL refusal changed its exit or wrote a human gate"
+fi
 if [ "$PRC" != 0 ]; then
   ok "A1. a NON-FINAL attempt REFUSES a plan carrying a standalone regression-lock ticket"
 else
@@ -294,13 +302,15 @@ fi
 # N1 REGRESSION: an HONEST plan installs on EVERY attempt, final or not. The
 # advisory ruling must not be readable from an honest plan at all.
 r3b="$(plan_repo)"; plan_save "$r3b" "$plain"
-if [ "$PRC" = 0 ] && [ -f "$r3b/.git/lcars/missions/test-001/plan.json" ]; then
+if [ "$PRC" = 0 ] && cmp -s "$plain" "$r3b/.git/lcars/missions/test-001/plan.json" \
+   && [ ! -f "$r3b/.git/lcars/missions/test-001/pending.json" ]; then
   ok "A8b. an ordinary plan installs on a NON-FINAL attempt too"
 else
   bad "A8b. an ordinary plan was refused on a non-final attempt (rc=$PRC): $POUT"
 fi
 r3c="$(plan_repo)"; plan_save "$r3c" "$plain" final
-if [ "$PRC" = 0 ] && [ -f "$r3c/.git/lcars/missions/test-001/plan.json" ] \
+if [ "$PRC" = 0 ] && cmp -s "$plain" "$r3c/.git/lcars/missions/test-001/plan.json" \
+   && [ ! -f "$r3c/.git/lcars/missions/test-001/pending.json" ] \
    && ! printf '%s' "$POUT" | grep -qi 'regression-lock'; then
   ok "A8c. and on the FINAL attempt, with no lock-shape warning attached"
 else
@@ -355,68 +365,111 @@ else
 fi
 
 # ==========================================================================
-# E. THE RULE CANNOT DEADLOCK THE STAGE — advisory on the LAST attempt
+# E. THE LAST ATTEMPT STILL REFUSES AN UNBUILDABLE LOCK
 # ==========================================================================
-# MEASURED (fix round 1): with a worker that keeps emitting the standalone-lock
-# plan and LCARS_WORKER_TRIES=3, the refusal correctly reached attempts 2 and 3
-# and the Stage then DIED — "failed validation after 3 attempt(s) — Stage
-# stopped, no advance", stage still `plan`, NO awaitingHuman, NO pendingQuestion.
-# The card read "in Plan" while the Mission was dead: exactly the invisibility
-# S312 had just cured.
-#
-# THE RULING: gate the rule on FINAL_ATTEMPT, matching its neighbour. run.sh
-# says why in its own words at the over-correction guard — "a valid plan must
-# never deadlock the Stage on this guard". Safe because this rule is PREVENTIVE,
-# not the enforcement: if a lock plan does install on the last attempt, the
-# ticket still meets the flip-flop refusal, which since S313 names the fold and
-# forecloses `not-applicable` by name. Caught one step later, by the gate that
-# was always going to catch it.
-echo "== E. the lock-shape rule goes ADVISORY on the final attempt =="
+# S413: admitting the shape on exhaustion only moves its unavoidable refusal
+# into Implement. Keep the existing cure and refuse before spending builders.
+echo "== E. the lock-shape rule REFUSES on the final attempt =="
 r7="$(plan_repo)"; plan_save "$r7" "$mixed" final
-if [ "$PRC" = 0 ] && [ -f "$r7/.git/lcars/missions/test-001/plan.json" ]; then
-  ok "E1. on the FINAL attempt the plan INSTALLS — the Stage is not deadlocked"
+if [ "$PRC" != 0 ] && [ ! -f "$r7/.git/lcars/missions/test-001/plan.json" ]; then
+  ok "E1. on the FINAL attempt the impossible plan is still REFUSED"
 else
-  bad "E1. the final attempt still refused (rc=$PRC) — this is the deadlock: $POUT"
+  bad "E1. the final attempt installed an unbuildable lock (rc=$PRC): $POUT"
 fi
-if printf '%s' "$POUT" | grep -qi 'regression-lock' \
-   && printf '%s' "$POUT" | grep -qiE 'unresolved|saved|warning'; then
-  ok "E2. and it SAYS SO — installed with the lock-shape warning, not silently"
+if printf '%s' "$POUT" | grep -q 'STANDALONE REGRESSION-LOCK' \
+   && ! printf '%s' "$POUT" | grep -q 'WHY IT IS SAVED'; then
+  ok "E2. the shape is a refusal, not a save-with-warning"
 else
-  bad "E2. the advisory pass is silent — the plan slipped through unrecorded: $POUT"
+  bad "E2. the lock shape was not refused by name: $POUT"
 fi
 if printf '%s' "$POUT" | grep -qi 'fold' && printf '%s' "$POUT" | grep -q 't-002'; then
-  ok "E3. the warning still names the shape, the ticket and the cure"
+  ok "E3. the refusal still names the shape, the ticket and the cure"
 else
-  bad "E3. the warning drops the diagnosis: $POUT"
+  bad "E3. the refusal drops the diagnosis: $POUT"
 fi
-if printf '%s' "$POUT" | grep -qi 'plan-review' \
-   || [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"])' \
-          "$r7/.git/lcars/missions/test-001/state.json" 2>/dev/null)" = plan-review ]; then
-  ok "E4. the Mission advanced to Plan Review, which gets the plan AND the warning"
+if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"])' \
+          "$r7/.git/lcars/missions/test-001/state.json" 2>/dev/null)" = plan ]; then
+  ok "E4. the refused Mission does not advance to Plan Review"
 else
-  bad "E4. the Mission did not advance on the advisory pass: $POUT"
+  bad "E4. the refused Mission advanced: $POUT"
 fi
-# AND THE WHOLE STAGE, END TO END, with a worker that never folds: three
-# attempts, the refusal carried into 2 and 3, then an advisory save. No
-# "Stage stopped, no advance".
+if python3 - "$r7/.git/lcars/missions/test-001" "$LOCK_REFUSAL" "$POUT" "$PRC" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is True, state
+assert state["stage"] == "plan", state
+assert "fold" in state["pendingQuestion"].lower(), state
+pending = json.loads((mission / "pending.json").read_text())
+assert pending["stage"] == "plan", pending
+assert pending["questions"], pending
+assert "FOLD IT" in "\n".join(pending["questions"]), pending
+for line in sys.argv[2].splitlines():
+    assert line in pending["questions"], (line, pending)
+assert sys.argv[3].startswith(sys.argv[2] + "\n"), sys.argv[3]
+assert sys.argv[4] == "7", sys.argv[4]
+PY
+then
+  ok "E9. the FINAL refusal parks visibly with the unchanged diagnosis and fold cure"
+else
+  bad "E9. the FINAL refusal left no visible, answerable Plan gate"
+fi
+# A stubborn planner exhausts its bounded retries without installing the lock.
 r8="$(plan_repo)"; run_plan "$r8" "$mixed" 3
-if [ "$PRC" = 0 ] && [ -f "$r8/.git/lcars/missions/test-001/plan.json" ]; then
-  ok "E5. the real Plan STAGE now completes against an unfolding planner"
+if [ "$PRC" = 0 ] && [ ! -f "$r8/.git/lcars/missions/test-001/plan.json" ] \
+   && printf '%s' "$POUT" | grep -q 'STANDALONE REGRESSION-LOCK'; then
+  ok "E5. the real Plan STAGE refuses a planner that never folds"
 else
-  bad "E5. the Plan stage still dies on a stubborn planner (rc=$PRC): $POUT"
+  bad "E5. the Plan stage did not refuse the lock shape (rc=$PRC): $POUT"
 fi
-if ! printf '%s' "$POUT" | grep -qi 'Stage stopped, no advance'; then
-  ok "E6. and never prints \"Stage stopped, no advance\" over a live Mission"
+if ! printf '%s' "$POUT" | grep -q 'Stage stopped' \
+   && printf '%s' "$POUT" | grep -q 'FOLD IT'; then
+  ok "E6. the bounded gate retains the true cure without a stage stop"
 else
-  bad "E6. the silent hard stop survives: $POUT"
+  bad "E6. the bounded gate stopped or lost its diagnosis: $POUT"
 fi
 [ "${SHIM_CALLS:-0}" -ge 1 ] \
   && ok "E7. positive control: the PATH-shimmed planner was really invoked ($SHIM_CALLS call(s))" \
   || bad "E7. the worker shim was never called — the Plan path did not run"
-if printf '%s' "$PLAN_PROMPT" | grep -qi 'regression-lock'; then
+if grep -qi 'regression-lock' <<< "$PLAN_PROMPT"; then
   ok "E8. and the refusal still reached the retrying worker's prompt"
 else
   bad "E8. the non-final refusal never reached a retry prompt"
+fi
+if python3 - "$r8/.git/lcars/missions/test-001" "$LOCK_REFUSAL" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is True, state
+assert state["stage"] == "plan", state
+assert "fold" in state["pendingQuestion"].lower(), state
+pending = json.loads((mission / "pending.json").read_text())
+assert pending["stage"] == "plan", pending
+for line in sys.argv[2].splitlines():
+    assert line in pending["questions"], (line, pending)
+PY
+then
+  ok "E10. the real retry loop leaves a visible Plan gate with the complete cure"
+else
+  bad "E10. the real retry loop left a dead Mission"
+fi
+RESPOND="$REPO_ROOT/skills/lcars-respond/respond.sh"
+if ( cd "$r7" && LCARS_RESPOND_RESUME=0 LCARS_GH_BIN=true \
+    bash "$RESPOND" answer --mission test-001 \
+      --answer 'Fold t-002 into t-005, keeping every golden test.' >/dev/null 2>&1 ) \
+   && python3 - "$r7/.git/lcars/missions/test-001" <<'PY'
+import json, pathlib, sys
+mission = pathlib.Path(sys.argv[1])
+state = json.loads((mission / "state.json").read_text())
+assert state.get("awaitingHuman") is not True, state
+assert not state.get("pendingQuestion"), state
+assert state["stage"] == "plan", state
+assert "Fold t-002 into t-005" in (mission / "answers.json").read_text()
+PY
+then
+  ok "E11. the existing answer command records the fold and clears the Plan gate"
+else
+  bad "E11. the existing answer command could not clear the regression-lock gate"
 fi
 
 # ==========================================================================
@@ -543,10 +596,9 @@ ff_reason() { # flip-flop.json
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reason"])' "$1" 2>/dev/null
 }
 
-# The pre-S313 green-parent rejection sentence, verbatim. The ESCAPE is added
-# AROUND the recorded reason, never inside it: tests/proof-gates.test.sh pins
-# this string byte for byte (C5b) and that pin must keep holding.
-LEGACY_GREEN_PARENT_REASON="the ticket's tests PASS on the PARENT commit — red-on-parent is not proven (a test that asserts pre-existing behavior is not proof of work)"
+# The known parent-green failure, including the gate's outcome prefix.
+# The fold cure is printed alongside it, not substituted for the measured fact.
+LEGACY_GREEN_PARENT_REASON="FAILURE — the ticket's tests PASS on the PARENT commit — red-on-parent is not proven (a test that asserts pre-existing behavior is not proof of work)"
 
 # --- the GOLDEN corpus + the behaviour test it rides along with -------------
 write_golden() { # repo — a CHARACTERISATION test: true on the parent already
@@ -626,7 +678,7 @@ else
 fi
 ffj="$(TD "$lockrepo")/flip-flop.json"
 [ "$(ff_reason "$ffj")" = "$LEGACY_GREEN_PARENT_REASON" ] \
-  && ok "C4. the RECORDED reason is still byte-identical to pre-S313" \
+  && ok "C4. the RECORDED reason names the known parent-green FAILURE" \
   || bad "C4. the recorded reason drifted: $(ff_reason "$ffj")"
 
 # The other half of the vice: the result-v2 refusal.

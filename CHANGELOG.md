@@ -4,6 +4,204 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## Unreleased
+
+Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
+`VERSION` is bumped and this heading is dated when the round lands.
+
+### S416: the top ECH has an independent, bounded recovery ladder
+
+- `ech supervise start/status/stop` observes top-ECH silence and lack of
+  recorded progress independently of delegate beats, and remains awake at gates.
+- Only repaired missing-executable seat blocks, observed engine/model mismatches
+  and typed repaired parks are recoverable. Park release calls `release-ticket`;
+  no recovery changes a verdict, plan or gate permission.
+- Each cause gets one durable attempt per rung and target per work order.
+  Unknown causes, exhausted attempts and LCARS errors escalate once. Intents,
+  results and observations append to the ledger and appear on the board and standup.
+
+### S401: the stall alarm can actually speak
+
+- The stalled-notifier no longer dies on its own bookkeeping. A short signature
+  tuple raised `IndexError` before any notification was sent, so the one alarm
+  that exists to say "nothing is moving" was itself silent.
+- Both signature producers now emit the same arity, and delivery keeps its
+  timeout and process-group kill.
+
+### S402: the standup arrives on a clock the ECH cannot forget
+
+- A standup cadence is read from the work order and ticked by a clock, instead
+  of depending on the orchestrator remembering to publish.
+
+### S403: the standup reads like a ship's log, and fits a phone
+
+- Narrative standup copy, verified in a real browser at phone width.
+
+### S404: the first hologram cannot build, and that is a refusal
+
+- The main ECH refuses to implement work itself and spawns a delegate. The depth
+  cap is stated where a delegate reads it, not only where it is enforced.
+
+### S405: the recorded worker split drives spawns
+
+- One role resolver enforces saved brief and run worker declarations before
+  model translation and again at the adapter. Explicit worker-bin overrides
+  survive; contradictory uniform defaults and incomplete orchestrator-only
+  tables refuse without spawning. Mixed splits require explicit role routing.
+- Every spawn records its CLI engine beside argv and in a repository ledger
+  before execution. ECH status and standup publication expose declared versus
+  observed engines without changing standup collection or figures.
+
+### S406: a logged bug rides in its parent, and no bug rides for free
+
+- A logged bug attaches to the ROOT of its chain and verifies with its parent,
+  so one root gets one human gate. A failing bug at any depth refuses the root's
+  approval and names the obligation. The walk is bounded: cycle set, 64-Mission
+  cap, id validator.
+- `resolve-logs.sh` is reused rather than reimplemented, and backfill is an
+  explicit idempotent verb that refuses landed parents without mutating state.
+- The fold predicate asks whether the parent has LANDED, not whether a PR is
+  open, because a landed parent has no PR to ride.
+
+### S407: a loop that cannot progress escalates instead of spinning
+
+- Repeated no-progress rounds are detected and escalated rather than retried.
+
+### S408: the ECH lands what the captain already approved
+
+- The ECH acts as the captain's stand-in with the permission he actually gave,
+  and an identity cannot be forged.
+
+### S409: the gate hands over what it reads, and counts from disk
+
+- A reviewer reads the artifact before ruling, and counts come from disk rather
+  than from narration. `lcars replan` is named honestly as not existing.
+
+### S411: a ticket at its ceiling parks, and the wave proceeds
+
+- Work orders must declare `ceiling_policy` beside `merge_policy`; no permission
+  is defaulted and none is inherited from another order.
+- `park` drops a capped ticket from its wave so its siblings proceed, records
+  policy, ticket, attempt and reason for the board and standup, and leaves the
+  ticket OWNED — not delivered, and still blocking later waves and Verify.
+- `ask` preserves today's human gate, now with an audit record of why.
+- `replan` is refused at validation, naming why: no per-ticket re-plan command
+  exists. The field is ready for it the day one is built.
+
+### S412: bounded triage, not a green-suite claim
+
+- Proof legs retain the measured workspace graph before checking implementation
+  scope, instead of bouncing valid work on an unassigned local variable.
+- Rejected Missions with missing or unreadable branches name the recorded tip
+  and recovery command before verification worktree setup can obscure the cause.
+- ECH status keeps rendering its board after reporting a malformed legacy work
+  order, rather than crashing while reading optional engine declarations.
+- Refresh the intact-image fixture and post-commit evidence wording to their
+  existing contracts; the unmeasured and unresolved suites remain unclaimed.
+
+### S414: a recorded ticket split cannot edit past a proof gate
+
+- `correct-ticket` splits one unstarted Implement ticket, preserving delivery
+  scope, all original tests, dependency barriers, other tickets' exact JSON
+  bytes, and all delivered proof artifacts. Delivered/committed or attempted
+  tickets, scope edits, silent/delegated edits and dirty/in-flight work refuse.
+- Corrections share the complete fresh-plan validation contract, including
+  S413 coverage, and record author, time, reason and before/after in the
+  decision ledger, board activity and standup. Exact artifact archives and an
+  incomplete-transaction interlock guard interrupted publication.
+- `ceiling_policy: replan` still refuses: attempted tickets need a separate
+  cause-preserving recovery contract, not a reset through this unstarted-only
+  split.
+
+### S415: the captain can explicitly migrate orphaned work-order bindings
+
+- `lcars-ech migrate-bindings --field ceiling_policy` previews the declared
+  value and every existing scoped binding it would change. Applying requires
+  `--apply --by "<operator>"`; driving and repair never migrate implicitly.
+- Only an absent field on an otherwise identical live grant may be filled.
+  Different ids, other grant drift, existing choices and undeclared permissions
+  refuse before any binding is changed.
+- The append-only decision ledger retains attributed, timestamped old/new
+  migration intent. Atomic binding writes can resume after an I/O interruption
+  without duplicating that record; a completed rerun is a byte-identical no-op.
+
+## 2026.12.9 — 2026-12-18
+
+**The ECH stops interrupting you, and the standup is worth reading.**
+
+The run that measured it: a delegate handed the product's own brief and nothing
+else ran three and a half hours on real work and asked for a human **zero
+times**. The week before, it was reaching for one roughly every forty minutes.
+The difference is that the rule finally lives in the product.
+
+- **The escalation bar is in the brief every delegate reads.** `DELEGATION.md`
+  always said "a delegate that escalates every stumble is worth nothing over
+  T0" — as a parenthetical with no operational form, which is why it never
+  bound. It now says what a delegate grinds, the only three things that go up,
+  and the four facts a `BLOCKED:` beat must carry. The orchestrator's half is in
+  `ORCHESTRATION.md`: a hand-back missing any of them is sent back, not answered.
+- **`lcars-ech own`** re-assigns a filed bug to an open seat. Closing a seat used
+  to orphan every bug it had ever filed, permanently, with no verb able to
+  re-claim them — a finished chunk could not be landed through nobody's fault.
+- **A retired passenger no longer blocks a merge.** `retire` archived the Mission
+  and left its id on the parent, so the coverage check crashed on a path that was
+  no longer there and the parent could never be approved again.
+- **The standup renders when a record contains money.** It went through
+  `string.Template`, where `$` before a digit is an invalid placeholder — so a
+  money app was exactly the project whose standup could not render. 58 of 518
+  snapshots were dying on it.
+- **A standup you cannot publish is queued, not lost.** `status` and the
+  heartbeat now say how many are waiting, and `lcars-ech publish-queue` drains
+  them and records the URL back. The heartbeat also stopped exiting 1 on every
+  tick.
+- **The Ship's log is readable.** 8,630 repeated rows became 2. It opens with
+  what is waiting on **you**, kept separate from the landings waiting on the
+  **ECH**, then the work breakdown and real progress — no more "44 of 44 · 100%"
+  on an unfinished unit.
+- **The rule that keeps workers out of your checkout can no longer be deleted
+  quietly.** It was added in November and nothing ever proved it still refused;
+  the suite would have gone green with it removed. Seven controls now fail the
+  moment it is gone. Finding that also turned up two places where the tests had
+  not caught up with the product: opening a job now needs an explicit permission
+  record and a running clock, exactly as intended.
+- **The docs say how to use all of it**: `lcars brief` → `lcars-ech` for long
+  work, the autonomy levels (merge as it goes, or wait for you), the standup's
+  cadence and destinations, and that you can still drive every Stage by hand.
+
+Six new scoped suites, each written failing-first with controls that must fail.
+Every change was checked by an independent pass before it landed, and those
+passes found real defects each time — including three introduced by a fix round.
+
+**Ledgered, not fixed:** a malformed template placeholder is dropped silently in
+11 of 19 positions; a corrupt publish queue disguises a genuine programming error
+as "queue unreadable"; and a live check can still write its evidence into another
+Mission's directory, which blocks every standup in the repository until it is
+re-run.
+
+## 2026.12.8 — 2026-12-05
+
+### S394: an abandoned drive resumes, or its stall reaches the captain
+
+- Health is derived separately from Stage, using the response writer's
+  authoritative human-wait flag, live driver/stage owners and expiring progress
+  evidence. Stale pending questions no longer count as a human wait.
+- Auto-drives start a single-instance recovery supervisor. The writable local
+  viewscreen also discovers previously abandoned dispatched Missions.
+  Ownerless work resumes automatically; live owners, genuine human gates,
+  pauses, stand-down markers and Verify/Done are protected.
+- A durable three-attempt budget backs off exponentially without treating
+  launches or heartbeats as progress. Exhausted retries and unknown health
+  notify through the existing hook, deduplicated per unchanged stall.
+- Default controls kill a real drive mid-Implement with an answer already
+  recorded, prove automatic completion to Verify, exercise recovery over HTTP,
+  and mutation-test both the health answer and recovery policy.
+- All-dead recovery also gets an opportunistic tick on later ordinary routing,
+  inbox lists and status snapshots, sharing the same persisted budget. Status
+  and passive viewscreen cards visibly identify stalled / unsupervised work.
+  The self-contained suite has 16 behavioral controls and two mutation methods
+  (the original suite had 14 controls, not 16); all 15 original policy mutations
+  remain, plus a trigger-budget bypass killed by repeated ordinary verbs.
+
 ## 2026.12.7 — 2026-12-05
 
 ### The factory writes its own progress report

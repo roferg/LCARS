@@ -19,6 +19,7 @@
 # PURE: extracts the helpers with sed and drives them with a fixture repo. A fake
 # testCommand that is dead at the root ($TEST_CMD_ENV) + package.json fixtures. No
 # real runner, no tokens.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +29,7 @@ pass=0; fail=0
 ok()  { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 
-LIB="$(mktemp)"; TMP="$(mktemp -d)"; trap 'rm -rf "$LIB" "$TMP"' EXIT
+test_temp_file LIB; test_temp_dir TMP; trap 'rm -f "$LIB"; test_cleanup "$TMP"' EXIT
 for fn in rg_signature resolve_test_cmd red_gate_env_failure runner_preflight_env_failure repo_tests_elsewhere package_of_relpath; do
   sed -n "/^$fn() {/,/^}/p" "$RUN_SH" >>"$LIB"
 done

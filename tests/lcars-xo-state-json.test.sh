@@ -8,14 +8,15 @@
 # The oracle is a real JSON parser (python3), never a grep.
 #
 # Usage: bash tests/lcars-xo-state-json.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$REPO_ROOT/skills/lcars-xo/xo.sh"
 STATE_LIB="$REPO_ROOT/skills/lcars-init/lcars-state.sh"
 MID="lcars-20260530-001"
 pass=0; fail=0
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS=
 export LCARS_VERSION_STAMP="$TMPROOT/stamp"
 # NOTHING here may reach a model or GitHub: fake both engines and gh.

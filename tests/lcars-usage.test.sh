@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Product-path ports of .daywatch/reference/usage.test.sh, groups 1, 2, 6-10,
 # 19, 25-26, 32-34 and 36-37. No network, Keychain or worker calls.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -12,8 +13,8 @@ case "$SELECT" in
   *) printf 'unknown usage test case: %s\n' "$SELECT" >&2; exit 64 ;;
 esac
 export TZ="America/Los_Angeles"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 export HOME="$TMPROOT/home"
 mkdir -p "$HOME"
 NOW=1789156800

@@ -25,6 +25,22 @@ and figure out which Mission they belong to. The bundled `log.sh` does the
 mechanical half (mint ids, write artifacts, open issues, link) so it stays
 testable.
 
+**Verify routing is automatic.** A new bug against an unlanded parent rides that
+parent's single Verify gate; its grounding and own fix-proof obligations do not
+change. A recorded PR must be confirmed OPEN. A parent already Done, or a
+recorded PR that is merged, closed or unconfirmed, gives the bug an independent
+Mission, branch, PR and gate. The parent gate lists its passengers and each
+status; approve the parent once, or send one bug back without resetting siblings.
+Existing bugs are never migrated implicitly: use the resolver's explicit
+`backfill --parent <id>` verb deliberately.
+
+When the named Mission is itself a passenger, filing follows `verifyWith` to
+the root and records the new bug in that root's `parentMission`/`verifyWith`
+family. This keeps the existing single approval and bulk fold authoritative.
+The walk rejects cycles, missing Missions and chains exceeding 64 Missions
+before filing anything. A landed root explicitly gives the new bug an
+independent Mission instead.
+
 Run `lcars init` first if `.git/lcars/` does not exist, and there must be at
 least one active parent Mission to link against.
 

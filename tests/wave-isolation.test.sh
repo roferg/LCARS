@@ -23,6 +23,7 @@
 # real billable workers). It stands up minimal LOCAL-ONLY missions (no
 # githubIssue → gh_relabel and sub-issue creation are no-ops) and drives the REAL
 # `run.sh schedule` subcommand. Runs in about a second, zero model calls.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,8 +31,8 @@ SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 RENDER_LIB="$REPO_ROOT/skills/lcars-status/render.sh"
 RESOLVE_LOGS="$REPO_ROOT/skills/lcars-resolve-logs/resolve-logs.sh"
 WEB_DIR="$REPO_ROOT/web"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }

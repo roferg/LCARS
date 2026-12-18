@@ -20,10 +20,39 @@ description: >-
 
 `lcars resolve-logs <parent>` is the **Mission Log resolver**. During a parent
 Mission's Verify, the captain logs bugs against it with `lcars log`; each becomes
-its own fast-tracked bug Mission linked to that parent. Left alone, each bug
-would later reach its **own** Verify gate and ping you separately — N scattered
-asks for one review session. `resolve-logs` collapses that: it drives every
-logged bug to its Verify gate and then asks you to re-verify them **once**.
+its own grounded bug Mission linked to that parent. **New logs ride an unlanded
+parent by default**: filing declares the passengers, and each child's Verify
+entry refreshes the parent's single gate. Calling this resolver is no longer
+required to obtain one gate. A landed parent (or a recorded PR not confirmed
+OPEN) leaves the new bug with an independent Mission, branch, PR and Verify.
+
+The parent gate names every passenger and its verification status. `lcars
+approve <parent>` remains the only merge path and ships verified passengers in
+the same act. Send just one back with `lcars feedback --mission <bug-id>
+--feedback "<correction>"`; the parent and siblings keep their stages.
+
+## Explicit backlog backfill
+
+```bash
+bash skills/lcars-resolve-logs/resolve-logs.sh backfill --parent <parent-id>
+# Optional: declare only one existing logged bug.
+bash skills/lcars-resolve-logs/resolve-logs.sh backfill --parent <parent-id> --bug <bug-id>
+```
+
+Backfill is deliberate, idempotent and metadata-only: it neither drives a worker
+nor declares an unverified fix green. It refuses landed/closed/unconfirmed
+recorded PRs before changing children. No existing backlog is migrated at startup,
+install, status or ordinary driver re-entry. Non-Verify child escalations remain
+visible and blocking; Verify-only child asks move to their parent's coverage.
+Both Missions record the decision and reason in their event ledgers, which the
+unchanged standup collector already reads.
+
+`attach` is the filing hook; `refresh` updates only declared passengers; `check`
+is read-only and refuses until every unfinished passenger has a live canonical
+chunk owner, its own scheduled ticket proofs passing, and any recorded fix
+commits present on the parent branch. None invokes an engine. A parent without
+a recorded PR can carry passengers before Verify without inventing an early
+human gate; the record explicitly says its PR is not recorded yet.
 
 This verb adds **no new stage logic**. It is pure orchestration over machinery
 that already exists:

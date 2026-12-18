@@ -19,6 +19,7 @@
 #
 # Usage: bash tests/lcars-verify-pr.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 # qgrep reads stdin ONLY when no FILE operand was given. Draining stdin first
 # is what keeps a piped `grep -q` from SIGPIPE-ing a still-writing producer and
@@ -45,7 +46,7 @@ PR_LIB="$REPO_ROOT/skills/lcars-approve/pr-lib.sh"
 HOST_ADAPTER="$REPO_ROOT/skills/lcars-run/host-adapter.sh"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-.}/lcars-verify-pr.XXXXXX")"; trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT "${TMPDIR:-.}/lcars-verify-pr.XXXXXX"; trap 'test_cleanup "$TMPROOT"' EXIT
 TMPROOT="$(cd "$TMPROOT" && pwd)"
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }

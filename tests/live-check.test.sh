@@ -28,6 +28,7 @@
 # (the suite passing against an absent file) cannot happen.
 #
 # Usage: bash tests/live-check.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,8 +61,8 @@ done
 # 2. the dual-form contract, item by item
 # ==========================================================================
 echo "-- 2. every item carries BOTH forms --"
-SCRATCH="$(mktemp -d)"
-trap 'rm -rf "$SCRATCH"' EXIT
+test_temp_dir SCRATCH
+trap 'test_cleanup "$SCRATCH"' EXIT
 CONTRACT="$SCRATCH/contract.py"
 cat >"$CONTRACT" <<'PY'
 import json, re, sys

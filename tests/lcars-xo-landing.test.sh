@@ -39,6 +39,7 @@
 #
 # Usage: bash tests/lcars-xo-landing.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,8 +53,8 @@ export JOURNEY_PY="$JOURNEY"
 ARCHIVE="$HOME/Projects/lcars-mission-archive/groutwork/.git/lcars/missions/lcars-20260926-001-72bf"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 # PURE SCRATCH, and it must be. Everything under here is written by THIS
 # file — `$RIG/fixture` from the heredocs below, every `$RIG/replay/*` from
 # a `cp -R` out of $ARCHIVE — so nothing is read out of it and there is no
@@ -254,7 +255,7 @@ sys.exit(0 if all(by[i]['status']=='met' for i in ('t-001-ac1','t-001-ac3','t-00
 # THE CONTROL IS PROVED ABLE TO FAIL. Same input, one field changed: j1's
 # recorded intent is rewritten to a screen it did NOT land on. If the control
 # above is vacuous this stays met.
-CTL="$RIG/replay/control"; rm -rf "$CTL"; cp -R "$R3" "$CTL"
+CTL="$RIG/replay/control"; test_cleanup "$CTL"; cp -R "$R3" "$CTL"
 $PY -c "
 import json
 p='$CTL/journey.json'

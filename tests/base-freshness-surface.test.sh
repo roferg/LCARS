@@ -31,6 +31,7 @@
 #
 # Usage: bash tests/base-freshness-surface.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,11 +42,11 @@ export LCARS_VERSION_CHECK=0
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
+test_temp_dir TMPROOT
 # LCARS_KEEP_TMP=1 keeps the fixtures and prints where they are. Several
 # behaviours here EXECUTE a printed `fix` against a real repo, and when one of
 # those fails the only useful evidence is the repo it failed in.
-trap '[ -n "${LCARS_KEEP_TMP:-}" ] || rm -rf "$TMPROOT"' EXIT
+trap '[ -n "${LCARS_KEEP_TMP:-}" ] || test_cleanup "$TMPROOT"' EXIT
 [ -n "${LCARS_KEEP_TMP:-}" ] && echo "TMPROOT=$TMPROOT"
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }

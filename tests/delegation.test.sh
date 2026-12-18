@@ -55,6 +55,7 @@
 # and asserts at the end that the shim log is empty.
 #
 # Usage: bash tests/delegation.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,9 +66,9 @@ EEH="${LCARS_EEH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/eeh.sh}"
 pass=0
 fail=0
 if [ -n "${LCARS_TEST_TMP_ROOT:-}" ]; then
-  TMPROOT="$(mktemp -d "$LCARS_TEST_TMP_ROOT/delegation.XXXXXX")"
+  test_temp_dir TMPROOT "$LCARS_TEST_TMP_ROOT/delegation.XXXXXX"
 else
-  TMPROOT="$(mktemp -d)"
+  test_temp_dir TMPROOT
 fi
 
 teardown() {
@@ -80,7 +81,7 @@ teardown() {
       kill -9 "$p" 2>/dev/null || true
     done
   done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 
@@ -760,13 +761,23 @@ printf '\n== 4. a tier that CONTRADICTS the estimate is ACCEPTED (free judgement
 
 R4="$(new_repo)"; ap_init "$R4"; new_mission "$R4" u-4 implement
 new_estimate "$R4" u-4 high high
+cp "$R4/.git/lcars/autopilot.json" "$TMPROOT/u-4.before.json"
 out="$(ech "$R4" tier u-4 --tier T0 --why "I have the whole thing in context; a hand-off would cost more than the work" 2>&1)"; rc=$?
-check "T0 against a high/high estimate is ACCEPTED, not refused" "[ $rc -eq 0 ]"
-check "the record shows the CHOICE" "[ \"\$(apj '$R4' units.u-4.tier)\" = T0 ]"
+check "main-ECH T0 against a high/high estimate is REFUSED, records nothing and names the route" \
+  "[ $rc -ne 0 ] && cmp -s '$R4/.git/lcars/autopilot.json' '$TMPROOT/u-4.before.json' && printf '%s' \"\$out\" | grep -Fq 'lcars-ech tier u-4 --tier T1 --why \"<reason>\"' && printf '%s' \"\$out\" | grep -Fq 'lcars-ech delegate u-4'"
+
+# A captured delegate hand-back is recorded by the main ECH, not by giving a
+# delegate access to `tier` or second-guessing its recorded T0 judgement.
+R4D="$(new_repo)"; ap_init "$R4D"
+ech "$R4D" record units.u-4d '{"tier":"T0","tierWhy":"delegate hand-back: a hand-off would cost more than the work","estimateShown":"reasoningCriticality=high, implCriticality=high"}' >/dev/null 2>&1
+delegate_record_rc=$?
+out="$(ech "$R4" tier u-4 --tier T1 --why "one owner is enough; an independent tester would cost more than the work" 2>&1)"; rc=$?
+check "the record shows the CHOICE" \
+  "[ $rc -eq 0 ] && [ $delegate_record_rc -eq 0 ] && [ \"\$(apj '$R4' units.u-4.tier)\" = T1 ] && [ \"\$(apj '$R4D' units.u-4d.tier)\" = T0 ]"
 check "the record shows the ESTIMATE it disagreed with" \
-  "printf '%s' \"\$(apj '$R4' units.u-4.estimateShown)\" | grep -q 'high'"
+  "[ \"\$(apj '$R4' units.u-4.estimateShown)\" = 'reasoningCriticality=high, implCriticality=high' ] && [ \"\$(apj '$R4D' units.u-4d.estimateShown)\" = 'reasoningCriticality=high, implCriticality=high' ]"
 check "the record keeps the reason for the disagreement" \
-  "printf '%s' \"\$(apj '$R4' units.u-4.tierWhy)\" | grep -q 'hand-off would cost more'"
+  "[ \"\$(apj '$R4' units.u-4.tierWhy)\" = 'one owner is enough; an independent tester would cost more than the work' ] && [ \"\$(apj '$R4D' units.u-4d.tierWhy)\" = 'delegate hand-back: a hand-off would cost more than the work' ]"
 # The output is free to SAY "never a floor" — that is the rule. What it must
 # never do is tell the seat the estimate constrains the choice.
 check "nothing in the output tells the seat to raise the tier to match the estimate" \
@@ -801,11 +812,11 @@ check "an UNTIERED unit is refused" "[ $rc -ne 0 ]"
 check "the refusal names the \`tier\` verb" "printf '%s' \"\$out\" | grep -q 'tier'"
 check "nothing was minted for an untiered unit" "[ ! -d '$R6/.git/lcars/delegates' ]"
 
-ech "$R6" tier u-6 --tier T0 --why "small; mine to do" >/dev/null 2>&1
+ech "$R6" record units.u-6 '{"tier":"T0","tierWhy":"historical delegate judgement"}' >/dev/null 2>&1
 out="$(ech "$R6" delegate u-6 2>&1)"; rc=$?
 check "a T0 unit is refused" "[ $rc -ne 0 ]"
-check "the refusal says T0 is yours to do" \
-  "printf '%s' \"\$out\" | grep -qi 'T0 is yours to do'"
+check "the refusal says T0 belongs to the delegate, not the first hologram" \
+  "printf '%s' \"\$out\" | grep -Fq 'T0 describes a delegate doing its handed work, not the first hologram picking up a unit' && printf '%s' \"\$out\" | grep -Fq 'lcars-ech tier u-6 --tier T1 --why \"<reason>\"'"
 check "nothing was minted for a T0 unit" "[ ! -d '$R6/.git/lcars/delegates' ]"
 check "no delegates record was created" "[ -z \"\$(apj '$R6' delegates)\" ]"
 
@@ -1259,13 +1270,15 @@ d = json.load(open(f))
 d["missions"] = {"M1": {"id": mid}}
 json.dump(d, open(f, "w"), indent=2)
 PY
-out="$(ech "$RD9E" tier M1 --tier T0 --why "I will do this one myself" 2>&1)"
+out="$(ech "$RD9E" tier M1 --tier T1 --why "one owner is enough despite the high/high estimate" 2>&1)"; rc=$?
 check "the estimate is found through the recorded unit→mission mapping" \
-  "printf '%s' \"\$(apj '$RD9E' units.M1.estimateShown)\" | grep -q 'reasoningCriticality=high'"
+  "[ $rc -eq 0 ] && printf '%s' \"\$(apj '$RD9E' units.M1.estimateShown)\" | grep -q 'reasoningCriticality=high'"
 check "and it is shown on stdout, which is the point of showing it" \
-  "printf '%s' \"\$out\" | grep -q 'reasoningCriticality=high'"
-check "the T0-against-high/high disagreement is still ACCEPTED" \
-  "[ \"\$(apj '$RD9E' units.M1.tier)\" = T0 ]"
+  "printf '%s' \"\$out\" | grep -q 'reasoningCriticality=high' && printf '%s' \"\$out\" | grep -q 'never a floor'"
+cp "$RD9E/.git/lcars/autopilot.json" "$TMPROOT/M1.before-t0.json"
+out="$(ech "$RD9E" tier M1 --tier T0 --why "I will do this one myself" 2>&1)"; rc=$?
+check "main-ECH T0-against-high/high disagreement is REFUSED, records nothing and names the route" \
+  "[ $rc -ne 0 ] && cmp -s '$RD9E/.git/lcars/autopilot.json' '$TMPROOT/M1.before-t0.json' && printf '%s' \"\$out\" | grep -Fq 'lcars-ech tier M1 --tier T1 --why \"<reason>\"' && printf '%s' \"\$out\" | grep -Fq 'lcars-ech delegate M1'"
 
 printf '\n== D1b. a UNIT is a MILESTONE label, and the mission is RESOLVED ==\n'
 
@@ -4721,8 +4734,40 @@ reason = 'a beat without a step proves you are alive, not that you are getting a
 assert s.count(reason) == 1 and reason in section
 assert 'LCARS_ECH_STEP_STALL_BEATS' in section and '--step K/N' in section
 PY"
+  # Keep this legacy ID: S416 changes supervision discovery, not the motion
+  # rule. Every line outside that named surface remains locked to the baseline.
   check "S354/10 ORCHESTRATION.md and HCM are UNTOUCHED" \
-    "git -C '$REPO_ROOT' diff --exit-code HEAD -- skills/lcars-eeh/ORCHESTRATION.md skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md"
+    "python3 - '$REPO_ROOT' <<'PY'
+from pathlib import Path
+import subprocess, sys
+root = Path(sys.argv[1])
+def baseline(path):
+    return subprocess.check_output(['git', '-C', str(root), 'show', '1d00924:' + path], text=True)
+path = 'skills/lcars-eeh/ORCHESTRATION.md'
+pointer = '''**Top-ECH supervision and recovery ladder — wrong engine, repaired cause,
+human gates:** read \`lcars-eeh docs ech-supervise\` before starting a run.
+The independent top-ECH observer is distinct from the Mission watcher and
+never crosses a human gate or changes a verdict.
+
+'''
+current = (root / path).read_text()
+assert current.count(pointer) == 1
+assert current.replace(pointer, '') == baseline(path)
+path = 'skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md'
+old, current = baseline(path), (root / path).read_text()
+def outside(text, heading):
+    before, rest = text.split(heading, 1)
+    section, after = rest.split('\n---\n', 1)
+    cron = '''Why a crontab line and not the host harness's own cron tool: LCARS ships to
+people who are not inside Claude Code, so a harness-only tool cannot be this
+mode's heartbeat — on their machine it does not exist. A crontab line is on
+every POSIX box, it outlives the session, and the captain can read and delete it
+himself. Remove it when the run ends.'''
+    return [line for line in (before + after).replace(cron, '').splitlines()
+            if line.strip() and line != '---']
+assert outside(old, '### The top ECH also needs an independent observer') == outside(
+    current, '## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates')
+PY"
 fi
 
 if s354_case 11; then

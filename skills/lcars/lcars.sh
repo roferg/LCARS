@@ -43,6 +43,8 @@ LCARS_COMMON_LIB="${LCARS_COMMON_LIB:-$SKILL_DIR/../lcars-init/lcars-common.sh}"
 
 die() { printf 'lcars: %s\n' "$1" >&2; exit 1; }
 
+bash "$SKILL_DIR/../lcars-run/opportunistic.sh" || true
+
 # --- explicit verbs: thin delegators to a script already built -------------
 # These come BEFORE the smart-default routing so a verb is never mistaken for a
 # mission selector. Each one owns its own arg parsing.
@@ -188,6 +190,14 @@ if [ "$drivable" -gt 0 ]; then
        # S232 — one driver per mission. Consulted BEFORE anything is announced,
        # so the captain is never told a run is starting that is really a no-op.
        refuse_second_drive "$mid"
+       # The opportunistic tick already owns abandoned automatic work. Bare
+       # routing must not bypass its budget with an additional direct drive.
+       # An explicit selector above remains the captain's deliberate re-drive.
+       if [ -f "$MISSIONS_DIR/$mid/recovery.json" ]; then
+         printf 'Recovery for %s uses the persisted retry budget; inspect `lcars status` for health.\n' "$mid"
+         echo "ROUTE: recovery $mid"
+         exit 0
+       fi
        st="$(json_str "$MISSIONS_DIR/$mid/state.json" stage)"
        printf 'Driving %s%s.\n' "$mid" "${st:+ from $st}"
        echo "ROUTE: drive $mid"

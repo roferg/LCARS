@@ -24,6 +24,7 @@
 #
 # Usage: bash tests/lcars-launch.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,14 +33,14 @@ ADAPTER="$REPO_ROOT/skills/lcars-run/worker-adapter.sh"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-.}/lcars-launch.XXXXXX")"
+test_temp_dir TMPROOT "${TMPDIR:-.}/lcars-launch.XXXXXX"
 TMPROOT="$(cd "$TMPROOT" && pwd -P)"
 # The CANONICAL form of $TMPROOT (macOS mktemp hands back /var/... which is a
 # symlink to /private/var/...). launch.sh canonicalizes every path it builds with
 # `pwd -P`, and `git worktree list` reports realpaths, so every expectation in
 # this suite must be built from the canonical root or exact-string matches fail.
 TMPROOT_P="$(cd "$TMPROOT" && pwd -P)"
-trap 'stop_all; rm -rf "$TMPROOT"' EXIT
+trap 'stop_all; test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }

@@ -15,6 +15,7 @@
 #
 # Usage: bash tests/worker-adapter.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,8 +23,10 @@ ADAPTER="${LCARS_WORKER_ADAPTER:-$REPO_ROOT/skills/lcars-run/worker-adapter.sh}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+mkdir -p .s399/tmp
+test_temp_dir TMPROOT .s399/tmp/adapter.XXXXXX
+TMPROOT="$(cd "$TMPROOT" && pwd)"
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
@@ -62,7 +65,10 @@ Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
 --dangerously-skip-permissions'
-check "1. argv claude repo-read → exact 8 lines in order" \
+EXPECT_1="$EXPECT_1
+--settings
+$d1/.load-policy/settings.json"
+check "1. argv claude repo-read → exact 10 lines in order" \
   "[ \"\$A1\" = \"\$EXPECT_1\" ]"
 
 # --- 2. each role yields TODAY's Claude tool list (regression lock) ------------
@@ -77,8 +83,8 @@ check "2d. default       → Read (the old \`*\` case)" \
   "[ \"\$(tool_line default)\" = 'Read' ]"
 
 # argv never emits the prompt — purely flags.
-check "2e. argv emits exactly 8 lines (no prompt)" \
-  "[ \"\$(bash \"$ADAPTER\" argv claude repo-read \"$d1\" | wc -l | tr -d ' ')\" = '8' ]"
+check "2e. argv emits exactly 10 lines (no prompt)" \
+  "[ \"\$(bash \"$ADAPTER\" argv claude repo-read \"$d1\" | wc -l | tr -d ' ')\" = '10' ]"
 
 # --- 3. spawn runs the (stubbed) claude with -p <prompt> + flags, captures -----
 d3="$(mktemp -d "$TMPROOT/d.XXXX")"
@@ -87,15 +93,23 @@ export CLAUDE_ARGV="$d3/argv.log" CLAUDE_ENV="$d3/env.log"
 LCARS_WORKER_BIN="$d3/claude" bash "$ADAPTER" spawn claude repo-read "$d3/out" "THE PROMPT BODY"
 # Byte-for-byte the call: -p <prompt> --allowedTools <list> --output-format text
 # --dangerously-skip-permissions (headless auto-approve; see adapter claude case).
-EXPECT_ARGV='-p
-THE PROMPT BODY
+EXPECT_PROMPT='THE PROMPT BODY
+
+NO-SYNTHETIC-LOAD RULE: never manufacture CPU load to reproduce a flake.
+No spinners, stress generators, or empty unbounded busy loops. Run the real
+failing test instead. Genuinely CPU-heavy test suites and builds are allowed.
+This command-time mistake fence is not isolation against a determined worker.'
+EXPECT_ARGV="-p
+$EXPECT_PROMPT
 --allowedTools
 Read,Grep,Glob,Write
 --disallowedTools
 Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
---dangerously-skip-permissions'
+--dangerously-skip-permissions
+--settings
+$d3/out/.load-policy/settings.json"
 check "3a. spawn argv = -p <prompt> --allowedTools <list> --output-format text --dangerously-skip-permissions" \
   "[ \"\$(cat \"$d3/argv.log\")\" = \"\$EXPECT_ARGV\" ]"
 check "3b. spawn sets LCARS_WORKER_ROLE + LCARS_WORK_OUT" \
@@ -244,6 +258,8 @@ view,rg,glob,create
 --no-ask-user
 --disable-builtin-mcps
 --no-custom-instructions
+--plugin-dir
+$d1/.load-policy
 --add-dir
 $d1"
 check "C5. argv copilot repo-read → exact lines in order (byte-for-byte lock)" \
@@ -260,8 +276,8 @@ make_copilot_stub "$dc7/copilot"
 export COPILOT_ARGV="$dc7/argv.log" COPILOT_ENV="$dc7/env.log"
 LCARS_WORKER_MODEL= LCARS_WORKER_BIN="$dc7/copilot" \
   bash "$ADAPTER" spawn copilot repo-read "$dc7/out" "THE PROMPT BODY"
-EXPECT_C7='-p
-THE PROMPT BODY
+EXPECT_C7="-p
+$EXPECT_PROMPT
 -s
 --available-tools
 view,rg,glob,create
@@ -269,8 +285,10 @@ view,rg,glob,create
 --no-ask-user
 --disable-builtin-mcps
 --no-custom-instructions
+--plugin-dir
+$dc7/out/.load-policy
 --add-dir
-'"$dc7/out"
+$dc7/out"
 check "C7a. spawn copilot argv = -p <prompt> then the role flags (order-locked)" \
   "[ \"\$(cat \"$dc7/argv.log\")\" = \"\$EXPECT_C7\" ]"
 check "C7b. spawn copilot sets LCARS_WORKER_ROLE + LCARS_WORK_OUT" \
@@ -332,6 +350,9 @@ NotebookEdit
 --output-format
 text
 --dangerously-skip-permissions'
+EXPECT_I2="$EXPECT_I2
+--settings
+$dI/.load-policy/settings.json"
 check "I2. claude argv UNCHANGED with input dirs (no per-path flags, no regression)" \
   "[ \"\$AI2\" = \"\$EXPECT_I2\" ]"
 
@@ -347,19 +368,139 @@ AI3j="$(LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS= bash "$ADAPTER" argv claude
 check "I3c. claude argv with NO input dirs = the session-18 argv (unchanged)" \
   "[ \"\$AI3j\" = \"\$EXPECT_1\" ]"
 
+# ----------------------------------------------------------------------------
+# THE WORKER-WORKTREE FENCE (S399) — fixture support, added S423.
+#
+# adapter_spawn refuses to hire a `repo-write` / `number-one-live` worker unless
+# the CALLER'S CWD is a linked Git worktree carrying a factory ownership receipt
+# (skills/lcars-run/worktree-owner.py). It is the thing that keeps factory
+# workers out of the captain's checkout, so a spawn test of those roles has to
+# STAND one up rather than route around the fence.
+#
+# worktree-owner.py `check <path>` resolves the target's `--git-common-dir` AND
+# the CALLER's (`git -C . rev-parse --git-common-dir`) and demands they match —
+# which is why the invocation cwd matters, not just the path argument. A target
+# it accepts needs ALL of: a linked worktree whose `gitdir` file resolves to
+# <root>/.git, the path given being the worktree ROOT, an lcars-owner.json in the
+# admin dir whose root/admin/common match exactly with a known `kind` and a
+# non-empty `owner`, and (for every kind but landing/reconcile) a DETACHED HEAD.
+#
+# These fixtures build that on a THROWAWAY repo, never on the repo under test,
+# so this repo's `git worktree list` is identical before and after the suite.
+# temp_guard.py deliberately RETAINS any Git fixture it finds under a temp root,
+# so the suite tears its own repos down itself, before test_cleanup runs.
+OWNER="$(dirname "$ADAPTER")/worktree-owner.py"
+# The registry is a FILE, not an array: these helpers echo their worktree root,
+# so callers reach them through `$( … )` — a subshell, where an array append
+# would be thrown away and the fixture would survive the suite.
+OWNED_BASES="$TMPROOT/.owned-bases"
+: >"$OWNED_BASES"
+
+# A throwaway PRIMARY checkout with one commit, at <base>/prim.
+make_scratch_repo() { # base
+  mkdir -p "$1/prim"
+  printf '%s\n' "$1" >>"$OWNED_BASES"
+  git -C "$1/prim" init -q . >/dev/null 2>&1
+  git -C "$1/prim" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+}
+
+# …plus a DETACHED LINKED worktree of it at <base>/wt. Echoes the worktree root.
+make_linked_worktree() { # base
+  make_scratch_repo "$1"
+  git -C "$1/prim" worktree add -q --detach "$1/wt" HEAD
+  printf '%s\n' "$1/wt"
+}
+
+# …plus the factory ownership receipt the fence demands. Echoes the root, which
+# is the cwd a repo-write spawn must be invoked from.
+make_owned_worktree() { # base [kind] [owner]
+  local root
+  root="$(make_linked_worktree "$1")" || return 1
+  ( cd "$1/prim" && python3 "$OWNER" record "$root" "${2:-ticket}" "${3:-s423-suite}" ) \
+    >/dev/null || return 1
+  printf '%s\n' "$root"
+}
+
+# Remove every worktree + throwaway repo the suite registered, so TMPROOT is
+# repo-free by the time temp_guard.py sees it (it refuses, and keeps, repos).
+owned_worktrees_cleanup() {
+  local base
+  [ -f "$OWNED_BASES" ] || return 0
+  while IFS= read -r base; do
+    [ -n "$base" ] || continue
+    case "$base" in "$TMPROOT"/*) ;; *) continue ;; esac   # never outside TMPROOT
+    [ -d "$base/wt" ] && git -C "$base/prim" worktree remove --force "$base/wt" >/dev/null 2>&1
+    rm -rf "$base"
+  done <"$OWNED_BASES"
+  : >"$OWNED_BASES"
+}
+trap 'owned_worktrees_cleanup; test_cleanup "$TMPROOT"' EXIT
+
 # --- I4. spawn threads the input dirs end-to-end (copilot Implement path) -------
+# S423 — run from inside a factory-owned worktree so the S399 fence lets the hire
+# through. A subshell carries the cd, so the suite's own cwd never moves, and
+# every path asserted on stays ABSOLUTE (TMPROOT is realpath'd above).
 dI4="$(mktemp -d "$TMPROOT/d.XXXX")"
 make_copilot_stub "$dI4/copilot"
 export COPILOT_ARGV="$dI4/argv.log" COPILOT_ENV="$dI4/env.log"
-LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS="$IN1
+WT_I4="$(make_owned_worktree "$dI4/fence")"
+( cd "$WT_I4" && LCARS_WORKER_MODEL= LCARS_WORKER_INPUT_DIRS="$IN1
 $IN2" LCARS_WORKER_BIN="$dI4/copilot" \
-  bash "$ADAPTER" spawn copilot repo-write "$dI4/out" "THE PROMPT BODY"
+  bash "$ADAPTER" spawn copilot repo-write "$dI4/out" "THE PROMPT BODY" )
 check "I4a. spawn copilot grants the scratch outdir --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$dI4/out\")\" ]"
 check "I4b. spawn copilot grants input dir 1 --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$IN1\")\" ]"
 check "I4c. spawn copilot grants input dir 2 --add-dir" \
   "[ -n \"\$(add_dirs <\"$dI4/argv.log\" | grep -xF \"$IN2\")\" ]"
+
+# --- I4-control. the fence still REFUSES (S423) --------------------------------
+# I4a–c now prove a repo-write spawn SUCCEEDS from an owned worktree. On their
+# own that is only half the fence: delete adapter_spawn's worktree case entirely
+# and I4a–c stay green, because an unfenced spawn succeeds from anywhere. These
+# three controls are the other half — each hires the SAME worker from a cwd the
+# fence MUST reject, and asserts a non-zero exit with the fence's own refusal on
+# stderr. They are the fence, not a description of one.
+dF="$(mktemp -d "$TMPROOT/fence.XXXX")"
+make_copilot_stub "$dF/copilot"
+
+# Spawn repo-write with cwd=$1 and outdir=$2; print the spawn's STDERR, and exit
+# with the spawn's own status (stdout is dropped so only the refusal is read).
+fence_spawn() { # cwd outdir
+  ( cd "$1" && COPILOT_ARGV="$dF/argv.log" COPILOT_ENV="$dF/env.log" \
+      LCARS_WORKER_MODEL= LCARS_WORKER_BIN="$dF/copilot" \
+      bash "$ADAPTER" spawn copilot repo-write "$2" "THE PROMPT BODY" 2>&1 >/dev/null )
+}
+
+# (a) a PRIMARY checkout — the captain's own tree shape.
+make_scratch_repo "$dF/primary"
+FC_A="$(fence_spawn "$dF/primary/prim" "$dF/out-a")"; FC_A_RC=$?
+check "I4-control-a. the fence still refuses a repo-write spawn from a PRIMARY checkout" \
+  "[ \"\$FC_A_RC\" -ne 0 ]"
+check "I4-control-a2. …saying so on stderr (the primary-checkout refusal)" \
+  "printf '%s' \"\$FC_A\" | grep -q 'REFUSING to hire in the primary checkout'"
+
+# (b) a linked worktree with NO ownership receipt — a bare `git worktree add`.
+WT_B="$(make_linked_worktree "$dF/unowned")"
+FC_B="$(fence_spawn "$WT_B" "$dF/out-b")"; FC_B_RC=$?
+check "I4-control-b. the fence still refuses a linked worktree with NO ownership receipt" \
+  "[ \"\$FC_B_RC\" -ne 0 ]"
+check "I4-control-b2. …saying so on stderr (a linked checkout alone is not ownership)" \
+  "printf '%s' \"\$FC_B\" | grep -q 'a linked checkout alone is not factory ownership'"
+
+# (c) an OWNED worktree whose receipt no longer matches its Git registration —
+# re-attached to a branch, so the detached-HEAD term of the receipt is broken.
+WT_C="$(make_owned_worktree "$dF/mismatch")"
+git -C "$WT_C" checkout -q -b s423-reattached
+FC_C="$(fence_spawn "$WT_C" "$dF/out-c")"; FC_C_RC=$?
+check "I4-control-c. the fence still refuses an owned worktree whose receipt NO LONGER MATCHES" \
+  "[ \"\$FC_C_RC\" -ne 0 ]"
+check "I4-control-c2. …saying so on stderr (a worker worktree must remain detached)" \
+  "printf '%s' \"\$FC_C\" | grep -q 'worker-worktree rule' && printf '%s' \"\$FC_C\" | grep -q 'must remain detached'"
+
+# All three must refuse BEFORE anything is hired: no argv recorded, no outdir.
+check "I4-control-d. …and in none of the three did the worker binary run at all" \
+  "[ ! -e \"$dF/argv.log\" ] && [ ! -d \"$dF/out-a\" ] && [ ! -d \"$dF/out-b\" ] && [ ! -d \"$dF/out-c\" ]"
 
 # ============================================================================
 # LAUNCH role (session 108, RE-POSTURED at S168) — the `lcars launch`
@@ -425,7 +566,10 @@ Edit,Bash,NotebookEdit,WebSearch,WebFetch
 --output-format
 text
 --dangerously-skip-permissions'
-check "N1. argv claude number-one → the exact 8 read+author lines, in order" \
+EXPECT_NO_CLAUDE="$EXPECT_NO_CLAUDE
+--settings
+$nd/.load-policy/settings.json"
+check "N1. argv claude number-one → the exact 10 read+author lines, in order" \
   "[ \"\$NO_CLAUDE\" = \"\$EXPECT_NO_CLAUDE\" ]"
 check "N2. claude number-one tool list has NO Bash and NO Edit" \
   "[ -z \"\$(tool_line number-one | tr ',' '\n' | grep -xE 'Bash|Edit')\" ]"

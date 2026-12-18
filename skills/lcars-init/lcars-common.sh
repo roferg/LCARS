@@ -4238,7 +4238,16 @@ lcars_test_readiness_status() {
     # This is NOT a check that the runner is genuine — that question is retired
     # by design (the captain at Verify is the proof). It only refuses to call a
     # string a command when no shell can read it as one.
-    if ! bash -n -c "$tc" >/dev/null 2>&1; then
+    local adapted_tc reporter runner
+    reporter="$(dirname "$(dirname "${BASH_SOURCE[0]}")")/lcars-run/failure-report.py"
+    runner="$(lcars_config_get "$config" testRunner)"
+    adapted_tc="$("${LCARS_PYTHON_BIN:-python3}" "$reporter" command \
+      "$runner" "$tc" ".lcars-readiness.json")" || {
+      LCARS_TESTREADY_STATUS="broken"
+      LCARS_TESTREADY_BROKEN_WHY="reporter command unavailable"
+      return 0
+    }
+    if ! bash -n -c "$adapted_tc" >/dev/null 2>&1; then
       LCARS_TESTREADY_STATUS="broken"
       LCARS_TESTREADY_BROKEN_WHY="unparseable"
       return 0

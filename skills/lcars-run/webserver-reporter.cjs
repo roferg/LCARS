@@ -19,6 +19,7 @@ if sys.argv[2] == "local":
 class WebServerReporter {
   constructor() {
     this.locks = [];
+    this.assertions = [];
   }
 
   version() { return 'v2'; }
@@ -69,6 +70,20 @@ class WebServerReporter {
     } catch (error) {
       this.environment(`webServer isolation could not be established: ${error.message}`);
     }
+  }
+
+  onStepEnd(test, result, step) {
+    if (step.category === 'expect' && step.error) {
+      this.assertions.push({
+        testId: test.id, retry: result.retry, message: step.error.message,
+      });
+    }
+  }
+
+  onEnd() {
+    const report = process.env.PLAYWRIGHT_JSON_OUTPUT_NAME;
+    if (report)
+      fs.writeFileSync(`${report}.assertions.json`, JSON.stringify(this.assertions));
   }
 
   onExit() {

@@ -51,6 +51,7 @@
 # pipe-writing child needs an ON-DISK completion marker. A `sleep` that
 # inherits the cage's stdout pipe keeps that pipe open, communicate() never
 # sees EOF, and you get a PHANTOM hang that is an artefact of the rig.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,8 +70,8 @@ ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 # run_pty SECS CMD... -> stdout is the cage's report; the FIRST line is
 #   "ELAPSED <n>s EXIT <code>"  or  "ELAPSED <n>s *** TIMED OUT — exceeded ...".

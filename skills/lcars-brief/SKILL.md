@@ -47,15 +47,24 @@ Honor answers already supplied in the request; do not ask them again.
 4. **Presence:** present or away? Recommend present for unresolved product
    decisions, away for a fully specified slice, explaining why. With this answer,
    confirm standup cadence: recommend remembered cadence, otherwise 2 hours
-   for a useful signal without constant interruption. The ECH runs
-   `lcars standup` on that cadence; every figure comes from the record,
-   never a report composed by hand. The separate heartbeat remains 30 minutes;
-   LCARS does not schedule standups.
+   for a useful signal without constant interruption. The run records that
+   figure, defaulting to 2 hours even when not asked. The existing repo
+   heartbeat renders and publishes `lcars standup --run` when due; every figure
+   still comes from the record, never a report composed by hand. A 30-minute
+   cadence uses the same tagged cron line at :17 and :47, not a second scheduler.
+   `lcars-ech heartbeat install` is required before starting the run. The ECH's
+   separate helper-liveness check remains every 30 minutes.
 5. **Working hours, only if missing:** ask hours **and timezone**, or an explicit
    no-working-hours answer. Recommend protecting the captain's working day by
    reducing machine load then; never invent their schedule.
-6. **Merge:** merge as work passes or open PRs and wait? Recommend the remembered
-   policy, otherwise wait for a first run because it preserves human review.
+6. **Merge:** merge as work passes or open PRs and wait? Recommend wait for a
+   first run because it preserves human review. Ask on every work order, never
+   from a remembered answer: permission is for **this work order only**.
+   Say plainly that a run can last days, so one yes can cover a week, but it ends
+   with this job and never follows the captain to another one. `merge` lets the
+   ECH answer in-work stage gates, approve and land green work, and send it back.
+   Money, making anything public, and a spec deviation an ADR cannot cover still
+   stop and ask.
 7. **Engines, explicitly:** which CLI runs the orchestrator and which runs
    **everything beneath it**, including helper and validation work? Offer
    Claude-only, Copilot-only, or a mix. Explain plainly: Claude is billed;
@@ -69,7 +78,7 @@ Honor answers already supplied in the request; do not ask them again.
    robot reviewer is redundant there. This is not a rule: honor ON; someone
    driving without an ECH may want that reviewer.
 
-Save accepted projects directory, working hours, merge policy and cadence
+Save accepted projects directory, working hours and cadence
 immediately using `brief.sh defaults set answers.json`. Pass only these keys;
 partial updates preserve the others. Do not save an unaccepted recommendation.
 Do not remember engines or Number One as hidden defaults.
@@ -108,7 +117,9 @@ not suggested engine or reviewer defaults:
   "presence": "away",
   "working_hours": "Mon-Fri 09:00-17:00 America/Los_Angeles",
   "merge_policy": "wait",
+  "ceiling_policy": "ask",
   "cadence": "2 hours",
+  "report": {"destination": "file", "pictures": true, "required": true},
   "engines": {"orchestrator": "claude", "workers": "copilot"},
   "number_one": "off",
   "chunks": [
@@ -141,8 +152,25 @@ research, implementation, helpers and validation explicitly (role lists may
 use commas or `and`), or use `all other subordinate roles` for the remainder.
 Any additional named role must also name its engine.
 `number_one`: `on` or `off`, always supplied by the captain.
+`report.destination`: `file`, `artifact` (the brief's existing default), or
+`viewscreen`. The brief's reporting contract requires pictures and publication;
+its saved work-order record now carries those obligations in `report`.
+`gist` plus pictures is refused before a run starts. Published reports update
+one target, and a required report that has never been published blocks Done.
 
-Omit `working_hours`, `merge_policy`, or `cadence` to reuse a standing answer.
+Omit `working_hours` or `cadence` to reuse a standing answer.
+`merge_policy` is mandatory for every work order; it is never a standing answer.
+`ceiling_policy` is also mandatory and job-scoped: `ask` preserves the existing
+ticket-ceiling human gate; `park` drops the capped ticket from its wave so its
+siblings proceed, with the main ECH owning the unresolved ticket in the same
+Mission. Its decision records policy, ticket, lifetime attempt and reason for
+the board and standup. Unresolved parked work blocks later waves and Verify;
+release it explicitly once you have repaired its cause, with
+`lcars run release-ticket --mission <id> --ticket <id> --detail "<why>"`. The
+release is recorded beside the park and does NOT mark the ticket green. It is not marked green,
+re-filed, or granted permission by another order.
+`replan` is a reserved policy value, refused at validation: **No per-ticket
+re-plan command exists.** Choose `ask` or `park`; no substitute is run.
 Omit `repo.path` to derive it from remembered `projects_dir` and `repo.name`.
 No missing preference is silently invented.
 
@@ -154,6 +182,10 @@ bash <this-skill-directory>/brief.sh validate prompt.txt
 ```
 
 Assembly emits only the finished text on stdout, **after** both contracts pass.
+It also writes the validated fields to `<fields>.work-order.json` beside the
+input. Hand that record to `lcars-ech init --spec <saved-spec> --work-order
+<record>`; the factory, not prose or repo config, carries its permission to
+this job's Missions.
 Refusals go to stderr, name the missing item or forbidden phrase, and exit
 non-zero without emitting a partial prompt. `validate` applies the same
 contracts to an edited prompt and is silent on success. Never bypass a refusal:
@@ -161,8 +193,14 @@ fix the fields and assemble again. Remove owned temporary input files afterward.
 
 ## The two contracts
 
-Every work order explicitly names the chosen engine split, because the
-recorded engine table does **not** drive worker spawns. It states the chosen
+Every work order explicitly names the chosen engine split. The shared
+`lcars-run/engine-resolver.py` enforces its saved `workOrder.fields.engines`
+and the run's `engines.workers` / `engines.routing` at cold-worker spawn.
+Contradictory declarations or a uniform split disagreeing with
+`config.json.workerBin` refuse; if neither the table nor the saved brief declares
+workers, an orchestrator-only table refuses until workers are explicitly recorded.
+`$LCARS_WORKER_BIN` remains the
+deliberate operator/test override. It states the chosen
 Number One setting and instructs the recipient to **verify that setting in
 `config.json`, never from a verb's output**; assembly does not perform that
 verification. It always includes headless operation; a heartbeat tracking helper
@@ -179,3 +217,16 @@ These are deterministic text contracts, not proof that the model read the
 spec correctly or that a future ECH obeys the prompt. Audit the citations and
 answers before presenting the final work order; do not claim those semantic
 properties were mechanically verified.
+
+Seats own chunks by default and are explicitly carved out of no-delegation
+rules; factory workers are not a substitute for seats. The order also delegates
+landing to an authorized seat or escalates missing authority instead of keeping
+an unavailable ECH as the landing gate. The engine split still applies to seats.
+At each heartbeat it names the existing standup's 1800-second human-wait alarm.
+Every probe must carry examined, expected, and failed counts through
+`lcars-eeh probe <receipt.json>`; zero examined is EMPTY, not PASS.
+
+No control proves a live model obeys a written rule: even a rule with a recorded
+64-minute cost was broken anyway. These wording changes are the weakest control.
+Validation proves the instructions are present, not that seats were launched,
+landing happened, or a probe producer reported truthful measurements.

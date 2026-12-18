@@ -63,7 +63,7 @@ def fixture(base, runner, inert=False, unscoped=False, dead=False, partial_dead=
             "test('value', () => expect(value).toBe(2));\n"
         )
         script = "pnpm --filter runner test"
-        dump(repo / "package.json", {"private": True})
+        dump(repo / "package.json", {"name": "root", "private": True})
         write(repo / "pnpm-workspace.yaml", "packages:\n  - runner\n")
         dump(repo / "runner/package.json", {
             "name": "runner", "private": True,

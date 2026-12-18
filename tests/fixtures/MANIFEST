@@ -43,6 +43,7 @@
 100644 tests/fixtures/decisions/measured-prd.md
 100644 tests/fixtures/decisions/no-questions-prd.md
 100644 tests/fixtures/declared-input-worker.py
+100644 tests/fixtures/ech-status-valid.txt
 100644 tests/fixtures/lcars-state-writer-last.py
 100644 tests/fixtures/mission/README.md
 100644 tests/fixtures/mission/plan.json
@@ -104,6 +105,10 @@
 100644 tests/fixtures/s346-controls/corrected-declared.json
 100644 tests/fixtures/s346-controls/corrected-plan.json
 100644 tests/fixtures/s346-controls/vacuous-asset-plan.json
+100644 tests/fixtures/s401-notifier-argv.json
+100644 tests/fixtures/s407-negative-control.log
+100644 tests/fixtures/standup-before-s403.html
+100644 tests/fixtures/standup-mission-baseline.json
 100644 tests/fixtures/usage/claude-output-json.json
 100644 tests/fixtures/usage/claude-transcript.jsonl
 100644 tests/fixtures/usage/copilot-events-2.jsonl

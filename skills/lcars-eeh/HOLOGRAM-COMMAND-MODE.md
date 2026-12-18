@@ -14,6 +14,29 @@ reading the spec, one alignment round, briefs, answering grills, judging live
 checks, writing bug PRDs and the merge call. Everything sequenceable is
 `lcars-ech`, which spends nothing.
 
+**Receive the captain's authority, do not ask for it twice.** `lcars brief`
+already asks whether to merge or wait. Start with its structured record:
+`lcars-ech init --spec <saved-spec> --work-order <fields.work-order.json>`.
+Record each selected Mission with `record missions.<milestone>.id <mission-id>`
+before driving it. The grant covers those scoped Missions and their logged
+children, not unrelated work merely because another job is active.
+Permission is for **this work order only**; a run can last days, so one yes
+can cover a week, but it ends with this job and is never a standing repo default.
+`merge` authorises the ECH to answer the stage gates a human would, approve
+finished work, land it when checks are green, reapprove a green reconciliation
+on its recorded live evidence, and send work back for changes. `wait` opens the
+PR and stops for the captain; it does not authorise merging through another verb.
+Money, making anything public, and a spec deviation an ADR cannot cover still
+stop and ask. Send-back re-enters Research with the correction appended to the
+PRD, not a new Align interview.
+
+The factory binds that record to Missions as it drives them. Its child calls
+carry `LCARS_ECH_CALLER=main`, or the delegate's `LCARS_ECH_AS` identity;
+`approve`, `answer`, `respond` and `feedback` check the actual caller and the
+matching live job before deciding. Do not strip those variables from child
+calls. `record` cannot mint or change this permission; a new `init` replaces
+the job, and an old Mission cannot borrow the new job's grant.
+
 > This is **not** a fix loop. The ECH never edits the LCARS source. If it
 > hits an LCARS bug it works around it with another verb and ledgers it, or it
 > stops and asks. Fixing LCARS is `lcars eeh` § 2, under `ORCHESTRATION.md`.
@@ -413,15 +436,17 @@ captain can answer in a word:
 3. **Where it deploys**, and what "live" means for this product. Record it —
    there is a key for it: `lcars-ech record deploy '{"where":"…","liveMeans":"…"}'`.
 4. **What to do if LCARS itself breaks** — the default is *stop and report*.
-5. **The pre-authorisations** (§ 7): may `land` give the specific
-   `--reapprove` sign-off after LCARS reconciles green? Record an actual grant
-   with `lcars-ech grant reapprove`; never infer one from general encouragement.
-   May live checks write to the product repo? Both default to **no**.
+5. **The work-order authority** (§ 7): read Brief's existing `merge_policy`;
+   do not ask the same permission again. `merge` includes green `--reapprove`;
+   `wait` opens the PR and stops. This permission is for this work order only;
+   a run can last days, and the next job never inherits it. Permission for live
+   checks to write to the product repo remains separate and defaults to **no**.
 
 Then write it all down and start:
 
 ```bash
 lcars-ech init --spec <path-or-url> --scope M0,M1,M2 --engine copilot \
+  --work-order <fields.work-order.json> \
                   --deadline 2026-10-01T07:00:00-07:00
 lcars-ech record latitude.allowed '[ … ]'     # his words, not the defaults
 lcars-ech record liveTargets '{"host":"…","owners":["…"]}'
@@ -948,6 +973,19 @@ one action. If it permits landing, run `lcars-ech land <mission-id>`; otherwise
 follow the send-back loop. Then run `lcars-ech next` again. Continue until the
 scope is done or a recorded captain-only condition actually blocks the work.
 
+**Before reporting completion or handing back for any reason, run
+`lcars-ech landing`.** It reports this job's landing queue separately from
+missions also stranded in this repository that are **not this job's work**.
+If either section is non-empty it exits 2: you are not done — clear each item through
+the Verify/live-check/policy sequence above, or escalate it to the captain by
+name with the reason and the clearing command printed for that mission
+(`lcars-ech land <mission-id>`). The repository-wide alarm does not grant ownership or landing authority;
+another job's missions still require their own work-order permission, otherwise
+escalate them rather than adopting them. Both sections must be empty or each
+remaining item explicitly escalated before hand-back.
+A hand-back with work stranded at a gate looks
+like success in every record while shipping nothing.
+
 For test commands and evidence capture, follow
 [the repository-root/downward rule](#unattended-copilot-commands-start-at-the-repository-root-and-write-downward)
 above; do not redirect upward from the live-check worktree.
@@ -1252,7 +1290,7 @@ So `land` re-reads the Mission's own `state.json` and claims it landed only when
 the stage is really `done`.
 
 **A grant acts, and is ledgered.** At `verify` with
-`reconcileStatus=awaiting-reapprove`, a matching recorded `reapprove` grant
+`reconcileStatus=awaiting-reapprove`, this live work order's `merge` permission
 lets `land` run **only** `approve.sh --mission <id> --reapprove`, without
 re-asking. The hologram must have recorded its own live-check pass with an
 existing evidence path first. The attempt writes a `decisions.jsonl` line
@@ -1260,22 +1298,21 @@ with its grant id, mission, exact command and argv, output, exit code,
 command-output evidence path and live-evidence path. It continues to hygiene
 only if LCARS actually records `done`.
 
-**An ungranted refusal raises one pre-staged question and stops that milestone.**
-Without a matching grant, the existing behaviour stays: **no** hygiene,
-**no** `merged` ledger line, the four-field question naming `--reapprove`,
-and exit **10**. Reapprove is still the captain's sign-off; a recorded grant
-is how he authorises the hologram to give that specific sign-off for him.
+**No second permission question.** The job's `merge` grant covers reapproval,
+but not missing live evidence or a merits refusal. Those refusals still stop
+that milestone without hygiene or a `merged` ledger line. `wait` leaves the PR
+open; a missing, mismatched or ended work order cannot authorise landing.
 
 ### Record the authority, not a promise to ask faster
 
-Only record a grant the captain actually gave. Never mint one for yourself,
+Receive the saved work order with `init --work-order`. Only record a grant the
+captain actually gave. Never mint one for yourself,
 infer one from Number One's recommendation, or confuse a grant with engine
 tool permissions.
 
-```bash
-lcars-ech grant reapprove --mission <mission-id> --once
-lcars-ech land <mission-id>
-```
+`lcars-ech land <mission-id>` uses that job's permission. The legacy
+`grant reapprove` record cannot replace a missing work order, override `wait`,
+or carry permission into another job.
 
 `reapprove` is the named action, **not prose or an arbitrary shell command**.
 `autopilot.json.grants` records its id, action, scope, mission, duration, who
@@ -1299,7 +1336,7 @@ question and **stop that milestone**. Other milestones carry on.
 
 The legacy `preauthorised.manualMergeWhenApproveHitsKnownBug` boolean is
 **not a scoped grant** and cannot authorise a command. Record the exact named
-authority above instead. A grant authorises the LCARS sign-off, not a manual
+work-order authority above instead. A grant authorises the LCARS sign-off, not a manual
 merge around LCARS.
 
 Pushing is also not yours to hand-roll:
@@ -1382,18 +1419,40 @@ it the permission request blocks with nobody there to answer. `install` now
 says exactly that and exits **11** instead of hanging, after starting
 `lcars-ech watch start`. An immediate crontab refusal also reports its error,
 starts the same fallback, and exits **11**. **The heartbeat is OPTIONAL**, not the guard:
-confirm `lcars-ech watch status` says running and read `.git/lcars/autopilot/watch.log`
+in a **separate later call**, confirm `lcars-ech watch status` says **UP NOW**
+and read `.git/lcars/autopilot/watch.log`
 for wake events. Do not stop the run over it and do not raise it with the captain.
 
-**The timerless watcher is a different thing from `await --limit`.**
-Run `lcars-ech watch` in the seat's background tool to receive its output, or
-`lcars-ech watch start` to record its pid and write wake events to
-`.git/lcars/autopilot/watch.log`. It has no deadline, never needs re-arming, and continues
-after a slot frees. It wakes on failed-and-idle missions even when both slots
-are occupied; act on the named mission through LCARS, never write beneath a
-live worker. It exits **10** only when a recorded question genuinely needs a
-human. `await --limit` remains the bounded wait INSIDE the seat's loop; the
-watcher outlives that loop. At wrap-up use `lcars-ech watch stop`, which kills
+**The managed watcher is a different thing from `await --limit`.**
+The blessed launch is `lcars-ech watch start`, not shell `&` or a tool-local
+background job. Its shared `helper.py` launcher runs a bounded **foreground
+self-check** first, checks bash 3.2 compatibility, then starts the helper in its
+own session without needing a `setsid` executable. Generated shell guards use
+the same launcher and must implement `--self-check`; a failing check means
+**NOT RUNNING**. `drive` uses that launcher for its owning waiter too.
+
+Launch reports **LAUNCHED — NOT YET VERIFIED**, never persistence. End that call;
+in a **separate later call** run `lcars-ech watch status` (or `status` for a
+drive). This probes the recorded owning PID, not log prose. **UP NOW** is only
+the measurement now; it is not a promise about the morning. A dead guard reads
+**DOWN — NOT RUNNING**. Do not report a stage change as a settled outcome.
+
+The watcher writes `advanced: <what changed>` or
+`no change: <stage> <gate>, cycle N of no progress` each cycle, with structured
+records in `.git/lcars/autopilot/watch-cycles.jsonl`. The predicate compares
+stage, gate, ticket `result.json.passed`, and ticket `.commit-sha`; launch,
+heartbeat, retry count and drive exit code buy no progress. Its persisted
+journal survives re-arming. After `ceil(1800 / cycle_interval)` consecutive
+unchanged cycles it notifies through `$LCARS_NOTIFY` with the blocker and the
+command that clears it, then exits **10** without restarting or killing work.
+Polling is capped at 1800 seconds. With a 600-second cycle, N is **3**; with
+the default 5-second poll, N is **360**. This observer cannot answer gates:
+if every in-scope unfinished Mission is on one, it reports
+**CANNOT ACT AT START — NOT COVERAGE**, not overnight protection.
+
+It still wakes on failed-and-idle missions even when both slots are occupied;
+act through LCARS, never write beneath a live worker. `await --limit` remains
+the bounded wait INSIDE the seat's loop. At wrap-up use `lcars-ech watch stop`, which kills
 only its recorded pid and confirms termination before reporting success, leaving
 the heartbeat and drivers alone. If termination cannot be confirmed, it reports
 the failure and retains the recorded pid.
@@ -1406,10 +1465,83 @@ himself. Remove it when the run ends.
 
 ---
 
+## 8a. Top-ECH supervision and recovery ladder — wrong engine, repaired cause, human gates
+
+Reach this ladder with `lcars-eeh docs ech-supervise`; `lcars-ech playbook`
+indexes it under `supervise`.
+
+`lcars-ech drive <mission>` automatically arms this observer when the run has
+a recorded work order, including a drive started by a subordinate seat. A
+launch failure stops the drive rather than silently leaving it uncovered.
+For other run paths, the top ECH must run `lcars-ech supervise start` before
+starting work. In a **separate later
+call**, require `lcars-ech supervise status` to say **UP NOW**. This is separate
+from the Mission watcher above: it stays awake at gates, observes the TOP ECH,
+and does not need another ECH turn to act. Without it there is **no top-ECH
+recovery coverage**. `supervise stop` stops only its recorded, identity-checked
+process and the seat groups it started; it still works with corrupt Mission
+state or an ended work order.
+
+The default quiet and no-progress limits are both 1800 seconds, measured by
+elapsed time, with a five-second poll. Normal top-ECH actions record activity;
+`lcars-ech beat main "<one line>"` can record a long-running top turn explicitly.
+Delegate beats and supervisor actions cannot refresh that clock. Activity
+alone never resets the no-progress clock: the observer reuses the Mission
+watcher's recorded stage, gate, ticket verdict and commit snapshot. All three
+timings can be supplied to `supervise start` for a disposable proof; each must
+be finite, positive and at most 1800 seconds.
+
+The recovery ladder is **closed**, with **one attempt per rung, target and
+cause per work order**, including refused/interrupted attempts. Restarting the
+observer, rewriting a beat or re-recording a cause cannot buy another attempt:
+the attempt is appended to `decisions.jsonl` **before** the action.
+
+1. Restart an open, idle seat after an executable it was recorded blocked on
+   becomes an executable file. Record the observed absence, **while absent**:
+   `lcars-ech supervise blocked --delegate d1 --executable <path>`.
+   A live seat, paused Mission, human gate, Verify or Done never buys a hire.
+2. Relaunch a registered seat whose observed engine/model differs from its
+   minted engine/model. Register the actual, separately grouped CLI process
+   with `lcars-ech supervise register --delegate d1 --pid <pid> --engine copilot`.
+   Registration measures argv and process identity; it cannot assert a model.
+   Recovery stops only that identity-checked group, checks the existing budget,
+   and uses the existing worker adapter with the minted engine and explicit model.
+   There is no engine substitution and no changed brief or newly minted seat.
+   A minted seat already marked as engine-substituted escalates instead: its
+   resolved engine is not proof of the captain's intended placement.
+3. Release a park with the same repaired-executable evidence, **only through
+   `ech exec lcars-run/run.sh release-ticket`**, retaining that command's refusals.
+   The park must already record
+   `recoveryCause: {"kind":"missing-executable","executable":"<absolute path>"}`.
+   While the executable is absent, register the observation using
+   `supervise blocked --mission <id> --ticket <id> --executable <path>`.
+   Registration binds the whole park record; any subsequent change refuses.
+   Recovery requires an affirmatively ungated, recognized Mission state; only
+   the matching Implement cap park may be released. A PRD gate, any other
+   human gate, or an unknown state escalates without recovery. Release returns
+   work to its wave, **not green**.
+
+These are deliberately narrow evidence types, not permission to run arbitrary
+"repair probes". A genuine test failure, LCARS bug, missing diagnosis, legacy
+park without typed evidence, different repair shape, or exhausted bound goes to
+the captain once through the notification hook and the escalation ledger.
+The observer cannot change a verdict, edit a plan, waive a gate or patch LCARS.
+Its append-only intent/result/escalation entries carry the rung, action, reason
+and observations. Read them in the board's activity feed, the standup's decisions,
+or `.git/lcars/decisions.jsonl`; logs alone are not the recovery record.
+
+---
+
 ## 9. The interrupt budget — what actually reaches the captain
 
 > "I definitely don't want to match something if it means I'm going to be
 > annoyed more often." — the captain, 2026-09-28
+
+**Answer first.** A direct yes/no question from the captain gets its honest
+answer in the **first sentence**: "Yes", "No", or "Not yet". Caveats come
+after it. A question with a human blocked behind it outranks every item in the
+queue. This is a communication rule, not a bash-enforceable gate; only a live
+run can test whether the ECH follows it.
 
 After § 1, **exactly four things** reach him:
 
@@ -1448,6 +1580,11 @@ rollback. `lcars-ech land` writes exactly that shape for a refused merge.
 
 **For everything else, raise it with `lcars-ech ask` — never by editing
 `autopilot.json`.** One question per call, in the same four fields:
+
+Check the unit against this order's `scope` first. The command refuses an
+out-of-scope unit before raising or notifying: add it to scope, or drop it.
+`--mission -` is for genuinely run-wide questions, never a way to disguise an
+out-of-scope unit.
 
 ```bash
 lcars-ech ask "Ship M1 as the CLI only, or hold it for the page?" \
@@ -1526,7 +1663,7 @@ asked, milestones shipped. Then:
 ```
 lcars eeh                                     # read the brief
 the EEH> run it for me <spec>                     # ONE question round
-  lcars-ech init --spec … --scope …       # record every answer
+  lcars-ech init --spec … --scope … --work-order …  # receive this job's permission
   lcars-ech heartbeat install
 loop:
   lcars-ech next                          # the ONE next step + its heading here

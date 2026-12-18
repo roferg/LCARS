@@ -119,6 +119,13 @@ that has moved on does not carry an old gate's answer forward. When you resume a
 stage and find an `answers.json`, **read every entry and fold the captain's
 answers into that stage's work** before carrying on.
 
+If `awaitingHuman` is still set but the answer is already recorded, the driver
+uses `respond.sh consume --mission <id>` before raising the gate again. It
+matches the pending stage, exact questions and ticket, keeps `answers.json`
+unchanged, and runs the normal gate-clear lifecycle. The same answer/gate pair
+cannot be consumed twice. If it cannot consume the answer, it leaves the gate
+intact and states why in one line instead of asking the captain again.
+
 To resume by hand instead:
 
 ```bash

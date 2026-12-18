@@ -29,13 +29,14 @@
 #
 # Zero tokens: real git + real node/go/cargo runners on tiny fixtures (rust/go
 # skip-with-notice when the runner is absent). NOT the heavy lcars-run.test.sh.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 export LCARS_WORKER_BIN=copilot
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
@@ -2823,7 +2824,7 @@ else
   case "$OUT" in
     *"a LATER ticket's produced code REGRESSED"*)
       bad "Q7d. the regression detail still asserts an unproven premise: $OUT" ;;
-    *"WHICH change is NOT established by this gate"*)
+    *"The gate cannot attribute the break to a ticket or change"*)
       ok "Q7d. the human-facing detail states what is proven, and what is not" ;;
     *) bad "Q7d. the regression detail's premise copy is missing: $OUT" ;;
   esac
@@ -3062,8 +3063,8 @@ else
   case "$SEAM_SIG" in
     *"STALE DEPENDENCY ENVIRONMENT"*)
       bad "V2c. a genuine regression was misreported as a toolchain fault" ;;
-    *"no longer pass against the fully-built repo: t-002"*)
-      ok "V2c. and the detail is the ordinary regression wording, naming t-002" ;;
+    *"failing runs selected these FILES:"*"The gate cannot attribute"*)
+      ok "V2c. and the detail names files without attributing the cause to a ticket" ;;
     *) bad "V2c. unexpected detail: $(printf '%s' "$SEAM_SIG" | cut -c1-140)" ;;
   esac
 

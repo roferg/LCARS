@@ -1,13 +1,19 @@
 ---
 name: lcars-standup
 description: >-
-  Render a local standup for one LCARS Mission directly from its recorded
-  state. Use when the captain runs lcars standup or asks for a Mission standup.
+  Render a local standup for a repository run or one LCARS Mission directly
+  from recorded state. Use when the captain runs lcars standup.
 ---
 
 # lcars standup
 
-Run the bundled script with the selected Mission directory ID:
+For the captain's run-wide report, use the bundled script:
+
+```bash
+bash skills/lcars-standup/standup.sh --run
+```
+
+For the existing per-Mission report, select its directory ID:
 
 ```bash
 bash ~/.claude/skills/lcars-standup/standup.sh --mission <id>
@@ -23,11 +29,72 @@ The command collects `standup.json` first, then renders it through
 `.git/lcars/standups/<utc-timestamp>/`; `latest` points at the completed
 snapshot. Nothing is added to the target working tree.
 
+When engine declarations or spawn observations exist, the publication hop adds
+an Engine split panel and saves its source text as `engine-report.txt` beside
+the page. It uses the same recorded observations as `lcars-ech status`, naming
+declared/observed mismatches as `ENGINE CONTRADICTION`. This is publication
+evidence, separate from `standup.json`; the collector, figures, and standalone
+`--render` path are unchanged.
+
 ## Caller and destination
 
-The ECH calls `lcars standup` on the cadence agreed in the brief (recommended:
-2 hours). LCARS never schedules a standup. The separate liveness heartbeat
-remains every 30 minutes.
+The existing repo heartbeat calls `stalled`, which renders and publishes a
+standup when the run's recorded `cadence` is due (default: 2 hours). It uses
+the same single tagged crontab line: hourly at :17 by default, or more often
+when the cadence requires it (30 minutes uses :17 and :47). There is no second
+scheduler and no model in this path. Install the clock with
+`lcars-ech heartbeat install` before `init`; a run cannot start without it.
+The ECH's separate helper-liveness check remains every 30 minutes.
+
+An overdue standup is itself a stall: the heartbeat names its overdue minutes
+and `lcars standup --run` in both output and the notification. Concurrent or
+repeated heartbeats do not render again inside the same cadence window.
+The work order's `report.destination` owns the run's publishing target;
+`report.required` makes publication a deliverable before the run can say done.
+File publication updates the stable `standups/latest/index.html` target;
+remote publishers reuse their recorded identity.
+
+### Human attention clock
+
+At every heartbeat, collect this same standup and inspect `rightNow.humanWaits`.
+It reports the number of Missions examined and waiting, then names each waiting
+Mission, the responsible role (`ECH / captain`), decision or landing reason,
+start timestamp, elapsed seconds, and the 1800-second threshold. Scope is the
+selected Mission and directly linked Missions in `--mission` mode; `--run`
+examines all recorded Missions, just like its totals.
+
+The shared state writer records `state.humanWaitStartedAt` as Unix seconds
+**when entering** `awaitingHuman`, `prdPending`, or Verify for landing.
+The gate and clock are published together; repeated writes do not restart the
+clock. Clearing the wait clears its clock; a new wait gets a new start.
+The clock also works on the writer's no-Python and audited operator paths.
+`LCARS_WAIT_NOW` injects Unix seconds for deterministic clock drives without
+overloading other verbs' ISO-valued `LCARS_NOW`.
+
+The age is measured at `collectedAt`, not continuously in an open page.
+At **30 minutes (1800 seconds), inclusive**, the snapshot and page still finish,
+but the command prints a named `DELEGATE_OR_ESCALATE` alarm to stderr and exits
+**2**. Assign an authorized seat now, or escalate to the captain; this never
+grants permission to merge. Normal shorter waits exit zero without that alarm.
+Thirty minutes matches the recorded idle-gap boundary and heartbeat, rather than
+crying wolf on every ordinary decision. Verify/landing waits count so finished
+Missions cannot disappear from the attention metric.
+
+An initial pre-PRD Mission is parked in its creation write, so its recorded
+timezone-qualified `created` timestamp supplies that wait's start when no
+explicit wait clock exists. It never uses the first standup's observation time.
+Other legacy/direct-created waits with no recorded start, invalid timestamps, and
+future starts are **unknown**, never fabricated zeroes. They remain visible in
+the page and print `RECORD_START_OR_ESCALATE` without an age-based exit alarm.
+Do not stamp the collection time as if it were the historical start.
+
+No control proves a live model obeys a written rule: a rule with a recorded
+64-minute cost was broken anyway. The wording is the weakest control.
+This metric and its nonzero alarm make waiting visible when collected. The repo
+heartbeat schedules due collection, but neither mechanism summons a seat or
+proves that an ECH will act.
+
+### Publishing destination
 
 `lcars init` asks for the destination once and records `config.json.standup`.
 Change it with `lcars update --standup <off|file|gist|artifact|viewscreen>`,
@@ -45,7 +112,9 @@ used on its own:
   read it. Do not choose this destination for sensitive records.
 - **artifact** requires a recorded Claude orchestrator and a host publishing
   plug-in, `LCARS_ARTIFACT_BIN`. Copilot, an unrecorded orchestrator, or an
-  unavailable plug-in produces an explicit reason and keeps the file.
+  unset plug-in produces an explicit reason, keeps the file, and **queues** it
+  for the orchestrator (see *Publish queue*). A plug-in that is set but fails
+  is a fault, not a hand-off: it keeps the file and says why, unqueued.
 - **viewscreen** reuses the already-running local daemon, at
   `/standup/latest/index.html`. The daemon records its address in
   `.git/lcars/viewscreen.json`; the publisher verifies it serves the current
@@ -64,9 +133,9 @@ update that identity, including after switching away and back; a failed update
 does not create a replacement. The collector lock also serializes publishing.
 
 Gists are text-file destinations, not HTML hosting. The stable `index.html`
-entry and named snapshot/archive HTML files can be downloaded together. Only
-the upload copy embeds pictures and rewrites sibling HTML links; local HTML
-and sibling pictures remain unchanged.
+entry and named snapshot/archive HTML files can be downloaded together.
+Pictures are already embedded in the rendered HTML; the upload copy rewrites
+sibling HTML links without modifying the local snapshot.
 
 ### Claude artifact plug-in contract
 
@@ -87,6 +156,63 @@ to the file. The verb does not invent an artifact API when the host has none.
 The orchestrator is read from `autopilot.json.engines.orchestrator.engine`,
 then its legacy `engine`, then `config.json.engine` — never the worker pin.
 
+### Publish queue
+
+A Claude orchestrator's artifact capability is a tool it calls **inside its own
+turn**, not an executable on `PATH`; no shell shim can reach it, and the standup
+runs from a driver that must never wait on a turn. So when no publisher is
+callable, the standup writes its file exactly as before and records one pending
+entry per snapshot in `.git/lcars/standups/publish-queue.json` — `id` (the
+snapshot directory name), `standup` (its `index.html`), `mission`, `scope`,
+`queuedAt`, `reason` — and the snapshot's `publish.json` names it in `queued`.
+Nothing outward is contacted; the driver continues at once.
+
+`lcars-ech status` and the heartbeat (`lcars-ech stalled`) say how many are
+waiting. The orchestrator drains it:
+
+```text
+lcars-ech publish-queue                      # list pending entries
+lcars-ech publish-queue record <id> <url>    # after publishing with its own tool
+```
+
+Recording marks the entry `published` with its `url` and `publishedAt`, and
+rewrites that snapshot's `publish.json` to `published`, which satisfies a
+required-report obligation. Recording the same URL again is a no-op; a
+different URL for a published entry is refused, so a standup is never
+published twice. The heartbeat never re-queues or re-publishes a queued
+snapshot.
+
+The queue lock (`standups/.publish-queue.lock`) is **never waited on**: the
+standup tries it once, non-blockingly. If another process holds it, the
+standup keeps its file, writes `queueError: "publish queue busy …"` (and no
+`queued`) into that snapshot's `publish.json`, prints `NOT queued yet` on
+stderr, and continues. The entry is deferred, not lost: the un-queued,
+unpublished receipt makes the standup clock's next tick publish again, which
+queues it then — or rerun `lcars standup --run`.
+
+A `publish-queue.json` that cannot be read — for **any** reason (invalid or
+empty JSON, `null`, wrong shape, binary, a directory in its place, no read
+permission) — is one named fault, not a stopped
+board: `lcars-ech status` prints `standup publish queue: WARNING publish queue
+unreadable — <reason>` and renders the rest of the board in full.
+
+That fault is a **warning beside the answer, never the answer**. A publish that
+would succeed still succeeds (its `publish.json` carries `queueWarning`); a
+publish that fails keeps its own `reason`, with the queue fault in `queueError`
+and printed after it. A run that never handed a standup to the queue — a `file`
+destination, say — is unaffected: `stalled` exits as it would with no queue and
+prints the warning on stderr only. The fault becomes the heartbeat's headline
+only when the current standup was handed to the queue.
+
+> ⚠️ **A Copilot orchestrator cannot drain its own queue.** Copilot has no
+> artifact tool, so with `artifact` selected under a Copilot orchestrator every
+> standup is queued and **nothing will ever drain it**. Before this queue, that
+> run failed **loudly** on every heartbeat tick (`required published standup …
+> is unmet`); it now reports one quiet `PUBLISH QUEUE: N standups waiting` line
+> and keeps going. That is a real behaviour change: under Copilot, choose
+> `file` (or an explicit `gist`) instead, or have a Claude session drain the
+> queue.
+
 ## Record contract
 
 `standup.json` contains `schemaVersion`, `mission`, `scope`, `collectedAt`,
@@ -102,6 +228,79 @@ Readings have `{value, sources}`. Each source stores a path relative to
 `.git/lcars/`, a JSON Pointer, a format (`json`, `jsonl`, or `text`), and the
 exact source value. For JSONL, the pointer addresses the parsed nonblank lines
 as an array. This freezes the evidence even when the live run advances.
+
+### Run-wide mode
+
+`--run`, `--mission`, and `--render` are mutually exclusive. Run snapshots use
+`mission: null` as their baseline selector; per-Mission JSON is unchanged.
+Run `scope` lists **all Mission directory names**, not just the autopilot scope
+map: carried work and logged bugs outside that map must not disappear. The page
+shows the scope count with every ID inside a closed disclosure. These are
+repository-ledger totals, not a claim that every Mission was created or completed
+during the current run.
+
+Run shipped, bug-fixed and merged-ticket totals follow the same evidence rules
+as per-Mission totals below. No Missions, a missing state, or an incomplete stage
+record yields unknown totals, never invented zeroes. Run-wide human waits and
+shipment feed use all recorded states; Mission-specific goal, plan and flow are
+not synthesized into one fictional Mission.
+
+The run page opens with a top-line banner before any section: how many Missions
+(and open questions) wait on the captain — or plainly **Nothing is waiting on
+you.** — work done versus outstanding as an LCARS meter, and run health
+(overdue waits, waits with no recorded start). The headline count is only the
+waits the record gives the captain: a recorded `awaitingHuman` or `prdPending`
+gate, at any stage. A bare Verify landing is the ECH's; those are counted on a
+separate, labelled line ("N landings waiting on the ECH, not on you"), each wait
+row says whose it is, and the frozen JSON carries `waitingOn` (`captain`/`ECH`)
+with the state field that decided it, plus `captainMissions`/`echMissions`. The
+banner never asserts all-clear over an ambiguous record: a Mission marked `done`
+but still flagged awaiting a human, or one with no recorded stage, is named on
+an **Unclear** line instead. A **Work breakdown** section
+groups every Mission in scope under the unit that owns it (`autopilot.json`
+`scope`/`missions`/`units`, followed through `parentMission`, or
+`deferredFrom.fromMission` for a deferred ticket's Mission, so deferred work
+stays in its unit's total), each with a
+done-of-total meter, stage chips and a collapsed member list. Meter figures are
+counted from the record only; an unknown total or stage shows **Progress
+unknown**, never 0% or 100%. Run decisions are grouped by kind and collapsed,
+each keeping its full recorded content as a readable outline (durations, Yes/No,
+timestamps; ids used as keys verbatim), so nothing is dropped.
+
+After the banner, the run page shows shipped figures, a single human-wait table when there
+are waits, and recorded in-flight Missions when present. It omits the Mission
+goal and empty sections; missing readings still say **not recorded**. Each
+figure reads as one label/value/delta line and retains its provenance link.
+Waiting rows use recorded state titles with secondary IDs (or **Title not
+recorded**), human reasons and instructions, and durations measured at collection.
+Known ages sort longest first, followed by unknown ages ordered by ID; unknown
+rows explicitly say **age not recorded**. Action tokens remain in row metadata
+and the frozen JSON, not reading text. Waiting Missions are not also presented
+as in flight. Pictures remain after these summaries and the table. Ornament
+follows content in reading order and moves below it on phones.
+
+Run questions come from `autopilot.json.questions`, an object keyed by question
+ID. The count is sourced to that ledger; each question carries its ID and the
+first line of `what`, sourced to its original entry. Any entry carrying `answer`
+or a non-null `answeredAt` is excluded. An explicitly empty ledger supports zero;
+a missing ledger leaves the reading `null`. Full question text stays in source
+evidence rather than appearing on the page.
+
+**Chunks merged (scoped recorded landings since run start)** counts distinct
+Mission IDs **within the declared repository Mission-directory scope** in
+`decisions.jsonl` entries with `what: merged`, `via: approve.sh`, and
+timestamps on or after numeric `autopilot.json.startedAt`, through collection.
+Carried Mission directories count even outside the autopilot scope map;
+unknown or deleted Mission directories are outside this scope and do not count.
+ECH's landing verb records these after approval; folded bug Missions therefore
+do not inflate the chunk count. Duplicate landing entries count once.
+The label deliberately describes recorded landings, not a Git topology count:
+no trunk is guessed, and squash/rebase merges need no merge commit. The figure
+is omitted without the run start or decision ledger, or when landing evidence
+is incomplete. It cannot count unrecorded/manual landings; an explicit empty
+ledger supports a sourced zero. Other run totals remain repository-wide.
+
+### Per-Mission mode
 
 - Totals cover the selected Mission and its directly linked bug Missions
   (`parentMission`). Shipped/fixed means the record's `stage` is `done`.
@@ -209,8 +408,10 @@ Do not record an explicit update for a moment already represented by a merge
 or decision record. Nothing is inferred from processes or screenshots.
 
 Events use finite Unix seconds in `ts`; the collector stores their UTC display
-timestamp with the original event as evidence. Missing timestamps sort last
-and say **not recorded**. Optional `title` and `detail` are recorded text;
+timestamp with the original event as evidence. Missing observation timestamps
+say **not recorded**. Evidence images without an observation timestamp sort
+by their captured file modification time, explicitly labelled as such in the
+figure; other untimed moments sort last. Optional `title` and `detail` are recorded text;
 without them the template supplies a fixed kind caption and displays the
 original record. Every moment carries the source event/decision and, for
 events, the Mission state.
@@ -242,11 +443,54 @@ provenance and an `assets` copy manifest. The command copies those files
 beside the page before advancing `latest`. Invalid or missing pictures fail
 explicitly and leave `latest` unchanged.
 
-Images are never embedded. The template uses relative `src` and full-size
-plain links, `loading="lazy"`, and explicit dimensions. Identical bytes share
-one sibling file. A completed folder works unchanged as `file://` or served
-HTTP. Re-rendering needs no live Mission or original picture files; it reuses
-the frozen sibling images. There is no lightbox. This command never captures screenshots.
+Images are embedded inline as `data:image/...;base64,...`, with lazy loading
+and recorded dimensions when available. Click a picture, or focus it with Tab
+and press Enter, to expand its existing figure to the full content-column width.
+The CSS-only `:target` fragment reuses the same image node and encoded payload:
+no script, library, network request or navigation to a local file or data URI.
+The complete caption and provenance remain below the image. The expanded
+image is at least column-width and retains its natural resolution when larger;
+pan within its frame when it is wider than the phone or content column.
+The figure stays in document flow, so page scrolling remains usable even if styles
+are unavailable; this is not a modal or a scroll lock.
+The visible **Return to thumbnail** link is the next Tab stop after opening;
+Enter or a click collapses the figure and returns focus to its image link.
+Both links have visible keyboard-focus outlines; the image link's scroll margin
+keeps its recovered outline in view even with high-resolution images and long captions.
+Native fragment navigation
+does not support Escape dismissal; use Return or browser Back instead.
+The **total encoded image payload across all HTML pages in one snapshot is
+limited to 4 MiB**, counting each encoded URI once. This leaves 12 MiB of a
+16 MiB published-artifact ceiling for markup and other content; it is an image
+budget, not a guarantee that an arbitrarily large text record fits that ceiling.
+The newest available prefix is carried, stopping at the first group that does
+not fit. Explicit before/after pairs are indivisible. Each page reports the
+embedded count and omitted count, distinguishing budget exclusions from
+unavailable images; every exclusion also names its path and source. A missing
+half excludes the pair rather than implying an intact comparison. No pictures
+means **no pictures**, never an empty grid.
+
+Pictures also come from the existing `missions/<id>/live-check/checks.json`
+list, specifically each row's `target.evidence` and `control.evidence`.
+Evidence paths resolve relative to `live-check/`, as in the live-check validator;
+absolute paths are accepted only inside the same Mission, including symlinks.
+Each figure cites the row/role JSON pointer and the evidence path and retains
+the recorded verdict and observation, or **not recorded**. A target/control
+pair is **not** a before/after comparison. No image is discovered by scanning
+unrecorded files or inferring roles from filenames.
+
+Mission-relative `state.json.attachments[]` images are carried in both Mission
+and run readouts. Nonimage attachments/evidence are plain local-path labels
+that explicitly say they will not open remotely, not `file://` hyperlinks.
+Missing/unreadable evidence images are counted as unavailable and **not
+recorded**; absent evidence fields remain explicit unrecorded check moments.
+The existing strict validation of explicit event pictures is unchanged.
+
+Identical bytes share one archived sibling file. Re-rendering needs no live
+Mission or original picture files; it reads those frozen sibling images and
+applies the same budget. The local archive still retains the complete image
+manifest/files; the size budget applies to portable rendered HTML, not the
+local evidence archive. There is no lightbox or new screenshot capture.
 
 Re-render a stored snapshot without reading Mission state:
 
@@ -264,10 +508,19 @@ binary (`LCARS_TEST_CHROME` overrides the standard macOS location). It measures
 320/400px table wrapping and containment, every rendered text node's composited
 contrast at phone and desktop widths, and file/HTTP image loading through owned CDP pipes, without
 installing a driver or contacting an external service. All mutations run by
-default, including an embedded-image mutation rejected by the 0/1/20-picture
-HTML-size control.
+default. Image controls decode the carried bytes, check bounded encoded payload
+growth, frozen archive re-rendering, provenance, and file/HTTP loading. Contrast
+equipment measures every wrapped text rectangle, including figure captions.
 
 `bash tests/lcars-standup-publish.test.sh` exercises destination configuration,
 private-gist transport, Claude-only degradation, three-call identity reuse,
 the existing daemon route, engine-independent rendering and absence of
 scheduling. Its mutations run by default and use no external service.
+
+`bash tests/lcars-standup-run.test.sh` drives run collection and stored rendering
+against on-disk Git fixtures, including carried work, missing readings, question
+filtering and chunk evidence. It also decodes carried PNG bytes from actual
+rendered HTML, checks explicit pairs, source provenance, attachment labels,
+missing evidence, newest-prefix budgeting across archive pages, and frozen
+re-rendering. Its frozen per-Mission JSON fixture was captured
+before adding run mode and is compared byte-for-byte at a fixed collection clock.

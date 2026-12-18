@@ -12,13 +12,14 @@
 #     back with a note (delegate: feedback.sh).
 #
 # Subcommands:
-#   list                          Read-only. Every pending decision + its actions.
+#   list                          Every pending decision + its actions, followed
+#                                 by one shared-policy abandoned-drive tick.
 #                                 (the default — bare `lcars answer` lists.)
 #   respond  [--mission <sel>] --answer "<text>"
 #                                 Record the captain's answer to an escalation.
 #   approve  [--mission <sel>]    Ship a Verify card — merge its open PR, mark Done.
 #   send-back [--mission <sel>] --feedback "<text>"
-#                                 Send a Verify card back to Align with a note.
+#                                 Send a Verify card back to Research with a note.
 #
 # --mission is optional: with exactly one pending decision the resolver picks it;
 # a partial id / title also resolves. Several → the resolver prints a picker.
@@ -159,6 +160,7 @@ cmd_list() {
       fi
       printf '    → answer (lcars answer respond) — run: bash %q answer --mission %q --answer "<your answer>"\n' "$RESPOND_SCRIPT" "$id"
     elif [ "$stage" = "verify" ]; then
+      [ -z "$(json_str "$s" verifyWith)" ] || continue
       # The Verify gate — ship or send back.
       found=$((found + 1)); [ "$found" -eq 1 ] && echo "LCARS — Inbox (decisions waiting on you)"
       echo
@@ -193,6 +195,7 @@ cmd_list() {
 cmd_respond() {
   [ -n "$ANSWER" ] || die "no answer — pass --answer \"<your answer>\"."
   resolve_pending "$MISSION_SEL" || exit $?
+  authorize_action respond
   exec bash "$RESPOND_SCRIPT" answer --mission "$RESOLVED_MID" --answer "$ANSWER" \
     ${CHANGE_ARGS[@]+"${CHANGE_ARGS[@]}"}
 }
@@ -200,6 +203,7 @@ cmd_respond() {
 # === subcommand: approve ====================================================
 cmd_approve() {
   resolve_pending "$MISSION_SEL" || exit $?
+  authorize_action approve
   exec bash "$APPROVE_SCRIPT" --mission "$RESOLVED_MID"
 }
 
@@ -207,7 +211,14 @@ cmd_approve() {
 cmd_send_back() {
   [ -n "$FEEDBACK" ] || die "no feedback — pass --feedback \"<what to fix>\"."
   resolve_pending "$MISSION_SEL" || exit $?
+  authorize_action feedback
   exec bash "$FEEDBACK_SCRIPT" --mission "$RESOLVED_MID" --feedback "$FEEDBACK"
+}
+
+authorize_action() {
+  locate_missions_dir
+  . "$SKILL_DIR/../lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+  lcars_ech_authorize "$1" "$MISSIONS_DIR/$RESOLVED_MID" || exit 1
 }
 
 # --- dispatch --------------------------------------------------------------
@@ -232,7 +243,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  list)             cmd_list ;;
+  list)
+    cmd_list
+    bash "$SKILL_DIR/../lcars-run/opportunistic.sh" || true ;;
   respond)          cmd_respond ;;
   approve)          cmd_approve ;;
   send-back|sendback) cmd_send_back ;;

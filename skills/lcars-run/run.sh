@@ -216,6 +216,11 @@ respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
 ticket_park_exits() { # ticket
   local t="$1" rc=0 diagnostic
+  if [ "${2:-0}" -ge 3 ]; then
+    printf 'Inspect state before directing another retry: python3 -m json.tool %q; cat %q\n' \
+      "$MISSION_DIR/approved-plan.json" "$MISSION_DIR/events.jsonl"
+    printf 'No per-ticket re-plan command exists. Consult the plan owner FIRST; the Re-file without this ticket action below opens revised scope as a new Mission at Align, not a change to this ticket or a worker instruction.\n'
+  fi
   printf 'Fix the cause and re-answer: bash %q answer --mission %q --answer "<direction>" --changed "<what changed; use --no-change instead if nothing changed>"\n' \
     "$RESPOND_SCRIPT" "$MISSION_ID"
   diagnostic="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" --check \
@@ -610,6 +615,15 @@ locate_mission() {
   REPO_ROOT="$("$GIT_BIN" rev-parse --show-toplevel 2>/dev/null)"; [ -n "$REPO_ROOT" ] || REPO_ROOT="$PWD"
   [ -d "$MISSION_DIR" ] || die "no mission '$id' under .git/lcars/missions/ — check the id (or run \`lcars file\` first)."
   [ -f "$STATE" ]       || die "mission '$id' has no state.json — its state is corrupt."
+  [ ! -e "$MISSION_DIR/correction-pending.json" ] \
+    || die "incomplete correction: inspect correction-pending.json and its archived before/after files; restore or finish that transaction before running this Mission."
+  # Resolve the work before checking pickup, before any lock, claim or worker.
+  # Verification/read surfaces intentionally do not enter this build boundary.
+  case "$SUB" in
+    drive|research|validate|plan|plan-review|schedule|implement|implement-ticket|gate|save|validate-pause|validate-advance|plan-save|review-save|impl-save-result|impl-advance)
+      . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+      lcars_ech_pickup "$MISSION_DIR" || exit 1 ;;
+  esac
 }
 
 # --- the durable repo context source (the one-time static BASE) -------------
@@ -693,6 +707,7 @@ generate_context_pack() { # pack-path
   local pack="$1" scratch out prompt
   mkdir -p "$(dirname "$pack")"
   scratch="$(mktemp -d)"
+  scratch="$(cd "$scratch" && pwd -P)" || return 1
   out="$scratch/context-pack.md"
   prompt="$(cat "$STAGES_DIR/context-pack.md")
 
@@ -3066,12 +3081,37 @@ leave_mission_worktree() {
   local wt="$FRONT_HALF_WT"; FRONT_HALF_WT=""
   # Step out first — git will not remove the tree you are standing in, and the
   # rm -rf fallback would leave the shell in a deleted directory.
-  cd "$FRONT_HALF_HOME" 2>/dev/null || cd / 2>/dev/null || :
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+  cd "$FRONT_HALF_HOME" 2>/dev/null || return 1
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" "${FRONT_HALF_KIND:-stage}" \
+    "${FRONT_HALF_OWNER:-${MISSION_ID:-}}" || return 1
   "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
   # Tidy the container when it empties; a concurrent Mission's tree keeps it.
   rmdir "$(dirname "$wt")" >/dev/null 2>&1 || :
   return 0
+}
+
+# Align resolves context before a Mission exists. Pin committed HEAD, not a
+# nonexistent Mission branch, and still keep the worker off the operator tree.
+enter_context_worktree() {
+  local ref wt
+  ref="$("$GIT_BIN" rev-parse --verify HEAD)" \
+    || die "context generation needs a committed HEAD to read in isolation."
+  context_paths
+  mkdir -p "$CONTEXT_GITDIR/lcars" || die "cannot create the context worktree container."
+  wt="$(mktemp -d "$CONTEXT_GITDIR/lcars/context-tree.XXXXXX")" \
+    || die "cannot allocate an isolated context worktree."
+  if ! "$GIT_BIN" worktree add -q --detach "$wt" "$ref"; then
+    rmdir "$wt" 2>/dev/null || :
+    die "could not check out committed HEAD for context generation; no primary checkout fallback."
+  fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" context context-pack \
+    || die "could not record ownership of the context worktree."
+  FRONT_HALF_WT="$wt"
+  FRONT_HALF_KIND=context
+  FRONT_HALF_OWNER=context-pack
+  trap 'leave_mission_worktree' EXIT INT TERM
+  cd "$wt" || die "could not enter the context worktree."
+  REPO_ROOT="$wt"
 }
 
 # === THE COLD WORKER'S INPUT READ-SET (S168) ================================
@@ -3163,28 +3203,28 @@ $d"
 enter_mission_worktree() { # <ref> <stage-label>
   local ref="$1" stage="${2:-}"
   if [ -z "$ref" ] || ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$ref"; then
-    printf '  ⌂ no branch of its own — this Stage reads the checkout it was run from.\n'
-    return 0
+    die "worker-worktree rule: no resolvable mission branch — REFUSING the primary checkout fallback. Re-file or repair the recorded branch before hiring a worker."
   fi
   local wt; wt="$(front_half_wt_path)"
   if ! mkdir -p "$(dirname "$wt")" 2>/dev/null; then
     die "cannot create $(dirname "$wt") to hold this Stage's checkout of '$ref' (path blocked by a file?) — Stage stopped. LCARS will not read a Stage's code out of whatever tree happens to be checked out."
   fi
-  # Start from a clean slate: a previous Stage that was killed hard (watchdog,
-  # SIGKILL) can leave both the dir and its registration behind.
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || :
-  rm -rf "$wt"
+  # A killed factory Stage can be reclaimed; an arbitrary directory cannot.
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" stage "$MISSION_ID" \
+    || die "refusing to discard an unowned Stage target at $wt."
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$ref" 2>&1 >/dev/null)"; then
     # The dominant cause is a STALE registration — a worktree dir deleted without
     # a prune. Prune and retry once; only a second failure is terminal.
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$wt"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" stage "$MISSION_ID" \
+      || die "could not check out '$ref': an unexpected target remains at $wt."
     if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$ref" 2>&1 >/dev/null)"; then
-      rm -rf "$wt"
       die "could not check out '$ref' into $wt (git: $(printf '%s' "$add_err" | tr '\n' ' ')) — Stage stopped, no advance. This Stage must read THIS Mission's code, and falling back to the ambient checkout would let it reason about whatever branch you happen to be on. Free or prune stale worktrees (\`git worktree list\`, \`git worktree prune\`) and re-run."
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" stage "$MISSION_ID" \
+    || die "could not record ownership of this Stage's worktree."
   FRONT_HALF_WT="$wt"
   trap 'leave_mission_worktree' EXIT INT TERM
   cd "$wt" || die "could not enter $wt — Stage stopped."
@@ -3383,6 +3423,8 @@ advance() {
 # --- subcommand: gate ------------------------------------------------------
 cmd_gate() {
   locate_mission "$MISSION_ID"
+  . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+  lcars_ech_authorize gate "$MISSION_DIR" || return 1
   require_stage align
 
   local n=0
@@ -3597,7 +3639,7 @@ cmd_validate_pause() {
   local n; n="$(grep -cve '^[[:space:]]*$' "$QFILE")"
   [ "$n" -gt 0 ] || die "no scope questions in $QFILE — use validate-advance when there are none."
 
-  write_pending "$QFILE" "validate"
+  LCARS_PENDING_ESCALATION_TYPE=scope write_pending "$QFILE" "validate"
 
   # Mark the awaiting-human gate. pendingQuestion is what `lcars status` (the
   # board) prints, so surface the first question there; the full set lives in
@@ -3851,9 +3893,9 @@ LCARS_AWK_CRIT_EOF
 # non-empty, three further DECLARATION checks apply; none of them reads a
 # ticket's prose to decide anything (see the design note above
 # plan_mockup_contract_block).
-validate_plan_json() { # file [mockup-basenames] [mockup-place-names] [final-attempt]
-  awk -v mock="${2:-}" -v places="${3:-}" -v rl_final="${4:-0}" "$LCARS_AWK_CRIT"'
-    function fail(msg) { failed=1; printf "lcars run: %s\n", msg > "/dev/stderr"; exit 1 }
+validate_plan_json() { # file [mockup-basenames] [mockup-place-names]
+  awk -v mock="${2:-}" -v places="${3:-}" "$LCARS_AWK_CRIT"'
+    function fail(msg, status) { failed=1; printf "lcars run: %s\n", msg > "/dev/stderr"; exit (status ? status : 1) }
     # === S313: DOES THIS TICKET NAME ITSELF A REGRESSION LOCK? ===============
     # The vocabulary a planner uses when it writes a characterisation / golden /
     # snapshot ticket. This is HALF of a two-signal rule and it is deliberately
@@ -4393,35 +4435,11 @@ validate_plan_json() { # file [mockup-basenames] [mockup-place-names] [final-att
           rl_cure = "  FOLD IT — the guard is real and it must SURVIVE, and this plan already says where it goes: the planner declared a dependency edge between the lock ticket(s) above and " rl_linked ", which is its own statement that they are about the same behaviour. Move those acceptance criteria, and the golden tests themselves as supporting tests riding along, INTO the ticket that CHANGES the behaviour they guard. That ticket has its own new tests to flip red on the parent and green on the tip, the goldens ride along declared, and the guard is still committed and still guarding. Guard preserved, proof honest.\n  Then retire the now-empty lock ticket and re-point any dependency that named it.\n  NOT THIS MISSION SCOPE is the other answer, and it is the right one if NO ticket here really changes the behaviour these goldens guard: say so in the ticket you do emit, and do not invent a ticket to hold the lock.\n  Either way, keep every golden you wrote. Relocating the guard is the cure; losing it is not."
         else
           rl_cure = "  NOT THIS MISSION SCOPE — read this answer FIRST. NO ticket in this plan declares any dependency relationship to the lock ticket(s) above, so nothing you have written says this Mission touches the behaviour those goldens guard. If it does not, then locking that behaviour is not work this Mission was asked for: retire the lock ticket, note in the ticket you do emit that the behaviour is left exactly as it is, and do not invent a ticket to hold the lock.\n  FOLD IT — only if one of the other tickets here (" rl_targets ") DOES change the behaviour those goldens guard. Then move those acceptance criteria, and the golden tests themselves as supporting tests riding along, INTO that ticket: its own new tests flip red on the parent and green on the tip, the goldens ride along declared, and the guard is still committed and still guarding. Guard preserved, proof honest. Then retire the now-empty lock ticket and re-point any dependency that named it.\n  Either way, keep every golden you wrote. Relocating the guard is the cure; losing it is not."
-        # ADVISORY ON THE LAST ATTEMPT, and this is not a softening — it is the
-        # SAME ruling, for the same reason, as the S178 over-correction guard
-        # below: a valid plan must never deadlock the Stage on a guard it cannot
-        # be rescued from. MEASURED (fix round 1): a worker that kept emitting
-        # the standalone-lock plan burned all three attempts — the refusal DID
-        # reach attempts 2 and 3 — and then the Stage died with "failed
-        # validation after 3 attempt(s) — Stage stopped, no advance", stage
-        # still `plan`, no awaitingHuman, no pendingQuestion. The card read "in
-        # Plan" over a Mission that was dead: precisely the invisibility S312
-        # had just finished curing.
-        #
-        # SAFE BECAUSE THIS RULE IS PREVENTIVE, NOT THE ENFORCEMENT. If the
-        # shape does install on the last attempt, the ticket still meets the
-        # flip-flop no-red refusal, which since S313 names this same fold and
-        # forecloses `not-applicable` by name. The shape is still caught; it is
-        # caught one step later, by the gate that was always going to catch it.
-        # So an honest plan can never be deadlocked here, and a dishonest one
-        # still cannot land.
-        #
-        # IT SAYS SO OUT LOUD. This goes down the channel cmd_plan_save ALWAYS
-        # replays (`[ -s "$_verr" ] && cat "$_verr" >&2`, which exists for
-        # exactly this case — a check that passes the plan while having
-        # something to report), so the plan is recorded as installed WITH the
-        # lock-shape warning rather than silently passing. `failed` is NOT set
-        # and nothing exits: every later check in this END block still runs.
-        if (rl_final+0 == 1)
-          printf "lcars run: %s\n", "⚠ REGRESSION-LOCK SHAPE UNRESOLVED — the last planning attempt still carries a standalone regression-lock ticket. The plan is otherwise VALID, so it is SAVED and handed to Plan Review WITH THIS WARNING rather than deadlocking the Mission here:" rl_msg rl_why "  WHY IT IS SAVED AND NOT REFUSED: this rule is PREVENTIVE, not the enforcement, and refusing a valid plan on the final attempt is how a preventive guard becomes a permanent deadlock. NOTHING IS WAIVED — if this shape really is unprovable, the Implement stage flip-flop refusal still catches it and names this same cure, one step later. Plan Review sees this plan and this warning.\n" rl_cure > "/dev/stderr"
-        else
-          fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure)
+        # Refuse on every attempt: saving this shape only postpones the same
+        # unavoidable refusal until Implement, after workers have been spent.
+        # Status 8 lets plan-save park this refusal on exhaustion without
+        # classifying human-facing diagnosis text.
+        fail("this plan emits a STANDALONE REGRESSION-LOCK ticket, and the proof gates cannot accept that shape from anyone. These ticket(s) declare \"estimatedNewLoc\": 0 beside test LoC AND name a golden / characterisation / lock-existing-behaviour deliverable in their own title or criteria:" rl_msg rl_why rl_cure, 8)
       }
       if (sdbad != "" && !failed)
         fail("this plan links a criterion to a requirement with \"serves\" but does not STATE which way round it is. Every acceptanceCriteria entry that carries \"serves\" MUST also carry \"direction\": \"delivers\" (the criterion makes that requirement true) or \"direction\": \"removes\" (it deliberately takes that requirement away) — nothing reads your prose to decide polarity, because that guess has been wrong before. Add the missing field on:" sdbad "\n  A criterion that links to no single requirement stays a plain string and declares neither.")
@@ -4736,6 +4754,16 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   # A question file that came out empty would write a gate nobody can answer.
   [ -s "$qf" ] || printf 'the Plan worker could not place %s in the drawing; which anchor does it sit at (%s), or is it notDrawn/notVisual?\n' "$2" "$3" > "$qf"
 
+  plan_park_awaiting "$qf" \
+    "the anchors could not be placed after $MAX_WORKER_TRIES attempt(s)" \
+    "$MAX_WORKER_TRIES fresh Plan workers could not say where these criteria live in the drawing." \
+    "Plan needs an anchor"
+  rm -f "$qf"
+}
+
+# Shared Plan gate: exit 7 from plan-save tells cmd_plan this parked, not failed.
+plan_park_awaiting() { # questions-file summary detail notification-title
+  local qf="$1"
   anchor_patch_state_clear
   write_pending "$qf" "plan"
 
@@ -4745,8 +4773,8 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written => no gate
   gh_relabel "lcars:plan lcars:awaiting-human" ""
 
-  echo "PLAN: parked — the anchors could not be placed after $MAX_WORKER_TRIES attempt(s)"
-  echo "  $MAX_WORKER_TRIES fresh Plan workers could not say where these criteria live in the drawing."
+  echo "PLAN: parked — $2"
+  echo "  $3"
   echo "  This is the one question only you can answer, so the Mission is waiting on you:"
   while IFS= read -r q; do
     [ -n "$q" ] && echo "    • $q"
@@ -4754,8 +4782,7 @@ anchor_park_awaiting() { # reason-file "t-002" "v-board …"
   echo "  Stage:  plan (awaiting-human)"
   echo "  Answer with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
-  notify_gate awaiting-human "Plan needs an anchor — $first — run: $(respond_hint)"
-  rm -f "$qf"
+  notify_gate awaiting-human "$4 — $first — run: $(respond_hint)"
 }
 
 # anchor_patch_state_clear — drop this Plan run's patch baseline. Called at the
@@ -5477,6 +5504,43 @@ S178_PY
 }
 
 # --- subcommand: plan-save -------------------------------------------------
+validate_plan_contract() {
+  local _vrc=0 _verr="$1"
+  validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
+    2>>"$_verr" || _vrc=$?
+  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
+      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/workspace-scope.py" \
+      plan "$REPO_ROOT" "$PLAN" "$MISSION_DIR" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/failure-report.py" \
+      plan "$REPO_ROOT" "$PLAN" "$LCARS_CFG" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ]; then
+    validate_plan_seams "$PLAN" 2>>"$_verr" || _vrc=$?
+  fi
+  if [ "$_vrc" -eq 0 ] && grep -q '"inputPaths"[[:space:]]*:' "$PLAN"; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
+      "$REPO_ROOT" "$PLAN" "$MISSION_DIR" "" validate 2>>"$_verr" || _vrc=$?
+  fi
+  return "$_vrc"
+}
+
+cmd_plan_check() {
+  locate_mission "$MISSION_ID"
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "plan-check requires --plan <file>."
+  local _verr _vrc=0
+  _verr="$(mktemp)" || die "could not allocate plan-check diagnostics."
+  validate_plan_contract "$_verr" || _vrc=$?
+  [ ! -s "$_verr" ] || cat "$_verr" >&2
+  rm -f "$_verr"
+  return "$_vrc"
+}
+
 cmd_plan_save() {
   locate_mission "$MISSION_ID"
   require_stage plan
@@ -5497,35 +5561,26 @@ cmd_plan_save() {
   # byte-for-byte, so nothing a human or a test reads off this path changes; the
   # note is a COPY, filling a channel that was empty.
   local _verr; _verr="$(mktemp)"
-  local _vrc=0
-  # The 4th argument is WHICH ATTEMPT THIS IS. Only the S313 regression-lock
-  # rule reads it, and only to go advisory on the last one — see the long note
-  # at that rule, and the identical reason given at the S178 over-correction
-  # guard below: a valid plan must never deadlock the Stage on a PREVENTIVE
-  # guard. Absent (a hand-run plan-save) it is 0, i.e. not the last attempt,
-  # which is the strict reading.
-  validate_plan_json "$PLAN" "$(mission_mockup_names)" "$(mission_mockup_place_names)" \
-    "${FINAL_ATTEMPT:-0}" 2>"$_verr" || _vrc=$?
-  if [ "$_vrc" -eq 0 ] && mission_is_initialization; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/initialization-plan.py" \
-      "$PLAN" "$MISSION_ID" "$SELF" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ]; then
-    # S236 — the seams/entrypoints contract. Runs AFTER the shape validator so a
-    # half-formed plan is never failed twice for the same thing, and so a
-    # missing-field message is never buried under a page of seam advice.
-    validate_plan_seams "$PLAN" 2>>"$_verr" || _vrc=$?
-  fi
-  if [ "$_vrc" -eq 0 ] && grep -q '"inputPaths"[[:space:]]*:' "$PLAN"; then
-    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
-      "$REPO_ROOT" "$PLAN" "$MISSION_DIR" "" validate 2>>"$_verr" || _vrc=$?
-  fi
+  local _vrc=0 _lock_refused=0
+  validate_plan_contract "$_verr" || _vrc=$?
+  [ "$_vrc" -eq 8 ] && _lock_refused=1
   # ALWAYS replay what the validators said. On a clean pass that is nothing; it
   # is NOT always nothing, because validate_plan_seams reports an UNCHECKED
   # check (no interpreter, a crash) while still passing the plan — and a warning
   # that only prints on the failure path is a warning nobody ever reads.
   [ -s "$_verr" ] && cat "$_verr" >&2
   if [ "$_vrc" -ne 0 ]; then
+    if [ "$_lock_refused" -eq 1 ] && [ "${FINAL_ATTEMPT:-0}" = "1" ]; then
+      local _rq; _rq="$(mktemp)"
+      printf 'How should this standalone regression-lock be folded into the ticket that changes the guarded behaviour? Keep every golden test; the diagnosis and FOLD IT cure follow.\n' > "$_rq"
+      cat "$_verr" >> "$_rq"
+      plan_park_awaiting "$_rq" \
+        "the standalone regression-lock still cannot be proved" \
+        "The final Plan attempt was refused; resolve the fold before spending Implement workers." \
+        "Plan needs a regression-lock fold"
+      rm -f "$_rq" "$_verr"
+      exit 7
+    fi
     # S237 — IS THIS THE ANCHOR FAILURE? If so it PATCHES (and on the last
     # attempt PARKS) instead of bouncing blind and then stopping the Stage.
     # Everything else falls through to the pre-S237 path untouched.
@@ -5559,8 +5614,8 @@ cmd_plan_save() {
       rm -f "$_verr"
       exit 1
     fi
-    # NOT an anchor failure ⇒ byte-for-byte the pre-S237 path, stage stop and
-    # all. A patch baseline from an earlier anchor bounce is dropped: the next
+    # Other validation failures keep the pre-S237 path, stage stop and all.
+    # A patch baseline from an earlier anchor bounce is dropped: the next
     # worker is being asked for a whole plan again, so holding it to a patch it
     # was never told about would deadlock the Stage.
     anchor_patch_state_clear
@@ -5671,6 +5726,7 @@ $_s178out"
   fi
 
   cp "$PLAN" "$MISSION_DIR/plan.json"
+  rm -f "$MISSION_DIR/.plan-reject-note"
   # S178: the revision has been delivered — consume the token. Anything later
   # (another Plan Review round, a `lcars feedback` send-back and re-plan) must
   # write its own or be treated as no revision at all.
@@ -5734,7 +5790,8 @@ $_s178out"
 # It hands that verdict to the one mechanical subcommand, which branches on it:
 #
 #   review-save  --mission <id> --verdict <file>
-#         passed=true  → write approved-plan.json, advance to Schedule.
+#         passed=true  → recheck the save-time contract; return failures to Plan,
+#                        otherwise write approved-plan.json, advance to Schedule.
 #         passed=false → log the round's objections to plan-review-<round>.json,
 #                        bump planReviewRound, and loop the Mission back to Plan
 #                        for revision — UNTIL the 3rd round, which escalates to
@@ -5748,6 +5805,23 @@ $_s178out"
 # --- approve: copy plan.json → approved-plan.json, advance to schedule -------
 review_pass() {
   [ -f "$MISSION_DIR/plan.json" ] || die "no plan.json to approve — has Plan run?"
+  # Existing plans can reach Review without passing the current save-time checks.
+  local PLAN="$MISSION_DIR/plan.json" _verr _vrc=0
+  _verr="$(mktemp)" || die "could not allocate Plan Review diagnostics."
+  validate_plan_contract "$_verr" || _vrc=$?
+  [ ! -s "$_verr" ] || cat "$_verr" >&2
+  if [ "$_vrc" -ne 0 ]; then
+    cp "$_verr" "$MISSION_DIR/.plan-reject-note" \
+      || die "could not persist Plan Review rejection."
+    rm -f "$_verr"
+    set_stage "plan"
+    gh_relabel "lcars:plan" "lcars:plan-review"
+    echo "PLAN-REVIEW: revise — the saved plan fails the plan check."
+    echo "  Stage:  plan (resolve .plan-reject-note and re-run)"
+    [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+    exit 0
+  fi
+  rm -f "$_verr"
   cp "$MISSION_DIR/plan.json" "$MISSION_DIR/approved-plan.json"
   # S178: no revision is outstanding any more. Clearing the token here is belt
   # and braces — cmd_plan_save already consumes it on the save that answered the
@@ -7848,36 +7922,12 @@ commit_ticket() { # ticket  summary
   # resulting commit OBJECT is recorded to .commit-sha, and cmd_implement
   # cherry-picks it onto the real mission branch SERIALLY in plan order. The
   # scoped-staging discipline and the commit MESSAGE format below are unchanged.
-  if [ -z "${LCARS_TICKET_WORKTREE:-}" ]; then
-    local cur; cur="$("$GIT_BIN" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-    if [ "$cur" != "$branch" ]; then
-      if "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-        "$GIT_BIN" checkout "$branch" >/dev/null 2>&1 \
-          || { COMMIT_NOTE="  ⚠ could not checkout $branch — commit ticket $1 by hand."; return 0; }
-      else
-        # Defense-in-depth (branch-CREATION contamination): cmd_implement already
-        # created the branch up front from the mission's recorded base under the
-        # lock, so this path should be unreachable. If it IS reached, NEVER use
-        # `checkout -b` (which would root the branch at the ambient $REPO_ROOT
-        # HEAD — under concurrency a SIBLING mission's branch). Create it from the
-        # resolved base ref, atomically under the SAME replay mutex, then check it
-        # out. Falls back to the old behaviour only if the base is unresolvable.
-        acquire_replay_lock
-        if ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-          local _bref; _bref="$(mission_base_ref)"
-          [ -n "$_bref" ] && "$GIT_BIN" branch "$branch" "$_bref" >/dev/null 2>&1 || :
-        fi
-        release_replay_lock
-        if "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
-          "$GIT_BIN" checkout "$branch" >/dev/null 2>&1 \
-            || { COMMIT_NOTE="  ⚠ could not checkout $branch — commit ticket $1 by hand."; return 0; }
-        else
-          "$GIT_BIN" checkout -b "$branch" >/dev/null 2>&1 \
-            || { COMMIT_NOTE="  ⚠ could not create $branch — commit ticket $1 by hand."; return 0; }
-        fi
-      fi
-    fi
-  fi
+  [ -n "${LCARS_TICKET_WORKTREE:-}" ] \
+    || die "worker-worktree rule: REFUSING to commit in the primary checkout. Run implement-ticket so the worker and its commit use an isolated worktree."
+  [ "$("$GIT_BIN" rev-parse --git-dir)" != "$("$GIT_BIN" rev-parse --git-common-dir)" ] \
+    || die "worker-worktree rule: REFUSING to commit in the primary checkout; a worktree environment variable is not proof of isolation."
+  python3 "$SKILL_DIR/worktree-owner.py" check . ticket "$MISSION_ID/$1" "$LCARS_TICKET_WORKTREE" \
+    || die "worker-worktree rule: REFUSING to commit outside this ticket's factory worktree."
 
   # MULTI-SESSION TICKETS (worktree mode). A bounced ticket re-enters the SAME
   # worktree with the prior session's commit as HEAD — `_tdd_reject` clears
@@ -8110,6 +8160,11 @@ ticket_green() { # ticketId
   local rf; rf="$(ticket_dir "$1")/result.json"
   [ -f "$rf" ] || return 1
   [ "$(json_raw "$rf" passed)" = "true" ]
+}
+
+ticket_parked() { # ticketId; never a proof waiver
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    parked "$MISSION_DIR" "$1"
 }
 
 # === Implement guardrails (deterministic — enforced by the harness, not the LLM) ==
@@ -9278,8 +9333,87 @@ red_gate_configuration_failure() { # runner-output → 0 if LCARS configuration 
 #      some signal is present (runner output and/or worker noise), the truly-nothing
 #      case having been claimed by #1. A worker that emitted output/runner signal but
 #      no usable test file is a bad/over-broad attempt, NOT an empty/transient-CLI miss.
-classify_impl_failure() { # runner_out  worker_out  files_written  [setup_applied]
+impl_worker_status_valid() {
+  [[ "${1:-}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$1" -le 255 ]
+}
+
+impl_worker_signal() { # raw CLI exit status (never the watchdog's sentinel)
+  local rc="${1:-}" signal
+  impl_worker_status_valid "$rc" || return 1
+  case "$rc" in 130|143) return 1 ;; esac
+  [ "$rc" -gt 128 ] && [ "$rc" -le 192 ] || return 1
+  signal="$(kill -l "$((rc - 128))" 2>/dev/null)" || return 1
+  printf 'SIG%s' "${signal#SIG}"
+}
+
+impl_worker_identity() { # effective engine executable; no CLI/version probe
+  "${LCARS_PYTHON_BIN:-python3}" - "$1" <<'PY'
+import hashlib, shutil, sys
+digest = hashlib.sha256()
+with open(shutil.which(sys.argv[1]) or sys.argv[1], "rb") as binary:
+    for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+        digest.update(chunk)
+print(digest.hexdigest())
+PY
+}
+
+impl_crash_signature() { # ticket-record engine identity [signal]; emits signal<TAB>count
+  "${LCARS_PYTHON_BIN:-python3}" - "$1" "$2" "$3" "${4:-}" <<'PY'
+import json, os, sys
+path, engine, identity, signal = sys.argv[1:]
+records = json.load(open(path)) if os.path.exists(path) else []
+changed = False
+invalid_counts = False
+if not isinstance(records, list):
+    raise ValueError("worker crash ledger must be a list")
+for r in records:
+    if not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k]
+                                        for k in ("engine", "signal")):
+        raise ValueError("invalid worker crash signature")
+    if "identity" in r and not isinstance(r["identity"], str):
+        raise ValueError("invalid worker executable identity")
+    if type(r.get("count")) is not int or r["count"] < 0:
+        # Corruption cannot buy another attempt. Retain the signature and spend
+        # its allowance; status 2 tells callers the original count was invalid.
+        r["count"] = 2
+        invalid_counts = changed = True
+# Bind pre-identity records once, retaining their spent allowance.
+for r in records:
+    if r["engine"] == engine and "identity" not in r:
+        r["identity"] = identity
+        changed = True
+if signal and not invalid_counts:
+    record = next((r for r in records if r["engine"] == engine
+                   and r["identity"] == identity and r["signal"] == signal), None)
+    if record is None:
+        record = {"engine": engine, "identity": identity, "signal": signal, "count": 0}
+        records.append(record)
+    record["count"] += 1
+    changed = True
+else:
+    record = next((r for r in records if r["engine"] == engine
+                   and r["identity"] == identity and r["count"] >= 2), None)
+if changed:
+    with open(path + ".new", "w") as f:
+        json.dump(records, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+if record:
+    print(f'{record["signal"]}\t{record["count"]}')
+if invalid_counts:
+    print("invalid worker crash count: conservatively capped at 2", file=sys.stderr)
+    sys.exit(2)
+PY
+}
+
+classify_impl_failure() { # runner_out worker_out files_written [setup_applied] [worker_rc]
   local runner_out="${1:-}" worker_out="${2:-}" files_written="${3:-}" setup_applied="${4:-}"
+  if ! impl_worker_status_valid "${5-0}"; then
+    printf 'unknown-worker-status'; return 0
+  fi
+  if impl_worker_signal "${5:-}" >/dev/null 2>&1; then
+    printf 'worker-signal-crash'; return 0
+  fi
   local has_files=no has_runner=no has_worker=no
   [ -n "$(printf '%s' "$files_written" | tr -d '[:space:]')" ] && has_files=yes
   [ -n "$(printf '%s' "$runner_out"    | tr -d '[:space:]')" ] && has_runner=yes
@@ -9376,6 +9510,11 @@ EOF
 # reads e.g. "over-broad slice (no coherent failing test)" instead of a bare token.
 impl_failure_category_phrase() { # category → phrase
   case "$1" in
+    unknown-worker-status)
+      printf 'worker exit status unknown (missing or nonnumeric adapter record; inspect worker status recording before retrying)' ;;
+    worker-signal-crash)
+      printf 'worker engine crashed on %s (not transient, not a code failure — retrying will reproduce it)' \
+        "$(impl_worker_signal "${2:-}" 2>/dev/null)" ;;
     missing-new-module)         printf 'missing new module (a greenfield import the ticket must create did not resolve)' ;;
     bad-import-path)            printf 'bad import path (a mistyped / non-created import did not resolve)' ;;
     over-broad-slice)           printf 'over-broad slice (no coherent failing test — the Test-Writer could not pin a red)' ;;
@@ -9414,9 +9553,10 @@ worker_produced_nothing() { # outdir → 0 if the worker produced nothing at all
   # Any REAL artifact (anything the worker wrote EXCEPT the hidden capture files)
   # means it produced something — regardless of stdout/stderr.
   # (S218: the adapter's own records — .worker.rc/.argv/.warn — are captures
-  # too, never an artifact, so every hidden .worker.* file is excluded.)
+  # too, never an artifact, so every hidden .worker.* file is excluded. The
+  # adapter-installed command hook is likewise scaffolding, not worker output.)
   if [ -n "$(find "$outdir" -type f \
-              ! -name '.worker.*' -print -quit 2>/dev/null)" ]; then
+              ! -name '.worker.*' ! -path "$outdir/.load-policy/*" -print -quit 2>/dev/null)" ]; then
     return 1
   fi
   # No real file: fall back to the captures. Any non-whitespace output means the
@@ -10936,7 +11076,12 @@ proof_snapshot_tests() { # ticketId  tree
 proof_snapshot_rels() { # ticketId → relpaths (newline)
   local snap h rel; snap="$(ticket_dir "$1")/proof-tests.sha256"
   [ -f "$snap" ] || return 0
-  while read -r h rel; do [ -n "$rel" ] && printf '%s\n' "$rel"; done <"$snap"
+  while read -r h rel; do [ -n "$rel" ] && printf '%s\n' "$rel"; done <"$snap" \
+    | proof_runnable_paths "$(ticket_dir "$1")/result.json"
+}
+
+proof_runnable_paths() { # result-file; stdin paths → runnable paths only
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" filter "$1"
 }
 
 # Echo every recorded test relpath of <ticket> whose content under <tree> no
@@ -12796,6 +12941,8 @@ proof_scope_control_exec() { # run_dir cmd [secs] [runner]
     d="$(mktemp -d "${TMPDIR:-/tmp}/lcars-ctlscope.XXXXXX" 2>/dev/null)" || return 0
   fi
   of="$(mktemp "${TMPDIR:-/tmp}/lcars-ctlout.XXXXXX" 2>/dev/null)" || { rm -rf "$d"; return 0; }
+  d="$(cd "$d" && pwd)"
+  of="$(cd "$(dirname "$of")" && pwd)/$(basename "$of")"
   ( cd "$rd" 2>/dev/null || exit 0
     LCARS_TESTS_DIR="$d" run_with_hard_timeout "$secs" "$of" bash -c "$cmd" ) || rc=$?
   # 124 = the control never settled; it tells us nothing and must not decide.
@@ -13673,8 +13820,10 @@ PROOF_LEG_MODULES=""
 PROOF_LEG_ZERO_EXEC=""
 # PROOF_LEG_RUN_DIR / PROOF_LEG_RAW_CMD (S308 fix round 2) — the cwd and the
 # repo's own testCommand this js/py leg used, recorded so the CONTROL RUN below
-# can repeat the identical invocation with a different scope. Empty on the
-# native lane, which hands the runner no repo path and has no scope to control.
+# can repeat the configured invocation with a different scope. RAW deliberately
+# excludes the leg's appended reporter/counting flags (PROOF_LEG_CMD has those).
+# Empty on the native lane, which hands the runner no repo path and has no scope
+# to control.
 PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
 proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   local root="$1" rels="$2" first cmd run_dir rc=0 out
@@ -13688,6 +13837,13 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   PROOF_LEG_IMPORTED=""
   PROOF_LEG_MODULES=""
   PROOF_LEG_RUN_DIR=""; PROOF_LEG_RAW_CMD=""
+  local runner_warning declared_runner
+  declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+    "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
+  runner_warning="$(python3 "$SKILL_DIR/failure-report.py" warning \
+    "$declared_runner" "${MISSION_DIR:-$root}/approved-plan.json" \
+    "${3:-${TICKET:-}}" "$root" "$rels")"
+  [ -z "$runner_warning" ] || printf '%s\n' "$runner_warning" >&2
   first="$(printf '%s\n' "$rels" | grep . | head -1)"
   local stack; stack="$(resolve_stack)"
   # S133/DEFECT-2: both flip-flop legs run under a PORTABLE hard timeout so a
@@ -13704,6 +13860,7 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   PROOF_LEG_TIMEOUT_NOTE="$GATE_TIMEOUT_NOTE"
   local gof; gof="$(mktemp "${TMPDIR:-/tmp}/lcars-ffleg.XXXXXX" 2>/dev/null)" \
     || gof="${MISSION_DIR:-$root}/.ffleg.$$"
+  gof="$(cd "$(dirname "$gof")" && pwd)/$(basename "$gof")"
   if stack_is_native; then
     # S106 native scoping: cargo test --test <stem> / go test -run '^(funcs)$',
     # built from the staged files AT THIS LEG'S ROOT. A native lane never hands
@@ -13729,6 +13886,16 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
     # js/py: the S87 scoped run — LCARS_TESTS_DIR points at the single declared
     # file, their exact common-ancestor directory, or (S308) each declared file
     # in turn, invoked from the tests' own package.
+    local scope_error
+    if ! scope_error="$(printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
+      "$SKILL_DIR/workspace-scope.py" leg "$root" "$MISSION_DIR" "${3:-${TICKET:-}}" \
+      "${4:-}" "${5:-}" 2>&1)"; then
+      rm -f "$gof"
+      PROOF_LEG_RC=96
+      proof_leg_refused_scope "$rels" workspace "$scope_error"
+      PROOF_LEG_OUT="$scope_error"
+      return 0
+    fi
     cmd="$(resolve_test_cmd)"
     if [ -z "$cmd" ]; then
       rm -f "$gof"
@@ -13782,6 +13949,10 @@ SCOPE_GLOB_EOF
     local selnothing="" selexpr="" scope2
     while IFS= read -r scope2; do
       [ -n "$scope2" ] || continue
+      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+        pkg="$(package_of_relpath "${scope2#"$root"/}" "$root")"
+        run_dir="$root${pkg:+/$pkg}"
+      fi
       if proof_scope_selects_nothing "$run_dir" "$cmd" "$scope2" "$gsecs"; then
         selnothing="$scope2"; selexpr="$PROOF_SCOPE_SELECT_EXPR"; break
       fi
@@ -13843,13 +14014,15 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     # runner grammar, so an unreadable or mixed-runner leg records NOTHING
     # rather than a partial sum ("" is what `executed.checked:false` is for).
     local ex_sum=0 ex_runner="" ex_bad="" one_out one_exec ex_each=""
-    local declared_runner report_file
-    declared_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
-      "$LCARS_CFG" "${MISSION_DIR:-$root}/approved-plan.json" "${3:-${TICKET:-}}")"
+    local report_file
     t0="$(date +%s 2>/dev/null || echo 0)"
     rc=0
     while IFS= read -r scope; do
       [ -n "$scope" ] || continue
+      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+        pkg="$(package_of_relpath "${scope#"$root"/}" "$root")"
+        run_dir="$root${pkg:+/$pkg}"
+      fi
       local one_rec scope_cmd observed evidence observed_exec observed_imports
       scope_cmd="$(proof_scope_command "$cmd" "$scope")"
       used=$(( $(date +%s 2>/dev/null || echo 0) - t0 ))
@@ -13866,9 +14039,11 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       csep=" && "
       ( cd "$run_dir" && LCARS_TESTS_DIR="$scope" run_with_hard_timeout "$rem" "$gof" bash -c "$observed" ); rc=$?
       one_out="$(cat "$gof" 2>/dev/null)"
-      if [ "$rc" -ne 0 ]; then
-        PROOF_LEG_FAILURE_FEEDBACK="$(python3 "$SKILL_DIR/failure-report.py" feedback \
-          "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      local invocation_feedback
+      invocation_feedback="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+        "$declared_runner" "$report_file" "$root" "$gof" "$rc")"
+      if [ "$invocation_feedback" != '{}' ]; then
+        PROOF_LEG_FAILURE_FEEDBACK="$invocation_feedback"
       fi
       leg_out="${leg_out}${one_out}
 "
@@ -13879,6 +14054,12 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       # legacy reader for unchanged commands and their existing scope control.
       if [ "$scope_cmd" != "$cmd" ]; then
         one_exec="$(proof_executed_count_ext "$one_out")"
+      fi
+      # Playwright's own JSON stats include executed tests and exclude skips.
+      # Its line reporter is not one of the legacy summary grammars above.
+      if [ "$declared_runner" = playwright ]; then
+        one_exec="$(python3 "$SKILL_DIR/failure-report.py" executed \
+          "$declared_runner" "$report_file")"
       fi
       observed_exec="$(proof_executed_count_ext "$one_out")"
       if [ -f "$scope" ] && [ "$rc" -eq 0 ] && [ "$one_exec" = "unittest 0" ] \
@@ -14540,7 +14721,7 @@ proof_repair_unavailable() { # changed_src → reason on stdout, rc 1 when withd
 
 # flip-flop.json writer + the single finish point (event + verdict rc).
 FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
-FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
+FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
 # S157 provenance: which copy of each test file the parent leg uses, the whole-leg
 # mode, and whether the leg actually executed. ALWAYS written to flip-flop.json —
 # a reader must never have to INFER which copy was run from the verdict wording.
@@ -14615,7 +14796,7 @@ FF_GATE_DECL_WHY=""
 FF_GATE_DECL_EXCLUDED=""
 _ff_reset() {
   FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
-  FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""
+  FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
   FF_PAR_SOURCES=""; FF_PAR_MODE="none"; FF_PAR_RAN=false
   FF_PAR_REFUSED=""
   FF_TIP_EXEC=""; FF_PAR_EXEC=""
@@ -14653,6 +14834,9 @@ FFS_EOF
     printf '  "ticketId": "%s",\n'  "$(json_escape "$t")"
     printf '  "parentSha": "%s",\n' "$(json_escape "$p")"
     printf '  "verdict": "%s",\n'   "$(json_escape "$v")"
+    local outcome="$v"
+    case "$v" in inconclusive) outcome=error ;; fail) outcome=failure ;; esac
+    printf '  "outcome": "%s",\n' "$outcome"
     printf '  "reason": "%s",\n'    "$(json_escape "$r")"
     printf '  "testFiles": [%s],\n' "$files"
     # S157 PROVENANCE, ADDITIVE and ALWAYS printed. `source` per file is which
@@ -14756,13 +14940,19 @@ FFDX_EOF
     [ -n "$FF_TIP_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_TIP_FAILURE_FEEDBACK"
     printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s"%s },\n' \
       "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" "$failure_field"
-    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s" }\n' \
-      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")"
+    failure_field=""
+    [ -n "$FF_PAR_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_PAR_FAILURE_FEEDBACK"
+    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s"%s }\n' \
+      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")" "$failure_field"
     echo '}'
   } >"$f"
 }
 _ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
   local t="$1" p="$2" f="$3" v="$4" r="$5" rels="$6"
+  case "$v" in
+    inconclusive) r="ERROR — could not measure: $r" ;;
+    fail) r="FAILURE — $r" ;;
+  esac
   _ff_write_json "$f" "$t" "$p" "$v" "$r" "$rels"
   case "$v" in
     pass)
@@ -14776,8 +14966,8 @@ _ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
       return 1 ;;
     inconclusive)
       emit_event flip_flop_inconclusive implement \
-        "flip-flop INCONCLUSIVE for $t — $r (inconclusive is never a pass)" "ticket=$t"
-      printf '  ✗ flip-flop INCONCLUSIVE — %s\n' "$r" >&2
+        "flip-flop ERROR for $t — $r (legacy verdict: INCONCLUSIVE; never a pass)" "ticket=$t"
+      printf '  ✗ flip-flop ERROR (INCONCLUSIVE) — %s\n' "$r" >&2
       return 2 ;;
     skipped)
       emit_event flip_flop_skipped implement "flip-flop gate skipped for $t — $r" "ticket=$t"
@@ -14805,7 +14995,8 @@ flip_flop_gate() { # ticket parent-sha worktree
     return $?
   fi
 
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing)"
+  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
+    | proof_runnable_paths "$resf")"
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
       "no new/changed test file in the diff vs $parent — there is nothing to flip, so fail-first cannot be proven" ""
@@ -14855,7 +15046,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   esac
 
   # --- TIP leg: the implemented tree must be GREEN on the ticket's tests -----
-  proof_scoped_leg_run "$wt" "$rels" "$t"
+  proof_scoped_leg_run "$wt" "$rels" "$t" "$wt" "$parent"
   # S308: record the gate's own two decisions from the leg that just ran.
   FF_GATE_TIMEOUT="$PROOF_LEG_TIMEOUT"; FF_GATE_TIMEOUT_SRC="$PROOF_LEG_TIMEOUT_SRC"
   FF_GATE_TIMEOUT_NOTE="$PROOF_LEG_TIMEOUT_NOTE"
@@ -14874,6 +15065,16 @@ flip_flop_gate() { # ticket parent-sha worktree
   FF_TIP_EXEC="$PROOF_LEG_EXEC"
   FF_GATE_DECL_EXCLUDED="$PROOF_LEG_EXCLUDED"
   local ff_tip_zero="$PROOF_LEG_ZERO_EXEC"
+  local tip_outcome=""
+  if [ -n "$FF_TIP_FAILURE_FEEDBACK" ]; then
+    tip_outcome="$(printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" outcome)"
+  fi
+  if [ "$tip_outcome" = error ] || [ "$tip_outcome" = flaky ]; then
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "the runner reported $tip_outcome, not a clean assertion result; see tip.failureFeedback. A result that required a rerun is not a clean pass" "$rels"
+    return $?
+  fi
   if [ "$PROOF_LEG_RC" = 96 ] || [ "$PROOF_LEG_RC" = 97 ] || [ "$PROOF_LEG_RC" = 98 ]; then
     local tipreason="$PROOF_LEG_OUT"
     [ "$PROOF_LEG_RC" = 98 ] && tipreason="the TIP leg's $PROOF_LEG_OUT"
@@ -14887,7 +15088,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   if { [ -z "$FF_GATE_DECL_EXCLUDED" ] || [ -z "$FF_TIP_EXEC" ] \
        || [ "${FF_TIP_EXEC##* }" -eq 0 ]; } \
      && proof_zero_collected "$PROOF_LEG_OUT" "$rels" "$wt"; then
-    local tipzero="the TIP leg collected ZERO tests — the command produced no executed tests, so it proves nothing (the green-on-nothing trap)"
+    local tipzero="the TIP leg supplied no executed-test evidence; check scope, package selection and runner setup. The gate could not measure the declared tests; the cause is undetermined, not evidence that the implementation is wrong"
     if [ "$FF_GATE_SCOPE_KIND" = files ] && [ -n "$FF_TIP_EXEC" ] \
        && [ "${FF_TIP_EXEC##* }" -gt 0 ]; then
       # One file's zero must remain visible even when its honest sibling ran.
@@ -15142,7 +15343,7 @@ FF_DECL
        && ! printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
          python3 "$SKILL_DIR/failure-report.py" has-failures; then
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
-        "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); a file-process boot failure is not a test method. The gate cannot attribute the non-zero exit to failing tests. The run is INCONCLUSIVE, not RED.
+        "the TIP command supplied no evidence of executed test methods (exit $FF_TIP_RC); the cause is undetermined. The runner may not have started; inspect its command and raw output. The gate cannot attribute the non-zero exit to failing assertions.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
       return $?
     fi
@@ -15219,7 +15420,15 @@ ${PROOF_DECL_FIX:-$PROOF_DECL_FIX_RENAME}" "$rels"
   done <<FF_STAGE_EOF
 $FF_PAR_SOURCES
 FF_STAGE_EOF
-  proof_scoped_leg_run "$scratch" "$rels"
+  # Feed the SAME fixture bytes to both legs; an absent input is not a red.
+  if ! "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" \
+    stage "$resf" "$wt" "$scratch"; then
+    proof_prune_scratch "$wt" "$scratch"
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "could not stage declared fixture inputs for the parent leg" "$rels"
+    return $?
+  fi
+  proof_scoped_leg_run "$scratch" "$rels" "$t" "$wt" "$parent"
   # `ran` is the honest fact, not "we got this far": 96/97 are the sentinels for
   # "the run could not even be CONSTRUCTED" (no testCommand, no native target, a
   # scope the runner would re-glob), so no runner started on the parent.
@@ -15228,11 +15437,22 @@ FF_STAGE_EOF
   FF_PAR_CMD="$PROOF_LEG_CMD"
   FF_PAR_TAIL="$(printf '%s' "$PROOF_LEG_OUT" | tail -20)"
   FF_PAR_EXEC="$PROOF_LEG_EXEC"
+  FF_PAR_FAILURE_FEEDBACK="$PROOF_LEG_FAILURE_FEEDBACK"
   local ff_par_zero="$PROOF_LEG_ZERO_EXEC"
   local par_out="$PROOF_LEG_OUT"
   # PRUNE FIRST — on every verdict path (behavior: pruned on success AND failure).
   proof_prune_scratch "$wt" "$scratch"
 
+  local parent_outcome=""
+  if [ -n "$FF_PAR_FAILURE_FEEDBACK" ]; then
+    parent_outcome="$(printf '%s' "$FF_PAR_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" outcome)"
+  fi
+  if [ "$parent_outcome" = error ] || [ "$parent_outcome" = flaky ]; then
+    _ff_finish "$t" "$parent" "$ffj" inconclusive \
+      "the PARENT runner reported $parent_outcome; setup errors and results requiring a rerun cannot prove red-on-parent. See parent.failureFeedback" "$rels"
+    return $?
+  fi
   if [ "$FF_PAR_RC" = 96 ] || [ "$FF_PAR_RC" = 97 ] || [ "$FF_PAR_RC" = 98 ]; then
     local parreason="$par_out"
     # On a PARENT-leg timeout the cause clause invites the captain to re-run the
@@ -15310,7 +15530,7 @@ NOTE: the parent scratch worktree has been PRUNED, so the directory this leg's r
         "flip-flop INCONCLUSIVE for $t — the TIP leg's runner executed ZERO tests (parent: $zev_par), so neither leg carries evidence about the ticket" "ticket=$t" || :
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
         "the TIP leg ran GREEN while its own runner reported executing ZERO tests (tip: 0, parent: $zev_par) — so this gate has NO evidence about the ticket in either direction: a green on nothing is not a pass, and the parent leg's colour cannot prove work that was never run. Inconclusive is never a pass.
-Nothing is necessarily wrong with the ticket's code. Either this repo's testCommand cannot SEE a test file at the scope it was handed — a filter or glob that matches nothing hands the runner an EMPTY argument list — or the declared file genuinely contains no test. Hand \"\$LCARS_TESTS_DIR\" to the runner directly (\`lcars update --fix-tests\`), or name the ticket's test files the way the existing selection expects.
+The cause is undetermined. Check scope, package selection, skipped tests and runner setup; this is not evidence that the implementation is wrong.
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
       return $?
     fi
@@ -15501,7 +15721,8 @@ except Exception:
     d = {}
 edits = [e for e in (d.get("testEdits") or []) if isinstance(e, dict) and e.get("path")]
 with open(sys.argv[2], "w") as f:
-    json.dump([{"path": e.get("path"), "reason": e.get("reason", "")} for e in edits], f, indent=2)
+    json.dump([{k: e[k] for k in ("path", "reason", "role", "consumedBy") if k in e}
+               for e in edits], f, indent=2)
     f.write("\n")
 ' "$1" "$2" 2>/dev/null
 }
@@ -15520,6 +15741,12 @@ declared_edits_guard() { # ticket parent-sha worktree
   fi
   local rels declared undeclared="" absent="" p
   rels="$(proof_test_rels_in_diff "$parent" "$wt")"     # all — deletions included
+  if [ -n "$rels" ]; then
+    printf '%s\n' "$rels" | "${LCARS_PYTHON_BIN:-python3}" \
+      "$SKILL_DIR/workspace-scope.py" edits "$wt" "$MISSION_DIR" "$t" "$parent" || return 1
+  fi
+  proof_diff_paths "$parent" "$wt" | "${LCARS_PYTHON_BIN:-python3}" \
+    "$SKILL_DIR/work-order.py" scope "$MISSION_DIR" "$t" || return 1
   declared="$(proof_result_declared_paths "$resf")"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -15699,6 +15926,7 @@ def bad(e):
 if not isinstance(te, list) or any(bad(e) for e in te):
     print("proof-gate: result.json REJECTED — \"testEdits\" must be an array of {path, reason} objects (both non-empty strings)."); sys.exit(1)
 ' "$f" 2>&1)" || { printf '%s\n' "$structerr" >&2; return 1; }
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/proof-inputs.py" validate "$f" || return 1
   return 0
 }
 
@@ -15713,7 +15941,8 @@ proof_quality_floor() { # ticket parent-sha worktree → 0 ok/waived, 1 fail
   if [ "$ffv" = "not-applicable" ]; then
     return 0
   fi
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing)"
+  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
+    | proof_runnable_paths "$resf")"
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     printf 'proof-gate: QUALITY FLOOR — ticket %s has NO new/changed test file in its diff vs %s; at least one is required unless the result declares flipFlop "not-applicable" (with a reason).\n' \
       "$t" "$parent" >&2
@@ -15964,8 +16193,17 @@ post_commit_gate() { # ticket
   fi
   # Session 81: provision the fresh post-commit worktree ONCE, before its testCommand
   # re-runs, so it evaluates in the same dependency-complete environment as the red /
-  # full-suite gates. Best-effort: a failure breadcrumbs but never aborts the gate.
-  provision_worktree "$wt" || :
+  # full-suite gates. A failed install is a measurement error, not a code red.
+  local provision_rc=0
+  provision_worktree "$wt" || provision_rc=$?
+  if [ "$provision_rc" -ne 0 ]; then
+    local pdetail="POST-COMMIT GATE — ERROR: could not measure ticket $t; worktree provisioning exited $provision_rc before tests ran. Check worktreeSetupCommand; no implementation verdict was produced."
+    printf '  ✗ %s\n' "$pdetail" >&2
+    [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$pdetail" >"$POST_COMMIT_SIGNAL"
+    POST_COMMIT_SKIPPED_KIND="error"
+    "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+    return 3
+  fi
 
   # S133 (unified worker): the ticket's tests were authored IN-TREE and committed
   # WITH the source in the ONE ticket commit, so they are already present in this
@@ -16021,8 +16259,8 @@ PC_RELS_EOF
           out="$(proof_committed_python_run "$wt" "$_pcrels")" || rc=$?
           [ "$rc" = 6 ] && zero=1
         else
-          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope")" || rc=$?
-          if proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
+          out="$(intree_scoped_run "$run_dir" "$cmd" "$scope" "$_pcrels" "$t")" || rc=$?
+          if [ "$rc" = 6 ] || [ "$rc" = 9 ] || proof_zero_collected "$out" "$_pcrels" "$wt"; then zero=1; fi
         fi
         if printf '%s\n' "$out" | grep -q '^ImportError: Start directory is not importable:'; then
           zero=1
@@ -16041,7 +16279,7 @@ PC_RELS_EOF
   [ "$tamper" = 1 ] && return 4
 
   if [ "$zero" = 1 ]; then
-    local zdetail="POST-COMMIT GATE — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the runner collected ZERO tests or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
+    local zdetail="POST-COMMIT GATE — ERROR: could not measure — COULD NOT RUN THE TESTS for ticket $t against the committed state (commit ${ref}): the proof scope was refused, or the runner supplied no executed-test evidence or could not start discovery. Nothing was verified; this is not evidence of a missing implementation. Check the testCommand and its file/directory scope. Command run: $cmd.
 $(printf '%s\n' "$out" | tail -12)"
     POST_COMMIT_SKIPPED_KIND="error"
     printf '  ✗ %s\n' "$zdetail" >&2
@@ -16050,6 +16288,14 @@ $(printf '%s\n' "$out" | tail -12)"
   fi
 
   [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
+    local mdetail="POST-COMMIT GATE — ERROR: could not measure a clean assertion result for ticket $t. The runner reported an error or required a rerun; this is not a clean pass or evidence of missing implementation.
+$out"
+    printf '  ✗ %s\n' "$mdetail" >&2
+    [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$mdetail" >"$POST_COMMIT_SIGNAL"
+    POST_COMMIT_SKIPPED_KIND="error"
+    return 3
+  fi
 
   # S84 (gate-worktree-deps): CLASSIFY a runner-STARTUP failure distinctly from a
   # genuine missing-implementation red. If the test runner ITSELF could not launch
@@ -16064,7 +16310,8 @@ $(printf '%s\n' "$out" | tail -12)"
   # and must keep its existing wording. This is diagnosis only — the attempt STILL
   # fails (never a red flipped to green).
   if red_gate_env_failure "$out"; then
-    local edetail="POST-COMMIT GATE — environment not provisioned — the test runner could not start in the gate worktree (missing node_modules/venv or an absent test binary); set \`worktreeSetupCommand\` in .git/lcars/config.json (see \`lcars update\`). This is NOT a missing implementation. Command run: $cmd."
+    local edetail="POST-COMMIT GATE — ERROR: could not measure — environment not provisioned; the runner output indicates a startup/environment problem. Check \`worktreeSetupCommand\` in .git/lcars/config.json. This is NOT a missing implementation. Command run: $cmd.
+$(printf '%s\n' "$out" | tail -12)"
     printf '  ✗ %s\n' "$edetail" >&2
     [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$edetail" >"$POST_COMMIT_SIGNAL"
     return 3
@@ -16179,7 +16426,7 @@ PCTIP_EOF
           if [ "$(proof_python_command "$cmd" "")" != "$cmd" ]; then
             tout="$(proof_committed_python_run "$twt" "$tpresent")" || trc=$?
           else
-            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope")" || trc=$?
+            tout="$(intree_scoped_run "$trun_dir" "$cmd" "$tscope" "$tpresent" "$t")" || trc=$?
           fi
           # GREEN ON NOTHING: the same guard every other proof leg applies. A
           # tip run that SELECTED nothing is not evidence that anything landed.
@@ -16231,7 +16478,7 @@ PCTIP_EOF
   [ -n "$(printf '%s' "$out" | grep . || true)" ] \
     && outtail="
 $(printf '%s\n' "$out" | tail -12)"
-  local detail="POST-COMMIT GATE — ticket $t's suite is RED against the COMMITTED branch state (commit ${ref}). The implementation is NOT present on the committed branch: the Implementer reported green from its OWN scratch worktree, but the change never landed (or only an out-of-scope change was committed). The ticket FAILS this worker session — it must land its change on the committed branch to pass.${bothnote} Command run: $cmd. To re-open this ticket and let a fresh worker land it, run: $(reopen_hint "$t")${outtail}"
+  local detail="POST-COMMIT GATE — FAILURE: ticket $t's suite is RED against the COMMITTED branch state (commit ${ref}). This is a failing test result, not evidence that the implementation is absent; the assertion and runner output below are the evidence.${bothnote} Command run: $cmd. To re-open this ticket, run: $(reopen_hint "$t")${outtail}"
   printf '  ✗ %s\n' "$detail" >&2
   [ -n "$POST_COMMIT_SIGNAL" ] && printf '%s\n' "$detail" >"$POST_COMMIT_SIGNAL"
   return 1
@@ -16308,10 +16555,10 @@ $(cat "$pcsig")"
         # the gate worktree — the environment is UN-PROVISIONED, NOT a missing
         # implementation. Emit a DISTINCT event and die with the env-grounded reason
         # ($why now carries the worktreeSetupCommand wording). The attempt STILL fails.
-        emit_event ticket_env_unprovisioned implement \
-          "ticket $TICKET — environment not provisioned (the test runner could not start in the gate worktree); set worktreeSetupCommand in .git/lcars/config.json" \
+        emit_event ticket_postcommit_error implement \
+          "ticket $TICKET — ERROR: could not measure a clean assertion result in the gate worktree; inspect the recorded provisioning/runner evidence" \
           "ticket=$TICKET" "iterations=$attempts"
-        die "ticket $TICKET could not be re-verified — the test runner could not start in the gate worktree (environment not provisioned); this is NOT a missing implementation. Set worktreeSetupCommand in .git/lcars/config.json.$why"
+        die "ticket $TICKET — ERROR: could not measure a clean assertion result in the post-commit gate; this is NOT evidence of a missing implementation.$why"
         ;;
       4)
         # S133 (declared-edits-aware drift): a COMMITTED test of this ticket no
@@ -16346,9 +16593,9 @@ $(cat "$pcsig")"
         # failure) and say so in the die text.
         local stray; stray="$(stray_edit_note)"
         emit_event ticket_postcommit_red implement \
-          "ticket $TICKET failed the post-commit check — implementation not present on the committed branch${stray:+ (wrong-tree suspect: uncommitted edits found in the main checkout)}" \
+          "ticket $TICKET — post-commit FAILURE: suite is RED on the committed branch; implementation presence is undetermined" \
           "ticket=$TICKET" "iterations=$attempts"
-        die "ticket $TICKET reported green but its suite is RED against the COMMITTED branch state — the implementation is not present on the committed branch (worktree-only green or out-of-scope commit). Result rejected by the post-commit guardrail.$why$stray"
+        die "ticket $TICKET — post-commit FAILURE: its suite is RED against the COMMITTED branch state; this does not establish that the implementation is absent. Result rejected by the post-commit guardrail.$why$stray"
         ;;
     esac
   fi
@@ -16479,12 +16726,18 @@ cmd_impl_status() {
 
   # Find the lowest wave with any not-green ticket, and collect that wave's
   # still-pending ticket ids (in plan order).
-  local cur="" pending="" w id
+  local cur="" pending="" parked="" w id
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
     if ! ticket_green "$id"; then
       if [ -z "$cur" ] || [ "$w" -lt "$cur" ]; then cur="$w"; pending=""; fi
-      [ "$w" = "$cur" ] && pending="${pending:+$pending }$id"
+      if [ "$w" = "$cur" ]; then
+        if ticket_parked "$id"; then
+          parked="${parked:+$parked }$id"
+        else
+          pending="${pending:+$pending }$id"
+        fi
+      fi
     fi
   done <<EOF
 $table
@@ -16494,6 +16747,13 @@ EOF
     echo "IMPLEMENT: complete"
     echo "  Every ticket in every wave is green — ready to advance to Verify."
     echo "  Run '$(drive_hint)' (or impl-advance) to move to Verify."
+    exit 0
+  fi
+
+  if [ -z "$pending" ] && [ -n "$parked" ]; then
+    echo "IMPLEMENT: parked wave $cur"
+    echo "  Dropped ticket(s): $parked — owner: main ECH, current work order."
+    echo "  Remaining wave work finished; parked work must be resolved before later waves or Verify."
     exit 0
   fi
 
@@ -16608,6 +16868,16 @@ intree_scopes_for() { # tree  rels(newline) → one ABSOLUTE scope per line
     # LCARS owns — what it handed over — and names the part it has not verified.
     INTREE_SCOPE_WHY="one declared test file, handed to this repo's testCommand as \$LCARS_TESTS_DIR; whether the command's own file selection narrowed the run to that file is NOT verified by this record"
     INTREE_SCOPES="$tree/$first"
+  elif [ -n "${STATE:-}" ] && [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+    INTREE_SCOPE_KIND=files
+    INTREE_SCOPE_WHY="approved rollout: one package-local invocation per declared test file"
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      INTREE_SCOPES="${INTREE_SCOPES:+$INTREE_SCOPES
+}$tree/$rel"
+    done <<ITS_ROLLOUT_EOF
+$rels
+ITS_ROLLOUT_EOF
   else
     ca="$(common_ancestor_dir "$rels")"
     extra=1
@@ -16669,13 +16939,54 @@ intree_scope_for() { # tree  rels(newline) → one scope
 # Run <cmd> once per SCOPE from <run_dir>, `&&`-style: stop at the first failing
 # scope and return its rc. Echoes the combined output of the invocations that
 # ran. Directory scopes keep the original command byte-identical.
-intree_scoped_run() { # run_dir cmd scopes(newline) → output; rc = first failure
+intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) [ticket] → output; rc = first failure
   local run_dir="$1" cmd="$2" scopes="$3" out="" one sc scope_cmd rc=0
+  local ticket="${5:-${TICKET:-}}" parent="" commit=""
+  if [ -n "$ticket" ]; then
+    parent="$(cat "$(ticket_dir "$ticket")/.commit-base" 2>/dev/null || true)"
+    [ -n "$parent" ] || parent="$(json_str "$(ticket_dir "$ticket")/flip-flop.json" parentSha)"
+    commit="$(cat "$(ticket_dir "$ticket")/.commit-sha" 2>/dev/null || true)"
+  fi
+  # Validate current proof paths, but charge only this ticket's committed range.
+  printf '%s\n' "$4" | "${LCARS_PYTHON_BIN:-python3}" \
+    "$SKILL_DIR/workspace-scope.py" committed "$run_dir" "$MISSION_DIR" \
+    "$ticket" "$parent" "$commit" 2>&1 || return 9
+  local rollout_root
+  rollout_root="$("$GIT_BIN" -C "$run_dir" rev-parse --show-toplevel)" || return 6
   while IFS= read -r sc; do
     [ -n "$sc" ] || continue
+    if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+      local rollout_pkg
+      rollout_pkg="$(package_of_relpath "${sc#"$rollout_root"/}" "$rollout_root")"
+      run_dir="$rollout_root${rollout_pkg:+/$rollout_pkg}"
+    fi
     scope_cmd="$(proof_scope_command "$cmd" "$sc")"
-    one="$( cd "$run_dir" && LCARS_TESTS_DIR="$sc" bash -c "$scope_cmd" 2>&1 )" || rc=$?
+    local evidence runner feedback outcome observed
+    evidence="$(mktemp -d "${TMPDIR:-/tmp}/lcars-retest.XXXXXX")" || return 7
+    evidence="$(cd "$evidence" && pwd)"
+    runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+      "$LCARS_CFG" "$MISSION_DIR/approved-plan.json" "${5:-${TICKET:-}}")"
+    observed="$(python3 "$SKILL_DIR/failure-report.py" command \
+      "$runner" "$scope_cmd" "$evidence/report.json")"
+    one="$( cd "$run_dir" && LCARS_TESTS_DIR="$sc" bash -c "$observed" 2>&1 )" || rc=$?
+    printf '%s' "$one" >"$evidence/output"
+    feedback="$(python3 "$SKILL_DIR/failure-report.py" feedback \
+      "$runner" "$evidence/report.json" "$run_dir" "$evidence/output" "$rc")"
+    outcome="$(printf '%s' "$feedback" | python3 "$SKILL_DIR/failure-report.py" outcome)"
+    rm -rf "$evidence"
+    case "$outcome" in
+      error) rc=7 ;;
+      flaky) rc=8 ;;
+      unknown)
+        if [ "$rc" -ne 0 ] && ! proof_assertion_failure "$one"; then
+          local executed; executed="$(proof_executed_count_ext "$one")"
+          if [ -z "$executed" ] || [ "${executed##* }" -eq 0 ] \
+             || proof_node_boot_failure "$one"; then rc=7; fi
+        fi ;;
+    esac
     out="${out}${one}
+"
+    [ "$feedback" = '{}' ] || out="${out}measurement feedback: $feedback
 "
     [ "$rc" -eq 0 ] || break
   done <<EOF
@@ -16686,11 +16997,15 @@ EOF
 }
 
 RETEST_FAILED=""     # space-separated ticket ids that failed the last retest
+RETEST_ERRORS=""     # measurement errors, never attributed as regressions
+RETEST_SCOPE=""      # proof-scope refusals, not toolchain failures
 RETEST_TAMPERED=""   # S133: ids whose COMMITTED test drifted UNDECLARED from the proof snapshot
 RETEST_CAPTURE=""    # caller may point this at a dir to capture per-ticket output
 retest_ticket_suites() { # run_dir  cmd  ordered ticketId...
   local run_dir="$1" cmd="$2"; shift 2
   RETEST_FAILED=""
+  RETEST_ERRORS=""
+  RETEST_SCOPE=""
   RETEST_TAMPERED=""
   local id rc out pkg_rel trun rels scope undecl
   for id in "$@"; do
@@ -16747,9 +17062,13 @@ RT_RELS_EOF
     intree_scopes_for "$run_dir" "$_rrels" >/dev/null
     scope="$INTREE_SCOPES"
     proof_say_scope_kind "$INTREE_SCOPE_KIND" "$INTREE_SCOPE_WHY"
-    out="$(intree_scoped_run "$trun" "$cmd" "$scope")" || rc=$?
+    out="$(intree_scoped_run "$trun" "$cmd" "$scope" "$_rrels" "$id")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       RETEST_FAILED="${RETEST_FAILED:+$RETEST_FAILED }$id"
+      if [ "$rc" = 6 ] || [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
+        RETEST_ERRORS="${RETEST_ERRORS:+$RETEST_ERRORS }$id"
+      fi
+      [ "$rc" = 9 ] && RETEST_SCOPE="${RETEST_SCOPE:+$RETEST_SCOPE }$id"
       [ -n "$RETEST_CAPTURE" ] && { mkdir -p "$RETEST_CAPTURE"; printf '%s\n' "$out" >"$RETEST_CAPTURE/$id.log"; }
     fi
   done
@@ -16770,9 +17089,13 @@ FULL_SUITE_REGRESSED=""
 # and that case must still reach self-heal on its `unresolved-last-built` basis.
 # This flag is the FACT; the empty list is its consequence.
 FULL_SUITE_ENV_FAULT=""
+FULL_SUITE_SCOPE_REFUSAL=""
+FULL_SUITE_FILES=""
 full_suite_gate() { # ordered ticketId...
   FULL_SUITE_REGRESSED=""
   FULL_SUITE_ENV_FAULT=""
+  FULL_SUITE_SCOPE_REFUSAL=""
+  FULL_SUITE_FILES=""
   local cmd; cmd="$(resolve_test_cmd)"
   FULL_SUITE_STALE_ENV=""   # reset per call — never inherit a prior gate's verdict
   if [ -z "$cmd" ]; then
@@ -16826,6 +17149,26 @@ full_suite_gate() { # ordered ticketId...
     # original in-tree behaviour, running each suite from $REPO_ROOT.
     RETEST_CAPTURE="$cap" retest_ticket_suites "$REPO_ROOT" "$cmd" "$@" || regressed="$RETEST_FAILED"
   fi
+  if [ -n "$RETEST_SCOPE" ]; then
+    local scope_detail="FULL-SUITE GATE — proof-scope refusal for ticket(s): $RETEST_SCOPE. No regression verdict was measured. Correct the proof scope using the diagnosis below before rerunning the Mission.
+$(cat "$cap"/*.log 2>/dev/null | tail -20)"
+    FULL_SUITE_SCOPE_REFUSAL="$RETEST_SCOPE"
+    emit_event ticket_scope_refused implement "$scope_detail"
+    printf '  ✗ %s\n' "$scope_detail" >&2
+    [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$scope_detail" >"$FULL_SUITE_SIGNAL"
+    rm -rf "$cap"
+    return 1
+  fi
+  if [ -n "$RETEST_ERRORS" ]; then
+    local mdetail="FULL-SUITE GATE — ERROR: could not measure a clean assertion result for ticket(s): $RETEST_ERRORS. A scope/setup error or a result requiring a rerun is not a regression or a clean pass.
+$(cat "$cap"/*.log 2>/dev/null | tail -20)"
+    FULL_SUITE_ENV_FAULT="measurement"
+    emit_event ticket_measurement_error implement "$mdetail"
+    printf '  ✗ %s\n' "$mdetail" >&2
+    [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$mdetail" >"$FULL_SUITE_SIGNAL"
+    rm -rf "$cap"
+    return 1
+  fi
   if [ -z "$regressed" ]; then rm -rf "$cap" 2>/dev/null; return 0; fi
 
   # S84 (gate-worktree-deps): before attributing a cross-ticket REGRESSION, classify
@@ -16875,10 +17218,14 @@ full_suite_gate() { # ordered ticketId...
     return 1
   fi
 
-  # S157: the ids are recorded for attribution BEFORE the prose is built, so the
-  # consumer reads a list, not a sentence. (The reason string still carries them
-  # in the same phrase — escalate_full_suite_regression's sed still matches.)
+  # Keep suite ownership internal; the human report names files, not culprits.
   FULL_SUITE_REGRESSED="$regressed"
+  local failed_id
+  for failed_id in $regressed; do
+    FULL_SUITE_FILES="${FULL_SUITE_FILES}
+$(proof_snapshot_rels "$failed_id")"
+  done
+  FULL_SUITE_FILES="$(printf '%s\n' "$FULL_SUITE_FILES" | grep . | LC_ALL=C sort -u)"
   # S157 — THE PREMISE HAD TO GO. The old copy asserted "a LATER ticket's produced
   # code REGRESSED its locked contract". This gate does not prove that: it proves
   # each named ticket's OWN tests, green when that ticket was built, no longer
@@ -16886,7 +17233,11 @@ full_suite_gate() { # ordered ticketId...
   # interaction between two changes each built in isolation, or a later ticket are
   # all consistent with the same evidence — and in the 2026-07-27 mission the
   # confident wrong premise sent a worker to the wrong ticket for 8 sessions.
-  local detail="FULL-SUITE GATE — these ticket suite(s) no longer pass against the fully-built repo: ${regressed}. Each is named because ITS OWN recorded tests were re-run and failed, and each was green when its own ticket was built — so something that landed since has broken it. WHICH change is NOT established by this gate (a later ticket, a same-wave sibling built blind to it, or an interaction between changes are all consistent with this evidence). The Mission is NOT shippable until it is resolved. Command run: $cmd."
+  local detail="FULL-SUITE GATE — FAILURE: failing runs selected these FILES:
+$FULL_SUITE_FILES
+The gate cannot attribute the break to a ticket or change. These are the selected test files, not a list of culpable tickets; the cause may be elsewhere, and a single run cannot establish flakiness. The Mission is NOT shippable until it is resolved. Command run: $cmd.
+Raw failure output:
+$(cat "$cap"/*.log 2>/dev/null | tail -30)"
   # Harness-gap detection (BUG-019): if any captured failing-suite output mentions a
   # TypeError / undefined-method surface, this is very likely an INCOMPLETE per-ticket
   # MOCK (an earlier ticket's headless browser/host double lacks a method a later
@@ -17048,8 +17399,7 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
     pick="$(selfheal_regressor "${FULL_SUITE_REGRESSED:-}" "$ordered")"
     regressor="${pick%%$'\t'*}"; basis="${pick#*$'\t'}"; basis="${basis%%$'\n'*}"
   fi
-  local regressed_ids; regressed_ids="$(printf '%s\n' "$reason" \
-    | sed -n 's/.*no longer pass against the fully-built repo: \([^.]*\)\..*/\1/p' | head -1)"
+  local regressed_ids="${FULL_SUITE_REGRESSED:-}"
   local victims; victims="$(tickets_to_issues $regressed_ids)"
   local culprit; culprit="$(tickets_to_issues "$regressor")"
   local summary
@@ -17065,7 +17415,11 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
   # tried. Say plainly what it is, and name the repair the gate already
   # identified. This branch is FIRST so neither of the regression phrasings below
   # can capture the case.
-  if [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ]; then
+  if [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
+    summary="The ticket's proof scope was refused, so no regression verdict was measured and no reconcile worker was dispatched. Correct the ticket's implementation/test ownership or proof record as the diagnosis requires, then answer this gate to resume the Mission. This is a scope refusal, not a toolchain fault.
+
+$reason"
+  elif [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ]; then
     summary="The test suite could not be re-run against a trustworthy dependency environment, so the harness cannot tell whether anything regressed — this is a TOOLCHAIN fault, not broken code, and no ticket is implicated. No worker was dispatched, because no edit to any ticket can clear a stale toolchain: repair the provisioning (\`lcars update\` reinstalls when a worktree's lockfile diverges from the shared install), then run the mission again. The full diagnosis is below."
   # S157: no "the fix for X re-broke a test from Y" — that named a cause the gate
   # never established. Say what happened, who owns the broken test, and what the
@@ -17109,6 +17463,10 @@ escalate_full_suite_regression() { # reason  ordered ticketId...
     summary="A test that was green when it was built no longer passes on the branch — $victims. The harness could not work out which ticket owns the failing test, and its reconcile attempts did not clear it. Reply with how to reconcile, send the mission back to re-fix, or drop one."
   else
     summary="A change conflicts with the rest of the branch and the harness could not auto-reconcile it. Reply with how to reconcile, or send the mission back to re-fix."
+  fi
+  if [ -n "${FULL_SUITE_FILES:-}" ] && [ -z "${FULL_SUITE_ENV_FAULT:-}" ] \
+     && [ -z "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
+    summary="Failing runs selected these files: $(printf '%s\n' "$FULL_SUITE_FILES" | tr '\n' ' '). The gate cannot attribute the break to a ticket or change; the cause may be elsewhere. ${dispatched} reconcile worker(s) were dispatched. Diagnose from the file-level failure output below before choosing a repair."
   fi
 
   # "0" is a SET value, so a `:+` expansion of the counter would print this
@@ -17221,6 +17579,7 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
 
   local esctype="regression"
   [ "$basis" = environment-fault ] || [ -n "${FULL_SUITE_ENV_FAULT:-}" ] && esctype="environment"
+  [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ] && esctype="scope"
 
   # THE FIRST LINE HE READS. "self-heal exhausted" is TRUE only when the rounds
   # were spent on defects; on every other stop it is the pre-S310 sentence that
@@ -17269,6 +17628,8 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
   esac
   if [ "$esctype" = environment ]; then
     what="full-suite gate — environment fault, self-heal SKIPPED (no ticket to dispatch)"
+  elif [ "$esctype" = scope ]; then
+    what="full-suite gate — proof-scope refusal, self-heal SKIPPED (correct the proof scope first)"
   fi
 
   # S310 FIX 2 D4: the keyed headline LEADS the field he actually reads. stdout
@@ -17716,6 +18077,18 @@ self_heal_full_suite() { # reason  ordered ticketId...
   local ordered="$*"
   SELFHEAL_LAST_REASON="$MISSION_DIR/selfheal-last-reason.txt"
   printf '%s\n' "$reason" >"$SELFHEAL_LAST_REASON"
+
+  if [ -n "${FULL_SUITE_SCOPE_REFUSAL:-}" ]; then
+    SELFHEAL_REGRESSOR=""; SELFHEAL_REGRESSOR_BASIS="scope-refusal"
+    SELFHEAL_STOP_REASON="scope-refusal"
+    SELFHEAL_ROUNDS_SPENT=0; SELFHEAL_APPLY_FAILURES=0; SELFHEAL_STALE_SKIPS=0
+    SELFHEAL_WORKERS_AVOIDED=0; SELFHEAL_MODES=""; SELFHEAL_MODE_SHIFT=""
+    SELFHEAL_DISPATCHES=0
+    emit_event selfheal_skipped implement \
+      "self-heal SKIPPED — proof-scope refusal for ticket(s): $FULL_SUITE_SCOPE_REFUSAL; correct the proof scope using the gate diagnosis before rerunning" || :
+    selfheal_ledger_write scope-refusal
+    return 1
+  fi
 
   # S157 × #93: AN ENVIRONMENT FAULT IS NOT SELF-HEALABLE. When the gate reached
   # a stale-dependency or unprovisioned-environment diagnosis it attributed the
@@ -18189,6 +18562,16 @@ cmd_impl_advance() {
 $table
 EOF
 
+  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
+  local branch tip age
+  if [ -n "$rejected_tip" ]; then
+    branch="$(json_str "$STATE" branch)"
+    [ -n "$branch" ] \
+      || die "rejected tip $rejected_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at implement."
+    tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$branch^{commit}" 2>/dev/null)" \
+      || die "rejected tip $rejected_tip (age unknown: mission branch could not be read) cannot be checked — restore mission branch '$branch' before retrying. Mission stays at implement."
+  fi
+
   # GUARDRAIL 4 (BUG-013): every ticket is individually green, but that only
   # proves each ticket's OWN suite passes. Re-run EVERY completed ticket's
   # quarantined suite together against the fully-built repo to catch a later
@@ -18225,12 +18608,7 @@ EOF
   fi
   rm -f "$fssig"
 
-  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
   if [ -n "$rejected_tip" ]; then
-    local branch tip age
-    branch="$(json_str "$STATE" branch)"
-    [ -n "$branch" ] \
-      || die "rejected tip $rejected_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at implement."
     tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$branch^{commit}" 2>/dev/null)" \
       || die "rejected tip $rejected_tip (age unknown: mission branch could not be read) cannot be checked — restore mission branch '$branch' before retrying. Mission stays at implement."
     if [ "$tip" = "$rejected_tip" ]; then
@@ -18928,7 +19306,8 @@ cmd_open_pr() {
   # the PR-open entirely (no pr_opened, no degraded gate) — resolve-logs drives it
   # to the parent's single consolidated re-verify gate.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  if [ -n "$parent" ] && [ "$parent" != "null" ]; then
+  if [ -n "$parent" ] && [ "$parent" != "null" ] \
+     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
     echo "OPEN-PR: skipped — Mission-Log bug child (parent $parent); its fix folds onto the parent's branch (no per-bug PR)."
     exit 0
   fi
@@ -19133,9 +19512,13 @@ EXACTLY that arrangement."
     tries=$((tries + 1))
     # The worker edits files in $wt directly; $odir is its (unused) scratch channel.
     odir="$(mktemp -d)"
+    (
+    cd "$wt" || exit 1
+    REPO_ROOT="$wt"
     LCARS_WORKER_BIN="$engine" LCARS_WORKER_INPUT_DIRS="$wt
 $MISSION_DIR" \
       spawn_worker reconcile-resolve "$STAGES_DIR/reconcile-resolve.md" repo-write "$odir" "$extra"
+    )
     rm -rf "$odir"
 
     # STAGE the worker's edits FIRST: editing a conflicted working-tree file does NOT
@@ -19458,6 +19841,7 @@ reconcile_escalate() { # diagnosis-text  [design]
 # convenience). Returns 0 (env-blocked: the runner could not start) or 1 (a genuine
 # red the self-heal path may act on).
 reconcile_retest_env_blocked() { # capture-dir-or-log-or-text → 0 if env-blocked
+  [ -z "${RETEST_ERRORS:-}" ] || return 0
   local p="${1:-}" out=""
   if [ -d "$p" ]; then
     out="$(cat "$p"/*.log 2>/dev/null)"
@@ -19480,7 +19864,7 @@ reconcile_retest_env_blocked() { # capture-dir-or-log-or-text → 0 if env-block
 reconcile_retest_env_escalate() { # failed-ids  captured-output
   local ids="$1" cap_out="$2"
   lcars_state_set_string "$STATE" reconcileStatus "env-blocked"
-  local note="Reconcile with $BASE merged CLEANLY, but the re-test could not RUN — the reconcile merge worktree was not provisioned (no node_modules / the testCommand binary was not found), so the mission's ticket suite(s) errored at startup. This is NOT a code conflict. Set \`worktreeSetupCommand\` in .git/lcars/config.json so the retest environment matches the build, then answer the gate — run: $(respond_hint)"
+  local note="Reconcile with $BASE merged CLEANLY, but the re-test returned ERROR: could not measure a clean assertion result. This is NOT evidence of a code conflict. Inspect the captured runner output for setup, scope or rerun evidence; check \`worktreeSetupCommand\` when provisioning failed, then answer the gate — run: $(respond_hint)"
   local qf; qf="$(mktemp)"
   {
     printf '%s\n\nSuite(s) that could not run: %s\n' "$note" "${ids:-all}"
@@ -19732,6 +20116,8 @@ reconcile_gate() {
       return 20
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" reconcile "$MISSION_ID" \
+    || die "could not record ownership of the reconcile worktree."
   # S97 — ENV PARITY: provision the reconcile merge worktree EXACTLY as the Implement
   # gates provision theirs (make_ticket_worktree / the post-commit gate both call
   # provision_worktree right after `git worktree add`), so the configured testCommand
@@ -19872,6 +20258,13 @@ $(head -80 "$cap/$fid.log" 2>/dev/null)"
 THIS MISSION'S GOAL: ${goal:-$(json_str "$STATE" title)}
 WHAT CHANGED ON $BASE (oldest→newest):
 ${base_log:-(no log available)}"
+
+  # Checking/clean merging is verification; dispatching a repair worker is build.
+  # Gate the act, including reconcile reached through ECH exec or approval.
+  if [ "$red" -eq 1 ]; then
+    . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+    lcars_ech_pickup "$MISSION_DIR" || { reconcile_undo_merge; exit 1; }
+  fi
 
   # BUG-056 — CONVERGE a TEXTUAL conflict by KEEPING a resolved merge. Before
   # undoing the merge and re-healing on the un-merged branch (which re-conflicts on
@@ -20047,8 +20440,9 @@ cmd_reconcile() {
 # channel, not the repo.) The adapter `spawn` is reached via worker_spawn() below.
 
 # --- resolve WHICH cli to run as the cold worker, and with which model -------
-# Resolution is CLI-AGNOSTIC and so lives HERE, not in the adapter: the adapter
-# owns cli-SPECIFIC flag emission, run.sh owns host detection + precedence.
+# This is the legacy fallback ladder (also used by the provenance read surface).
+# engine-resolver.py enforces a recorded split per role in worker_spawn, before
+# model translation, and again in the adapter before exec.
 #
 #   bin precedence  : $LCARS_WORKER_BIN
 #                     >  the MISSION's recorded workerBin (state.json)
@@ -21217,12 +21611,49 @@ worker_failure_clause() { # stage-subdir
 # context-pack case): the adapter never overwrites an already-set LCARS_WORKER_ROLE.
 worker_spawn() { # role outdir prompt
   local role="$1" outdir="$2" prompt="$3"
+  if [ "${LCARS_WORKER_ROLE:-}" = context-pack ] && [ ! -f "${STATE:-}" ] \
+      && ! python3 "$SKILL_DIR/worktree-owner.py" check . >/dev/null 2>&1; then
+    (
+      # Preserve explicitly injected relative doubles across the cwd change.
+      case "$WORKER_ADAPTER" in /*) : ;; *) WORKER_ADAPTER="$PWD/$WORKER_ADAPTER" ;; esac
+      case "$WORKER_BIN" in /*) : ;; */*) WORKER_BIN="$PWD/$WORKER_BIN" ;; esac
+      enter_context_worktree
+      worker_spawn "$role" "$outdir" "$prompt"
+    )
+    return $?
+  fi
+  case "$role" in repo-write|number-one-live)
+    python3 "$SKILL_DIR/worktree-owner.py" check . \
+      || die "worker-worktree rule: REFUSING a write worker outside a factory-owned worktree."
+    ;; esac
+  # Context-pack and standalone worker entry points also need isolation.
+  if [ "$("$GIT_BIN" rev-parse --git-dir)" = "$("$GIT_BIN" rev-parse --git-common-dir)" ]; then
+    (
+      enter_mission_worktree "$(json_str "$STATE" branch)" "$role"
+      worker_spawn "$role" "$outdir" "$prompt"
+    )
+    return $?
+  fi
   # The cli id selects the adapter. It is the basename of the worker binary
   # (`claude` in production) — this indirection is the whole point: a future
   # `copilot` binary routes to a copilot adapter case automatically. $LCARS_WORKER_CLI
   # overrides it (same spirit as LCARS_GH_BIN) so tests can point a generically
   # named stub at the claude adapter without renaming the binary.
   local cli; cli="${LCARS_WORKER_CLI:-$(basename "$WORKER_BIN")}"
+  # Resolve the role BEFORE model aliases: Claude's "sonnet" is not a Copilot
+  # model id. The adapter repeats this same seam immediately before exec.
+  local resolution resolved_extra engine_state="${STATE:-}"
+  if [ -z "$engine_state" ] && [ -n "${MISSION_DIR:-}" ]; then
+    engine_state="$MISSION_DIR/state.json"
+  fi
+  local WORKER_BIN="$WORKER_BIN" engine_internal=1
+  resolution="$(LCARS_WORKER_STATE="$engine_state" python3 "$SKILL_DIR/engine-resolver.py" \
+    "${LCARS_WORKER_ROLE:-$role}" "$WORKER_BIN" "$cli" "${LCARS_CFG:-}")" || return 1
+  IFS=$'\t' read -r WORKER_BIN cli resolved_extra <<< "$resolution"
+  local LCARS_WORKER_CLI="$cli"
+  if [ -n "${LCARS_WORKER_BIN:-}" ] && [ "${LCARS_WORKER_BIN_INTERNAL:-}" != 1 ]; then
+    engine_internal=""
+  fi
   # PER-STAGE model selection (session 58): map this spawn's env-role → its stage
   # key → the resolved CLI flag, and thread THAT to the adapter (not the single
   # global $WORKER_MODEL). When the resolver yields empty the adapter emits NO
@@ -21260,6 +21691,8 @@ worker_spawn() { # role outdir prompt
     fence_before="$(worker_fence_snapshot)" || die "could not snapshot the worker fence — no worker was started."
   fi
   LCARS_WORKER_BIN="$WORKER_BIN" LCARS_WORKER_MODEL="$stage_model" \
+    LCARS_WORKER_BIN_INTERNAL="$engine_internal" LCARS_CFG="${LCARS_CFG:-}" \
+    LCARS_WORKER_STATE="$engine_state" \
     LCARS_WORKER_SESSION_ID="$usage_sid" \
     LCARS_LIVENESS_STAGE="$stage_key" \
     run_worker_hang_guarded "$outdir" \
@@ -22693,6 +23126,10 @@ cmd_research() {
     *"GATE: skip"*)      isolated_line research 1; rm -rf "$qdir"; exit 0 ;;
     *"GATE: too-many"*)  isolated_line research 1; rm -rf "$qdir"; exit "$gate_rc" ;;
   esac
+  if [ "$gate_rc" -ne 0 ]; then
+    rm -rf "$qdir"
+    return "$gate_rc"
+  fi
 
   # STEP 3 — fan out one stateless research worker per question, IN PARALLEL.
   # Each is given ONLY its question text — no PRD, no siblings (CONTEXT.md →
@@ -23897,6 +24334,8 @@ What is NOT fine is being over budget because the ticket BUNDLES two behaviors."
     [ -f "$rv" ] && extra="$extra
 - $rv   (reviewer objections to resolve in this revision)"
   done
+  [ -f "$MISSION_DIR/.plan-reject-note" ] && extra="$extra
+- $MISSION_DIR/.plan-reject-note   (the saved plan failed the plan check at Review; resolve the named tickets and cures before resubmitting)"
   # S178 — and the plan those objections are AGAINST, when a revision was
   # actually requested (the token review_fail writes; see the note there).
   # Without it the worker could not obey "leave the rest of the graph alone" even
@@ -23987,7 +24426,8 @@ What is NOT fine is being over budget because the ticket BUNDLES two behaviors."
         --mission "$MISSION_ID" --plan "$odir/plan.json" --manifests "$odir/manifests" $final_flag || rc=$?
       if [ "$rc" -eq 0 ]; then isolated_line plan 1; rm -rf "$odir"; exit 0; fi
       # S237 — 7 means plan-save PARKED this Mission at an awaiting-human gate
-      # for an anchor it cannot resolve. That is a GATE, not a Stage failure:
+      # for an anchor or regression-lock it cannot resolve. That is a GATE,
+      # not a Stage failure:
       # the card is labelled, the question is on disk, notify has fired and
       # `lcars answer` resumes it. Falling through to the `die` below would
       # print "Stage stopped, no advance" over a Mission that is in fact parked
@@ -24111,6 +24551,45 @@ $cqhint"
   die "the Plan Review worker produced a verdict that failed validation after $MAX_WORKER_TRIES attempt(s) — Stage stopped, no advance."
 }
 
+cmd_declare_rollout() {
+  locate_mission "$MISSION_ID"
+  [ -z "${TICKET:-}" ] || die "rollout approval belongs to a Mission, not a ticket."
+  [ -z "${LCARS_WORKER_ROLE:-}" ] || die "rollout approval requires the captain, not a worker self-grant."
+  case "${LCARS_ECH_AS:-${LCARS_ECH_CALLER:-}}" in
+    ''|main) ;;
+    *) die "rollout approval requires the captain, not a delegated seat." ;;
+  esac
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "declare-rollout requires --plan <sharded-plan.json>."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+    declare "$MISSION_DIR" "$PLAN" "$EV_DETAIL" || exit 1
+}
+
+cmd_correct_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "$PLAN" ] && [ -f "$PLAN" ] || die "correction requires --plan <split.json>."
+  acquire_driver_lock || die "a driver is running; pause it and wait before correcting a ticket."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/correct-ticket.py" \
+    "$MISSION_DIR" "$TICKET" "$PLAN" "$EV_DETAIL" "$SELF" || exit 1
+}
+
+# S411 shipped `park` with no way out. `lcars-brief/SKILL.md` told the captain to
+# "retry the ticket explicitly after repairing its cause" and NO command did that:
+# within one work order a parked ticket stayed parked forever, and because parked
+# work also blocks later waves and Verify, the whole Mission stranded. Found by a
+# delegate on live state with two real tickets parked and no way to resume them.
+# The release is recorded in the same append-only ledger as the park and does NOT
+# mark the ticket green — it returns it to its wave for the gates to judge again.
+cmd_release_ticket() {
+  locate_mission "$MISSION_ID"
+  require_stage implement
+  [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
+  [ -n "${EV_DETAIL//[[:space:]]/}" ] || die "a release needs a reason — pass --detail <reason>. It is recorded beside the park, because releasing work a gate refused is a decision somebody owns."
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    release "$MISSION_DIR" "$TICKET" "$EV_DETAIL" || exit 1
+}
+
 cmd_defer_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
@@ -24121,6 +24600,15 @@ cmd_defer_ticket() {
   acquire_driver_lock || die "a driver is running for $MISSION_ID — run $pause_cmd and wait for it to stop before deferring."
   if mission_is_initialization && init_is_scaffold_ticket "$TICKET"; then
     die "cannot defer the initialization scaffold: later tickets need its runner."
+  fi
+  if [ "${BOOKKEEPING:-0}" = 1 ]; then
+    # A deferred report is not a code waiver: prove the committed tests first.
+    post_commit_gate "$TICKET" || die "bookkeeping deferral cannot bypass a code proof failure."
+    [ -z "${POST_COMMIT_SKIPPED:-}" ] || die "bookkeeping requires verified committed code, not a skipped gate."
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
+      --bookkeeping "$MISSION_DIR" "$TICKET" "$EV_DETAIL" || exit 1
+    gh_relabel "lcars:implement" "lcars:awaiting-human"
+    return 0
   fi
   "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/defer-ticket.py" \
     "$MISSION_DIR" "$TICKET" "$EV_DETAIL" "$SELF" "$RESPOND_SCRIPT" || rc=$?
@@ -24141,6 +24629,8 @@ cmd_defer_ticket() {
 cmd_implement_ticket() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    validate "$MISSION_DIR" - || exit 1
   local deferred="$MISSION_DIR/deferrals/$TICKET/deferral.json" destination
   if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
       && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
@@ -24151,6 +24641,28 @@ cmd_implement_ticket() {
   require_worker
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -f "$MISSION_DIR/approved-plan.json" ] || die "no approved-plan.json — Schedule has not run."
+  local crash_identity
+  crash_identity="$(impl_worker_identity "$WORKER_BIN")" \
+    || die "could not identify worker executable $WORKER_BIN."
+  local tdir; tdir="$(ticket_dir "$TICKET")"
+  local sigfile="$tdir/gate-signal.txt"
+  local sessions=0 empty_tries=0 prior_empty="" last_verdict="" awtry=0
+  local odir=""
+  local crash_state="$tdir/worker-crashes.json" crash_stop="" crash_signal="" crash_count=""
+  local crash_record
+  crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity")" \
+    || [ "$?" -eq 2 ] \
+    || die "could not read worker crash signature for $TICKET."
+  if [ -n "$crash_record" ]; then
+    IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
+    crash_stop="worker engine $WORKER_BIN crashed on $crash_signal ($crash_count identical crashes; not transient, not a code failure — retrying will reproduce it)"
+    last_verdict="$crash_stop"
+  fi
+  if [ -f "$(ticket_dir "$TICKET")/.commit-sha" ] \
+      || [ -f "$(ticket_dir "$TICKET")/.commit-base" ]; then
+    "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+      reopen "$MISSION_DIR" "$TICKET" "$REPO_ROOT" || exit 1
+  fi
 
   # --- PER-TICKET WORKTREE ISOLATION (Session 37) ------------------------------
   # When cmd_implement dispatches this ticket as one of a wave's CONCURRENT builds
@@ -24161,9 +24673,17 @@ cmd_implement_ticket() {
   # mission dir ($MISSION_DIR) stays SHARED (locate_mission uses --git-common-dir),
   # so result.json / events.jsonl / .commit-sha are visible to the parent. The
   # parent reads our exit code from .build-rc (written by the EXIT trap) and
-  # applies the stop/flag rules deterministically in plan order. Direct
-  # invocation (no $LCARS_TICKET_WT_BASE) keeps the original in-tree behaviour.
+  # applies the stop/flag rules deterministically in plan order. A direct call
+  # owns the same lifecycle and lands its own successful commit.
+  local standalone_ticket=0
+  if [ -z "${LCARS_TICKET_WT_BASE:-}" ]; then
+    standalone_ticket=1
+    ensure_mission_branch "$(json_str "$STATE" branch)"
+    LCARS_TICKET_WT_BASE="$MISSION_DIR/worktrees"
+    LCARS_TICKET_BRANCH="$(json_str "$STATE" branch)"
+  fi
   if [ -n "${LCARS_TICKET_WT_BASE:-}" ]; then
+    mkdir -p "$(ticket_dir "$TICKET")" || die "could not create the ticket record."
     # Record this build's exit code for the parent, on EVERY exit path (incl. die).
     trap '__brc=$?; printf "%s" "$__brc" >"$(ticket_dir "$TICKET")/.build-rc" 2>/dev/null || :' EXIT
     local __wt
@@ -24174,6 +24694,9 @@ cmd_implement_ticket() {
       REPO_ROOT="$__wt"
       export LCARS_TICKET_WORKTREE="$__wt"
     fi
+    [ -n "$__wt" ] || die "worker-worktree rule: REFUSING the primary checkout fallback for $TICKET."
+    "$GIT_BIN" rev-parse HEAD >"$(ticket_dir "$TICKET")/.commit-base" \
+      || die "could not record the ticket's worktree base."
   fi
 
   # OUT-OF-WORKTREE INPUT READ GRANTS (session 76). Both halves of the adversarial
@@ -24219,6 +24742,8 @@ cmd_implement_ticket() {
   fi
 
   # --- S111 RUNNER PREFLIGHT (before ANY worker spend) -----------------------
+  # A known engine cap takes precedence over runner/setup recovery.
+  if [ -z "$crash_stop" ]; then
   # Probe the configured testCommand in the ticket's target package. A runner
   # that cannot LAUNCH (a runner-less package — the S110 example-game 127 — or an
   # unprovisioned tree) makes the whole adversarial pair pointless: no Test-Writer
@@ -24304,6 +24829,7 @@ $(printf '%s' "$pf_out" | tail -10)"
     fi
     fi
   fi
+  fi
 
   # NOTE: `attempt` in the ticket_attempt events below is the CUMULATIVE
   # worker-DISPATCH count for this ticket ACROSS invocations — one index per real
@@ -24314,7 +24840,9 @@ $(printf '%s' "$pf_out" | tail -10)"
   # The durable repo context source (shared declarative facts, by PATH only).
   # The captain's durable image attachments (S92) ride the same artifact-paths
   # list (ABSOLUTE paths) so the worker can view them; empty when none exist.
-  local cblock; cblock="$(context_extra_block)$(attachments_extra_block)"
+  local cblock=""
+  # Context generation itself can hire a worker; a capped ticket must not.
+  [ -z "$crash_stop" ] && cblock="$(context_extra_block)$(attachments_extra_block)"
   # S111 (the 002 wrong-tree lesson): when this build runs in an ISOLATED
   # worktree, PIN both workers to it by absolute path. Input artifacts under the
   # shared .git/lcars/ may mention the main clone root; a worker following those
@@ -24375,11 +24903,6 @@ $tspecblock"
   parent_sha="$("$GIT_BIN" -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" \
     || impl_park_no_parent_commit "$TICKET"
 
-  local tdir; tdir="$(ticket_dir "$TICKET")"
-  local sigfile="$tdir/gate-signal.txt"
-  local sessions=0 empty_tries=0 prior_empty="" last_verdict="" awtry=0
-  local odir=""
-
   # RESUME after a park was answered: the captain's recorded note is how to get
   # this ticket unstuck. Feed it so the worker acts on it rather than re-hitting
   # the same wall.
@@ -24416,6 +24939,11 @@ $LCARS_SELFHEAL_FEEDBACK"
     emit_event ticket_gate_bounce implement \
       "ticket $TICKET bounced by the $1 gate ($2) — session $awtry; re-spawning a fresh worker with the verdict" \
       "ticket=$TICKET" "gate=$1" "attempt=$awtry"
+    if [ -f "$tdir/result.json" ]; then
+      cp "$tdir/result.json" "$tdir/rejected-result.json" || die "could not retain rejected worker declarations."
+    else
+      rm -f "$tdir/rejected-result.json"
+    fi
     rm -f "$tdir/result.json"
     rm -rf "$odir"
   }
@@ -24461,7 +24989,7 @@ $gfn"
     impl_park_greenfield_failed "$TICKET" "$gfn" "" "$sessions"
   }
 
-  while [ "$sessions" -lt "$MAX_WORKER_TRIES" ]; do
+  while [ "$sessions" -lt "$MAX_WORKER_TRIES" ] && [ -z "$crash_stop" ]; do
     sessions=$((sessions + 1))
     # attempt = 1 + (existing ticket_attempt lines for THIS ticket, phase=tdd) —
     # the CUMULATIVE worker-dispatch count across invocations, one unique index
@@ -24627,6 +25155,44 @@ and the HARNESS will apply and verify it:
 ## Your ticket
 $TICKET$tspecblock$retryblock" "${prior_empty:-}"
 
+    # The adapter records the CLI's own rc; spawn_worker returns the adapter's
+    # status (normally 0), or the watchdog's synthetic 137 on timeout. Only the
+    # recorded CLI status can identify a crash without misclassifying a timeout.
+    local impl_rc="" crash_category
+    [ -f "$odir/.worker.rc" ] && impl_rc="$(tr -d '[:space:]' <"$odir/.worker.rc")"
+    crash_category="$(classify_impl_failure "" "" "" "" "$impl_rc")"
+    if [ "$crash_category" = unknown-worker-status ]; then
+      local unknown_phrase
+      unknown_phrase="$(impl_failure_category_phrase unknown-worker-status)"
+      worker_failure_record implement "$odir" "$awtry" "$MAX_WORKER_TRIES" implement-tdd "unknown-worker-status"
+      emit_event ticket_implementer_failed implement \
+        "ticket $TICKET stopped: $unknown_phrase" \
+        "ticket=$TICKET" "phase=tdd" "category=unknown-worker-status"
+      printf '%s\tticket=%s\t%s: %s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date +%s)" "$TICKET" \
+        "unknown-worker-status" "$unknown_phrase" >>"$MISSION_DIR/implement-failure.log"
+      die "$unknown_phrase for $TICKET — Stage stopped."
+    fi
+    if [ "$crash_category" = worker-signal-crash ]; then
+      crash_signal="$(impl_worker_signal "$impl_rc")"
+      crash_record="$(impl_crash_signature "$crash_state" "$WORKER_BIN" "$crash_identity" "$crash_signal")" \
+        || [ "$?" -eq 2 ] \
+        || die "could not persist worker crash signature for $TICKET."
+      IFS=$'\t' read -r crash_signal crash_count <<<"$crash_record"
+      local crash_note
+      crash_note="worker engine $WORKER_BIN crashed on $crash_signal ($crash_count identical crashes; not transient, not a code failure — retrying will reproduce it)"
+      worker_failure_record implement "$odir" "$awtry" "$MAX_WORKER_TRIES" implement-tdd "worker-signal-crash"
+      emit_event ticket_worker_signal_crash implement "$crash_note" \
+        "ticket=$TICKET" "category=worker-signal-crash" "signal=$crash_signal" \
+        "engine=$WORKER_BIN" "crashCount=$crash_count" "exitStatus=$impl_rc"
+      printf '  %s\n' "$crash_note"
+      _tdd_reject worker-signal-crash "$crash_signal" "$crash_note"
+      # Two identical signal/engine deaths buy one retry, not a new allowance
+      # each drive. The ordinary session-cap parking block below owns the gate.
+      [ "$crash_count" -ge 2 ] && crash_stop="$crash_note"
+      continue
+    fi
+
     # S98: EMPTY-WORKER branch — a worker that produced NOTHING (no file AND no
     # stdout/stderr) is the transient-CLI signal, NOT a gate rejection. It does
     # not consume a proof session: bounded-retry with the file-first re-prompt,
@@ -24762,7 +25328,7 @@ $(cat "$odir/.worker.out" "$odir/.worker.err" 2>/dev/null | tail -10)"
     ffout="$(flip_flop_gate "$TICKET" "$parent_sha" "$REPO_ROOT" 2>&1)" || ffrc=$?
     [ -n "$ffout" ] && printf '%s\n' "$ffout"
     if [ "$ffrc" -ne 0 ]; then
-      local ffv=FAIL; [ "$ffrc" = 2 ] && ffv=INCONCLUSIVE
+      local ffv=FAILURE; [ "$ffrc" = 2 ] && ffv="ERROR — could not measure"
       _tdd_reject flip-flop "$ffv" \
 "$ffout
 $(cat "$tdir/flip-flop.json" 2>/dev/null)"
@@ -24779,6 +25345,25 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
       --mission "$MISSION_ID" --ticket "$TICKET" --result "$rf" 2>&1)" || src_rc=$?
     [ -n "$srout" ] && printf '%s\n' "$srout"
     if [ "$src_rc" -eq 0 ]; then
+      if [ "$standalone_ticket" -eq 1 ]; then
+        local landed_sha; landed_sha="$(cat "$tdir/.commit-sha" 2>/dev/null || true)"
+        if [ -n "$landed_sha" ]; then
+          if ! replay_ticket_commit "$(json_str "$STATE" branch)" "$landed_sha" "$TICKET"; then
+            local replay_reason="$REPLAY_FAIL_REASON" replay_question
+            record_replay_failure "$TICKET" "$replay_reason"
+            replay_question="$(mktemp)"
+            printf 'Ticket %s is built and green but NOT landed: %s\nRelease the branch or resolve the replay cause, then answer this gate and re-run implement-ticket.\n' \
+              "$TICKET" "$replay_reason" >"$replay_question"
+            write_pending "$replay_question" "implement"
+            lcars_state_set "$STATE" awaitingHuman true
+            lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET is green but not landed: $replay_reason"
+            lcars_state_refusal_die "lcars run"
+            gh_relabel "lcars:awaiting-human" ""
+            rm -f "$replay_question"
+            die "$replay_reason"
+          fi
+        fi
+      fi
       rm -f "$sigfile"
       rm -rf "$odir"
       isolated_line "implement($TICKET)" 1
@@ -24795,35 +25380,84 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   # (BUG-027 structured fields), awaitingHuman + label overlay, ticket_flagged.
   # `lcars respond` records the answer; a re-run resumes with it (answers.json).
   local lastsig=""; [ -f "$sigfile" ] && lastsig="$(cat "$sigfile")"
+  if [ -z "$crash_stop" ] && [ "$last_verdict" = "worker-signal-crash ($crash_signal)" ]; then
+    crash_stop="$crash_note"
+  fi
+  if [ -n "$crash_stop" ]; then
+    lastsig="$crash_stop"
+    awtry="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
+  fi
+  local ceiling_policy ceiling_attempt
+  ceiling_attempt="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
+  ceiling_policy="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    apply "$MISSION_DIR" "$TICKET" "$ceiling_attempt" \
+    "${lastsig:-${last_verdict:-proof gates exhausted}}")" \
+    || die "could not record the ticket ceiling policy."
+  if [ "$ceiling_policy" = park ]; then
+    emit_event ticket_flagged implement \
+      "ceiling_policy=park: ticket $TICKET dropped from wave at attempt $ceiling_attempt; owner=main ECH; reason: ${lastsig:-${last_verdict:-proof gates exhausted}}" \
+      "ticket=$TICKET" "policy=park" "attempt=$ceiling_attempt" "owner=main"
+    echo "IMPLEMENT: ticket dropped from wave — $TICKET (ceiling_policy=park, attempt $ceiling_attempt, owner=main ECH)."
+    exit 0
+  fi
+  emit_event ticket_ceiling implement \
+    "ceiling_policy=ask: ticket $TICKET at attempt $ceiling_attempt; owner=captain; awaiting-human behavior unchanged" \
+    "ticket=$TICKET" "policy=ask" "attempt=$ceiling_attempt" "owner=captain"
   local history exits
   history="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-history.py" \
     "$MISSION_DIR" "$TICKET" "$awtry")" || die "could not read ticket answer history."
-  exits="$(ticket_park_exits "$TICKET")" || exit $?
+  exits="$(ticket_park_exits "$TICKET" "$(ticket_hire_count "$TICKET")")" || exit $?
   local q; q="$(mktemp)"
+  local decision_inputs="" technical_detail="${lastsig:-no gate signal captured}"
+  if [ "$(ticket_hire_count "$TICKET")" -ge 3 ]; then
+    decision_inputs="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ticket-decision-inputs.py" \
+      "$MISSION_DIR" "$TICKET")" || die "could not read ticket decision inputs."
+    technical_detail="$technical_detail
+$decision_inputs"
+  fi
   printf '%s\n' "$history" >"$q"
   printf '%s\n' "$exits" >>"$q"
-  printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
-    "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
-  LCARS_PENDING_HUMAN_SUMMARY="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below." \
+  local park_summary park_question flag_detail
+  park_summary="$history Ticket $TICKET could not prove its work after $sessions session(s) — the last gate verdict and recovery commands are quoted below."
+  park_question="Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
+  flag_detail="ticket $TICKET flagged after $sessions worker session(s) — last gate verdict: ${last_verdict:-unknown}"
+  if [ -n "$crash_stop" ]; then
+    park_question="Ticket $TICKET parked awaiting-human: $crash_stop."
+    park_summary="$park_question Repair the worker engine or select a different worker binary before answering; proof gates have not accepted any work."
+    flag_detail="$park_question"
+    printf '%s\n%s\n' "$park_question" \
+      "Repair the worker engine or select a different worker binary before answering. Retrying the same signal/engine/executable-content signature will not hire another worker once its two-crash cap is reached." >>"$q"
+  else
+    printf 'Ticket %s was rejected by the proof gates in %s consecutive TDD session(s). Last gate verdict:\n%s\n' \
+      "$TICKET" "$sessions" "${lastsig:-no gate signal captured}" >>"$q"
+  fi
+  LCARS_PENDING_HUMAN_SUMMARY="$park_summary" \
   LCARS_PENDING_ESCALATION_TYPE="cap" \
   LCARS_PENDING_TICKET_ID="$TICKET" \
-  LCARS_PENDING_TECHNICAL_DETAIL="${lastsig:-no gate signal captured}" \
+  LCARS_PENDING_TECHNICAL_DETAIL="$technical_detail" \
     write_pending "$q" "implement"
   rm -f "$q"
   lcars_state_set "$STATE" awaitingHuman true
-  lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed its proof gates after $sessions session(s) — needs a human. $history"
+  lcars_state_set_string "$STATE" pendingQuestion "$park_question"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   gh_relabel "lcars:awaiting-human" ""
   emit_event ticket_flagged implement \
-    "ticket $TICKET flagged after $sessions worker session(s) — last gate verdict: ${last_verdict:-unknown}" \
+    "$flag_detail" \
     "ticket=$TICKET" "sessions=$sessions"
   echo "IMPLEMENT: ticket flagged — $TICKET"
-  echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  if [ -n "$crash_stop" ]; then
+    echo "  $park_question"
+  else
+    echo "  $TICKET was bounced by the proof gates $sessions time(s) (the $MAX_WORKER_TRIES-session cap)."
+  fi
   echo "  $history"
   printf '%s\n' "$exits"
   echo "  Last gate verdict: ${last_verdict:-unknown}"
   echo "  Stage: implement (awaiting-human). Resolve with:  $(respond_hint)"
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+  if [ -n "$decision_inputs" ]; then
+    printf '%s\n%s\n' "${lastsig:-no gate signal captured}" "$decision_inputs"
+  fi
   exit 0
 }
 
@@ -24846,7 +25480,27 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
 cmd_implement() {
   locate_mission "$MISSION_ID"
   require_stage implement
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    validate "$MISSION_DIR" - || exit 1
   require_worker
+
+  local crash_identity
+  crash_identity="$(impl_worker_identity "$WORKER_BIN")" \
+    || die "could not identify worker executable $WORKER_BIN."
+  # Only the active wave can run. Do not pre-spend on context/setup when
+  # every pending ticket is capped; let the normal ticket path park it.
+  local runnable=1 initial_status initial_pending t capped
+  if initial_status="$(LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
+      bash "$SELF" impl-status --mission "$MISSION_ID" 2>/dev/null)"; then
+    runnable=0
+    initial_pending="$(printf '%s\n' "$initial_status" | sed -n 's/.*Pending ticket(s) in wave [0-9]*: //p')"
+    for t in $initial_pending; do
+      capped="$(impl_crash_signature "$(ticket_dir "$t")/worker-crashes.json" "$WORKER_BIN" "$crash_identity")" \
+        || [ "$?" -eq 2 ] \
+        || die "could not read worker crash signature for $t."
+      if [ -z "$capped" ]; then runnable=1; break; fi
+    done
+  fi
 
   # --- S182 fix round 1: THE WALLS RUN HERE, AHEAD OF THE FIRST HIRE ---------
   # S182 put the no-runner / no-parent-commit walls in `implement-ticket`, which
@@ -24868,10 +25522,10 @@ cmd_implement() {
   # runner and a HEAD does not enter either branch, so nothing about the normal
   # path changes; the per-ticket walls stay where they are for the
   # `implement-ticket` entry point.
-  if test_cmd_is_blank; then
+  if [ "$runnable" = 1 ] && test_cmd_is_blank; then
     impl_no_runner_decision ""
   fi
-  if ! "$GIT_BIN" -C "$REPO_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  if [ "$runnable" = 1 ] && ! "$GIT_BIN" -C "$REPO_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
     impl_park_no_parent_commit ""
   fi
 
@@ -24916,7 +25570,9 @@ cmd_implement() {
   # which the driver captures into $out and turns into the BUG-051 err_tail — so
   # the board event NAMES WHY instead of saying a bare "failed".
   local ctx_err="" ctx_rc=0
-  ctx_err="$( ( resolve_context_source >/dev/null ) 2>&1 )" || ctx_rc=$?
+  if [ "$runnable" = 1 ]; then
+    ctx_err="$( ( resolve_context_source >/dev/null ) 2>&1 )" || ctx_rc=$?
+  fi
   if [ "$ctx_rc" -ne 0 ]; then
     printf 'context source unresolved (continuing — each ticket will retry): %s\n' \
       "${ctx_err:-no reason reported by the context-source resolver}" >&2
@@ -24972,6 +25628,20 @@ cmd_implement() {
     fi
 
     case "$st" in
+      *"IMPLEMENT: parked wave "*)
+        local parked_question
+        parked_question="$(printf '%s\n' "$st" | tail -2)"
+        local parked_file; parked_file="$(mktemp)"
+        printf '%s\n' "$parked_question" >"$parked_file"
+        LCARS_PENDING_ESCALATION_TYPE=cap \
+          write_pending "$parked_file" implement
+        rm -f "$parked_file"
+        lcars_state_set "$STATE" awaitingHuman true
+        lcars_state_set_string "$STATE" pendingQuestion "$parked_question"
+        lcars_state_refusal_die "lcars run"
+        gh_relabel "lcars:awaiting-human" ""
+        printf '%s\n' "$st"
+        exit 0 ;;
       *"IMPLEMENT: complete"*)
         # Every ticket is green — advance to Verify (it re-checks all waves).
         # BUG-020: the Implement→Verify handoff is driven from the DURABLE signal
@@ -25107,20 +25777,12 @@ cmd_implement() {
       done
       local escalate=""
       [ "$(json_raw "$STATE" awaitingHuman)" = "true" ] && escalate=1
-      cleanup_ticket_worktrees "$wt_base"
+      cleanup_ticket_worktrees "$wt_base" \
+        || die "refusing to discard an unowned or unexpected wave target — Stage stopped, no advance."
       [ -z "$hard_fail" ] || die "implement-ticket $hard_fail failed — Stage stopped, no advance.$(implement_failure_tail)"
       [ -z "$escalate" ] || exit 0
     else
-      # SERIAL FALLBACK (no mission branch): the original one-at-a-time in-tree
-      # loop, byte-for-byte unchanged — a flagged ticket parks at the gate, a hard
-      # failure stops the Stage non-zero.
-      for t in $pending; do
-        local irc=0
-        LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" bash "$SELF" implement-ticket \
-          --mission "$MISSION_ID" --ticket "$t" || irc=$?
-        [ "$irc" -eq 0 ] || die "implement-ticket $t failed — Stage stopped, no advance.$(implement_failure_tail)"
-        [ "$(json_raw "$STATE" awaitingHuman)" = "true" ] && exit 0
-      done
+      die "worker-worktree rule: REFUSING the primary checkout fallback — Implement has no resolvable mission branch."
     fi
   done
 }
@@ -25152,7 +25814,7 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
     local out; out="$( cd "$wt" && bash -c "$cmd" 2>&1 )" || rc=$?
     if [ "$rc" -ne 0 ]; then
       emit_event worktree_provision_failed implement \
-        "worktreeSetupCommand exited $rc in $wt — provisioning is best-effort, the gate continues" \
+        "worktreeSetupCommand exited $rc in $wt — provisioning failed; the caller must distinguish measurement error from assertion failure" \
         "rc=$rc"
     fi
   fi
@@ -25167,38 +25829,37 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
 # Create a detached worktree at the mission-branch tip for ONE ticket's build, so
 # concurrent tickets never collide on the shared working tree. The branch itself
 # stays checked out in the main tree; the worktree is DETACHED at its tip.
-make_ticket_worktree() { # base-dir  branch  ticket → echoes the worktree path (empty ⇒ fall back to in-tree)
+make_ticket_worktree() { # base-dir  branch  ticket → echoes the worktree path
   local base="$1" branch="$2" t="$3"
-  # No branch ref (a branch-less / local-only mission, or an unborn HEAD) ⇒ no
-  # worktree; the caller falls back to the original in-tree path. Echo nothing.
-  # This is the ONLY quiet fallback left: with a REAL branch, every failure below
-  # is LOUD (S111). The old `|| return 0` on a failed `worktree add` silently
-  # dropped the whole build into the SHARED clone-root checkout — the Implementer
-  # then edited whatever branch happened to be checked out there (the S110 002
-  # wrong-tree failure; a stale registration from a manual reset was enough to
-  # trigger it).
-  [ -n "$branch" ] && "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" || return 0
-  local wt="$base/$t"
+  # No branch and failed creation are both refusals, never in-tree fallbacks.
+  if [ -z "$branch" ] || ! "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch"; then
+    printf 'lcars run: worker-worktree rule — REFUSING the primary checkout fallback: no resolvable mission branch.\n' >&2
+    return 1
+  fi
   if ! mkdir -p "$base" 2>/dev/null; then
     printf 'lcars run: cannot create the worktree base dir %s (path blocked by a file?) — REFUSING the in-tree fallback: a mission with a real branch must build in an isolated worktree, never the shared checkout.\n' "$base" >&2
     return 1
   fi
-  "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || :
-  rm -rf "$wt"
+  base="$(cd "$base" && pwd -P)" || return 1
+  local wt="$base/$t"
+  python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" ticket "$MISSION_ID/$t" \
+    || return 1
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$branch" 2>&1 >/dev/null)"; then
     # SELF-HEAL: the dominant cause is a STALE registration — a prior worktree dir
     # deleted without `git worktree prune` (manual resets do this). Prune + retry
     # once; only a second failure is terminal, and it is LOUD.
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$wt"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$wt" ticket "$MISSION_ID/$t" \
+      || return 1
     if ! add_err="$("$GIT_BIN" worktree add -q --detach "$wt" "$branch" 2>&1 >/dev/null)"; then
-      rm -rf "$wt"
       printf 'lcars run: could not cut the per-ticket worktree at %s for branch %s (git: %s) — REFUSING the in-tree fallback: building in the shared checkout risks landing edits on the wrong branch. Free or prune stale worktrees (`git worktree list`, `git worktree prune`) and re-run.\n' \
         "$wt" "$branch" "$(printf '%s' "$add_err" | tr '\n' ' ')" >&2
       return 1
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$wt" ticket "$MISSION_ID/$t" \
+    || return 1
   # Session 81: provision the fresh worktree (dep install, etc.) ONCE, before any
   # gate's testCommand runs — covers BOTH the red gate's build worktree and the
   # full-suite gate. Best-effort: a failure drops a breadcrumb but never aborts the
@@ -25354,16 +26015,35 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
   local branch="$1" sha="$2" t="$3"
   "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
     || { REPLAY_FAIL_REASON="branch $branch does not exist — nothing to land on"; return 1; }
+  local base revisions revision
+  base="$(cat "$(ticket_dir "$t")/.commit-base" 2>/dev/null || true)"
+  [ -n "$base" ] || base="$("$GIT_BIN" merge-base "$branch" "$sha" 2>/dev/null)" \
+    || { REPLAY_FAIL_REASON="cannot resolve ticket $t's replay base"; return 1; }
+  "$GIT_BIN" merge-base --is-ancestor "$base" "$sha" \
+    || { REPLAY_FAIL_REASON="ticket $t's recorded base is not an ancestor of $sha"; return 1; }
+  "$GIT_BIN" merge-base --is-ancestor "$base" "$branch" \
+    || { REPLAY_FAIL_REASON="ticket $t's recorded base has not landed on $branch — refusing to omit ticket commits"; return 1; }
+  revisions="$("$GIT_BIN" rev-list --reverse --topo-order "$sha" "^$base")" \
+    || { REPLAY_FAIL_REASON="cannot enumerate ticket $t's commit chain"; return 1; }
+  local picks=()
+  while IFS= read -r revision; do
+    [ -n "$revision" ] && picks+=("$revision")
+  done <<<"$revisions"
+  if [ "${#picks[@]}" -eq 0 ]; then
+    "$GIT_BIN" merge-base --is-ancestor "$sha" "$branch" && return 0
+    REPLAY_FAIL_REASON="ticket $t has no replay commits, but its tip has not landed on $branch"
+    return 1
+  fi
   local land="$MISSION_DIR/landing"
   _landing_cleanup() {
-    "$GIT_BIN" worktree remove --force "$land" >/dev/null 2>&1 || rm -rf "$land"
+    python3 "$SKILL_DIR/worktree-owner.py" remove "$land" landing "$MISSION_ID" || return 1
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
   }
-  _landing_cleanup
+  _landing_cleanup || { REPLAY_FAIL_REASON="refusing to discard an unowned landing target at $land"; return 1; }
   local add_err=""
   if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
     "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-    rm -rf "$land"
+    _landing_cleanup || { REPLAY_FAIL_REASON="an unexpected landing target remains at $land"; return 1; }
     if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
       # An ATTACHED add fails when something ELSE holds the branch. Under
       # sovereignty LCARS itself never holds it between replays — so name the
@@ -25381,19 +26061,21 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
       return 1
     fi
   fi
+  python3 "$SKILL_DIR/worktree-owner.py" record "$land" landing "$MISSION_ID" \
+    || { REPLAY_FAIL_REASON="could not record ownership of the landing worktree"; return 1; }
   # Capture the cherry-pick's own STDERR (the git error) and, while the conflict
   # state still exists (BEFORE --abort wipes it), the list of conflicted paths —
   # so a genuine replay failure records WHY instead of discarding it (BUG-051).
   local cp_err
-  cp_err="$( cd "$land" && "$GIT_BIN" cherry-pick --allow-empty "$sha" 2>&1 >/dev/null )" || {
+  cp_err="$( cd "$land" && "$GIT_BIN" cherry-pick --allow-empty "${picks[@]}" 2>&1 >/dev/null )" || {
     local cp_conflicts
     cp_conflicts="$( cd "$land" && "$GIT_BIN" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' )"
     REPLAY_FAIL_REASON="cherry-pick of $sha failed${cp_conflicts:+; conflicted paths: ${cp_conflicts% }}${cp_err:+; git: $(printf '%s' "$cp_err" | tr '\n' ' ')}"
     ( cd "$land" && "$GIT_BIN" cherry-pick --abort >/dev/null 2>&1 ) || :
-    _landing_cleanup
+    _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
     return 1
   }
-  _landing_cleanup
+  _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
   return 0
 }
 
@@ -25466,12 +26148,22 @@ rebuild_ticket_on_tip() { # base-dir  branch  ticket
 cleanup_ticket_worktrees() { # base-dir
   local base="$1" d
   [ -d "$base" ] || return 0
+  # Check the whole set before deleting any tree. Extra data keeps the container.
   for d in "$base"/*/; do
     [ -d "$d" ] || continue
-    "$GIT_BIN" worktree remove --force "${d%/}" >/dev/null 2>&1 || rm -rf "${d%/}"
+    python3 "$SKILL_DIR/worktree-owner.py" check "${d%/}" ticket "$MISSION_ID/$(basename "$d")" \
+      || return 1
+  done
+  for d in "$base"/*/; do
+    [ -d "$d" ] || continue
+    python3 "$SKILL_DIR/worktree-owner.py" remove "${d%/}" ticket "$MISSION_ID/$(basename "$d")" \
+      || return 1
   done
   "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
-  rm -rf "$base" 2>/dev/null || :
+  rmdir "$base" 2>/dev/null || {
+    printf 'lcars run: refusing to discard remaining data in %s\n' "$base" >&2
+    return 1
+  }
 }
 
 # === The auto-advance driver ===============================================
@@ -25752,7 +26444,7 @@ drive_emit_base_stale() { # stage-at-drive-start
     behindBy="$n" verdict="$v" base="$b" key="$key"
 }
 
-# The whole re-check, in caller order. Runs ONCE per drive.
+# The shared re-check before a drive or a direct Stage, and at Stage boundaries.
 # Returns 1 only when working-branch recovery parked an awaiting-human gate.
 drive_base_recheck() {
   drive_load_base_lib || return 0
@@ -25764,6 +26456,10 @@ drive_base_recheck() {
   # substitution S158 refuses everywhere else in this record.
   [ -n "$base" ] || return 0
   ensure_base_current "$base"
+  if [ "${LCARS_BASE_VERDICT:-}" = stale ]; then
+    drive_block_stale_base "$branch" "$stage" "${LCARS_BASE_REASON:-base is behind origin}" "${LCARS_BASE_FIX:-}"
+    return 1
+  fi
   # THE MISSION'S OWN BRANCH IS THE ONE THAT DECIDES WHAT A STAGE READS, and it is
   # a separate fact from the BASE's freshness. `mission_branch_block` (this file,
   # ~line 574) pins every Research / Validate / Plan / Plan Review worker to
@@ -25842,7 +26538,32 @@ INTEGRATION HANDOFF: MAIN ECH owns cross-chunk integration. Send ONE BLOCKED: be
   # really is now — never a move that did not happen.
   drive_persist_base_freshness "$branch"
   drive_emit_base_stale "$stage"
+  if [ "${LCARS_MB_BEHIND:-0}" -gt 0 ] && [ "${LCARS_MB_MOVE:-}" = refused ]; then
+    drive_block_stale_base "$branch" "$stage" "${LCARS_MB_REASON:-Mission branch is behind its base}" "${LCARS_MB_FIX:-}"
+    return 1
+  fi
+  if [ -f "$MISSION_DIR/pending.json" ] \
+     && [ "$(json_str "$MISSION_DIR/pending.json" escalationType)" = freshness ]; then
+    lcars_state_unset "$STATE" awaitingHuman
+    lcars_state_unset "$STATE" pendingQuestion
+    rm -f "$MISSION_DIR/pending.json"
+    gh_relabel "" "lcars:awaiting-human"
+  fi
   return 0
+}
+
+drive_block_stale_base() { # branch stage reason fix
+  local question="stale base blocks $2 before any Stage worker: $3 ${4:+Fix: $4}"
+  printf '%s\n' "$question" >"$MISSION_DIR/freshness-question.txt"
+  LCARS_PENDING_ESCALATION_TYPE=freshness write_pending "$MISSION_DIR/freshness-question.txt" "$2"
+  lcars_state_set "$STATE" awaitingHuman true
+  lcars_state_set_string "$STATE" pendingQuestion "$question"
+  lcars_state_refusal_die "lcars run"
+  drive_persist_base_freshness "$1"
+  drive_emit_base_stale "$2"
+  gh_relabel "lcars:$2 lcars:awaiting-human" ""
+  emit_event gate "$2" "$question"
+  printf '%s\n' "$question"
 }
 
 # === S312 — "FAILED AND IDLE" IS A STATE YOU CAN SEE ========================
@@ -26008,6 +26729,10 @@ drive_report_merge_bypass() {
 #                      ONCE, when the PR is first opened). Driver STOPS.
 drive_verify() { # accumulated-summary
   local summary="$1"
+  if grep -q '"verifyPassengers"' "$STATE"; then
+    bash "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$MISSION_ID" \
+      || { echo "Could not refresh this Mission's passenger coverage." >&2; return 1; }
+  fi
 
   # === S188 TRANSFER POINT 2 of 2: VERIFY ENTRY =============================
   # The other end of the pipeline. Whoever arrives at this issue now — a
@@ -26031,8 +26756,15 @@ drive_verify() { # accumulated-summary
   # raises the parent's single consolidated re-verify gate. The child simply parks
   # at verify with no PR affordance and no degraded gate.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  if [ -n "$parent" ] && [ "$parent" != "null" ]; then
-    emit_event gate verify "bug fix folds onto parent $parent — run: $(resolve_logs_hint "$parent")"
+  if [ -n "$parent" ] && [ "$parent" != "null" ] \
+     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
+    if [ "$(json_str "$STATE" verifyWith)" = "$parent" ]; then
+      bash "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$parent" \
+        || { echo "Verify coverage could not be refreshed for parent $parent." >&2; return 1; }
+      emit_event passenger_verify verify "fix verification reported to $parent; no independent human gate"
+    else
+      emit_event gate verify "bug fix folds onto parent $parent — run: $(resolve_logs_hint "$parent")"
+    fi
     drive_print_summary "$summary"
     printf 'verify       ◇  bug fix folds onto parent %s — no per-bug PR (parent carries it)\n' "$parent"
     printf '⏹ stopped at: verify (folds onto the parent) — run: %s\n' "$(resolve_logs_hint "$parent")"
@@ -26212,12 +26944,8 @@ drive_halt_align() {
 # idempotent for free: a resume while a driver is live is a clean no-op.
 DRIVER_LOCK_DIR=""        # set once we hold the lock; "" = we hold none.
 
-# Is PID $1 a live process? Portable (kill -0). Empty/non-numeric → not alive.
-pid_alive() { # pid
-  local p="$1"
-  case "$p" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$p" 2>/dev/null
-}
+# shellcheck source=driver-live.sh
+. "$SKILL_DIR/driver-live.sh" || die "the driver liveness library is missing; reinstall LCARS."
 
 # === Stage watchdog (BUG-020) ===============================================
 # A bounded guard so a Mission can NEVER sit SILENTLY frozen between/within
@@ -26499,7 +27227,7 @@ run_worker_hang_guarded() { # outdir  cmd...
 
 # === S232 — THE DRIVE RECORD (the lock's PUBLIC half) ======================
 # `driver.lock` above is PRIVATE to run.sh: a directory whose `mkdir` is the
-# atomic win, holding nothing but a pid, and read by nothing outside this file.
+# atomic win, holding nothing but a pid. Permission migration shares its liveness check.
 # It cannot answer the question the other verbs need to ask — "is a drive already
 # running for this mission, and since when?" — which is why `lcars answer respond`
 # spent the Canvas weekend starting a SECOND driver on top of a live one
@@ -26570,8 +27298,7 @@ acquire_driver_lock() {
       return 0
     fi
     # Lock dir exists — is its owner alive?
-    local owner=""; [ -f "$pidf" ] && owner="$(cat "$pidf" 2>/dev/null)"
-    if pid_alive "$owner"; then
+    if driver_lock_live "$lock"; then
       return 1                    # a real driver holds it → caller no-ops.
     fi
     # Stale (dead/empty owner): reclaim and retry the atomic mkdir.
@@ -26795,7 +27522,8 @@ drive_number_one_verify() {
   [ "$(drive_xo_field status)" = "engaged" ] || return 1
   # A bug child has no build of its own — see the header.
   local parent; parent="$(json_str "$STATE" parentMission)"
-  [ -n "$parent" ] && [ "$parent" != "null" ] && return 1
+  [ -n "$parent" ] && [ "$parent" != "null" ] \
+    && [ "$(json_str "$STATE" verifyMode)" != "standalone" ] && return 1
   # ALREADY LOOKED — the one fact that makes a second look pure spend.
   #
   # …UNLESS THE LOOK NEVER HAPPENED (S264 change 4). `xo_finish` records
@@ -26946,6 +27674,15 @@ cmd_drive() {
     return 0
   fi
 
+  # Independent of the drive's lifetime: an answered gate must not need another
+  # human merely because this process dies. flock in the supervisor elects one
+  # owner; resumed children reuse it. An explicit single step stays single.
+  if [ "$STEP" != 1 ] && [ "${LCARS_RECOVERY_CHILD:-0}" != 1 ]; then
+    python3 "$SKILL_DIR/mission-health.py" supervise \
+      --mission-dir "$MISSION_DIR" --repo "$REPO_ROOT" --run-bin "$SELF" \
+      </dev/null >>"$MISSION_DIR/recovery.log" 2>&1 &
+  fi
+
   local mode="auto"; [ "$STEP" = 1 ] && mode="step"
   printf '%s  %s-advance\n%s\n' "$MISSION_ID" "$mode" "$SEP"
 
@@ -26963,11 +27700,12 @@ cmd_drive() {
   local version_check="${LCARS_VERSION_CHECK_BIN:-$SKILL_DIR/../lcars-version/check.sh}"
   [ -f "$version_check" ] && bash "$version_check" warn </dev/null || true
 
-  # BASE FRESHNESS (S159) — re-ask the question S158 asked at filing time, ONCE,
+  # BASE FRESHNESS — re-ask the question S158 asked at filing time,
   # here: after the driver lock (so two drives can never fetch/fast-forward the
   # same base at once) and BEFORE the stage loop (so it is once per drive, not
   # once per Stage, and so the first Stage worker is spawned into the tree it
-  # produced). A refused working-branch recovery parks before any worker runs.
+  # produced). Later Stage boundaries recheck it too. A refused working-branch
+  # recovery or a stale base parks before any worker runs.
   if ! drive_base_recheck; then
     drive_halt_awaiting "$(json_str "$STATE" stage)"
     return 0
@@ -26978,7 +27716,8 @@ cmd_drive() {
   # before anything is spawned). Same gate, same refusal; only earlier.
   drive_early_drift_check
 
-  local summary=""
+  local summary="" checked_stage
+  checked_stage="$(json_str "$STATE" stage)"
   while :; do
     # Re-read the live state each pass (a Stage subprocess just rewrote it).
     local stage awaiting paused
@@ -27015,6 +27754,17 @@ cmd_drive() {
     # Halt conditions, checked BEFORE running anything. Each emits a `gate` event
     # to the Mission log (the halt block + notify hook below are unchanged).
     if [ "$awaiting" = "true" ]; then
+      if [ -f "$MISSION_DIR/answers.json" ]; then
+        local consumed_output
+        if consumed_output="$(LCARS_RESPOND_RESUME=0 bash "$SKILL_DIR/../lcars-respond/respond.sh" \
+            consume --mission "$MISSION_ID" 2>&1)"; then
+          printf '%s\n' "$consumed_output"
+          continue
+        fi
+        printf 'Recorded answer not consumed: %s; inspect pending.json and answers.json before retrying.\n' \
+          "$(printf '%s' "$consumed_output" | tr '\n' ' ')"
+        return 0
+      fi
       # S202 — NUMBER ONE TAKES IT FIRST. Every gate in the pipeline lands on this
       # line (the design comment further down says so), which is why the hook is
       # here and not at each of the two dozen raisers. It answers or it does not;
@@ -27027,6 +27777,13 @@ cmd_drive() {
       emit_event gate "$stage" "awaiting your answer — run: $(respond_hint)"
       mirror_comments || true
       drive_print_summary "$summary"; drive_halt_awaiting "$stage"; return 0
+    fi
+    if [ "$stage" != "$checked_stage" ]; then
+      if ! drive_base_recheck; then
+        drive_halt_awaiting "$stage"
+        return 0
+      fi
+      checked_stage="$stage"
     fi
     case "$stage" in
       verify) # Verify opens the PR and parks; an outside merge is a refusal,
@@ -27110,7 +27867,9 @@ cmd_drive() {
     local out rc=0 stage_timeout="${LCARS_STAGE_TIMEOUT:-0}"
     local outf; outf="$(mktemp)"
     run_with_watchdog "$stage_timeout" \
+      python3 "$SKILL_DIR/mission-health.py" stage --mission-dir "$MISSION_DIR" -- \
       env LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
+        LCARS_STAGE_BASE_CHECKED=1 \
         bash "$SELF" "$action" --mission "$MISSION_ID" >"$outf" 2>&1 || rc=$?
     out="$(cat "$outf")"; rm -f "$outf"
 
@@ -27275,8 +28034,10 @@ EV_TYPE=""; EV_STAGE=""; EV_DETAIL=""; EV_DATA=(); MANIFESTS=""; POSARG=""; SURF
 XO_MODE=""; XO_OUTDIR=""    # S202 — Number One's spawn (see spawn-number-one)
 FINAL_ATTEMPT=0   # S178: plan-save --final-attempt (guard goes advisory)
 RC_BRANCH=""; RC_SHA=""
+BOOKKEEPING=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --bookkeeping) BOOKKEEPING=1; shift ;;
     --step)        STEP=1; shift ;;
     --surface)     SURFACE="${2:-}"; shift 2 ;;
     --surface=*)   SURFACE="${1#--surface=}"; shift ;;
@@ -27334,8 +28095,17 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SUB" in
-  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|drive|emit-event)
+  gate|save|validate-pause|validate-advance|plan-save|review-save|schedule|impl-save-result|impl-status|impl-advance|verify-summary|open-pr|research|validate|estimate|plan|plan-review|implement|implement-ticket|defer-ticket|declare-rollout|drive|emit-event)
     [ -n "$MISSION_ID" ] || die "no mission id — pass --mission <id>." ;;
+esac
+
+case "$SUB" in
+  research|validate|plan|plan-review|schedule|implement|implement-ticket)
+    if [ "${LCARS_STAGE_BASE_CHECKED:-0}" != 1 ]; then
+      locate_mission "$MISSION_ID"
+      drive_base_recheck || exit 1
+      export LCARS_STAGE_BASE_CHECKED=1
+    fi ;;
 esac
 
 case "$SUB" in
@@ -27345,6 +28115,7 @@ case "$SUB" in
   validate-pause)   cmd_validate_pause ;;
   validate-advance) cmd_validate_advance ;;
   plan-save)        cmd_plan_save ;;
+  plan-check)       cmd_plan_check ;;
   review-save)      cmd_review_save ;;
   schedule)         cmd_schedule ;;
   impl-save-result) cmd_impl_save_result ;;
@@ -27364,7 +28135,10 @@ case "$SUB" in
   plan-review)      cmd_plan_review ;;
   implement)        cmd_implement ;;
   implement-ticket) cmd_implement_ticket ;;
+  declare-rollout)  cmd_declare_rollout ;;
   defer-ticket)     cmd_defer_ticket ;;
+  release-ticket)   cmd_release_ticket ;;
+  correct-ticket)   cmd_correct_ticket ;;
   # One research agent, spawned as a capped fan-out job (run_capped). Stateless:
   # its ONLY inputs are $LCARS_RA_DIR (where to write) and $LCARS_RA_Q (the one
   # question). No --mission — research_agent_worker reaches no mission artifacts.
@@ -27375,6 +28149,10 @@ case "$SUB" in
                       research_agent_worker "${LCARS_RA_DIR:-}" "${LCARS_RA_Q:-}" ;;
   # Auto-advance driver — sequences the per-Stage advances above (token-free).
   drive)            cmd_drive ;;
+  health)
+    locate_mission "$MISSION_ID"
+    python3 "$SKILL_DIR/mission-health.py" health --mission-dir "$MISSION_DIR"
+    ;;
   # Repo-level context resolver (no mission) — prints the durable context source
   # path, generating the one-time pack lazily. Reused by lcars-file's Align flow.
   context-source)   cmd_context_source ;;
@@ -27567,7 +28345,13 @@ case "$SUB" in
   # Inert for every real subcommand — reachable only by this explicit token.
   classify-impl-failure-test)
     _ci_runner="$(cat)"
-    classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}"
+    # Legacy output-only probes model a successful exit unless status is supplied.
+    _ci_category="$(classify_impl_failure "$_ci_runner" "${LCARS_CLASSIFY_WORKER_OUT:-}" "${LCARS_CLASSIFY_FILES:-}" "${LCARS_CLASSIFY_SETUP_APPLIED:-}" "${LCARS_CLASSIFY_WORKER_RC-0}")"
+    if [ -n "${LCARS_CLASSIFY_PHRASE:-}" ]; then
+      impl_failure_category_phrase "$_ci_category" "${LCARS_CLASSIFY_WORKER_RC:-}"
+    else
+      printf '%s' "$_ci_category"
+    fi
     printf '\n'
     exit 0 ;;
   # S98 test hook: run the pure EMPTY-worker detector on a pre-populated OUTDIR

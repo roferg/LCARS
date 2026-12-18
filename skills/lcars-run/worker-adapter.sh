@@ -59,9 +59,9 @@
 # table (`adapter_deny`): a role that has tools but no deny entry is a HARD
 # ERROR, never a silent empty `--disallowedTools`.
 #
-# The cli binary to actually exec is taken from $LCARS_WORKER_BIN (so it matches
-# run.sh's resolution and so tests can point it at a recording stub). It defaults
-# to the cli id itself.
+# engine-resolver.py selects the CLI and binary for this role from the recorded
+# split. An external $LCARS_WORKER_BIN still wins, including recording stubs;
+# the supplied cli id is the fallback for jobs without a recorded split.
 set -uo pipefail
 
 die() { printf 'worker-adapter: %s\n' "$1" >&2; exit 1; }
@@ -348,6 +348,7 @@ adapter_argv() { # cli role outdir
       # when the caller enabled capture (LCARS_WORKER_SESSION_ID non-empty). Off ⇒
       # this line emits nothing, so the argv is byte-for-byte the pre-112 lines.
       [ -n "${LCARS_WORKER_SESSION_ID:-}" ] && printf '%s\n' '--session-id' "$LCARS_WORKER_SESSION_ID"
+      printf '%s\n' '--settings' "$outdir/.load-policy/settings.json"
       ;;
     copilot)
       # Copilot cold-worker call (the FLAGS were verified live against copilot
@@ -375,6 +376,7 @@ adapter_argv() { # cli role outdir
         '--no-ask-user' \
         '--disable-builtin-mcps' \
         '--no-custom-instructions' \
+        '--plugin-dir' "$outdir/.load-policy" \
         '--add-dir' "$outdir"
       # READ grants for the ticket's out-of-worktree inputs (session 76). One
       # extra --add-dir per supplied dir; none supplied ⇒ exactly the old argv.
@@ -418,6 +420,19 @@ adapter_argv() { # cli role outdir
 adapter_spawn() { # cli role outdir prompt
   local cli="$1" role="$2" outdir="$3" prompt="$4"
   local bin="${LCARS_WORKER_BIN:-$cli}"
+  local resolution
+  resolution="$(python3 "$(dirname "${BASH_SOURCE[0]}")/engine-resolver.py" \
+    "${LCARS_WORKER_ROLE:-$role}" "$bin" "$cli" "${LCARS_CFG:-}")" || return 1
+  local declared declaration_file engine_source engine_root
+  IFS=$'\t' read -r bin cli declared declaration_file engine_source engine_root <<< "$resolution"
+  case "$role" in repo-write|number-one-live)
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] \
+      || [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then
+    die "worker-worktree rule: REFUSING to hire in the primary checkout (or outside a Git worktree). The caller must create and enter an isolated worktree first."
+  fi
+  python3 "$(dirname "${BASH_SOURCE[0]}")/worktree-owner.py" check . \
+    || die "worker-worktree rule: a linked checkout alone is not factory ownership."
+  ;; esac
   # Read argv flags into an array.
   local flags=() line
   # S218 — the argv builder's own warnings (e.g. "NOT granting <file> …") are
@@ -425,6 +440,14 @@ adapter_spawn() { # cli role outdir prompt
   # failed attempt's record keeps them too instead of losing them to a stream
   # nobody captured.
   mkdir -p "$outdir"
+  python3 "$(dirname "${BASH_SOURCE[0]}")/worker-load-policy.py" install "$cli" "$outdir/.load-policy" \
+    || die "no-synthetic-load rule: REFUSING to spawn without the command-time hook."
+  prompt="$prompt
+
+NO-SYNTHETIC-LOAD RULE: never manufacture CPU load to reproduce a flake.
+No spinners, stress generators, or empty unbounded busy loops. Run the real
+failing test instead. Genuinely CPU-heavy test suites and builds are allowed.
+This command-time mistake fence is not isolation against a determined worker."
   local warn="$outdir/.worker.warn"
   while IFS= read -r line; do flags+=("$line"); done < <(adapter_argv "$cli" "$role" "$outdir" 2>"$warn")
   if [ -s "$warn" ]; then cat "$warn" >&2; else rm -f "$warn"; fi
@@ -454,9 +477,8 @@ adapter_spawn() { # cli role outdir prompt
   esac
   command -v lcars_worker_bin_guard >/dev/null 2>&1 \
     || die "refusing to spawn: the worker guard ($LCARS_WORKER_GUARD_LIB) is missing, so nothing can check that '$bin' is not VS Code's copilot shim"
-  # bin IS ${LCARS_WORKER_BIN:-$cli}, so that variable wins here — unless LCARS
-  # set it itself (_INTERNAL=1), where a captain's prefix is overridden
-  # upstream; then only the PATH fix is offered (fix round 1, D2).
+  # Only an external override can cure the selection here; an internal re-pin
+  # remains subject to the recorded split, so offer the PATH fix instead.
   local guard_hint=""
   [ "${LCARS_WORKER_BIN_INTERNAL:-}" != "1" ] && guard_hint=LCARS_WORKER_BIN
   # S218 — started by the viewscreen: its persisted engine wins, so the fix is
@@ -488,6 +510,9 @@ adapter_spawn() { # cli role outdir prompt
     done
     printf '\n'
   } >"$outdir/.worker.argv"
+  LCARS_TOOLSET_ROLE="$role" python3 "$(dirname "${BASH_SOURCE[0]}")/engine-resolver.py" \
+    record "$outdir" "$resolution" "$bin" \
+    || die "could not record the engine for this spawn; no worker started."
   local wrc=0
   LCARS_WORK_OUT="$outdir" LCARS_WORKER_ROLE="${LCARS_WORKER_ROLE:-$role}" \
     "$bin" -p "$prompt" "${rest[@]}" \

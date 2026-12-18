@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- lcars-docs-src: README.md sha256:51ce133d84d2f32c4d2b30255ee02f824046d85e589f0cf562a5d3c89ce1e5a5 -->
+<!-- lcars-docs-src: README.md sha256:e79a8d02ae878aa528f30a3d43d5cbf1449b7cd23c569f9eac1b63c171830e45 -->
 <!-- lcars-docs-src: vision.md sha256:ee5837dbfea1919833bc5d112cfbf78589bacf1e31433fa479a41f4de6e5c893 -->
 <html lang="en">
 <head>
@@ -380,8 +380,8 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
             <li><code>lcars pause</code> / <code>lcars resume</code> — stop at the next safe boundary, and go again.</li>
             <li><code>lcars adopt &lt;issue&gt;</code> — take a Mission over on this machine from its issue alone.</li>
             <li><code>lcars xo</code> — engage or stand down Number One, and read its report.</li>
-            <li><code>lcars brief</code> — interview plus your spec, producing the work order you hand an ECH.</li>
-            <li><code>lcars standup</code> — the run's progress as a page, rendered from its own records.</li>
+            <li><code>lcars brief</code> &rarr; <code>lcars-ech</code> &mdash; <strong>the route for long-running work</strong>: one interview turns your spec into a work order, and the ECH runs it. Both are optional &mdash; every command here works by hand too.</li>
+            <li><code>lcars standup</code> &mdash; the run's progress as a page, rendered from its own records; written every 30 minutes on a long run, to a file, a Claude artifact or the viewscreen.</li>
             <li><code>lcars-eeh</code> / <code>lcars-ech</code> — the ride-along, and handing it the loop.</li>
             <li><code>lcars update</code> / <code>lcars version</code> — absorb a <code>git pull</code>, and say where you are.</li>
           </ul>
@@ -452,7 +452,8 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
         <figcaption>One gate for all of them: the fixes folded back onto the parent's branch, with a live launch before you accept.</figcaption>
       </figure>
 
-      <h3>The ECH — handing over the loop</h3>
+      <h3>The ECH &mdash; handing over the loop</h3>
+      <p><strong>For anything that will run longer than you want to sit with it, this is the route: <code>lcars brief</code>, then <code>lcars-ech</code>.</strong> The brief interviews you once and turns your spec into a work order; the ECH takes that work order and runs the floor. You never have to use it &mdash; the whole factory is yours to drive by hand, Stage by Stage.</p>
       <p>Normally you run the floor: you write the work orders, answer what
       the line asks, and take final inspection. The ECH is what lets you hand
       the <em>running</em> of it over. You give it a goal, it holds one
@@ -494,14 +495,17 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
         <figcaption>The ECH's own status: the spec, the Missions in scope, the slots in use, and the one question it has parked for you.</figcaption>
       </figure>
 
-      <p>Ask it for a <strong>standup</strong> and you get a page, not prose —
-      rendered from the run's own ledgers, so every figure on it carries the
-      file it came from.</p>
+      <p>Ask it for a <strong>standup</strong> and you get a page, not prose &mdash; rendered from the run's own ledgers, so every figure carries the file it came from. On a long run it writes one <strong>every thirty minutes</strong> by default, opening with what is waiting on <strong>you</strong>, kept separate from what is waiting on the <strong>factory</strong>, then the work breakdown and progress. Point it at a file, a Claude artifact or the viewscreen, and <strong>pop the viewscreen open any time</strong> to watch the board move live and read the latest standup beside it.</p>
 
       <figure class="screenshot">
         <img src="assets/standup.png" alt="A rendered LCARS standup: the goal and the spec link, counters for what has shipped so far beside what is happening right now, the chunk flow as coloured blocks, tables of work, gates and suite times, and a feed of changed screens with before and after." />
         <figcaption>A standup, rendered from a Mission's own records. Screens that changed ride in a feed at the bottom, kept beside the page rather than inside it.</figcaption>
       </figure>
+
+      <h3>How much rope it gets &mdash; you choose</h3>
+      <p>The work order carries the ECH's autonomy, and you set it when the brief interviews you. It is not all-or-nothing: <strong>merge</strong> lets it land finished work itself when <em>it</em> judges the quality is there; <strong>wait</strong> takes everything to the edge of landing and stops for your approval.</p>
+      <p>The same choice exists for a capped ticket &mdash; <strong>ask</strong> keeps the human gate, <strong>park</strong> drops that one ticket from its wave so its siblings carry on and the ECH owns the unresolved one. Both are written into the run's own record with the reason, so a week later you can see which setting was in force and why.</p>
+      <p><strong>Merge permission is scoped to one work order and is never inherited.</strong> A run that was allowed to land does not pass that permission to the next one.</p>
 
       <h3>Knowing the cost before you spend it</h3>
       <p>Once the spec is written, LCARS reads it against your actual repo,

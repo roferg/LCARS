@@ -278,6 +278,7 @@ MISSIONS_DIR="$LCARS_DIR/missions"
 CONFIG="$LCARS_DIR/config.json"
 bash "$(dirname "$SELF")/../lcars-eeh/chunking-gate.sh" "$LCARS_DIR" --filing >/dev/null || exit $?
 [ -d "$MISSIONS_DIR" ] || die "no missions yet — run \`lcars init\` and file a parent Mission first. — run: $(init_hint)"
+python3 "$SKILL_DIR/../lcars-resolve-logs/ridealong.py" paths "$MISSIONS_DIR" || exit 1
 
 # --- the active Mission table (id, title, stage, issue) for resolve/listing -
 # A bug is logged against an active (pre-merge) Mission, so "done" is excluded.
@@ -316,7 +317,7 @@ if [ -z "$PARENT_SEL" ]; then
 fi
 
 PARENT_RESOLUTION="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/../lcars-eeh/mission-selector.py" \
-  "$MISSIONS_DIR" active "$PARENT_SEL")" || {
+  "$MISSIONS_DIR" logged-parent "$PARENT_SEL")" || {
   list_active
   exit 1
 }
@@ -378,6 +379,15 @@ xo_lock_or_die() { # <mission-dir>
 owner_lock_or_die "$PARENT_ISSUE"
 xo_lock_or_die "$MISSIONS_DIR/$PARENT_ID"
 
+PARENT_ID="$(python3 "$SKILL_DIR/../lcars-resolve-logs/ridealong.py" root \
+  "$MISSIONS_DIR" "$PARENT_ID")" || die "could not resolve the root Verify Mission."
+# File into the root family so the existing bulk approval/fold owns this bug.
+PARENT_TITLE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title", ""))' \
+  "$MISSIONS_DIR/$PARENT_ID/state.json")" || die "could not read the root Verify Mission."
+PARENT_ISSUE="$(json_raw "$MISSIONS_DIR/$PARENT_ID/state.json" githubIssue)"
+owner_lock_or_die "$PARENT_ISSUE"
+xo_lock_or_die "$MISSIONS_DIR/$PARENT_ID"
+
 # Serialize the open-set check and filing, including simultaneous reports.
 lock="$MISSIONS_DIR/$PARENT_ID/bug-filing.lock"
 mkdir "$lock" 2>/dev/null \
@@ -417,10 +427,20 @@ fi
 # NO parent fall back to the checked-out HEAD/main (defensive: every Mission-Log
 # invocation resolves a parent above).
 BASE=""
+. "$(dirname "${BASH_SOURCE[0]}")/../lcars-resolve-logs/parent-open.sh" || exit 1
+RIDE_PARENT=0
+if parent_ride_reason "$MISSIONS_DIR/$PARENT_ID/state.json" >/dev/null; then
+  RIDE_PARENT=1
+fi
 if [ -n "$PARENT_ID" ]; then
   pstate_base="$MISSIONS_DIR/$PARENT_ID/state.json"
-  [ -f "$pstate_base" ] && BASE="$(json_str "$pstate_base" branch)"
-  [ -n "$BASE" ] || BASE="lcars/$PARENT_ID"
+  if [ "$RIDE_PARENT" -eq 1 ]; then
+    [ -f "$pstate_base" ] && BASE="$(json_str "$pstate_base" branch)"
+    [ -n "$BASE" ] || BASE="lcars/$PARENT_ID"
+  else
+    BASE="$(json_str "$pstate_base" base)"
+    case "$BASE" in ''|lcars/*) BASE="main" ;; esac
+  fi
 fi
 if [ -z "$BASE" ]; then
   BASE="$("$GIT_BIN" rev-parse --abbrev-ref HEAD 2>/dev/null)"
@@ -673,7 +693,7 @@ PY
     [ -f "$pstate" ] && parent_branch="$(json_str "$pstate" branch)"
     [ -n "$parent_branch" ] || parent_branch="lcars/$PARENT_ID"
   fi
-  if [ -n "$parent_branch" ] \
+  if [ "$RIDE_PARENT" -eq 1 ] && [ -n "$parent_branch" ] \
      && "$GIT_BIN" show-ref --verify --quiet "refs/heads/$parent_branch"; then
     # parent is pre-merge: commit the fix straight onto its branch.
     branch="$parent_branch"
@@ -791,6 +811,11 @@ PY
     printf '  "base": "%s"\n' "$BASE"
     printf '}\n'
   } >"$mdir/state.json"
+  LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
+    bash "$(dirname "${BASH_SOURCE[0]}")/../lcars-resolve-logs/resolve-logs.sh" \
+      attach --parent "$PARENT_ID" --bug "$id" >/dev/null \
+    || die "filed $id, but could not declare its Verify routing; retry resolve-logs attach."
+  printf 'Verify routing for %s: %s\n' "$id" "$(json_str "$mdir/state.json" rideAlongReason)" >&2
   if [ -n "${LCARS_FILING_RECEIPT:-}" ]; then
     printf '%s\n' "$id" >>"$LCARS_FILING_RECEIPT" || die "cannot write the filing receipt for $id."
   fi

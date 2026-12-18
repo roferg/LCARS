@@ -23,6 +23,7 @@
 #
 # Usage: bash tests/lcars-log.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,8 +37,8 @@ PRECEDENCE="$(cd "$REPO_ROOT/web" 2>/dev/null && python3 -c 'import sys; sys.pat
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
@@ -245,7 +246,7 @@ check "6. resolves the parent by GitHub issue number" "[ '$rc6' -eq 0 ]"
 check "6. links the issue-number bug to the parent mission id" \
   "grep -q '\"parentMission\": *\"lcars-20260530-001\"' '$repo6/.git/lcars/missions/lcars-20260530-002-c10e/state.json'"
 
-# refuses to link against a done (merged) mission
+# A landed parent has no open gate to ride; the new bug is independent.
 repo7="$(new_repo_with_parent)"
 make_gh_stub "$repo7/gh"
 export GH_LOG="$repo7/gh.log"; : >"$GH_LOG"; : >"$GH_LOG.n"
@@ -260,7 +261,8 @@ rc7=0
   LCARS_GH_BIN="$repo7/gh" LCARS_GIT_BIN="$(command -v git)" LCARS_DATE="20260530" \
     bash "$SCRIPT" --parent lcars-20260530-001 --prd "$bug7" >out7.txt 2>&1
 ) || rc7=$?
-check "6. refuses to link to a done (merged) mission" "[ '$rc7' -ne 0 ]"
+check "6. a done (merged) parent gives the bug an independent Mission" \
+  "[ '$rc7' -eq 0 ] && grep -q '\"verifyMode\": *\"standalone\"' '$repo7/.git/lcars/missions/lcars-20260530-002-c10e/state.json'"
 
 # --- Behaviour 7: native sub-issue nesting under the parent ----------------
 # A logged bug Mission must be nested as a NATIVE GitHub sub-issue of its

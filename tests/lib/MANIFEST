@@ -30,12 +30,20 @@
 100644 tests/lib/chunk-handoff.test.py              exercised  chunk-handoff — the suite body
 100644 tests/lib/chunking-decision-mutations.py     exercised  chunking-decision — broken variants, one designated control each
 100644 tests/lib/chunking-decision.test.py          exercised  chunking-decision — the suite body
+100644 tests/lib/decision-inputs.py               exercised  decision-inputs — the recorded inputs a decision is made from
 100644 tests/lib/declared-inputs.py                 exercised  declared-inputs — temporary Schedule/Respond fixtures
 100644 tests/lib/defer-ticket-mutations.py         exercised  defer-ticket-mutations — broken variants, one designated public control each
 100644 tests/lib/defer-ticket.test.py              exercised  defer-ticket — public command preservation, graph and refusal controls
 100644 tests/lib/doc_claims.py                      exercised  doc-claims — the claim reader
 100644 tests/lib/drive-reanchor.py                  exercised  drive-reanchor — real drive boundary with local git and fake workers
 100755 tests/lib/drive-rig.sh                       exercised  establish-vision, foundation-gate
+100644 tests/lib/ech-obligations.test.py          exercised  ech-obligations — what a seat still owes
+100644 tests/lib/ech-reconcile-boundary.test.py   exercised  ech-reconcile-boundary — what a reconcile worktree may touch
+100644 tests/lib/ech-stalled.test.py              exercised  lcars-ech — the stall question the heartbeat asks
+100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
+100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls
+100644 tests/lib/ech-work-order.test.py             exercised  ech-work-order — job authority and default mutation controls
+100644 tests/lib/engine-routing.test.py           exercised  engine-routing — which CLI a role is hired on
 100644 tests/lib/evaluate_prompt_guard.py           exercised  lcars-xo-drives, lcars-xo-eyes
 100644 tests/lib/front-door-findings.test.py        exercised  front-door-findings
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
@@ -45,6 +53,7 @@
 100644 tests/lib/lcars-brief.test.py               exercised  lcars-brief — public CLI controls and broken variants
 100644 tests/lib/lcars-ech-continuity.test.py       exercised  lcars-ech
 100644 tests/lib/lcars-ech-grants.test.py           exercised  lcars-ech
+100644 tests/lib/log-ridealong.test.py            exercised  log-ridealong — a linked bug rides the parent's open PR
 100644 tests/lib/loose-ends-mutations.py            exercised  loose-ends — broken variants
 100644 tests/lib/loose-ends.test.py                 exercised  loose-ends — the suite body
 100644 tests/lib/mission-boundaries.test.py         exercised  mission-boundaries — the suite body
@@ -58,9 +67,13 @@
 100755 tests/lib/ptyrun.py                          exercised  harness, lcars-ech
 100755 tests/lib/real-worker.sh                     exercised  real-worker-resolution
 100644 tests/lib/runway-behaviour.py                exercised  runway-behaviour — real Playwright, pnpm and dispatcher gate controls
+100644 tests/lib/runway-hygiene-mutations.py        exercised  runway-hygiene — default-on known-broken checkout, chain, and two-way load controls
+100644 tests/lib/runway-hygiene.py                  exercised  runway-hygiene — checkout, replay, and load-policy controls with default mutations
+100644 tests/lib/runway-lsc.py                      exercised  runway-lsc — rollout authority, landing and recovery with default mutations
+100644 tests/lib/runway-measure.py                  exercised  runway-measure — measurement errors, honest failures and default mutations
 100644 tests/lib/runway-postmortem.py               exercised  runway-postmortem — structured failure handoff and default broken variants
-100644 tests/lib/test-runner-declaration.py          exercised  test-runner-declaration — supported declaration and merge-time inference controls
-100644 tests/lib/webserver-isolation.py             exercised  webserver-isolation — real parallel worktrees and default port-collision mutations
+100644 tests/lib/runway-scope.py                    exercised  runway-scope — real workspace scope, fixture roles and default mutations
+100644 tests/lib/runway-wait.py                     exercised  runway-wait — human wait clocks, work orders, counted probes and default mutations
 100755 tests/lib/shims/align-heal-faultinj/copilot  exercised  lcars-worker-guard
 100755 tests/lib/shims/deploy-watcher/claude        unused     claude half of the deploy-watcher shim pair; kept as the engine sibling
 100755 tests/lib/shims/deploy-watcher/copilot       exercised  lcars-worker-guard
@@ -68,9 +81,21 @@
 100755 tests/lib/shims/holodeck/claude              unused     claude half of the holodeck shim pair; kept as the engine sibling
 100755 tests/lib/shims/holodeck/copilot             exercised  lcars-worker-guard
 100644 tests/lib/skill_frontmatter.py               exercised  skill-frontmatter — the strict SKILL.md frontmatter reader
-100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
+100644 tests/lib/stall-recovery.py                exercised  stall-recovery — derived health, real killed drive, recovery and default mutations
+100644 tests/lib/stalled-notify.test.py           exercised  stalled-notify — the notification a stall fires
 100644 tests/lib/standup-browser.cjs               exercised  lcars-standup — headless file/HTTP and phone measurements
+100644 tests/lib/standup-clock.test.py            exercised  lcars-standup — the reporting cadence and its queue
+100644 tests/lib/standup-publish-queue.test.py    exercised  lcars-standup-publish — queueing when the destination is unavailable
 100644 tests/lib/standup-publish.test.py           exercised  lcars-standup-publish — destination, public hop and default mutation controls
+100644 tests/lib/standup-run.test.py              exercised  lcars-standup — rendering a record into the page
+100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
+100644 tests/lib/temp-safety.test.py                exercised  temp-safety — disposable repository survival and shell EXIT probes
+100644 tests/lib/temp.sh                            exercised  shared checked allocation and EXIT cleanup for shell suites
+100644 tests/lib/temp_guard.py                      exercised  temp-safety — fail-closed cleanup and Git-preserving fixture pruning
+100644 tests/lib/test-runner-declaration.py          exercised  test-runner-declaration — supported declaration and merge-time inference controls
 100644 tests/lib/test_doc_claims.py                 exercised  doc-claims — the reader's own unit tests
+100644 tests/lib/ticket-correction.py             exercised  ticket-correction — a corrected ticket and its broken variants
 100644 tests/lib/ticket-park.py                     exercised  ticket-park — public parks, answer ledger and broken variants
+100644 tests/lib/watch-progress.test.py           exercised  watch-progress — progress read from recorded state
+100644 tests/lib/webserver-isolation.py             exercised  webserver-isolation — real parallel worktrees and default port-collision mutations

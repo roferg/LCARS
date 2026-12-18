@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec python3 - "$@" <<'PY'
+exec python3 - "$(dirname "${BASH_SOURCE[0]}")/../lcars-eeh/work-order.py" "$@" <<'PY'
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
 
+validate_ceiling_policy = runpy.run_path(sys.argv.pop(1))["validate_ceiling_policy"]
 
 REQUIRED = {
     "orchestrator engine": r"The orchestrator is (?:Claude|Copilot);",
@@ -31,6 +33,17 @@ REQUIRED = {
     "single artifact": "publish to ONE artifact and update it rather than re-create it.",
     "stop and ask": "Stop and ask:",
     "cleanup": "Clean up after yourself:",
+    "job permission": "this work order only",
+    "seat ownership": "Seats own chunks by default",
+    "delegation carve-out": "Seats are explicitly exempt from the no-delegation rule",
+    "seats not workers": "factory workers do not substitute for seats",
+    "landing ownership": "Delegate landing to an authorized seat",
+    "human wait threshold": "30 minutes (1800 seconds)",
+    "counted probes": "Every probe must report examined, expected, and failed counts",
+    "probe receipt": "lcars-eeh probe",
+    "empty probe": "Zero examined is EMPTY, never PASS",
+    "honest rule limit": "No control proves a live model obeys a written rule",
+    "measured rule cost": "64-minute",
 }
 FORBIDDEN = {
     "branch-per-Mission": r"branch[\s-]+per[\s-]+mission",
@@ -125,16 +138,22 @@ def check_defaults(answers):
     if not isinstance(answers, dict):
         raise ValueError("standing answers must be a JSON object")
     for key, value in answers.items():
-        if key not in ("projects_dir", "working_hours", "merge_policy", "cadence"):
+        if key not in ("projects_dir", "working_hours", "cadence"):
             raise ValueError("unknown standing answer: " + key)
         text(value, key)
-        if key == "merge_policy":
-            choice(value, ("merge", "wait"), key)
     return answers
 
 
 def load_defaults(path):
-    return check_defaults(read_json(path)) if path.exists() else {}
+    answers = read_json(path) if path.exists() else {}
+    if isinstance(answers, dict):
+        answers = dict(answers)
+        for key in ("merge_policy", "ceiling_policy"):
+            if key in answers:
+                del answers[key]
+                print(f"lcars brief: legacy {key} ignored; permission must be "
+                      "granted for this work order only.", file=sys.stderr)
+    return check_defaults(answers)
 
 
 def save_defaults(path, answers):
@@ -177,6 +196,7 @@ def assemble(data):
     mode = choice(repo.get("mode"), ("new-private", "existing"), "repo.mode")
     presence = choice(data.get("presence"), ("present", "away"), "presence")
     merge = choice(data.get("merge_policy"), ("merge", "wait"), "merge_policy")
+    ceiling = validate_ceiling_policy(data)
     chunks = data.get("chunks")
     if not isinstance(chunks, list) or not chunks:
         raise ValueError("chunks must be a non-empty list")
@@ -236,6 +256,17 @@ def assemble(data):
     width = len(graph) - sum(augment(key, set()) for key in sorted(graph))
     hours = text(data.get("working_hours"), "working_hours")
     cadence = text(data.get("cadence", "2 hours"), "cadence")
+    report = data.get("report", {})
+    if not isinstance(report, dict):
+        raise ValueError("report must be an object")
+    target = choice(report.get("destination", "artifact"),
+                    ("file", "gist", "artifact", "viewscreen"), "report.destination")
+    if target == "gist":
+        raise ValueError("gist accepts text only, but this work order requires pictures")
+    if report.get("pictures", True) is not True or report.get("required", True) is not True:
+        raise ValueError("this work order requires a published standup with pictures")
+    data["report"] = {"destination": target, "pictures": True, "required": True}
+    data["cadence"] = cadence
     engines = data.get("engines")
     if not isinstance(engines, dict):
         raise ValueError("engines must declare orchestrator and workers")
@@ -258,6 +289,9 @@ def assemble(data):
                         "report decisions as they arise; captain is present."),
         "Merge policy: {} [captain]".format(
             "merge as work passes" if merge == "merge" else "open PRs and wait"),
+        "Ceiling policy: {} [captain / this work order only]".format(ceiling),
+        "Permission: {} for this work order only; a run can last days. "
+        "It ends with this job and is never inherited by another run.".format(merge),
         "Working hours: {} [captain / standing answer]".format(hours),
         "Throttle machine load during these working hours; defer heavy parallel work "
         "outside them. Never exceed the natural concurrency cap.",
@@ -291,8 +325,15 @@ def assemble(data):
         "## Operating instructions",
         "The orchestrator is {}; everything beneath it runs on {}.".format(
             orchestrator, workers),
-        "Enforce this split in every actual worker spawn; the recorded engine "
-        "table does NOT drive the worker-spawn path. Do not silently substitute engines.",
+        "The shared role resolver enforces the saved engine split at cold-worker "
+        "spawn and refuses contradictions. Do not silently substitute engines.",
+        "Seats own chunks by default, including small independent chunks, within the "
+        "dependency cap. Seats are explicitly exempt from the no-delegation rule; "
+        "factory workers do not substitute for seats. Apply this work order's engine "
+        "routing to every seat, not just factory workers.",
+        "Delegate landing to an authorized seat when you cannot attend; if authority "
+        "is missing, escalate to the captain. Never bypass an approval gate or "
+        "leave landing reserved to an unavailable ECH.",
         "Number One {}: {}verify this setting in `config.json`, never from a verb's output "
         "(.git/lcars/config.json).".format(
             number_one, "enable the chosen reviewer; then " if number_one == "on" else ""),
@@ -301,10 +342,26 @@ def assemble(data):
         "after preserving their evidence.",
         "Heartbeat: inspect orphaned processes and temp dirs, disk growth, and "
         "overall process count; reconcile these against this run's owned resources.",
+        "At every heartbeat, run `lcars standup` and read each named Mission's wait "
+        "seconds on ECH / captain, including landing. At 30 minutes (1800 seconds), "
+        "DELEGATE_OR_ESCALATE now; exit 2 is an attention alarm, not a failed render. "
+        "This catches the recorded >=30-minute gaps without alarming on shorter waits. "
+        "An unknown start is unknown, never zero; establish its evidence or escalate.",
+        "Every probe must report examined, expected, and failed counts. Check seed "
+        "writes succeeded and count actual records exercised, not empty containers. "
+        "Use `lcars-eeh probe <receipt.json>` with integer examined, positive expected, "
+        "and integer failed. Zero examined is EMPTY, never PASS; missing counts or "
+        "incomplete coverage cannot pass. A receipt validates declared measurements, "
+        "not their truth.",
+        "No control proves a live model obeys a written rule: a rule with a recorded "
+        "64-minute cost was broken anyway. These wording changes are the weakest "
+        "control; measured wait ages and counted receipts expose omissions, not obedience.",
         "Standup every {}: run `lcars standup`; every figure comes from the record, "
         "never compose a report by hand; include pictures (screenshots or rendered progress diagrams); "
-        "publish to ONE artifact and update it rather than re-create it.".format(cadence),
-        "Stop and ask: scope changes, ambiguous or missing spec requirements, "
+        "publish to ONE artifact and update it rather than re-create it. "
+        "Standup destination: {}.".format(cadence, target),
+        "Stop and ask: spending money, making anything public, a spec deviation "
+        "an ADR cannot cover, ambiguous or missing spec requirements, "
         "data-safety risks, new credentials or unapproved paid services, permission changes, "
         "irrecoverable stalls, or resource limits that cannot be respected. "
         "When away, park blocked work and report; do not guess approval.",
@@ -328,8 +385,14 @@ setting.add_argument("answers", type=Path)
 args = parser.parse_args()
 try:
     if args.command == "assemble":
-        prompt = assemble(with_defaults(read_json(args.fields), load_defaults(defaults_path())))
+        fields = with_defaults(read_json(args.fields), load_defaults(defaults_path()))
+        order = args.fields.with_suffix(".work-order.json")
+        prompt = assemble(fields)
+        prompt += ("Work order record: " + str(order.resolve()) +
+                   "; start this job with `lcars-ech init --spec <saved-spec> "
+                   "--work-order <this-record>`.\n")
         validate(prompt)
+        order.write_text(json.dumps(fields, indent=2) + "\n", encoding="utf-8")
         sys.stdout.write(prompt)
     elif args.command == "validate":
         validate(args.prompt.read_text(encoding="utf-8"))

@@ -22,6 +22,7 @@
 #
 #   bash tests/real-worker-resolution.test.sh            # exercises the FIX (must pass)
 #   REAL_WORKER_TEST_MODE=old bash tests/real-worker-resolution.test.sh   # exercises the BUG (must fail)
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,8 +58,8 @@ resolve() {
 
 echo "real-worker resolution — mode=$MODE"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/lcars-real-worker-test.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+test_temp_dir WORK "${TMPDIR:-/tmp}/lcars-real-worker-test.XXXXXX"
+trap 'test_cleanup "$WORK"' EXIT
 
 # ---- fixtures ---------------------------------------------------------------
 # A. an editor shim caught by PATH SHAPE ALONE — plausible Code-family layout,

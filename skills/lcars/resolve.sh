@@ -111,6 +111,7 @@ lcars_resolve() {
         if [ "$awaiting" = "true" ]; then
           note="$(_lr_json_str "$s" pendingQuestion)"; [ -n "$note" ] || note="awaiting your answer"
         elif [ "$stage" = "verify" ]; then
+          [ -z "$(_lr_json_str "$s" verifyWith)" ] || continue
           note="ready to ship — approve or send back"
         else
           continue

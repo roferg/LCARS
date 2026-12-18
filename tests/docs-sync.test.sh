@@ -17,6 +17,7 @@
 # real tracked files are never mutated), then runs the check once against the
 # REAL repo files — that real-repo PASS is the guard that fires in run.sh on
 # actual drift.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,8 +26,8 @@ PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 # sha256_of <file> -> echoes the bare 64-hex digest (no filename)
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }

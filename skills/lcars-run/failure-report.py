@@ -4,14 +4,36 @@ import posixpath
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 
 RAW_NOTICE = "failures could not be extracted; this is the raw tail."
-RUNNERS = ("playwright", "vitest", "jest", "pytest")
+REPORTER_RUNNERS = ("playwright", "vitest", "jest", "pytest")
+RUNNERS = (*REPORTER_RUNNERS, "node", "node:test")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+RUNNER_IMPORTS = (
+    ("node", r"""(?:from\s*|require\s*\(|import\s*\()\s*['"]node:test['"]"""),
+    ("vitest", r"""(?:from\s*|require\s*\()\s*['"]vitest['"]"""),
+    ("playwright", r"""(?:from\s*|require\s*\()\s*['"](?:@playwright/test|playwright/test)['"]"""),
+    ("jest", r"""(?:from\s*|require\s*\()\s*['"]@jest/globals['"]"""),
+)
+
+
+def assertion_kind(message, details=None):
+    if details:
+        return ("failure" if any(
+            item.get("name") in ("AssertionError", "JestAssertionError")
+            or item.get("code") == "ERR_ASSERTION"
+            or isinstance(item.get("matcherResult"), dict)
+            for item in details if isinstance(item, dict)) else "error")
+    # Vitest's JSON report serializes the error type as the stack's prefix.
+    # Source excerpts and arbitrary Error messages are not assertion identity.
+    return ("failure" if re.match(
+        r"^(?:AssertionError|JestAssertionError)(?: \[ERR_ASSERTION\])?:",
+        ANSI.sub("", message).lstrip()) else "error")
 
 
 def declaration(config, plan, ticket):
@@ -28,6 +50,51 @@ def declaration(config, plan, ticket):
     return value if isinstance(value, str) else "invalid testRunner declaration"
 
 
+def runner_warning(runner, plan, ticket, root, paths):
+    if runner not in REPORTER_RUNNERS:
+        return ""
+    if Path(plan).is_file():
+        items = json.loads(Path(plan).read_text())
+        if isinstance(items, dict):
+            items = items.get("tickets", [])
+        if any(item.get("id") == ticket and "testRunner" in item for item in items):
+            return ""
+    conflicts = []
+    root = Path(root)
+    for path in paths.splitlines():
+        file = root / path
+        if not file.is_file():
+            continue
+        source = file.read_text(errors="replace")
+        evidence = set()
+        for name, pattern in RUNNER_IMPORTS:
+            if re.search(pattern, source):
+                evidence.add(name)
+        directory = file.parent
+        while directory != root.parent:
+            manifest = directory / "package.json"
+            if manifest.is_file():
+                script = json.loads(manifest.read_text()).get("scripts", {}).get("test", "")
+                observed = infer(script, str(root), "HEAD")
+                if observed:
+                    evidence.add(observed)
+                break
+            if directory == root:
+                break
+            directory = directory.parent
+        if file.suffix == ".py" and re.search(r"\b(?:import pytest|def test_)", source):
+            evidence.add("pytest")
+        for observed in sorted(evidence - {runner}):
+            conflicts.append(f"{path} declares {observed}")
+    if not conflicts:
+        return ""
+    return (f"WARNING: TEST RUNNER MISMATCH: ticket {ticket} inherits "
+            f"testRunner={runner or '(undeclared)'}; " + "; ".join(conflicts)
+            + ". Reporter flags are still appended for the inherited runner. "
+            "Declare the ticket's testRunner explicitly; a local reporter plugin "
+            "can hide this mismatch, not make it safe.")
+
+
 def infer(command, root, ref, directory=".", depth=0):
     """Resolve only named runners and package test scripts at promotion time."""
     if depth > 3:
@@ -42,11 +109,13 @@ def infer(command, root, ref, directory=".", depth=0):
             or any(token in ("&&", "||", ";", "|") for token in tokens)):
         return ""
     executable = Path(tokens[0]).name
-    if executable in RUNNERS:
+    if executable in REPORTER_RUNNERS:
         return executable
     if executable in ("python", "python3") and tokens[1:3] == ["-m", "pytest"]:
         return "pytest"
     if executable == "node" and len(tokens) > 1:
+        if tokens[1] == "--test":
+            return "node"
         paths = {
             "@playwright/test/cli.js": "playwright", "playwright/cli.js": "playwright",
             "vitest/vitest.mjs": "vitest", "jest/bin/jest.js": "jest",
@@ -59,7 +128,7 @@ def infer(command, root, ref, directory=".", depth=0):
         explicit_exec = arguments[:1] in (["exec"], ["dlx"])
         if explicit_exec:
             arguments = arguments[1:]
-        if (arguments and arguments[0] in RUNNERS
+        if (arguments and arguments[0] in REPORTER_RUNNERS
                 and (executable != "npm" or explicit_exec)):
             return arguments[0]
         if executable != "npx" and (arguments[:1] == ["test"]
@@ -75,6 +144,52 @@ def infer(command, root, ref, directory=".", depth=0):
     return ""
 
 
+def plan_runners(root, plan, config):
+    root, plan = Path(root), Path(plan)
+    tickets = json.loads(plan.read_text())
+    changed = False
+    for ticket in tickets:
+        paths = [path for path in (ticket.get("testFiles") or [])
+                 if re.search(r"\.spec\.[cm]?[jt]sx?$", path)]
+        if not paths:
+            continue
+        if "testRunner" in ticket:
+            if ticket["testRunner"] not in RUNNERS:
+                raise ValueError(f"ticket {ticket.get('id')}: unknown testRunner "
+                                 f"{ticket['testRunner']!r}; use {', '.join(RUNNERS)}")
+            continue
+        runners = set()
+        for path in paths:
+            file = root / path
+            source = file.read_text(errors="replace") if file.is_file() else ""
+            evidence = {name for name, pattern in RUNNER_IMPORTS
+                        if re.search(pattern, source)}
+            directory = file.parent
+            while not evidence and directory != root and directory.is_relative_to(root):
+                manifest = directory / "package.json"
+                if manifest.is_file():
+                    script = json.loads(manifest.read_text()).get("scripts", {}).get("test", "")
+                    runner = infer(script, str(root), "HEAD",
+                                   directory.relative_to(root).as_posix())
+                    if runner:
+                        evidence.add(runner)
+                    break
+                directory = directory.parent
+            if len(evidence) != 1:
+                raise ValueError(f"ticket {ticket.get('id')}: cannot infer testRunner "
+                                 f"for spec {path}. Declare this ticket's testRunner "
+                                 f"explicitly ({', '.join(RUNNERS)}); the repository "
+                                 "default is not proof of this spec's runner.")
+            runners.update(evidence)
+        if len(runners) != 1:
+            raise ValueError(f"ticket {ticket.get('id')}: specs use different runners; "
+                             "split them into runner-local tickets with explicit testRunner.")
+        ticket["testRunner"] = runners.pop()
+        changed = True
+    if changed:
+        plan.write_text(json.dumps(tickets, indent=2) + "\n")
+
+
 def adapted(runner, command, report):
     path = shlex.quote(report)
     if runner == "playwright":
@@ -82,13 +197,27 @@ def adapted(runner, command, report):
         return (f"export PLAYWRIGHT_JSON_OUTPUT_NAME={path}; "
                 f"{command} --reporter=line,json,{guard}")
     if runner == "vitest":
-        return (f"{command} --includeTaskLocation --reporter=default "
-                f"--reporter=json --outputFile.json={path}")
+        history = shlex.quote(report + ".reruns.json")
+        reporter = shlex.quote(str(Path(__file__).with_name("rerun-reporter.cjs").resolve()))
+        return (f"export LCARS_RERUN_REPORT_FILE={history}; "
+                f"{command} --includeTaskLocation --reporter=default "
+                f"--reporter=json --outputFile.json={path} --reporter={reporter}")
     if runner == "jest":
         return f"{command} --testLocationInResults --json --outputFile={path}"
     if runner == "pytest":
         return f"{command} -o junit_family=xunit1 --junitxml={path}"
     return command
+
+
+def executed(runner, report):
+    if runner != "playwright" or not Path(report).is_file():
+        return ""
+    data = json.loads(Path(report).read_text())
+    counts = [data.get("stats", {}).get(key)
+              for key in ("expected", "unexpected", "flaky")]
+    if any(type(value) is not int or value < 0 for value in counts):
+        raise ValueError("Playwright report has no usable executed-test counts")
+    return f"playwright {sum(counts)}"
 
 
 def relative_file(file, root):
@@ -104,10 +233,10 @@ def relative_file(file, root):
 def failures(runner, report, root):
     found = []
 
-    def add(name, file, line, error):
+    def add(name, file, line, error, kind="failure"):
         found.append({
             "name": name, "file": relative_file(file, root),
-            "line": line, "error": ANSI.sub("", error),
+            "line": line, "error": ANSI.sub("", error), "kind": kind,
         })
 
     if runner == "pytest":
@@ -116,11 +245,14 @@ def failures(runner, report, root):
                 line = case.get("line")
                 add(".".join(filter(None, [case.get("classname"), case.get("name")])),
                     case.get("file"), int(line) + 1 if line is not None else None,
-                    failure.text or failure.get("message", ""))
+                    failure.text or failure.get("message", ""), failure.tag)
         return found
 
     data = json.loads(Path(report).read_text())
     if runner == "playwright":
+        identity = Path(report + ".assertions.json")
+        assertions = (json.loads(identity.read_text()) if identity.is_file() else [])
+
         def suites(items, parents=()):
             for suite in items:
                 titles = parents + ((suite["title"],) if suite.get("title") else ())
@@ -139,7 +271,14 @@ def failures(runner, report, root):
                             if file and not Path(file).is_absolute():
                                 file = str(Path(data["config"]["rootDir"]) / file)
                             add(" > ".join(titles + (spec["title"],)),
-                                file, spec.get("line"), error)
+                                file, spec.get("line"), error,
+                                "error" if result.get("status") in
+                                ("timedOut", "interrupted") else
+                                "failure" if any(
+                                    item["testId"] == spec.get("id")
+                                    and item["retry"] == result.get("retry")
+                                    and item["message"] == result.get("error", {}).get("message")
+                                    for item in assertions) else assertion_kind(error))
                 suites(suite.get("suites", []), titles)
         suites(data.get("suites", []))
     else:
@@ -148,36 +287,162 @@ def failures(runner, report, root):
                 if test.get("status") != "failed":
                     continue
                 location = test.get("location") or {}
+                error = "\n".join(test.get("failureMessages", []))
                 add(test.get("fullName") or test.get("title"),
                     suite.get("name"), location.get("line"),
-                    "\n".join(test.get("failureMessages", [])))
+                    error, assertion_kind(error, test.get("failureDetails")))
+    for error in data.get("errors", []):
+        add("runner setup", None, None,
+            error.get("message") or error.get("stack") or str(error), "error")
+    history = Path(report + ".reruns.json")
+    if runner == "vitest" and history.is_file():
+        for error in json.loads(history.read_text()).get("errors", []):
+            add("runner unhandled error", None, None,
+                error.get("stack") or error.get("message") or str(error), "error")
+    for suite in data.get("testResults", []):
+        if (suite.get("message") and not any(
+                test.get("status") == "failed"
+                for test in suite.get("assertionResults", []))):
+            add("suite setup", suite.get("name"), None, suite["message"], "error")
     return found
 
 
+def validate_success(runner, report):
+    """A zero exit is not evidence that the declared reporter completed."""
+    if runner == "pytest":
+        root = ET.parse(report).getroot()
+        cases = list(root.iter("testcase"))
+        if (root.tag not in ("testsuite", "testsuites") or not cases
+                or any(case.find("failure") is not None
+                       or case.find("error") is not None for case in cases)):
+            raise ValueError("incomplete or unsuccessful pytest report")
+        return
+    data = json.loads(Path(report).read_text())
+    if runner == "playwright":
+        if (not isinstance(data["suites"], list)
+                or not isinstance(data["errors"], list) or data["errors"]
+                or not isinstance(data["stats"], dict)
+                or data["stats"]["unexpected"] != 0):
+            raise ValueError("incomplete or unsuccessful Playwright report")
+
+        def tests(suites):
+            for suite in suites:
+                for spec in suite.get("specs", []):
+                    yield from spec["tests"]
+                yield from tests(suite.get("suites", []))
+
+        results = list(tests(data["suites"]))
+        if not results or not any(test["results"] for test in results):
+            raise ValueError("Playwright report contains no test results")
+        for test in results:
+            if test["status"] not in ("expected", "flaky", "skipped"):
+                raise ValueError("unsuccessful Playwright test result")
+            for result in test["results"]:
+                if result["status"] not in (
+                        "passed", "failed", "timedOut", "skipped", "interrupted"):
+                    raise ValueError("invalid Playwright attempt")
+    else:
+        if data["success"] is not True or not isinstance(data["testResults"], list):
+            raise ValueError("incomplete or unsuccessful test report")
+        tests = [test for suite in data["testResults"]
+                 for test in suite["assertionResults"]]
+        if not tests:
+            raise ValueError("test report contains no test results")
+        if any(test["status"] not in ("passed", "pending", "skipped", "todo")
+               for test in tests):
+            raise ValueError("unsuccessful test result")
+
+
+def reruns(runner, report):
+    if runner not in REPORTER_RUNNERS:
+        return 0
+    validate_success(runner, report)
+    if runner == "pytest":
+        return 0
+    data = json.loads(Path(report).read_text())
+    if runner == "vitest":
+        history = json.loads(Path(report + ".reruns.json").read_text())
+        if history.get("errors"):
+            raise ValueError("runner reported unhandled errors")
+        return history["reruns"]
+
+    def walk(suites):
+        return sum(
+            max(0, len(test.get("results", [])) - 1)
+            for suite in suites for spec in suite.get("specs", [])
+            for test in spec.get("tests", [])
+        ) + sum(walk(suite.get("suites", [])) for suite in suites)
+
+    if runner == "playwright":
+        return walk(data.get("suites", []))
+    return sum(max(0, test.get("invocations", 1) - 1)
+               for suite in data.get("testResults", [])
+               for test in suite.get("assertionResults", []))
+
+
 def feedback(runner, report, root, raw, rc):
+    signalled = rc < 0 or rc - 128 in signal.valid_signals()
     if rc == 0:
+        try:
+            count = reruns(runner, report)
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                raise ValueError("invalid rerun count")
+        except (OSError, ValueError, TypeError, AttributeError, KeyError,
+                ET.ParseError) as error:
+            return {"status": "raw", "runner": runner, "outcome": "error",
+                    "notice": RAW_NOTICE,
+                    "reason": f"could not measure rerun history: {error}",
+                    "rawTail": "\n".join(raw.splitlines()[-20:])}
+        if count:
+            return {"status": "extracted", "runner": runner, "outcome": "flaky",
+                    "reruns": count, "reason": "passed only after rerun; not a clean pass"}
         return {}
     environment = Path(report + ".environment.json")
     if runner == "playwright" and environment.is_file():
-        evidence = json.loads(environment.read_text())
+        try:
+            evidence = json.loads(environment.read_text())
+            if not isinstance(evidence["reason"], str) or not evidence["reason"].strip():
+                raise ValueError("invalid environment reason")
+        except (OSError, ValueError, TypeError, KeyError):
+            return {
+                "status": "raw", "runner": runner, "notice": RAW_NOTICE,
+                "reason": "runner environment evidence is unavailable or invalid; "
+                          "inspect the raw output and rerun",
+                "outcome": "error" if signalled else "unknown",
+                "rawTail": "\n".join(raw.splitlines()[-20:]),
+            }
         return {
             "status": "raw", "runner": runner, "notice": RAW_NOTICE,
             "reason": evidence["reason"], "environmentFailure": evidence,
+            "outcome": "error",
             "rawTail": "\n".join(raw.splitlines()[-20:]),
         }
     reason = f"no structured reporter declared for {runner or 'this runner'}"
-    if runner in RUNNERS:
+    if runner in REPORTER_RUNNERS:
         try:
             records = failures(runner, report, root)
         except (OSError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError) as error:
             reason = f"structured report unavailable or invalid: {error}"
         else:
             if records and all(record["name"] and record["error"] for record in records):
-                return {"status": "extracted", "runner": runner, "failures": records}
+                if signalled:
+                    records.append({
+                        "name": "runner termination", "file": None, "line": None,
+                        "error": f"runner terminated abnormally (exit {rc})",
+                        "kind": "error",
+                    })
+                outcome = ("error" if signalled else
+                           "failure" if any(r["kind"] == "failure" for r in records)
+                           else "error")
+                return {"status": "extracted", "runner": runner, "failures": records,
+                        "outcome": outcome}
             reason = "structured report contained no usable failed-test records"
+    if signalled:
+        reason = f"runner terminated abnormally (exit {rc}); no complete assertion verdict"
     return {
         "status": "raw", "runner": runner, "notice": RAW_NOTICE, "reason": reason,
         "rawTail": "\n".join(raw.splitlines()[-20:]),
+        "outcome": "error" if signalled else "unknown",
     }
 
 
@@ -194,6 +459,12 @@ if __name__ == "__main__":
         except (OSError, ValueError, TypeError, AttributeError) as error:
             print(f"test runner inference unavailable: {error}", file=sys.stderr)
             sys.exit(1)
+    elif action == "plan":
+        try:
+            plan_runners(*args)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"plan runner refused: {error}", file=sys.stderr)
+            sys.exit(1)
     elif action == "declaration":
         try:
             print(declaration(*args))
@@ -201,6 +472,14 @@ if __name__ == "__main__":
             print(f"unreadable testRunner declaration: {error}")
     elif action == "command":
         print(adapted(*args))
+    elif action == "executed":
+        try:
+            print(executed(*args))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"test count unavailable: {error}", file=sys.stderr)
+            sys.exit(1)
+    elif action == "warning":
+        print(runner_warning(*args))
     elif action == "feedback":
         runner, report, root, raw, rc = args
         print(json.dumps(feedback(runner, report, root,
@@ -209,4 +488,6 @@ if __name__ == "__main__":
         print(json.dumps(feedback("", "", "", sys.stdin.read(), int(args[0]))))
     elif action == "has-failures":
         data = json.load(sys.stdin)
-        sys.exit(0 if data.get("status") == "extracted" and data.get("failures") else 1)
+        sys.exit(0 if data.get("outcome") == "failure" else 1)
+    elif action == "outcome":
+        print(json.load(sys.stdin).get("outcome", "unknown"))

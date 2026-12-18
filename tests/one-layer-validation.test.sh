@@ -56,6 +56,7 @@
 #
 # Usage: bash tests/one-layer-validation.test.sh
 #    or: python3 tests/lib/cage.py 3000 bash tests/one-layer-validation.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,9 +70,9 @@ BASELINE_REF="${LCARS_BASELINE_REF:-04e9de1}"
 pass=0
 fail=0
 if [ -n "${LCARS_TEST_TMP_ROOT:-}" ]; then
-  TMPROOT="$(mktemp -d "$LCARS_TEST_TMP_ROOT/onelayer.XXXXXX")"
+  test_temp_dir TMPROOT "$LCARS_TEST_TMP_ROOT/onelayer.XXXXXX"
 else
-  TMPROOT="$(mktemp -d)"
+  test_temp_dir TMPROOT
 fi
 
 teardown() {
@@ -82,7 +83,7 @@ teardown() {
       kill -9 "$p" 2>/dev/null || true
     done
   done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 

@@ -63,12 +63,16 @@ if [ -z "${LCARS_NOTIFY_NO_DESKTOP:-}" ] && command -v osascript >/dev/null 2>&1
 fi
 
 # --- 2) the opt-in phone push ----------------------------------------------
+delivery_status=0
 # ntfy: a plain POST of the summary to <server>/<topic>, titled with the mission.
 if [ -n "$TOPIC" ]; then
   "$CURL_BIN" -fsS \
     -H "Title: $TITLE ($GATE)" \
     -d "$SUMMARY" \
-    "$SERVER/$TOPIC" >/dev/null 2>&1 || true
+    "$SERVER/$TOPIC" >/dev/null 2>&1 || {
+      printf 'lcars notify: ntfy delivery failed\n' >&2
+      delivery_status=1
+    }
 fi
 # Pushover: needs both an app token and a user key.
 if [ -n "$PO_TOKEN" ] && [ -n "$PO_USER" ]; then
@@ -77,7 +81,10 @@ if [ -n "$PO_TOKEN" ] && [ -n "$PO_USER" ]; then
     --form-string "user=$PO_USER" \
     --form-string "title=$TITLE ($GATE)" \
     --form-string "message=$SUMMARY" \
-    "https://api.pushover.net/1/messages.json" >/dev/null 2>&1 || true
+    "https://api.pushover.net/1/messages.json" >/dev/null 2>&1 || {
+      printf 'lcars notify: Pushover delivery failed\n' >&2
+      delivery_status=1
+    }
 fi
 
-exit 0
+exit "$delivery_status"

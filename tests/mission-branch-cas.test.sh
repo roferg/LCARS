@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # S338: a concurrent writer must never lose a commit to the startup fast-forward.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 COMMON="${LCARS_COMMON_SCRIPT:-$ROOT/skills/lcars-init/lcars-common.sh}"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+test_temp_dir TMP
+trap 'test_cleanup "$TMP"' EXIT
 PASS=0; FAIL=0
 check() {
   local name="$1"; shift

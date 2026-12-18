@@ -50,6 +50,7 @@
 #
 # Usage: bash tests/lcars-xo-selfrun.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,8 +65,8 @@ PY="${LCARS_PYTHON_BIN:-python3}"
 M2="/private/tmp/claude-501/night-2026-10-08/s261-evidence/missions/lcars-20261008-004-06df/xo"
 
 pass=0; fail=0
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/xo-selfrun-XXXXXX")"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT "${TMPDIR:-/tmp}/xo-selfrun-XXXXXX"
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }

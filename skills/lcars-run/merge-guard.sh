@@ -231,6 +231,15 @@ stateless_mission_dirs() { # → one mission dir path per dir with NO state.json
 # "Nothing has been merged.").
 refuse_if_open_logged_children() {
   local open bid title stage broken stateless rec sbid stitle sstage sowner
+  if grep -q '"verifyPassengers"' "$MISSION_DIR/state.json"; then
+    local coverage
+    if ! coverage="$(bash "$MERGE_GUARD_DIR/../lcars-resolve-logs/resolve-logs.sh" \
+        check --parent "$MISSION_ID" 2>&1)"; then
+      printf 'APPROVE: refused - passenger fixes are not all verified. Nothing has been merged.\n%s\n' \
+        "$coverage" >&2
+      exit 1
+    fi
+  fi
   broken="$(unreadable_mission_records)"
   if [ -n "$broken" ]; then
     {
@@ -256,6 +265,8 @@ refuse_if_open_logged_children() {
     fi
     exit 1
   fi
+  "${LCARS_PYTHON_BIN:-python3}" "$MERGE_GUARD_DIR/work-order.py" \
+    admit "$(dirname "$MISSION_DIR")" "$MISSION_ID" || return 1
 
   # Not an obstacle (see stateless_mission_dirs) — but said out loud, once. Both
   # call sites ask this gate, so STATELESS_WARNED is deliberately NOT local: it is

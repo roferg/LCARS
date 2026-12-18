@@ -51,6 +51,7 @@
 #      cap — effectively disabling the gate's hang protection.
 #
 # Usage: bash tests/gate-scope.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,10 +68,10 @@ bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 # dies with that subshell — the same mistake as the SOURCE=default defect this
 # round cured in run.sh, and here it silently leaked eleven throwaway git repos
 # per run into $TMPDIR, which is exactly what corrupts a later measurement.
-BASEFILE="$(mktemp "${TMPDIR:-/tmp}/lcars-gatescope-bases.XXXXXX")"
+test_temp_file BASEFILE "${TMPDIR:-/tmp}/lcars-gatescope-bases.XXXXXX"
 cleanup() {
   local b
-  while IFS= read -r b; do [ -n "$b" ] && rm -rf "$b"; done <"$BASEFILE"
+  while IFS= read -r b; do [ -n "$b" ] && test_cleanup "$b"; done <"$BASEFILE"
   rm -f "$BASEFILE"
 }
 trap cleanup EXIT

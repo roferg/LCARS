@@ -45,9 +45,65 @@ its seat's other work. Stop live work first. `lcars-ech retire --list` enumerate
 that location **and** legacy `.git/lcars/missions-archived/` records. It does not
 delete branches, close issues/PRs, merge, or decide how to re-file the work.
 
+`lcars-ech landing` names unreadable or incomplete Mission state as
+`stage=UNKNOWN` in the job-owned or repository-wide section and exits 2, without
+hiding healthy queue entries. Inspect and repair the named state record, or
+escalate it; UNKNOWN is not an empty queue or permission to land.
+
+### Explicit migration of pre-ceiling-policy bindings
+
+If a current work order declares `ceiling_policy` but its older Mission
+bindings do not, normal gates still refuse with "Mission belongs to a different
+work order; no permission inherited". Neither driving nor repair silently
+adopts the permission. Stop the job's drivers before migrating.
+
+Run `lcars-ech migrate-bindings --field ceiling_policy` to preview the field,
+the order's declared value, and every existing scoped binding it would touch
+(including descendants). After reviewing that list, explicitly invoke
+`lcars-ech migrate-bindings --field ceiling_policy --apply --by "<operator>"`.
+This is a main-seat/operator command, not a delegated seat's repair.
+
+Only an **absent** `ceiling_policy` may be filled. Every other grant field,
+including the id, must match the current live order exactly. Existing choices
+(even null or malformed ones), undeclared values, expired orders and other
+fields are refused; this command neither mints a grant nor edits the order.
+Unbound and out-of-scope Missions are not adopted.
+
+The append-only `.git/lcars/decisions.jsonl` records the operator, timestamp,
+work-order id, field, binding paths and full old/new grants as durable migration
+intent **before** binding writes. Each binding is replaced atomically. An I/O
+interruption may leave a partially applied migration; retry the same explicit
+command to finish its remaining bindings without duplicating that intent.
+An already completed migration changes and records nothing. A busy order
+refuses without stealing its writer lock; damaged ledgers must be restored
+before applying.
+
 The brief opens by announcing itself as the Emergency Engineering Hologram.
 `LCARS_EEH_QUIET=1` turns that one line off (and `LCARS_ECH_QUIET=1` does the
 same for the ECH's); every other value, including `0`, leaves it on.
+
+### Counted probe receipts
+
+Run `lcars-eeh probe <receipt.json>` to check a probe's measured coverage.
+Omitting the receipt is a usage error (exit 2). With no subcommand,
+`lcars-eeh` prints the diagnostic brief; an unknown subcommand is a usage error
+(exit 2), never a brief.
+The JSON object must declare non-negative integer `examined` and `failed`,
+and positive integer `expected`; booleans are not counts. `failed` cannot
+exceed `examined`. Count actual records exercised and successful seeds, not
+just containers; verify seed writes before probing.
+
+It prints the outcome and all three counts. Only complete coverage with no
+failures is `PASS` (exit 0). Zero examined is `EMPTY`; incomplete coverage,
+failures, invalid data, or missing counts exit 2, never a successful probe.
+For example, `{"examined":0,"expected":31,"failed":0}` prints
+`EMPTY examined=0 expected=31 failed=0`.
+
+No control proves a live model obeys a written rule: a rule with a recorded
+64-minute cost was broken anyway. Wording is the weakest control; this command
+validates declared measurements, not their truth. A producer can still lie
+about what it examined. Use the existing standup's named wait clock to expose
+the ECH's own attention bottleneck, not another written promise to avoid it.
 
 ## Unattended Copilot setup: no blanket trust is required
 
@@ -290,7 +346,33 @@ lcars-ech playbook  # action → HOLOGRAM-COMMAND-MODE.md heading
 lcars-ech grant reapprove --mission <id> --once  # only on the captain's actual grant
 ```
 
+`status` prints any work-order authority refusal before the board, using the
+same diagnostic and remedy as the action verbs. It still prints the board and
+exits 0: reading the run is not an action that can be refused. A valid work
+order adds no output.
+
 ### The first 20 minutes
+
+`init` stamps minted permission with `workOrder.schema: lcars-work-order-v1`.
+The marker is diagnostic, not an additional permission gate: an otherwise valid
+markerless record keeps its authority. A pre-authority record without an `id`
+still refuses; this is not a missing grant, and the refusal does not change or
+lose the saved record. Repair missing or malformed permission using the captain's
+own saved `lcars brief` answers as `<record>`:
+`lcars-ech init --repair-work-order --work-order <record>`.
+This mints a fresh id and schema with the supplied record's explicit
+`merge_policy: merge|wait` and `ceiling_policy: ask|park`, replacing only
+`workOrder`. `replan` is refused: no per-ticket re-plan command exists.
+Every other byte of the job record is preserved, including Mission history,
+tiers, questions, decisions
+and delegate records. It prints the new permission and what was preserved,
+requires an existing job and the supplied record, and refuses an already valid
+or expired grant. It needs no `--spec` and does not run setup/preflight.
+Mission bindings and every other authority gate remain unchanged.
+
+For a genuinely new job only, use
+`lcars-ech init --spec <spec> --work-order <record> --force`.
+That resets the entire job record; take a backup first.
 
 1. Run § 1's collector and read the brief — where LCARS lives, whether the
    install is in sync, what is already in this repo.
@@ -301,12 +383,74 @@ lcars-ech grant reapprove --mission <id> --once  # only on the captain's actual 
    targets, where it deploys, what to do if LCARS itself breaks — plus the
    captain-only steps (tokens, secrets, SSO, renames) and the
    pre-authorisations. HOLOGRAM-COMMAND-MODE.md §§ 1–2 has the exact list.
-5. `lcars-ech init --spec … --scope …`, record every answer, then
+5. `lcars-ech init --spec … --scope … --work-order <record>`, using the
+   captain's saved permission with explicit `merge_policy: merge|wait` and
+   `ceiling_policy: ask|park`. Neither is inherited from another order.
+   A usable work order is required: every later command checks this permission.
+   Missing or unusable permission refuses before creating or resetting the job,
+   even with `--force`; `--repair-work-order` is only for a damaged existing
+   record. Record every answer, then
    `lcars-ech heartbeat install`. **If that refuses (exit 11), carry on without
    it** — the heartbeat is optional and its message says so; you lose only the
    automatic stalled-driver check, which `lcars-ech stalled` does by hand.
    **Durable state is `.git/lcars/autopilot.json`, never the transcript** —
    after a context compaction, re-read it first.
+
+`heartbeat install` returning **11 means the crontab heartbeat was NOT
+installed**. The command starts the timerless watcher instead and prints
+`FALLBACK`; inspect `lcars-ech watch status`. On macOS a crontab write may need
+Full Disk Access for the writing terminal/process. A refusal or timeout is not
+installation success; there is no need to manufacture CPU load to diagnose it.
+
+**Standups waiting on you.** A driver cannot call your artifact tool — it is a
+tool inside your turn, not a binary — so a standup it cannot publish is kept
+and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status`
+prints `standup publish queue: N waiting` once anything has queued. Drain it:
+`lcars-ech publish-queue` lists the files; publish each with your own tool, then
+`lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op.
+**A Copilot orchestrator cannot drain its own queue** — it has no artifact tool
+— so under Copilot the queue only grows, as a quiet line where the run used to
+fail loudly every tick; pick another standup destination there.
+
+`stalled` keeps its existing stdout report and exit status 0. When Missions
+need attention it also sends **one concise summary** through
+`LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per
+Mission. The existing Mission-count footer comes first. Subsequent pings name
+newly changed, non-selected Missions before the most urgent Mission's current
+Stage, oldest known witness timestamp and elapsed age, and its report headline,
+extra witness (if any), and cure.
+Urgency is FAILED attempt first, then interrupted dead-lock, then unclaimed
+exited driver; ties use the oldest known witness, then Mission ID. ISO timestamps
+with time zones and epoch seconds are supported. Missing/unreadable timestamps
+mean unknown age; future timestamps also have unknown elapsed age.
+The ping does not repeat every Mission or the delegate diagnostics; those stay
+in the full log. The body is bounded to **1,024 UTF-8 bytes**, with a visible
+middle truncation when necessary; the count and selected Mission's complete
+cure survive. If a custom command makes the count and cure alone exceed that
+bound, delivery fails explicitly rather than sending a cut command.
+Its structured Mission witnesses, not the changing age or report clock,
+including the consecutive failed-drive counter, are remembered in
+`.git/lcars/autopilot/stalled-notifications.json`, along with the last delivered
+bounded body. A new or changed stall alerts immediately when its delivered
+content changes; irrelevant ledger corrections and detail hidden by truncation
+do not repeat the same alert. At the failed-drive cap the notification explains
+that retries are blocked and names the captain-question/reset action.
+An unchanged set is quiet for **24 hours**.
+A summary resets that quiet period for all currently stalled Missions, including
+those not selected for its body. Recovery removes
+the recovered entries without a ping, so the same Mission can alert if it stalls
+again. With no stalled Missions there is no ping; delegate diagnostics remain
+in the report unchanged.
+Delivery/tracking errors are explicit on stderr without suppressing the report
+or changing its exit status. A failed hook is retried on the next heartbeat.
+
+`lcars-ech record delegates.*` is deliberately refused, including `.pid` and
+`.log`. A seat's lifecycle record and its `OPEN` marker have one writer:
+`delegate` / `delegate close`. There is currently **no supported per-seat
+pid/log metadata setter**. Keep the process/log evidence in the run's own
+artifact and refer to it in the seat's `beat`; do not use a broad record edit
+to bypass lifecycle ownership. This is a documented limitation, not a claim
+that runtime metadata is now writable.
 
 Then loop on `lcars-ech next` and follow the heading it names.
 

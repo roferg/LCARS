@@ -48,6 +48,7 @@
 #
 # Usage: bash tests/lcars-xo-why-wire.test.sh
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,8 +57,8 @@ PY="${LCARS_PYTHON_BIN:-python3}"
 
 pass=0
 fail=0
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+test_temp_dir TMPROOT
+trap 'test_cleanup "$TMPROOT"' EXIT
 
 # ─── ZERO-SPEND SHIM ─────────────────────────────────────────────────────────
 # Nothing in this suite may reach a paid CLI. Any attempt appends to SPEND_LOG

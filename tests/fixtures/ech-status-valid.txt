@@ -1,0 +1,25 @@
+ECH — <repo>
+  spec:     
+  engine:   
+  deadline:     last forecast: 
+
+  scope:
+    M0    m-order                    stage=verify       gate=verify         driver=-
+
+  parallel slots in use: 0/2
+  landing queue: 1 waiting on you
+  open questions for the captain: none
+  captain-only steps outstanding: 0
+  tiers:     none
+  delegates: none    ·    who runs what, by role: `lcars-ech engines`
+
+MERGE CHECK UNAVAILABLE: m-order: Expecting value: line 1 column 1 (char 0). Check forge access and run lcars status again.
+NEXT: verify-gate m-order
+WHY: M0 reached the Verify gate — read Number One, then run the live check
+PLAYBOOK: ## 6. The Verify gate — Number One, then the live check (lcars-eeh docs ech-verify)
+RUN NOW: lcars-ech live-check m-order --type <types>   # every product type touched
+THEN: record both verdicts (target and known-fail control), run
+  `lcars-ech policy --mission m-order --live-check pass|bugs`, and take its action.
+  If it permits landing: `lcars-ech land m-order`; otherwise follow the send-back.
+CONTINUE: `lcars-ech next` after that action. Verify is not completion;
+  an accurate unfinished summary is not permission to stop.

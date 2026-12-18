@@ -43,6 +43,11 @@ Each card prints the Mission id, its GitHub issue, the stage it's stuck in, the
 question or review, and the exact action(s). Relay it to the captain. An empty
 inbox says so — nothing is waiting on them.
 
+After listing, the inbox offers previously dispatched, abandoned Missions one
+opportunistic tick of the shared recovery policy. It uses the same durable
+three-attempt budget and back-off as the supervisor; repeated lists cannot
+reset it. Human gates, pauses and Verify/Done never launch a recovery attempt.
+
 ## Clear a card
 
 Each action is a subcommand. `--mission` is **optional**: with exactly one

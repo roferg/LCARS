@@ -57,6 +57,7 @@
 #
 # Usage: bash tests/chunk-authority.test.sh
 #    or: python3 tests/lib/cage.py 300 bash tests/chunk-authority.test.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -74,9 +75,9 @@ BASELINE_REF="${LCARS_BASELINE_REF:-20ae817}"
 pass=0
 fail=0
 if [ -n "${LCARS_TEST_TMP_ROOT:-}" ]; then
-  TMPROOT="$(mktemp -d "$LCARS_TEST_TMP_ROOT/chunkauth.XXXXXX")"
+  test_temp_dir TMPROOT "$LCARS_TEST_TMP_ROOT/chunkauth.XXXXXX"
 else
-  TMPROOT="$(mktemp -d)"
+  test_temp_dir TMPROOT
 fi
 
 teardown() {
@@ -87,7 +88,7 @@ teardown() {
       kill -9 "$p" 2>/dev/null || true
     done
   done
-  rm -rf "$TMPROOT"
+  test_cleanup "$TMPROOT"
 }
 trap teardown EXIT
 
@@ -529,7 +530,8 @@ check "3i. it says why — landing is ONE decision" \
   "printf '%s' \"\$L3\" | grep -qi 'one decision'"
 check "3j. the refused \`land\` called approve NOT ONCE" \
   "! grep -q 'approve.sh' '$STUB_LOG'"
-# THE CONTROL: the main ECH's own `ask` and `land` are untouched.
+# The main ECH may ask about its scoped work.
+ech "$R3" record scope '["mine","theirs"]' >/dev/null 2>&1
 A3M="$(ech "$R3" ask "a real captain call" --mission m-mine \
         --command "echo x" --rollback "nothing" 2>&1)"; a3mrc=$?
 check "3k. [control] the MAIN ECH's \`ask\` still works" "[ $a3mrc -eq 0 ]"

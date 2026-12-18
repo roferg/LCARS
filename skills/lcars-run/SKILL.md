@@ -7,11 +7,10 @@ description: >-
   Implement), each spawned as a cold isolated worker, and stops only at a
   human gate, firing a walk-away notification. It halts when a Stage
   escalates a question (awaiting-human), at the Verify review gate, at an
-  `align` feedback re-entry (an interactive re-grill), or on an error;
+  stale base, or on an error;
   `lcars run <id> --step` advances exactly one Stage (the old one-at-a-time
-  behaviour, for debugging). It also handles the Align re-entry after `lcars
-  feedback` bounces a Mission back from Verify — re-grilling against the PRD
-  plus the accumulated feedback before Research. Use when the user runs
+  behaviour, for debugging). After `lcars feedback`, Research advances
+  headlessly with the correction already appended to the PRD. Use when the user runs
   `lcars run <mission-id>`, asks to advance / progress / continue / auto-run
   a mission, or to run a single Research, Validate, Plan, Plan Review,
   Schedule, Implement, or Verify stage.
@@ -27,12 +26,182 @@ kept for debugging and inspection.
 
 Every **headless** Stage's LLM work runs in a **cold subprocess worker** —
 `run.sh` assembles the worker's prompt from a per-Stage template plus the
-artifact *paths* alone and spawns it through `$LCARS_WORKER_BIN` (the host CLI by
-default). You (Claude) do **no** Stage reasoning: you invoke the driver and
+artifact *paths* alone and spawns it through the shared role engine resolver.
+`$LCARS_WORKER_BIN` remains the highest-priority operator/test override.
+You (Claude) do **no** Stage reasoning: you invoke the driver and
 report what it printed. The driver itself does no model reasoning — it only
 sequences the Stages; all the thinking happens in the cold workers each Stage
 spawns. The bundled `run.sh` does the spawning, validation, and mechanical
 persistence so it all stays under test.
+
+### Recorded engine split
+
+`engine-resolver.py` is the single role-to-engine seam used by `run.sh` before
+model translation and by `worker-adapter.sh` immediately before spawning.
+It reads `.git/lcars/autopilot.json`: the saved brief's
+`workOrder.fields.engines` and the run's `engines.workers`.
+Both declarations must agree for the requested role. A uniform `claude` or
+`copilot` declaration must also agree with `config.json.workerBin` and any
+Mission `state.json.workerBin`; refusals
+name both values and source files, and start no worker.
+
+`workers: "mix"` requires `routing`: either the brief's semicolon-separated
+`role: engine` text or a JSON role-to-engine map. Exact role names take
+precedence over the brief categories (research, implementation, helpers,
+validation), then an explicit `all other subordinate roles` assignment.
+Unrouted roles refuse by name. A mixed split deliberately replaces the global
+`workerBin` default with explicit per-role choices.
+
+A table recording only the orchestrator, with no worker declaration in the saved
+brief either, **refuses** rather than assuming that the unrelated legacy worker
+default answers the missing question. Complete it
+with `lcars-ech record engines.workers copilot` (or `claude` / `mix`, with
+`lcars-ech record engines.routing '<routing>'`). Jobs with no engine table or
+saved brief split retain the existing Mission/config/host resolution.
+Internal LCARS re-pins are not operator overrides.
+
+Before exec, each spawn saves `.worker.engine.json` beside `.worker.argv`
+and appends to `.git/lcars/engine-spawns.jsonl`. The engine is the CLI interface
+actually invoked, **not** the model vendor: Copilot may run `claude-opus-5.5`.
+ECH status and published standups show declared and observed engines, including
+an `ENGINE CONTRADICTION` when an explicit override differs from the split.
+
+### Rule rollouts and repository-wide work
+
+Treat a rule-introducing or repo-wide change as a **Large-Scale Change**, not an
+ordinary chunk competing with the work it governs. The captain explicitly
+approves its whole sharded plan once:
+
+```bash
+bash skills/lcars-run/run.sh declare-rollout --mission <id> \
+  --plan <sharded-plan.json> --detail "<change and impact>"
+```
+
+The plan must contain at least two uniquely named tickets with explicit
+`relevantFiles` and `testFiles`. This records the Mission category
+`missionType: "large-scale-change"` and a plan-bound `rollout-approval.json`.
+Plan changes require renewed approval. This is a captain command: workers must
+not declare their own Mission a rollout. A ticket's `missionType`, `rollout`,
+or result fields grant no authority, nor does a forged Mission-local approval:
+the matching receipt lives in the repository's `rollout-approvals` store, outside
+the worker's Mission input grant. Worker and delegated-seat invocations of the
+approval command are refused. No per-package approval is required, but
+local owners should see the impact statement.
+
+Each shard can edit its approved files across packages; proofs still execute
+from each test's package root. Ordinary tickets retain their declared surface
+and the single-package proof contract. No other chunk may merge while the
+rollout is in flight, through either approve or the host adapter. The final
+merge and declaration share a lock, so a racing approval cannot pass the gate.
+Exclusivity ends only when the rollout is Done, not when a worker reports green.
+The fence also discovers repository receipts and Mission-local approvals: losing
+`state.json` or its `missionType` cannot make an approved rollout disappear.
+Restore damaged state before retrying; renew captain approval with
+`declare-rollout` if the repository-owned receipt is missing or mismatched.
+
+At execution, proof scope checks verify Mission rollout authority, then package
+boundaries, then the ticket's declared file surface. Thus cross-package refusals
+name the package split; single-package surface drift still names the undeclared
+files.
+The earlier declared-edit guard checks edited tests' workspace membership before
+their file surface too. It does not combine those edits into one proof leg;
+ordinary undeclared-edit checks and package-local execution still apply.
+
+`implement-ticket` re-opens delivered work against the current Mission branch
+tip, drops the prior invocation's wave base, and refuses pending edits outside
+that ticket's declared surface. Creating the new worker worktree records a fresh
+`.commit-base` at that tip. It never assigns siblings' historical edits to the
+re-opened ticket.
+
+For already-green, landed code, `defer-ticket --bookkeeping --ticket <id>
+--detail "<remaining report or paperwork>"` archives a local, human-only
+bookkeeping follow-on. It re-verifies committed tests, requires a clean tree,
+leaves the code ticket and its plan/proofs in place, and clears only that
+ticket's human gate. Ordinary code deferral still refuses delivered code.
+Neither mode waives the final suite or undeclared-edit gates.
+
+When a full-suite run fails without establishing the cause, its report names
+the selected test **files**, includes raw failure output, and says it cannot
+attribute the break to a ticket or change. File ownership is not causal blame.
+### The captain's checkout and shared equipment
+
+Every cold worker runs in a Git worktree, including a direct
+`implement-ticket` call and context-pack generation. LCARS never switches the
+captain's primary checkout to a Mission branch or commits worker edits there.
+An absent/unresolvable Mission branch or an unavailable worktree is a
+**worker-worktree rule refusal**, not an in-tree fallback. Repair the recorded
+branch or re-file the Mission. The adapter independently refuses hires in the
+primary checkout, even if a caller bypasses the Stage driver. If the captain's checkout already holds the
+Mission branch, landing refuses and names its holder; the captain must release
+that branch themselves. LCARS does not switch it for them. A direct ticket that
+is green but cannot land parks awaiting-human rather than advancing. Stage failures
+leave the captain's branch, index, and working files untouched.
+
+Ticket worktree bases are recorded before the worker starts. Landing enumerates
+the full ancestor-to-tip commit chain in parent-first order, rather than picking
+only its tip. Existing cumulative ticket squashing remains supported.
+
+**No-synthetic-load rule:** workers may not reproduce a flake by manufacturing
+CPU load: no `yes` spinners, stress generators, or empty unbounded busy loops.
+Run the real failing test instead. CPU-heavy tests and builds are legitimate.
+The adapter appends this instruction and installs a command-time `PreToolUse`
+hook through Claude's `--settings` or Copilot's `--plugin-dir`; denials name
+`no-synthetic-load`. Hook setup failure refuses the hire.
+
+This is a **mistake fence, not a sandbox**. It catches recognized command shapes,
+not determination. A worker can invoke an unrecognized wrapper or put a spinner
+in a script the hook does not inspect; disabled/unhonored CLI hooks also defeat
+it. The adapter tests exercise the actual emitted hook configuration with CLI
+doubles, not a paid live-model measurement of either host's hook enforcement.
+
+The narrowing control intentionally uses **`PROOF_LEG_RAW_CMD`**, the configured
+test command *before* the leg appends reporter/counting flags.
+`PROOF_LEG_CMD` is the decorated, recorded diagnostic invocation; replaying it
+would carry the original selection/reporting into the control. The control
+changes scope through `LCARS_TESTS_DIR` and runs the raw command in
+`PROOF_LEG_RUN_DIR`. Do not diagnose the difference as a missing flag.
+
+### Health and automatic recovery
+
+Stage is a position, not a pulse. `run.sh health --mission <id>` derives a
+separate condition on every read; `lcars status` prints it too. It trusts
+`state.json.awaitingHuman`, just as `respond.sh list` does, not the mere
+existence of `pending.json`. Live driver/stage ownership, stage and ticket
+completion events, and the worker's last output supply the other evidence.
+An ownerless mission reads **stopped** immediately. A live owner without fresh
+evidence reads **unknown** after a 300-second grace, never indefinitely healthy.
+
+An ordinary auto-drive starts an independent, single-instance supervisor.
+Every 15 seconds it resumes an eligible ownerless mission, including one whose
+answer is already recorded. A surviving stage or child still owns the work;
+recovery never interrupts it. Human gates still wait, pauses and stand-down
+markers still stop, and Verify/Done never trigger another hire. Explicit
+`--step` remains a single step and does not start supervision.
+
+`recovery.json` is a durable retry journal, **not a health assertion**. With no
+new stage/ticket outcome or answer, recovery gets at most three attempts:
+immediate, then 120 and 240 seconds apart. Exponential delays are capped at
+3600 seconds. Starts, heartbeats, failure rewrites and stale pending questions
+do not reset this budget. Unknown progress and exhausted/unreadable retry
+budgets escalate through the existing `$LCARS_NOTIFY` hook, once per unchanged
+stall after successful delivery.
+
+The writable local viewscreen also discovers previously dispatched missions
+whose drive was already lost before it started. It never starts merely filed
+missions; a read-only viewscreen never recovers anything. If all runtime
+processes are gone, a later ordinary `lcars`, `lcars answer` list, or
+`lcars status` snapshot offers a single opportunistic recovery tick. This
+uses the supervisor's same lock, persisted three-attempt budget, back-off and
+notification deduplication, not a second retry path. It does not wait for a
+retry deadline or install a service: further invocations offer further ticks,
+and starting the writable viewscreen restores periodic recovery. With no
+driver or supervisor, status and the viewscreen visibly report
+**stalled / unsupervised**, not working. With no later invocation or running
+supervisor/daemon, nothing can run recovery.
+
+Timing seams are `LCARS_HEALTH_GRACE`, `LCARS_RECOVERY_INTERVAL`,
+`LCARS_RECOVERY_BACKOFF` and `LCARS_RECOVERY_BACKOFF_MAX` (seconds, defaults
+300/15/120/3600). Retry attempts remain capped at three.
 
 ### Stage isolation: headless Stages are cold workers, not inline reasoning
 
@@ -80,9 +249,9 @@ defer the ticket **only when the real `defer-ticket` eligibility check accepts
 it**, or re-file a revised scope without it. Respond records the statement in
 the answer ledger. This adds information, not a lifetime cap or a new answer gate.
 
-**Schedule** is mechanical (no worker), and the two **interactive** Stages —
-Align's re-grill and the Verify gate — stay on the host CLI (your session), not a
-cold worker. The driver subcommands sit on top of the mechanical persistence
+**Schedule** is mechanical (no worker). Initial Align stays on the host CLI;
+Verify decisions are made by the captain or the ECH under this job's work order,
+not a cold Stage worker. The driver subcommands sit on top of the mechanical persistence
 subcommands (`gate` / `save` / `validate-*` / `plan-save` / `review-save` /
 `impl-*`), which they reuse to record results.
 
@@ -106,8 +275,8 @@ ready for **Plan**; when Plan finishes it parks at `plan-review`, ready for
 **Verify**. Verify is a human gate: `lcars run` prints the pre-ship summary and
 stops, and the captain ships with **`lcars approve`** or bounces it back with
 **`lcars feedback`** (each its own skill). A feedback bounce resets the Mission
-to `align` with `feedback.md` on disk, so the next `lcars run` re-enters Align
-rather than running Research cold.
+to `research` with the correction appended to `prd.md` and the accumulated
+`feedback.md` on disk, so the next `lcars run` advances without another interview.
 
 ## When to use
 
@@ -155,9 +324,11 @@ the Mission was filed: **is the base branch still current?** Filing and starting
 are different moments, and a Mission driven the next morning otherwise reasons
 about last night's tree.
 
-The check runs once per drive, after the driver lock and *before* any Stage
+The check runs after the driver lock and again at each Stage boundary, *before* any Stage
 worker is spawned, through the same `ensure_base_current` guard `lcars file`
-uses. The freshness verdict **never blocks the drive** and the check holds the captain's clone sacred: it
+uses. A measured **stale** base blocks before a worker; a current or safely
+updated base does not. This is not a merge queue and changes no GitHub configuration.
+The check holds the captain's clone sacred: it
 may fast-forward the base only when that branch is checked out and the tree is
 clean, and it never resets, forces, stashes, cleans, rebases, or checks anything
 out. What it does, it prints:
@@ -245,7 +416,7 @@ Each pass:
    looping) **or** a terminal halt (stop — see *Halt conditions* below).
 3. **If it stepped to a new non-terminal stage, loop** — run the next foreground
    `--step`. **If it reported a halt** (an awaiting-human gate, `verify`, an
-   `align` feedback re-entry, `done`, or `⚠ NOT ISOLATED`/error), **stop the
+   legacy `align` feedback re-entry, `done`, or `⚠ NOT ISOLATED`/error), **stop the
    loop**, relay the driver's **final summary byte-for-byte**, and **fire/echo
    the notification exactly as today** at the two human gates.
 
@@ -276,7 +447,7 @@ after one Stage — run it blocking and report what it printed.
 |---|---|---|
 | `awaitingHuman === true` | a Stage escalated (Research >20 Qs, Validate scope change, Plan Review round-3, Implement 3-worker-session cap) | prints the pending question(s) + the runnable `respond.sh answer --mission <id>` hint, **fires the notification** |
 | `stage === "verify"` | the human review gate — never auto-passed | prints the ship-or-send-back next moves, **fires the notification** |
-| `stage === "align"` **with** `feedback.md` | a Verify feedback re-entry needs an interactive Align re-grill | stops and tells you to re-grill (see below) — **no notification** |
+| `stage === "align"` **with** `feedback.md` | a legacy send-back remains parked for an interactive Align re-grill | stops and tells you to re-grill (see below) — **no notification** |
 | `stage === "done"` | terminal — the PR is open | reports it is shipped |
 | a Stage errors | malformed worker output, missing worker, etc. | stops, surfaces the error, does **not** continue — **no notification** |
 
@@ -292,20 +463,13 @@ surprising Stage result starts with. A line with **no** `⌂` means that Mission
 has no branch of its own and the Stage read the ambient checkout — say that
 plainly rather than filling in a branch name.
 
-### The one thing you do *before* the driver: the interactive Align re-entry
+### Feedback re-entry needs no new interview
 
-The driver cannot run Align — it is a human grilling session, not automatable.
-So when you start a `lcars run` you must first check: is this an **`align`
-Mission with a `feedback.md`** (a bounce-back from Verify via `lcars feedback`)?
-
-- **No `feedback.md`** (a freshly filed `align` Mission, or any later stage) →
-  just run the **foreground per-Stage loop** above. It auto-advances from Research.
-- **`feedback.md` present** → do the **Align re-entry** in *your* session first
-  (read `prd.md` + the full `feedback.md`, re-grill, and **rewrite `prd.md`** —
-  see *The Align re-entry* below). Then run `run.sh research --mission <id>` once
-  to leave `align`, and finally auto-advance the rest with the foreground
-  per-Stage loop. (Driving straight on an un-regrilled feedback Mission just halts
-  at the align gate — that is the safety net, not the normal path.)
+`feedback.sh` records the supplied correction in the PRD and re-enters Research.
+Run the foreground per-Stage loop; the existing artifacts and every feedback
+note remain available. Initial Align is still the human grilling session.
+Legacy Missions already parked at `align` with feedback retain their explicit
+re-grill gate; new send-backs never take that route.
 
 If the mission dir or `state.json` is missing, tell the captain the id is wrong
 / the mission isn't filed, and stop.
@@ -420,6 +584,12 @@ where it is. `plan-save` (invoked by the driver) refuses a plan that drops any
 required field, including the rationale, so the Stage will re-dispatch the worker
 and ultimately stop rather than advance on a half-formed plan. On success the
 driver prints `PLAN: advanced` and a `⊘ isolated` marker.
+
+Workspace tickets also require explicit `relevantFiles` so ownership can be
+checked against their package-local `testFiles`. Missing or null scope is refused;
+implementation scope must be non-empty. Test-only work may declare
+`relevantFiles: []` and `estimatedNewLoc: 0`, without waiving the standalone
+regression-lock rule. The explicit no-test waiver remains unchanged.
 
 For initialization missions, `plan-save` refuses non-scaffold flip-flop waivers
 before persisting the plan. Test-only browser journeys also need an explicit
@@ -693,6 +863,51 @@ is the **reference** for what that subcommand composes; you do not normally run
 the `impl-*` subcommands by hand. The script owns every mechanical, testable
 handoff.
 
+### Correct one unstarted ticket without replanning delivered work
+
+```bash
+bash skills/lcars-run/run.sh correct-ticket --mission <id> \
+  --ticket <ticket-id> --plan <split.json> --detail "<why>"
+```
+
+`split.json` is an array replacing **only the named ticket**, not a new Mission
+plan. This is a package-local split, not a general plan editor. Run it at
+Implement, as the captain or main, with the driver stopped and a clean committed
+tree. The command refuses workers/delegates, delivered results, recorded commits,
+and **any existing attempt/proof artifacts**. It never clears a human gate,
+releases a park, resets attempts, or marks work green.
+
+Copy the original ticket into each part. Only `id`, `dependencies`,
+`relevantFiles`, `testFiles`, and `acceptanceCriteria` may differ. Distribute the
+exact existing criteria (including structured provenance) without adding or
+removing any. The union of implementation paths must be identical; no original
+test path may disappear. Every other field, including gate waivers, seams and
+delivery descriptions, is immutable. Use fresh IDs for earlier parts and keep
+the **original ID last**, so every existing dependent still waits for the whole
+delivery. The first part retains the original dependencies; every subsequent
+part depends on the preceding part.
+
+The entire candidate passes the same `plan-check` contract used by `plan-save`,
+including S413's workspace coverage rule. New proof legs enter separate waves
+before the original ticket. Other tickets' JSON bytes and proof files are
+preserved, not reserialized. Each new leg must earn the ordinary parent-red,
+tip-green and committed/full-suite gates.
+
+The append-only decision ledger and board activity record who (Git author
+identity), when, why, and the complete before/after tickets. Standup reads the
+same decision. `corrections/<record-id>/` holds exact before/after artifacts.
+The audit feeds are published before any active plan changes. A record denotes
+the recorded correction, not permission to ignore an incomplete publication.
+An interrupted publish leaves `correction-pending.json`; Mission runner commands
+refuse until an operator inspects that archive and restores or finishes the
+transaction. Do not remove the marker merely to get past the refusal.
+
+**`ceiling_policy: replan` remains unavailable.** A ceiling ticket already has
+attempt/proof history, which this deliberately narrow command refuses to reset.
+Automatic correction would need a separate, cause-preserving recovery protocol;
+mapping it to this command would strand the wave or launder failed proof.
+Continue to choose `ask` or `park`.
+
 ### Defer an unlanded ticket instead of retrying it
 
 ```bash
@@ -752,6 +967,22 @@ sequential-wave rule. Two outcomes:
 
 ### STEP 2 — Build each pending ticket (the unified TDD worker + proof gates)
 
+In a pnpm workspace, Plan requires package-local `testFiles` and validates
+membership using the workspace's own package graph. Cross-package declarations
+are refused before execution with a split-ticket reason; old plans and committed
+retests are checked again at their proof boundary. Unknown workspace tools or an
+unavailable graph refuse explicitly. Graph command failures retain the underlying
+error (or say `no error output`), and direct the operator to check pnpm on PATH,
+install missing workspace dependencies with `pnpm install`, and retry
+`pnpm --recursive list --depth -1 --json` from the workspace root.
+A repo without a workspace tool retains
+its existing single-package narrowing (`testFiles` is optional there).
+
+Runner-fed files can be declared in `testEdits` with `role: "fixture"`,
+`reason`, and `consumedBy` naming declared runnable consumers. They remain in the
+edit/drift audit, but not the runnable proof set or quality floor. The parent
+leg receives the same fixture bytes as the tip, without renaming the input.
+
 For each pending ticket the current wave lists, run the **implement-ticket**
 driver. **Do not write tests or implement anything yourself** — the driver
 spawns ONE cold **unified TDD worker** (fed the ticket from
@@ -804,6 +1035,12 @@ around them (see vision.md → *Implement*):
   normal runner output. `testCommand` must invoke that runner directly, or use a
   dispatcher that forwards its trailing arguments; compound commands should
   use such a dispatcher. The gate does not guess the runner from output.
+  Reporter arguments are appended to the **end** of `testCommand`. Readiness
+  parses that same adapted command, not the bare string; a bare `case … esac`
+  must be moved into a dispatcher. A ticket inheriting a runner that disagrees
+  with imports or the package test script gets a loud **TEST RUNNER MISMATCH**
+  warning even if a local reporter plugin absorbs the foreign flags. Declare
+  the ticket's runner explicitly; the gate never silently switches runners.
 
   On a failed TIP invocation, `tip.failureFeedback` records every reported
   failed test's name, file, line and assertion/error, without a line-window
@@ -818,7 +1055,22 @@ around them (see vision.md → *Implement*):
   pre-run refusals use explicitly labelled raw feedback:
   **"failures could not be extracted; this is the raw tail."** The reason and
   raw tail accompany that notice; this never claims extraction or "no failures".
-  A dead runner still yields INCONCLUSIVE, not a test failure or a pass.
+  A dead runner yields **ERROR — could not measure**, not a test failure or a
+  pass. `flip-flop.json` adds `outcome: error|failure|pass|skipped`; its legacy
+  `verdict: inconclusive|fail|pass|skipped` remains for existing consumers.
+  Structured records preserve `kind: error|failure` (including JUnit's actual
+  element kind); setup errors and timeouts cannot prove assertion failure.
+  An honest assertion red remains **FAILURE**, including in committed and
+  full-suite checks. A committed red does not prove that code is absent.
+  Both proof legs retain structured feedback when available.
+
+  Playwright result history and Vitest's invocation-local retry reporter record
+  reruns. Jest's reported invocation count is also read, but has not been
+  exercised live here. A green that required a rerun records `outcome: flaky`
+  with its count in the leg's feedback and blocks a clean gate pass. Failure
+  to read requested retry evidence is an error, never a clean pass. These are
+  observed retries, not a flakiness prediction: one green run establishes no
+  timing-sensitive guarantee, and no automatic rerun erases a prior result.
   Reporter files are invocation-local and removed after extraction.
 
   **Playwright webServer isolation (S389).** Declared Playwright scoped legs
@@ -1058,7 +1310,7 @@ skill — neither is part of `lcars run`:
 - **`lcars approve <id>`** (the `lcars-approve` skill) — ship it: open the PR,
   mark the Mission `done`.
 - **`lcars feedback <id> "<feedback>"`** (the `lcars-feedback` skill) — send it
-  back: append the note to `feedback.md` and reset the Mission to `align`.
+  back: append the note to `feedback.md` and the PRD, and reset to `research`.
 
 Do not call `verify-summary` again on a loop and do not try to advance the
 Mission — Verify only moves when the captain approves or sends feedback.
@@ -1087,35 +1339,14 @@ like `$LCARS_GH_BIN` so the test suite asserts the call without sending anything
 and the push uses `$LCARS_CURL_BIN` so the network call is stubbable too. The
 driver fires it; you just relay the summary the driver printed.
 
-## The Align re-entry (after feedback)
+## The Research re-entry (after feedback)
 
-When `lcars feedback` bounces a Mission back, it resets the stage to `align`,
-writes `feedback.md`, and **keeps every prior artifact** (PRD, research,
-validated/approved plans). So an `align` Mission falls into one of two cases,
-and the dispatch tells them apart by whether `feedback.md` exists:
-
-- **No `feedback.md`** → a freshly filed Mission. Run **Research** as usual (the
-  `research` driver).
-- **`feedback.md` present** → a re-entry from Verify. The re-grill is
-  **interactive**, so it stays on the host CLI (your session), not a cold worker:
-  read `prd.md` *and* the full `feedback.md` (every stamped note, in order) plus
-  any other artifacts you need, re-grill the same way `lcars file` did, and
-  **rewrite `prd.md`** to fold in the captain's feedback. Once the PRD reflects
-  the feedback, carry on into the **Research stage** in the same run — run the
-  `research` driver, which reads the now-updated `prd.md`. Leave `feedback.md` in
-  place as the durable history; it accumulates across rounds, and the `research`
-  driver does not treat its presence as a blocker (the re-grill already ran).
-
-This is what makes the Verify → Align loop pick up with the full context instead
-of starting cold.
-
-**Rewriting `prd.md` is not enough on its own — run the `research` driver.**
-Reaching Research is what tells LCARS the re-grill has finished, and that is one
-of the **two** moments the GitHub issue body is rebuilt from the current PRD (the
-other is Verify entry). Skip it and the issue keeps the OLD spec, so anyone
-picking the Mission up from GitHub — a reviewer, or another machine — builds the
-thing the captain just sent back. Bodies in between those two points are stale by
-design; see the header of `skills/lcars-run/issue-body.sh`.
+`lcars feedback` appends the correction to the PRD, preserves the accumulated
+history and re-enters `research`. There is no new Align interview or permission
+question: the captain or authorised ECH has already supplied what to fix.
+Research reads the corrected PRD, then Validate and the remaining Stages run
+normally. Logged bugs re-enter grounding Research and still ride the parent's PR.
+Research and Verify entry refresh the GitHub issue body from the current PRD.
 
 ## One source of truth: stage and label always agree
 
@@ -1149,12 +1380,12 @@ the Stage `lcars run` will execute next:
   `implement` and the additive `lcars:awaiting-human` label overlays it — the
   card stays in the Implement column, flagged as awaiting input, until the
   captain resolves it.
-- At **`verify`** the Mission waits on the captain. `lcars run` only prints the
-  summary; the move out of Verify is the captain's: **`lcars approve`** advances
+- At **`verify`** the Mission waits on the captain or an authorised ECH.
+  `lcars run` opens the PR and prints the summary; **`lcars approve`** advances
   both stage and label to **`done`** (the card lands in the Done column once the
-  PR is open), while **`lcars feedback`** resets both back to **`align`** and
-  drops a `feedback.md` so the card returns to the Align column for a re-grill
-  with the full prior history.
+  PR is merged), while **`lcars feedback`** resets both back to **`research`**
+  and appends the correction to `feedback.md` and the PRD. Research advances
+  headlessly with the prior history; no new Align interview is needed.
 
 GitHub labels are the board's source of truth; `.git/lcars/` is the run-time
 store. Keeping them in lockstep is what lets you call `lcars run` repeatedly and
@@ -1181,8 +1412,9 @@ trust the board to show exactly where every Mission is.
       proof-tests.sha256  ← proof-time hashes of the ticket's tests (the drift baseline)
       gate-signal.txt     ← the last gate rejection fed to the next session (bounce loop)
   pending.json          ← scope/objection/flagged-ticket questions, while paused at the human gate only
-  feedback.md           ← the captain's Verify feedback, accumulated (written by `lcars feedback`; read by the Align re-entry)
-  state.json            ← stage pointer + branch/base; baseFreshness (refreshed each drive); + planReviewRound, awaitingHuman/pendingQuestion while paused
+  feedback.md           ← accumulated Verify feedback, also appended to the PRD for Research re-entry
+  work-order.json       ← this Mission's exact job-scoped ECH permission record, when driven by the factory
+  state.json            ← stage pointer + branch/base; baseFreshness (refreshed before Stage work); + planReviewRound, awaitingHuman/pendingQuestion while paused
 ```
 
 All LCARS state stays inside `.git/`. Implement writes to the git history proper
@@ -1200,7 +1432,7 @@ below describes — fast-forwards of a clean tree, never anything else.
   found no worker binary — set `$LCARS_WORKER_BIN` (e.g. `claude`); do **not**
   substitute your own session for the worker.
 - **Wrong stage for the Stage** → `run.sh` exits non-zero and changes nothing.
-  Research only runs on an `align` mission; Validate only on a `validate` one;
+  Research runs on an `align` or `research` mission; Validate only on a `validate` one;
   Plan only on a `plan` one; Plan Review only on a `plan-review` one; Schedule
   only on a `schedule` one; Implement only on an `implement` one.
 - **No GitHub issue on file** (`githubIssue: null`) → the stage still advances;
@@ -1272,6 +1504,25 @@ below describes — fast-forwards of a clean tree, never anything else.
   the awaiting-human gate with the last gate verdict quoted (stage stays
   `implement`, `lcars:awaiting-human` overlays the card). Don't keep re-running
   a flagged ticket — wait for `lcars respond`.
+- **Worker signal crashes are not transient CLI misses.** The adapter's raw
+  exit status names signals such as SIGILL, SIGSEGV, SIGABRT and SIGKILL;
+  timeout/watchdog stops and interrupt/termination cancellation are not counted
+  as crashes. Each ticket records signal/engine/executable-content counts in
+  `tickets/<id>/worker-crashes.json` across drives. The first crash gets one
+  retry within the ordinary session budget; the second identical crash uses the
+  existing awaiting-human ticket gate. Re-driving that binary hires no further
+  workers, including context generation. Status and the driver name the engine,
+  signal and count rather than blaming the code. Repair the executable or select
+  a different worker binary before answering; unchanged binaries keep their cap
+  even after a human answer. Executable identity is a local SHA-256 of the
+  resolved CLI file, not a paid version probe. Switching back to previous
+  executable contents retains their historical counts.
+  An invalid persisted count is conservatively capped at two rather than
+  granting more retries; an unreadable or malformed ledger refuses the drive.
+  Missing, empty or nonnumeric recorded exit status stops as
+  `unknown-worker-status`, with an instruction to inspect adapter status
+  recording. It is neither evidence of a signal crash nor a transient miss.
+  Normal-exit empty output retains its existing classification and message.
 - **Implement commits each green ticket to the Mission's branch.** The files
   the unified worker produces are committed to `lcars/<id>` (recorded
   by `lcars file`) the moment a ticket goes green, so the eventual PR has
@@ -1289,11 +1540,10 @@ below describes — fast-forwards of a clean tree, never anything else.
   misreported as new output. A genuine no-op keeps the existing no-changes note.
 - **Verify is a human gate — `lcars run` never advances it.** `verify-summary`
   is read-only; the Mission only leaves Verify when the captain runs
-  `lcars approve` (→ `done`) or `lcars feedback` (→ `align`). Don't try to ship
+  `lcars approve` (→ `done`) or `lcars feedback` (→ `research`). Don't try to ship
   or bounce a Mission from inside `lcars run`.
-- **An `align` Mission with a `feedback.md` is a re-entry, not a fresh file.**
-  Re-run Align (re-grill against the PRD + feedback and rewrite `prd.md`) before
-  Research; only a `feedback.md`-free `align` Mission goes straight to Research.
+- **Send-back advances headlessly from Research.** The PRD already contains the
+  correction; the presence of `feedback.md` does not require another interview.
 
 ## Implementation
 
