@@ -408,9 +408,17 @@ and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status
 prints `standup publish queue: N waiting` once anything has queued. Drain it:
 `lcars-ech publish-queue` lists the files; publish each with your own tool, then
 `lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op.
-**A Copilot orchestrator cannot drain its own queue** — it has no artifact tool
-— so under Copilot the queue only grows, as a quiet line where the run used to
-fail loudly every tick; pick another standup destination there.
+**Required undeliverable reports refuse at init.** LCARS ships no callable
+artifact publisher, on either engine; an in-turn Claude tool is not an
+executable. Use `report.destination=file` for a local required report. Optional
+handoffs remain queued, and a publisher that becomes callable is retried by the
+heartbeat. New runs archive previous-run queue entries, with their reasons,
+under `standups/publish-queue-archive/`; init names the count and exact file.
+`publish-queue list` keeps each run under its own scope heading.
+Both `status` and `publish-queue list` show the current run's scope, report
+destination, publication state and recorded URL from `standups/destinations.json`.
+An empty queue still shows that report; a run without a recorded URL says
+`not published yet`, never borrowing an earlier run's URL.
 
 `stalled` keeps its existing stdout report and exit status 0. When Missions
 need attention it also sends **one concise summary** through

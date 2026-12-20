@@ -28,8 +28,10 @@ def agent_snapshot(directory):
 
 
 def real_clocks():
-    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    binary = shutil.which("crontab", path=os.defpath)
+    redirected_home = os.environ.get("LCARS_CLOCK_GUARD_HOME")
+    home = Path(redirected_home) if redirected_home else Path(pwd.getpwuid(os.getuid()).pw_dir)
+    binary = os.environ.get("LCARS_CLOCK_GUARD_CRONTAB_BIN") \
+        or shutil.which("crontab", path=os.defpath)
     cron = subprocess.run([binary, "-l"], stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=10) if binary else None
     return {"agents": agent_snapshot(home / "Library/LaunchAgents"),
@@ -66,7 +68,8 @@ def guard_real_clocks():
     def finish():
         after = real_clocks()
         assert_clocks_unchanged(before, after)
-        print(f"REAL CLOCKS UNCHANGED: ~/Library/LaunchAgents={after['agents'][0]}; "
+        label = "REDIRECTED CLOCKS" if os.environ.get("LCARS_CLOCK_GUARD_HOME") else "REAL CLOCKS"
+        print(f"{label} UNCHANGED: ~/Library/LaunchAgents={after['agents'][0]}; "
               "crontab -l byte-identical (including exit status and stderr)", flush=True)
 
     unittest.addModuleCleanup(finish)

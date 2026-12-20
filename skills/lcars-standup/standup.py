@@ -16,15 +16,102 @@ import shutil
 from string import Template
 import subprocess
 import sys
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 import zlib
-from publish import destination as standup_destination, publish
+from publish import (destination as standup_destination, publish, queue_entries,
+                     queue_lock, read_object, write_object)
 
 
 HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
+
+
+def snapshot_identity(root, mission):
+    run = read_object(root / "autopilot.json")
+    scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "unscoped"
+    return scope, json.dumps([scope, mission])
+
+
+def retention_limit(root):
+    value = read_object(root / "config.json").get("standupRetention", 50)
+    if type(value) is not int or value < 1:
+        raise ValueError("config.json standupRetention must be a positive integer")
+    return value
+
+
+def prune_snapshots(root, limit):
+    """Keep recent snapshots and publication evidence; never follow deletion symlinks."""
+    standups = root / "standups"
+    try:
+        with queue_lock(root):
+            if standups.is_symlink():
+                raise ValueError("standups is a symlink; refusing to prune")
+            snapshots = sorted(
+                (path for path in standups.iterdir()
+                 if re.fullmatch(r"\d{8}T\d{6}(?:\.\d{6})?Z", path.name)
+                 and not path.is_symlink() and path.is_dir()
+                 and (path / "standup.json").is_file()),
+                reverse=True)
+            keep = {path.name for path in snapshots[:limit]}
+            names = {path.name for path in snapshots}
+
+            def protect_path(path):
+                resolved = path.resolve()
+                if resolved.is_relative_to(standups.resolve()):
+                    relative = resolved.relative_to(standups.resolve())
+                    if relative.parts:
+                        keep.add(relative.parts[0])
+
+            def protect_url(url):
+                parsed = urlsplit(url)
+                parts = unquote(parsed.path).split("/")
+                keep.update(names.intersection(parts))
+                if parsed.scheme == "file" and parsed.netloc in ("", "localhost"):
+                    protect_path(Path(unquote(parsed.path)))
+                elif "/standup/" in parsed.path:
+                    protect_path(standups / unquote(parsed.path.split("/standup/", 1)[1]))
+
+            protect_path(standups / "latest")
+            entries = queue_entries(root)
+            for archive in (standups / "publish-queue-archive").glob("*.json"):
+                archived = read_object(archive).get("entries", [])
+                if not isinstance(archived, list) or not all(isinstance(e, dict) for e in archived):
+                    raise ValueError(f"{archive}: entries must be a list of objects")
+                entries.extend(archived)
+            for entry in entries:
+                if entry.get("status") != "pending":
+                    continue
+                keep.add(entry.get("id"))
+                reference = Path(entry["standup"])
+                protect_path(reference if reference.is_absolute() else root / reference)
+            for saved in read_object(standups / "destinations.json").values():
+                if not isinstance(saved, dict):
+                    raise ValueError("standup destinations must contain objects")
+                for target in saved.values():
+                    if not isinstance(target, dict) or not isinstance(target.get("url"), str):
+                        raise ValueError("standup destination must contain a URL")
+                    keep.add(target.get("snapshot"))
+                    protect_url(target["url"])
+            removed = 0
+            for path in snapshots:
+                if path.name not in keep:
+                    shutil.rmtree(path)
+                    removed += 1
+            if removed:
+                index_path = standups / "latest-by-scope.json"
+                index = read_object(index_path)
+                index["snapshots"] = {
+                    key: name for key, name in index.get("snapshots", {}).items()
+                    if name in keep}
+                write_object(index_path, index)
+                print(f"lcars standup: retention pruned {removed} snapshots; kept the "
+                      f"{limit} most recent plus publication references", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"lcars standup: WARNING retention could not finish: {error}; "
+              "unverified snapshots were not pruned", file=sys.stderr)
 
 
 def load(path):
@@ -690,9 +777,19 @@ def collect(root, mission):
         right_now["harnessVersion"] = {
             "label": "Harness version", **record.field("config.json", "/lcarsVersion")}
     previous = None
-    for candidate in sorted((root / "standups").iterdir(), reverse=True):
-        if candidate.is_symlink() or not candidate.is_dir():
+    report_scope, index_key = snapshot_identity(root, mission)
+    index = read_object(root / "standups/latest-by-scope.json")
+    candidates = [index.get("latest", {}),
+                  {"scope": report_scope, "snapshot": index.get("snapshots", {}).get(index_key)}]
+    for saved in candidates:
+        name = saved.get("snapshot")
+        if saved.get("scope") != report_scope or not name:
             continue
+        if not isinstance(name, str) or not re.fullmatch(r"\d{8}T\d{6}(?:\.\d{6})?Z", name):
+            raise ValueError("invalid standup snapshot in latest-by-scope.json")
+        candidate = root / "standups" / name
+        if candidate.is_symlink():
+            raise ValueError("indexed standup snapshot must not be a symlink")
         document = candidate / "standup.json"
         if not document.is_file() or not (candidate / "index.html").is_file():
             continue
@@ -1326,6 +1423,7 @@ def main():
     if args.mission is not None and not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
     publish_target = standup_destination(root)
+    keep_snapshots = retention_limit(root)
     standups = root / "standups"
     standups.mkdir(exist_ok=True)
     with (standups / ".lock").open("a") as lock:
@@ -1344,7 +1442,14 @@ def main():
         pointer = standups / f".latest-{name}"
         pointer.symlink_to(name)
         os.replace(pointer, standups / "latest")
+        report_scope, index_key = snapshot_identity(root, args.mission)
+        index_path = standups / "latest-by-scope.json"
+        index = read_object(index_path)
+        index["latest"] = {"scope": report_scope, "snapshot": name}
+        index.setdefault("snapshots", {})[index_key] = name
+        write_object(index_path, index)
         publish(root, args.mission or "run", directory, publish_target)
+        prune_snapshots(root, keep_snapshots)
     print(directory / "index.html")
     attention = doc["rightNow"]["humanWaits"]["value"]
     for row in attention["missions"]:

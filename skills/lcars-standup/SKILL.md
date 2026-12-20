@@ -51,8 +51,21 @@ and `lcars standup --run` in both output and the notification. Concurrent or
 repeated heartbeats do not render again inside the same cadence window.
 The work order's `report.destination` owns the run's publishing target;
 `report.required` makes publication a deliverable before the run can say done.
-File publication updates the stable `standups/latest/index.html` target;
-remote publishers reuse their recorded identity.
+File publication updates `standups/run-<startedAt>/index.html`, a stable target
+owned by that run. A later run gets a different target; `standups/latest` is
+only the repository's convenience pointer. Viewscreens use the corresponding
+`/standup/run-<startedAt>/index.html` route. Remote publishers reuse the identity
+recorded under that run's scope, never a previous run's URL.
+`lcars-ech status` and `lcars-ech publish-queue list` expose that scope's report
+destination, publication state and recorded URL from `standups/destinations.json`,
+even when nothing is queued. A run without a recorded URL says `not published yet`.
+
+At `lcars-ech init`, a required report must have a publisher the unattended
+heartbeat can call. An unavailable destination refuses before opening a run,
+with its reason and cure. **LCARS ships no artifact publisher:** a Claude
+artifact tool is a tool call, not `LCARS_ARTIFACT_BIN`. Required `artifact`
+therefore refuses on the shipped tree, on either engine. Choose `file` for a
+local report; `gist` remains an explicit, outward-facing choice, never a default.
 
 ### Human attention clock
 
@@ -116,7 +129,8 @@ used on its own:
   for the orchestrator (see *Publish queue*). A plug-in that is set but fails
   is a fault, not a hand-off: it keeps the file and says why, unqueued.
 - **viewscreen** reuses the already-running local daemon, at
-  `/standup/latest/index.html`. The daemon records its address in
+  the run-owned route above (or `/standup/latest/index.html` without a run).
+  The daemon records its address in
   `.git/lcars/viewscreen.json`; the publisher verifies it serves the current
   bytes. Start/restart the existing viewscreen from a normal terminal if it
   is unavailable. The standup never starts a server.
@@ -131,6 +145,27 @@ the ECH run's recorded `autopilot.json.startedAt`, shared across its Missions.
 Without an ECH run identity it remembers one per Mission. Subsequent invocations
 update that identity, including after switching away and back; a failed update
 does not create a replacement. The collector lock also serializes publishing.
+This ledger and each snapshot's `publish.json` own the URL; there is no duplicate
+`report.url` field in the run record.
+
+### Snapshot retention
+
+`config.json.standupRetention` is a positive integer, default **50**. After
+publication, collection keeps the N newest collected snapshot directories plus
+any snapshot referenced by a pending queue entry (including archived queues)
+or a recorded destination URL. New destination records also name their current
+snapshot explicitly. Failed renders with a collected `standup.json` also count.
+Symlinks, directories without `standup.json`, queue archives, ledgers and
+unrelated files are not deletion candidates. If publication references
+cannot be read or the queue lock is busy, retention warns and does not prune
+unverified snapshots.
+
+`standups/latest-by-scope.json` records the latest snapshot per run and Mission.
+Previous-snapshot lookup reads at most two candidates, not all historical
+snapshots; a new run does not inherit the previous run's report history.
+An older installation without this index starts a new baseline on its first
+collection rather than scanning the old tree. Retention may remove old
+unprotected history; it does not recursively pin every previous-snapshot link.
 
 Gists are text-file destinations, not HTML hosting. The stable `index.html`
 entry and named snapshot/archive HTML files can be downloaded together.
@@ -139,8 +174,10 @@ sibling HTML links without modifying the local snapshot.
 
 ### Claude artifact plug-in contract
 
-`LCARS_ARTIFACT_BIN` names an executable supplied by a Claude host with artifact
-capability. It is called without a shell:
+If an external integration supplies `LCARS_ARTIFACT_BIN`, it must name an
+executable implementing the existing contract below. **No such executable is
+included in LCARS**, and a host's in-turn artifact tool does not satisfy this
+contract. It is called without a shell:
 
 ```text
 <binary> create <absolute-or-cwd-relative-index.html>
@@ -166,6 +203,15 @@ entry per snapshot in `.git/lcars/standups/publish-queue.json` — `id` (the
 snapshot directory name), `standup` (its `index.html`), `mission`, `scope`,
 `queuedAt`, `reason` — and the snapshot's `publish.json` names it in `queued`.
 Nothing outward is contacted; the driver continues at once.
+This is an optional/manual handoff, not a promise that an artifact publisher
+will arrive later: `init` refuses it when `report.required` is true.
+
+On every new `init` (including `--force`), entries belonging to previous run
+scopes are moved intact, reasons included, into a new JSON file under
+`standups/publish-queue-archive/`. Init prints the entry count and exact archive
+path. They are no longer in the active queue and cannot be inherited by the
+new run. `publish-queue list` groups pending entries under separate scope
+headings.
 
 `lcars-ech status` and the heartbeat (`lcars-ech stalled`) say how many are
 waiting. The orchestrator drains it:
@@ -179,8 +225,9 @@ Recording marks the entry `published` with its `url` and `publishedAt`, and
 rewrites that snapshot's `publish.json` to `published`, which satisfies a
 required-report obligation. Recording the same URL again is a no-op; a
 different URL for a published entry is refused, so a standup is never
-published twice. The heartbeat never re-queues or re-publishes a queued
-snapshot.
+published twice. The heartbeat never duplicates an entry for a queued
+snapshot. If its existing executable publisher becomes reachable, the heartbeat
+publishes that snapshot directly and records the queued entry as published.
 
 The queue lock (`standups/.publish-queue.lock`) is **never waited on**: the
 standup tries it once, non-blockingly. If another process holds it, the
@@ -204,14 +251,12 @@ destination, say — is unaffected: `stalled` exits as it would with no queue an
 prints the warning on stderr only. The fault becomes the heartbeat's headline
 only when the current standup was handed to the queue.
 
-> ⚠️ **A Copilot orchestrator cannot drain its own queue.** Copilot has no
-> artifact tool, so with `artifact` selected under a Copilot orchestrator every
-> standup is queued and **nothing will ever drain it**. Before this queue, that
-> run failed **loudly** on every heartbeat tick (`required published standup …
-> is unmet`); it now reports one quiet `PUBLISH QUEUE: N standups waiting` line
-> and keeps going. That is a real behaviour change: under Copilot, choose
-> `file` (or an explicit `gist`) instead, or have a Claude session drain the
-> queue.
+> **The shipped unattended path cannot publish artifacts on either engine.**
+> Copilot fails the Claude-orchestrator check; Claude has no supplied executable
+> publisher. A required artifact report now refuses at init instead of becoming
+> a permanent pending entry. Optional artifact reports may still be queued for
+> explicit manual publication; nothing assumes that a later model turn drains
+> them.
 
 ## Record contract
 

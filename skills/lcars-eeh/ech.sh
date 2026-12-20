@@ -3905,8 +3905,9 @@ PYORDER
     return $?
   fi
 
-  local reporting
-  reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG")" || return $?
+  local reporting eng="${engine:-$(jfile "$CFG" engine)}"
+  [ -n "$eng" ] || eng="copilot"
+  reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG" "$eng")" || return $?
 
   if [ -f "$APJSON" ] && [ "$force" != 1 ]; then
     die "autopilot.json already exists at $APJSON — a run is already configured.
@@ -3994,12 +3995,34 @@ PYDROP
   # something else over it. Re-asserting it after approve (see `land`) is only
   # possible because this snapshot exists.
   local tc; tc="$(jfile "$CFG" testCommand)"
-  local eng="${engine:-$(jfile "$CFG" engine)}"
-  [ -n "$eng" ] || eng="copilot"
 
-  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" "$reporting" <<'PY'
-import glob, json, os, sys
+  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" "$reporting" "$SKILLS_DIR/lcars-standup" <<'PY'
+import glob, json, math, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[11])
+from publish import archive_previous_runs, queue_entries, read_object
 f, spec, scope, engine, deadline, testcmd, started, missions = sys.argv[1:9]
+started = int(started)
+if os.path.isfile(f):
+    try:
+        prior_start = read_object(Path(f)).get("startedAt")
+    except (OSError, ValueError) as error:
+        print("lcars ech: WARNING --force replacing unreadable previous run: " + str(error),
+              file=sys.stderr)
+        prior_start = None
+    if type(prior_start) in (int, float) and math.isfinite(prior_start) \
+            and int(prior_start) == started:
+        # Two inits in one second still name different run scopes.
+        started = prior_start + 0.000001
+try:
+    reserved = set(read_object(Path(f).parent / "standups/destinations.json"))
+    reserved.update(entry["scope"] for entry in queue_entries(Path(f).parent)
+                    if isinstance(entry.get("scope"), str))
+    while "run:" + str(started) in reserved:
+        started += 0.000001
+except (OSError, ValueError) as error:
+    print("lcars ech: init: cannot reserve a fresh report scope: " + str(error), file=sys.stderr)
+    sys.exit(1)
 d = {
   "spec": spec,
   "chunkingBaseline": sorted(os.path.basename(os.path.dirname(p)) for p in
@@ -4034,7 +4057,6 @@ d = {
   # to land in, so the tester had to drop the question. It has one now.
   "deploy": {"where": "", "liveMeans": ""},
   "stopRules": {"lcarsBug": "stop-and-report"},
-  "report": {"url": ""},
   "deadline": deadline,
   "captainOnlySteps": [],
   "preauthorised": {
@@ -4051,18 +4073,29 @@ d = {
   # a second question can never delete the first.
   "questions": {},
   "pending": {},
-  "startedAt": int(started),
+  "startedAt": started,
   "lastForecast": ""
 }
 if sys.argv[9]:
     d["workOrder"] = json.loads(sys.argv[9])
 d.update(json.loads(sys.argv[10]))
+try:
+    archived, archive_path = archive_previous_runs(Path(f).parent, "run:" + str(started))
+except (OSError, ValueError) as error:
+    print("lcars ech: init: cannot archive previous publish queue: " + str(error),
+          file=sys.stderr)
+    sys.exit(1)
 tmp = f + ".tmp.%d" % os.getpid()
 with open(tmp, "w") as fh:
     json.dump(d, fh, indent=2)
     fh.write("\n")
 os.replace(tmp, f)
+if archived:
+    print("init: archived %d previous-run publish queue entries (reasons intact) to %s"
+          % (archived, archive_path))
 PY
+  local init_rc=$?
+  [ "$init_rc" = 0 ] || return "$init_rc"
 
   say "wrote $APJSON"
   if [ -n "$order_record" ]; then
@@ -4926,6 +4959,12 @@ cmd_status() {
   say "  engine:   $(ap_j engine)$ceiling_status"
   "$PY" "$SKILLS_DIR/lcars-run/engine-resolver.py" report "$LCARS_DIR" \
     || die "status: could not read engine observations."
+  local report
+  if report="$("$PY" "$SKILLS_DIR/lcars-standup/publish.py" report "$LCARS_DIR" 2>&1)"; then
+    say "  $report"
+  else
+    say "  standup report: WARNING could not read current run report — ${report#lcars publish-queue: }"
+  fi
   say "  deadline: $(ap_j deadline)    last forecast: $(ap_j lastForecast)"
   say ""
   say "  scope:"
