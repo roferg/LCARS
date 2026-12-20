@@ -100,8 +100,7 @@ def proof_paths(mission, ticket_id, paths):
     file = mission / "approved-plan.json"
     if file.exists():
         plan = load(file)
-        tickets = plan["tickets"] if isinstance(plan, dict) else plan
-        ticket = next((t for t in tickets if t["id"] == ticket_id), None)
+        ticket = next((t for t in plan if t["id"] == ticket_id), None)
         if ticket is None:
             raise Refusal(f"ticket {ticket_id} is absent from the Mission plan")
         approved = ticket.get("testFiles", [])
@@ -120,8 +119,7 @@ def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False,
             return approval(mission, [])
         plan = load(mission / "approved-plan.json")
     record = approval(mission, plan)
-    tickets = plan["tickets"] if isinstance(plan, dict) else plan
-    ticket = next((t for t in tickets if t["id"] == ticket_id), None)
+    ticket = next((t for t in plan if t["id"] == ticket_id), None)
     if ticket is None:
         raise Refusal(f"ticket {ticket_id} is absent from the Mission plan")
     declared = surface(ticket)
@@ -226,8 +224,7 @@ def reopen(mission, ticket_id, root):
     paths = git(root, "diff", "--name-only", "HEAD").splitlines()
     paths += git(root, "ls-files", "--others", "--exclude-standard").splitlines()
     plan = load(mission / "approved-plan.json")
-    tickets = plan["tickets"] if isinstance(plan, dict) else plan
-    ticket = next((t for t in tickets if t["id"] == ticket_id), None)
+    ticket = next((t for t in plan if t["id"] == ticket_id), None)
     if ticket is None or not surface(ticket):
         raise Refusal("re-open requires the ticket's own declared surface in the plan")
     ticket_scope(mission, ticket_id, paths, plan)
