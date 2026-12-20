@@ -4290,6 +4290,16 @@ PY
 # captain can see which record his word landed in.
 cmd_record() {
   [ $# -ge 1 ] || die "record: <dotted.key> <value>"
+  if [ "$1" = "--clear-reference" ]; then
+    [ "$#" -eq 3 ] || die "record --clear-reference <key> <expected-mission-id>"
+    [ -f "$APJSON" ] || die "record: no autopilot.json in $LCARS_DIR; nothing changed."
+    # Do not adopt a half-cleared pending mirror back into the question ledger.
+    ap_lock
+    "$PY" "$SELF_DIR/mission-bindings.py" clear "$APJSON" "$3" "$SELF_CMD" "$2"
+    local clear_rc=$?
+    ap_unlock
+    return "$clear_rc"
+  fi
   require_state
   local r=""   # S352 — the role named inside an `engines.<role>.…` key
   case "$1" in
@@ -5148,28 +5158,56 @@ PY
   source="$MISSIONS/$m"
   dest="$LCARS_DIR/archived-missions/$m"
   mexists "$m" || die "retire: no active Mission $m; list archives with \`$SELF_CMD retire --list\`."
-  [ ! -e "$dest" ] && [ ! -e "$LCARS_DIR/missions-archived/$m" ] \
-    || die "retire: $m already exists in an archive; inspect it with \`$SELF_CMD retire --list\`. Nothing moved."
+  (
+  ap_lock
+  trap 'ap_unlock' EXIT
+  local references
+  references="$("$PY" "$SELF_DIR/mission-bindings.py" list "$APJSON" "$m" "$SELF_CMD")" \
+    || die "retire: cannot read Mission bindings; nothing moved."
+  [ -z "$references" ] || die "retire: $m is still referenced in autopilot.json. Nothing moved.
+Clear EVERY binding below, then retry retirement:
+$references"
   if mission_work_live "$m" || [ -d "$source/bug-filing.lock" ]; then
     die "retire: $m still has live work or a bug filing. Pause it and wait for that work to stop before retiring."
   fi
   command -v lcars_chunk_forget >/dev/null 2>&1 \
     || die "retire: chunk ownership library missing; nothing moved."
   mkdir -p "$LCARS_DIR/archived-missions" || die "retire: cannot create the archive."
-  "$PY" - "$source/retirement.json" "$reason" <<'PY'
-import datetime, json, sys
-with open(sys.argv[1], "x") as stream:
-    json.dump({"reason": sys.argv[2],
-               "retiredAt": datetime.datetime.now(datetime.timezone.utc).isoformat()},
-              stream, indent=2)
-    stream.write("\n")
+  dest="$("$PY" - "$LCARS_DIR" "$m" "$reason" <<'PY'
+import datetime, json, os, pathlib, sys
+root, mid, reason = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+source = root / "missions" / mid
+now = datetime.datetime.now(datetime.timezone.utc)
+base = root / "archived-missions" / mid
+timestamped = base.with_name(mid + "--" + now.strftime("%Y%m%dT%H%M%S.%fZ"))
+dest = timestamped if (os.path.lexists(base) or os.path.lexists(root / "missions-archived" / mid)) else base
+attempt = 1
+while True:
+    try:
+        dest.mkdir()
+        break
+    except FileExistsError:
+        dest = timestamped.with_name(timestamped.name + (f"-{attempt}" if attempt > 1 else ""))
+        attempt += 1
+try:
+    with open(source / "retirement.json", "x") as stream:
+        json.dump({"reason": reason, "retiredAt": now.isoformat(timespec="microseconds")},
+                  stream, indent=2)
+        stream.write("\n")
+    source.rename(dest)
+except OSError:
+    dest.rmdir()
+    raise
+print(dest)
 PY
-  [ "$?" -eq 0 ] || die "retire: cannot record the reason; nothing moved."
-  mv "$source" "$dest" || die "retire: could not archive $m; its directory and reason remain at $source."
+)" || die "retire: could not archive $m; see the error above. Existing archives were not changed."
   lcars_chunk_forget "$LCARS_DIR" "$m" \
     || die "retire: $m is archived at $dest, but its chunk claim could NOT be released. Inspect $LCARS_DIR/chunk-owners before proceeding."
   say "RETIRED: $m — $reason"
+  [ "$dest" = "$LCARS_DIR/archived-missions/$m" ] \
+    || say "  Archive id collision: existing records preserved; using a timestamped path."
   say "  Archived intact at $dest; its chunk ownership is released. No PR was merged or closed."
+  )
 }
 
 # ==========================================================================

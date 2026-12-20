@@ -155,7 +155,9 @@ if ! command -v lcars_mint_mission_id >/dev/null 2>&1; then
   lcars_mint_mission_id() {
     local mdir="$1" date="$2" fp="${3:-}" max=0 d n
     shopt -s nullglob
-    for d in "$mdir"/lcars-"$date"-*; do
+    for d in "$mdir"/lcars-"$date"-* \
+             "$mdir"/../archived-missions/lcars-"$date"-* \
+             "$mdir"/../missions-archived/lcars-"$date"-*; do
       n="${d##*/}"; n="${n#lcars-$date-}"; n="${n%%-*}"
       case "$n" in ''|*[!0-9]*) continue ;; esac
       n=$((10#$n)); [ "$n" -gt "$max" ] && max="$n"

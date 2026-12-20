@@ -30,6 +30,7 @@ def read_object(path):
 
 def snapshot(root):
     job = read_object(root / "autopilot.json")
+    broken = {}
     if "scope" in job:
         board = BOARD["records"](root, job)
         states = {}
@@ -37,15 +38,17 @@ def snapshot(root):
             if row["chunk"] is None or row["kind"] == "retired":
                 continue
             if row["kind"] == "broken":
-                raise ValueError(f"{mid}: {row['reason']}")
-            states[mid] = row["state"]
-        ids = set(states)
+                broken[mid] = row["reason"]
+            else:
+                states[mid] = row["state"]
+        ids = states.keys() | broken.keys()
     else:
         # Legacy observer records have no scope grant. This read-only fallback
         # preserves their measurements; it confers no work-order authority.
         ids = {row["id"] for row in job.get("missions", {}).values() if row.get("id")}
-        states = {path.parent.name: read_object(path)
-                  for path in (root / "missions").glob("*/state.json")}
+        resolved = {path.parent.name: BOARD["resolve"](root / "missions", path.parent.name)
+                    for path in (root / "missions").glob("*/state.json")}
+        states = {mid: row["state"] for mid, row in resolved.items() if row["kind"] == "live"}
         for mid, driver in job.get("drivers", {}).items():
             if mid == "-" or (mid not in states and driver.get("exitedAt") and not driver.get("pid")):
                 continue  # Historical findings are shown once by the startup survey.
@@ -60,9 +63,12 @@ def snapshot(root):
     for mid in sorted(ids):
         if mid not in states:
             row = BOARD["resolve"](root / "missions", mid)
-            if row["kind"] == "retired":
+            if mid not in broken and row["kind"] == "retired":
                 continue
-            raise ValueError(f"{mid}: {row['reason']}")
+            records[mid] = {"stage": "UNKNOWN",
+                            "gate": "BROKEN: " + broken.get(mid, row["reason"]),
+                            "tickets": {}, "commits": {}}
+            continue
         state = states[mid]
         mission = root / "missions" / mid
         gate = "none"

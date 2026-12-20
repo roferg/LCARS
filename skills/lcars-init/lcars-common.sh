@@ -2546,12 +2546,14 @@ lcars_clone_fingerprint() {
 #   The ONE minter. All three mint sites (lcars-file's two lanes and lcars-log)
 #   call this so the sequence scan cannot drift between them. An EMPTY
 #   fingerprint mints the pre-S196 shape — the degraded answer, never the
-#   default.
+#   default. Live, canonical-archive and legacy-archive sequences stay reserved.
 lcars_mint_mission_id() {
   local mdir="$1" date="$2" fp="${3:-}"
   local max=0 d n
   shopt -s nullglob
-  for d in "$mdir"/lcars-"$date"-*; do
+  for d in "$mdir"/lcars-"$date"-* \
+           "$mdir"/../archived-missions/lcars-"$date"-* \
+           "$mdir"/../missions-archived/lcars-"$date"-*; do
     n="${d##*/}"          # basename:            lcars-<date>-NNN[-<fp>]
     n="${n#lcars-$date-}" # strip the KNOWN prefix:     NNN[-<fp>]
     n="${n%%-*}"          # the sequence field alone:   NNN

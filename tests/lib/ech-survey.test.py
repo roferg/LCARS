@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 import pty
 import re
+import runpy
 import select
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -225,6 +227,146 @@ class Survey(unittest.TestCase):
         result = self.command("survey")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("current (m-child, verify)", self.section(result.stdout, "PLAN"))
+
+    def test_snapshot_measures_fifteen_retired_references_and_a_broken_scoped_archive(self):
+        for index in range(16):
+            mid = f"m-retired-{index:02}"
+            directory = self.mission(mid, "verify", retired=True)
+            self.job["scope"].append(mid)
+            self.job["missions"][mid] = {"id": mid}
+        broken = "m-retired-15"
+        (directory / "retirement.json").unlink()
+        self.save()
+        before = self.fingerprint()
+        observer = runpy.run_path(str(PRODUCT / "skills/lcars-eeh/watch-progress.py"))
+        measured = observer["snapshot"](self.lcars)
+        self.assertEqual(set(measured), {"m-mine", broken})
+        self.assertEqual(measured[broken]["stage"], "UNKNOWN")
+        self.assertIn("BROKEN", measured[broken]["gate"])
+        self.assertIn("archived with no retirement.json", measured[broken]["gate"])
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_broken_scoped_archive_is_reported_by_survey_beat_and_supervisor_status(self):
+        broken = self.mission("m-broken", "verify", retired=True)
+        (broken / "retirement.json").unlink()
+        self.job["scope"].append("broken")
+        self.job["missions"]["broken"] = {"id": "m-broken"}
+        self.save()
+        before = self.fingerprint()
+        survey = self.command("survey")
+        self.assertEqual(survey.returncode, 0, survey.stderr)
+        self.assertIn("m-broken", self.section(survey.stdout, "BROKEN"))
+        self.assertIn("no retirement.json", self.section(survey.stdout, "BROKEN"))
+        self.assertNotIn("m-broken", self.section(survey.stdout, "SETTLED (retired)"))
+        beat = subprocess.run(
+            ["python3", str(PRODUCT / "skills/lcars-eeh/progress-beat.py"),
+             "tick", str(self.lcars), "1800007201", ""],
+            env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=10)
+        self.assertEqual(beat.returncode, 0, beat.stderr)
+        self.assertIn("m-broken", beat.stdout)
+        self.assertIn("no retirement.json", beat.stdout)
+        status = self.command("supervise", "status")
+        self.assertEqual(status.returncode, 1, status.stdout + status.stderr)
+        self.assertIn("DOWN / NOT RESPONSIVE", status.stdout)
+        self.assertIn("BROKEN", status.stdout)
+        self.assertIn("m-broken", status.stdout)
+        self.assertIn("no retirement.json", status.stdout)
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_record_and_answered_can_repair_a_broken_scoped_reference_with_supervision_armed(self):
+        broken = self.mission("m-broken", "verify", retired=True)
+        (broken / "retirement.json").unlink()
+        self.job["scope"].append("broken")
+        self.job["missions"]["broken"] = {"id": "m-broken"}
+        self.job["questions"]["q1"] = {
+            "id": "q1", "mission": "m-broken", "what": "Replace this broken binding",
+            "raisedAt": 1800000001,
+        }
+        self.save()
+        (self.lcars / "top-ech.json").write_text('{"at":1,"command":"stalled"}')
+        before = self.fingerprint()
+        for args in (("record", "repairNote", "Captain authorized rebinding"),
+                     ("answered", "q1", "Replace the broken binding"),
+                     ("next", "--all"), ("policy", "--table")):
+            with self.subTest(command=args[0]):
+                result = self.command(*args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads((self.lcars / "top-ech.json").read_text())["command"],
+                                 args[0])
+        for args in (("drive", "no-such-mission"),
+                     ("delegate", "close", "no-such-seat"),
+                     ("tier", "--invalid"),
+                     ("exec", "no-such-skill/no-script.sh"),
+                     ("land", "no-such-mission"),
+                     ("live-check", "no-such-mission", "--type", "cli")):
+            with self.subTest(command=args[0]):
+                result = self.command(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("could not record top-ECH activity", result.stderr)
+                self.assertEqual(json.loads((self.lcars / "top-ech.json").read_text())["command"],
+                                 args[0])
+        job = json.loads(self.ap.read_text())
+        self.assertEqual(job["repairNote"], "Captain authorized rebinding")
+        self.assertEqual(job["questions"]["q1"]["answer"], "Replace the broken binding")
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_broken_unscoped_reference_is_a_finding_without_granting_ownership(self):
+        broken = self.mission("m-old-broken", "verify", retired=True)
+        (broken / "retirement.json").unlink()
+        self.job["missions"]["old-job"] = {"id": "m-old-broken"}
+        self.save()
+        observer = runpy.run_path(str(PRODUCT / "skills/lcars-eeh/watch-progress.py"))
+        self.assertEqual(set(observer["snapshot"](self.lcars)), {"m-mine"})
+        beat = subprocess.run(
+            ["python3", str(PRODUCT / "skills/lcars-eeh/progress-beat.py"),
+             "tick", str(self.lcars), "1800007201", ""],
+            env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=10)
+        self.assertEqual(beat.returncode, 0, beat.stderr)
+        for text in (beat.stdout, self.command("supervise", "status").stdout):
+            with self.subTest(output=text):
+                self.assertIn("BROKEN", text)
+                self.assertIn("m-old-broken", text)
+                self.assertIn("no retirement.json", text)
+        self.assertIn("no authority", beat.stdout)
+
+    def test_retirement_recovery_keeps_record_next_land_policy_and_supervision_working(self):
+        self.mission("m-old", "research")
+        self.job["scope"].append("old")
+        self.job["missions"]["old"] = {"id": "m-old"}
+        self.job["drivers"]["m-old"] = {"exitedAt": 1}
+        self.job["delegates"] = {"d1": {"mission": "m-old", "status": "done"}}
+        self.job["liveChecks"] = {"m-old": {"verdict": "pass"}}
+        self.job["workOrder"]["merge_policy"] = "wait"
+        self.save()
+        (self.lcars / "top-ech.json").write_text('{"at":1,"command":"stalled"}')
+        refused = self.command("retire", "m-old", "--reason", "Work is settled")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        commands = [shlex.split(line.strip())[1:] for line in refused.stderr.splitlines()
+                    if line.strip().startswith("lcars-ech record ")]
+        self.assertEqual(len(commands), 4, refused.stdout + refused.stderr)
+        for args in commands:
+            result = self.command(*args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        retired = self.command("retire", "m-old", "--reason", "Work is settled")
+        self.assertEqual(retired.returncode, 0, retired.stdout + retired.stderr)
+        archived = {key: value for key, value in self.fingerprint().items()
+                    if key.startswith("archived-missions/")}
+        for args, code, message in (
+            (("record", "repairNote", "Bindings cleared"), 0, "recorded repairNote"),
+            (("next", "--all"), 0, "NEXT"),
+            (("land", "m-mine"), 10, "STOP: no merge attempted"),
+            (("policy", "--table"), 0, "merge"),
+            (("supervise", "--self-check"), 0, "foreground self-check passed"),
+            (("supervise", "status"), 1, "DOWN / NOT RESPONSIVE"),
+        ):
+            with self.subTest(command=args):
+                result = self.command(*args)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout + result.stderr)
+        self.assertEqual({key: value for key, value in self.fingerprint().items()
+                          if key.startswith("archived-missions/")}, archived)
 
     def test_next_offers_exactly_the_survey_owned_set_under_retired_scoped_parents(self):
         shutil.rmtree(self.missions / "m-mine")

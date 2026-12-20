@@ -20,7 +20,8 @@ import uuid
 
 
 HERE = Path(__file__).resolve().parent
-snapshot = runpy.run_path(str(HERE / "watch-progress.py"))["snapshot"]
+WATCH = runpy.run_path(str(HERE / "watch-progress.py"))
+snapshot = WATCH["snapshot"]
 authority = runpy.run_path(str(HERE / "work-order.py"))
 driver_pid = runpy.run_path(str(HERE.parent / "lcars-run/mission-health.py"))["driver_pid"]
 
@@ -430,6 +431,15 @@ def manage(root, args):
         responsive = live and time.time() - fresh <= 2 * owner["interval"] + 5
         print(f"supervise: {'UP NOW' if responsive else 'DOWN / NOT RESPONSIVE'} "
               f"(recorded pid {owner.get('pid', 'none')})")
+        job = read(root / "autopilot.json")
+        if "scope" in job:
+            broken = {mid: row["reason"] for mid, row in WATCH["BOARD"]["records"](root, job).items()
+                      if row["kind"] == "broken"}
+        else:
+            broken = {mid: row["gate"].removeprefix("BROKEN: ")
+                      for mid, row in snapshot(root).items() if row["gate"].startswith("BROKEN:")}
+        for mid, reason in broken.items():
+            print(WATCH["display"](f"  {mid}: BROKEN: {reason}"))
         return 0 if responsive else 1
     elif args.action == "stop":
         if live:

@@ -424,8 +424,9 @@ class Supervisor(unittest.TestCase):
         stopped = self.ech("supervise", "stop")
         self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
         status = self.ech("supervise", "status")
-        self.assertEqual(status.stdout,
-                         f"supervise: DOWN / NOT RESPONSIVE (recorded pid {pid})\n")
+        self.assertEqual(status.stdout.splitlines()[0],
+                         f"supervise: DOWN / NOT RESPONSIVE (recorded pid {pid})")
+        self.assertIn("m-416: BROKEN: unreadable or incomplete state.json", status.stdout)
         self.assertEqual(status.stderr, "")
         self.assertNotEqual(status.returncode, 0)
 
@@ -490,13 +491,39 @@ class Supervisor(unittest.TestCase):
     def test_lcars_observation_bug_escalates_once_without_patching_it(self):
         self.start(quiet="10", progress="10")
         time.sleep(0.2)
-        (self.mission / "state.json").write_text('{"stage":')
+        result = self.mission / "tickets/t-1/result.json"
+        result.parent.mkdir(parents=True)
+        result.write_text('{"passed":')
         time.sleep(1)
-        self.assertEqual((self.mission / "state.json").read_text(), '{"stage":')
+        self.assertEqual(result.read_text(), '{"passed":')
         escalations = [row for row in self.records() if row["what"] == "ech-escalation"]
         self.assertEqual(len(escalations), 1)
         self.assertIn("LCARS observation bug", escalations[0]["why"])
         self.assertEqual(len(self.notifications.read_text().splitlines()), 1)
+
+    def test_broken_scoped_reference_is_visible_without_stopping_supervision(self):
+        process = self.start(quiet="10", progress="10")
+        time.sleep(0.3)
+        archive = self.root / "archived-missions/m-416"
+        archive.parent.mkdir()
+        self.mission.rename(archive)
+        (archive / "retirement.json").write_text('{"reason":"Fixture retirement"}')
+        (archive / "retirement.json").unlink()
+        before = (archive / "state.json").read_bytes()
+        time.sleep(0.3)
+        status = self.ech("supervise", "status")
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn("UP NOW", status.stdout)
+        self.assertIn("m-416: BROKEN: archived with no retirement.json", status.stdout)
+        journal = self.root / "ech-supervisor.json"
+        checked = json.loads(journal.read_text())["checkedAt"]
+        result = self.ech("record", "repairNote", "Rebind this Mission")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        time.sleep(0.2)
+        self.assertGreater(json.loads(journal.read_text())["checkedAt"], checked)
+        self.assertIsNone(process.poll())
+        self.assertFalse(any(row["what"] == "ech-recovery" for row in self.records()))
+        self.assertEqual((archive / "state.json").read_bytes(), before)
 
     def test_delegate_cannot_reach_the_new_recovery_path(self):
         self.seat()

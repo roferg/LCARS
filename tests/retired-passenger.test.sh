@@ -89,7 +89,8 @@ check "resolve-logs now knows about the archive" \
   "grep -q 'archived-missions' '$RL'"
 check "ridealong_ready still demands stage verify for a LIVE passenger" \
   "grep -q 'not verified: stage' '$RL'"
-check "it still demands a live fix owner" "grep -q 'no live fix owner' '$RL'"
+check "it still demands the fix commit on the parent branch" \
+  "grep -q 'fix commit is not reachable on the parent branch' '$RL'"
 check "resolve-logs.sh still parses" "bash -n '$RL'"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

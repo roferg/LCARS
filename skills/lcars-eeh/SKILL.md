@@ -45,6 +45,18 @@ its seat's other work. Stop live work first. `lcars-ech retire --list` enumerate
 that location **and** legacy `.git/lcars/missions-archived/` records. It does not
 delete branches, close issues/PRs, merge, or decide how to re-file the work.
 
+Before moving anything, retirement refuses with **every** matching
+`autopilot.json` binding and its exact
+`lcars-ech record --clear-reference <key> <expected-mission-id>` command.
+This covers milestone ids, keyed drivers/units/live checks/validations,
+delegates' mission and unit fields, questions and pending. Clearing checks the
+expected id, preserves the rest of the job and never edits a grant or seat
+status. Close a delegate with `delegate close <id>` before clearing its bindings.
+Retry retirement after clearing the whole list; no archive restoration or job
+reset is needed. An occupied archive path is preserved: retirement announces a
+new timestamped path instead, with its own exclusively created `retirement.json`.
+Filing reserves sequence numbers from both live Missions and archives.
+
 `lcars-ech landing` names unreadable or incomplete Mission state as
 `stage=UNKNOWN` without hiding healthy queue entries. Only this job's waiting
 or UNKNOWN Missions cause exit 2; foreign stranded work is reported without
@@ -65,6 +77,10 @@ seventh question presents that assessment and asks for one yes. Record it with
 `answered <id> yes`; the existing question ledger remembers the decision, so
 later preflights do not ask again. No terminal means STOP, not assumed consent.
 Other jobs' Missions are never adopted or modified.
+BROKEN references remain findings in the survey, progress beat and
+`supervise status`; they never crash progress measurement or prevent `record`
+and `answered` from repairing the job. A recorded retirement remains settled,
+while an archive without `retirement.json` remains BROKEN.
 
 ### Explicit migration of pre-ceiling-policy bindings
 

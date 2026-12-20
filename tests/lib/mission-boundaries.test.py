@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import sys
@@ -261,6 +262,184 @@ class Boundaries(unittest.TestCase):
         listed_ids = {line.split()[0] for line in listed.stdout.splitlines()}
         self.assertEqual(listed_ids, {"stuck", "legacy", "old"})
         self.assertIn("Worker cannot make progress", listed.stdout)
+
+    def retirement_job(self):
+        return {
+            "scope": ["C01"], "missions": {"C01": {"id": "stuck"}},
+            "drivers": {"stuck": {"exitedAt": 1}},
+            "delegates": {"d1": {"mission": "stuck", "unit": "stuck", "status": "done"}},
+            "units": {"stuck": {"tier": "heavy"}},
+            "liveChecks": {"stuck": {"verdict": "pass"}},
+            "validations": {"stuck": {"passed": True}},
+            "questions": {"q7": {"id": "q7", "mission": "stuck", "answeredAt": 1}},
+            "pending": {"mission": "stuck"},
+            "captainAnswer": "Keep this job and all its evidence",
+        }
+
+    def test_retire_refuses_with_every_binding_and_moves_nothing(self):
+        mission = self.mission("stuck", stage="research")
+        job = self.retirement_job()
+        ap = self.lcars / "autopilot.json"
+        ap.write_text(json.dumps(job, indent=2) + "\n")
+        before = {str(p): p.read_bytes() for p in self.lcars.rglob("*") if p.is_file()}
+        result = self.run_script("lcars-eeh/ech.sh", "retire", "stuck",
+                                 "--reason", "Superseded by proven work")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Nothing moved", result.stdout)
+        for key in ("missions.C01.id", "drivers.stuck", "delegates.d1.mission",
+                    "delegates.d1.unit", "units.stuck", "liveChecks.stuck",
+                    "validations.stuck", "questions.q7.mission", "pending.mission"):
+            with self.subTest(key=key):
+                self.assertIn(f"lcars-ech record --clear-reference {key} stuck", result.stdout)
+        self.assertEqual(before, {str(p): p.read_bytes()
+                                  for p in self.lcars.rglob("*") if p.is_file()})
+        self.assertTrue(mission.is_dir())
+        self.assertFalse((mission / "retirement.json").exists())
+        self.assertFalse((self.lcars / "archived-missions/stuck").exists())
+
+    def test_retire_clearing_commands_work_without_resetting_job_or_erasing_questions(self):
+        self.mission("stuck", stage="research")
+        ap = self.lcars / "autopilot.json"
+        job = self.retirement_job()
+        ap.write_text(json.dumps(job, indent=2) + "\n")
+        refused = self.run_script("lcars-eeh/ech.sh", "retire", "stuck",
+                                  "--reason", "Superseded by proven work")
+        commands = [shlex.split(line.strip())[1:] for line in refused.stdout.splitlines()
+                    if line.strip().startswith("lcars-ech record ")]
+        self.assertEqual(len(commands), 9, refused.stdout)
+        for command in commands:
+            result = self.run_script("lcars-eeh/ech.sh", *command)
+            self.assertEqual(result.returncode, 0, result.stdout)
+        cleared = json.loads(ap.read_text())
+        self.assertEqual(cleared["captainAnswer"], job["captainAnswer"])
+        self.assertEqual(cleared["scope"], ["C01"])
+        self.assertEqual(cleared["delegates"]["d1"], {"status": "done"})
+        self.assertEqual(cleared["questions"]["q7"], {"id": "q7", "answeredAt": 1})
+        self.assertEqual(cleared["missions"]["C01"], {})
+        for field in ("drivers", "units", "liveChecks", "validations", "pending"):
+            self.assertEqual(cleared[field], {})
+        retired = self.run_script("lcars-eeh/ech.sh", "retire", "stuck",
+                                  "--reason", "Superseded by proven work")
+        self.assertEqual(retired.returncode, 0, retired.stdout)
+        self.assertIn("RETIRED: stuck", retired.stdout)
+
+    def test_reference_clearing_cannot_edit_open_seats_grants_or_a_rebound_key(self):
+        self.mission("stuck", stage="research")
+        job = self.retirement_job()
+        job["delegates"]["d1"]["status"] = "minted"
+        job["workOrder"] = {"id": "stuck", "merge_policy": "wait"}
+        ap = self.lcars / "autopilot.json"
+        ap.write_text(json.dumps(job, indent=2) + "\n")
+        seat = self.lcars / "delegates/d1"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("Open seat; do not sever its binding.\n")
+        (seat / "OPEN").touch()
+        for key, expected, message in (
+            ("delegates.d1.mission", "stuck", "delegate close d1"),
+            ("delegates.d1.status", "stuck", "does not reference"),
+            ("workOrder.id", "stuck", "does not reference"),
+            ("missions.C01.id", "another-mission", "does not reference"),
+        ):
+            with self.subTest(key=key):
+                before = ap.read_bytes()
+                result = self.run_script("lcars-eeh/ech.sh", "record",
+                                         "--clear-reference", key, expected)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(message, result.stdout)
+                self.assertEqual(ap.read_bytes(), before)
+                self.assertTrue((seat / "OPEN").is_file())
+
+    def test_clearing_question_and_pending_does_not_readopt_the_broken_reference(self):
+        self.mission("stuck", stage="research")
+        job = self.retirement_job()
+        question = {"id": "q7", "mission": "stuck", "what": "Replace this binding", "raisedAt": 1}
+        job["questions"] = {"q7": question}
+        job["pending"] = dict(question)
+        ap = self.lcars / "autopilot.json"
+        ap.write_text(json.dumps(job, indent=2) + "\n")
+        refused = self.run_script("lcars-eeh/ech.sh", "retire", "stuck",
+                                  "--reason", "Superseded by proven work")
+        commands = [shlex.split(line.strip())[1:] for line in refused.stdout.splitlines()
+                    if line.strip().startswith("lcars-ech record ")]
+        self.assertEqual(len(commands), 9, refused.stdout)
+        for command in commands:
+            result = self.run_script("lcars-eeh/ech.sh", *command)
+            self.assertEqual(result.returncode, 0, result.stdout)
+        cleared_question = {key: value for key, value in question.items() if key != "mission"}
+        cleared = json.loads(ap.read_text())
+        self.assertEqual(cleared["questions"], {"q7": cleared_question})
+        self.assertEqual(cleared["pending"], cleared_question)
+        retired = self.run_script("lcars-eeh/ech.sh", "retire", "stuck",
+                                  "--reason", "Superseded by proven work")
+        self.assertEqual(retired.returncode, 0, retired.stdout)
+
+    def test_retiring_the_highest_sequence_never_frees_its_id_for_filing(self):
+        highest = "lcars-20261220-001-abcd"
+        self.mission(highest, stage="align")
+        (self.lcars / "config.json").write_text(json.dumps({
+            "numberOne": {"enabled": False}, "cloneId": "abcd" * 8, "testCommand": "true",
+        }, indent=2) + "\n")
+        self.env["LCARS_DATE"] = "20261220"
+        result = self.run_script("lcars-eeh/ech.sh", "retire", highest,
+                                 "--reason", "First idea was superseded")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        archived = self.lcars / "archived-missions" / highest
+        before = {p.name: p.read_bytes() for p in archived.iterdir() if p.is_file()}
+        filed = self.run_script("lcars-file/file.sh", "--park", "A different idea")
+        self.assertEqual(filed.returncode, 0, filed.stdout)
+        live = [path.name for path in self.missions.iterdir() if path.is_dir()]
+        self.assertEqual(live, ["lcars-20261220-002-abcd"], filed.stdout)
+        retired = self.run_script("lcars-eeh/ech.sh", "retire", live[0],
+                                  "--reason", "Second idea also superseded")
+        self.assertEqual(retired.returncode, 0, retired.stdout)
+        self.assertEqual(before, {p.name: p.read_bytes()
+                                  for p in archived.iterdir() if p.is_file()})
+        self.assertTrue((self.lcars / "archived-missions" / live[0] / "retirement.json").is_file())
+
+    def test_colliding_retirements_use_timestamped_paths_without_changing_either_record(self):
+        for archive_name in ("archived-missions", "missions-archived"):
+            with self.subTest(archive=archive_name):
+                mid = "same-" + archive_name
+                old = self.lcars / archive_name / mid
+                old.mkdir(parents=True)
+                (old / "state.json").write_text('{"id":"' + mid + '","title":"First Mission"}\n')
+                (old / "retirement.json").write_text(
+                    '{"reason":"First retirement","retiredAt":"2026-12-19T00:00:00Z"}\n')
+                (old / "evidence.bin").write_bytes(b"first evidence\x00\xff")
+                before = {p.name: p.read_bytes() for p in old.iterdir()}
+                live = self.mission(mid, stage="research", title="A different Mission")
+                live_before = (live / "state.json").read_bytes()
+                result = self.run_script("lcars-eeh/ech.sh", "retire", mid,
+                                         "--reason", "Second retirement")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("timestamped", result.stdout)
+                self.assertFalse(live.exists())
+                candidates = list((self.lcars / "archived-missions").glob(mid + "--*"))
+                self.assertEqual(len(candidates), 1, result.stdout)
+                new = candidates[0]
+                self.assertIn(str(new), result.stdout)
+                marker = json.loads((new / "retirement.json").read_text())
+                self.assertEqual(marker["reason"], "Second retirement")
+                stamp = marker["retiredAt"].translate(str.maketrans("", "", "-:")).replace("+0000", "Z")
+                self.assertEqual(new.name, mid + "--" + stamp)
+                self.assertEqual((new / "state.json").read_bytes(), live_before)
+                self.assertEqual(before, {p.name: p.read_bytes() for p in old.iterdir()})
+                listed = self.run_script("lcars-eeh/ech.sh", "retire", "--list")
+                self.assertEqual(listed.returncode, 0, listed.stdout)
+                self.assertIn("First retirement", listed.stdout)
+                self.assertIn("Second retirement", listed.stdout)
+
+    def test_retirement_record_is_exclusive_and_never_rewritten(self):
+        mission = self.mission("exclusive", stage="research")
+        (mission / "retirement.json").write_text(
+            '{"reason":"Keep this original record","retiredAt":"2026-12-19T00:00:00Z"}\n')
+        before = {p.name: p.read_bytes() for p in mission.iterdir()}
+        result = self.run_script("lcars-eeh/ech.sh", "retire", "exclusive",
+                                 "--reason", "Must not overwrite the record")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("FileExistsError", result.stdout)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in mission.iterdir()})
+        self.assertEqual(list((self.lcars / "archived-missions").iterdir()), [])
 
 
 if __name__ == "__main__":

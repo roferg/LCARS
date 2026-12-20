@@ -918,6 +918,10 @@ it is closed at source: `record` refuses `delegates.*`** and names
 refusal text used to recommend `record` for exactly this kind of edit, which is
 how the door was reachable without anybody hand-editing JSON.
 
+The retirement cleanup form, `record --clear-reference <key> <expected-id>`,
+can only remove a matching `mission` or `unit` binding from an already closed
+seat. It cannot change `status`, the `OPEN` marker, or a permission grant.
+
 **Ownership is recorded, released, and checked.** It is written to
 `.git/lcars/chunk-owners` (`<mission-id>` TAB `<delegate-id>`, append-only,
 latest line wins) by `file-bug` when a sub-ECH files a bug inside its chunk and

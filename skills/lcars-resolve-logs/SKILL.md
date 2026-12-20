@@ -48,9 +48,11 @@ Both Missions record the decision and reason in their event ledgers, which the
 unchanged standup collector already reads.
 
 `attach` is the filing hook; `refresh` updates only declared passengers; `check`
-is read-only and refuses until every unfinished passenger has a live canonical
-chunk owner, its own scheduled ticket proofs passing, and any recorded fix
-commits present on the parent branch. None invokes an engine. A parent without
+is read-only and refuses until every unfinished passenger has its own scheduled
+ticket proofs passing and any recorded fix commits present on the parent
+branch. A closed seat does not strand a verified fix: `complete` folds it on
+the same proof and commit checks. A recorded owner is provenance, not proof.
+None invokes an engine. A parent without
 a recorded PR can carry passengers before Verify without inventing an early
 human gate; the record explicitly says its PR is not recorded yet.
 

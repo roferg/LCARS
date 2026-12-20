@@ -39,7 +39,8 @@ def snapshot(root, run, live):
              if row["chunk"] is not None and row["kind"] == "live"}
     broken = {mid: row["reason"] for mid, row in board.items()
               if row["chunk"] is not None and row["kind"] == "broken"}
-    foreign = {mid: row["state"].get("title") or mid for mid, row in board.items()
+    foreign = {mid: ("BROKEN: " + row["reason"] if row["kind"] == "broken"
+                     else row["state"].get("title") or mid) for mid, row in board.items()
                if row["chunk"] is None and (row["kind"] == "broken"
                   or row["kind"] == "live" and (row["state"].get("stage") == "verify"
                                               or row["state"].get("awaitingHuman")))}
@@ -156,9 +157,10 @@ def compose(run, current, previous, now, next_at, previous_at=None):
                for key, q in current["questions"].items() if not q.get("answeredAt")]
     waiting.extend(f"{name(mid)}: captain gate" for mid, state in states.items()
                    if state.get("awaitingHuman"))
-    waiting.extend(f"{mid}: unreadable Mission record: {reason}" for mid, reason in broken.items())
+    waiting.extend(f"{mid}: BROKEN Mission record: {reason}" for mid, reason in broken.items())
     own_waiting = len(waiting)
     foreign = current.get("foreignStranded") or {}
+    broken_count = len(broken) + sum(title.startswith("BROKEN:") for title in foreign.values())
     waiting.extend(f"{title} ({mid}): stranded, not this job; no authority"
                    for mid, title in foreign.items())
     finished_text = "; ".join(finished) if finished else "nothing recorded"
@@ -188,7 +190,8 @@ def compose(run, current, previous, now, next_at, previous_at=None):
                           + ("gate or captain question" if own_waiting == 1
                              else "gates and captain questions") + " (summarised)"
                           if own_waiting else "nothing")
-        + (f"; {len(foreign)} foreign stranded (not this job; no authority)" if foreign else "") + ".",
+        + (f"; {len(foreign)} foreign stranded (not this job; no authority)" if foreign else "")
+        + (f"; {broken_count} BROKEN Mission records" if broken_count else "") + ".",
         f"NEXT BEAT: {next_beat_time(now, next_at)}.",
     ))
     return bounded(body, "", "", len(states) + len(broken) + len(foreign), summary=summary)

@@ -454,16 +454,15 @@ ridealong_ready() { # bug-id
     echo "not verified: stage $(json_str "$s" stage)"; return 1;
   }
   . "$SKILL_DIR/../lcars-eeh/chunk-owners.sh" || return 1
-  owner="$(lcars_chunk_owner "$LCARS_DIR" "$bid")"
-  [ -n "$owner" ] || { echo "not verified: no live fix owner"; return 1; }
+  owner="$(lcars_chunk_claim "$LCARS_DIR" "$bid")"
   python3 "$SKILL_DIR/ridealong.py" proof "$MISSIONS_DIR/$bid" 2>&1 || return 1
   branch="$(json_str "$PARENT_STATE" branch)"
   if child_recorded_a_commit "$bid"; then
     "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
       && child_fix_on_branch "$bid" "$branch" \
-      || { echo "not verified: fix is not on the parent branch"; return 1; }
+      || { echo "not verified: fix commit is not reachable on the parent branch $branch"; return 1; }
   fi
-  echo "GREEN - own fix proof passed; owner $owner"
+  echo "GREEN - own fix proof passed${owner:+; owner $owner (provenance)}"
 }
 
 # fold_one_child — the per-bug fold-to-Done step, shared by the bulk and the
