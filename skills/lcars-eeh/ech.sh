@@ -69,6 +69,8 @@
 #   LCARS_GIT_BIN         git                          (default git)
 #   LCARS_PYTHON_BIN      python3                      (default python3)
 #   LCARS_CRONTAB_BIN     crontab                      (default crontab)
+#   LCARS_LAUNCHCTL_BIN   launchctl                    (default launchctl)
+#   LCARS_LAUNCHAGENTS_DIR                             (default ~/Library/LaunchAgents)
 #   LCARS_RUN_SCRIPT LCARS_APPROVE_SCRIPT LCARS_XO_SCRIPT LCARS_RESPOND_SCRIPT
 #   LCARS_LOG_SCRIPT LCARS_FILE_SCRIPT LCARS_RESOLVE_LOGS_SCRIPT
 #   LCARS_ESTABLISH_VISION_BIN                         (sibling skills)
@@ -128,6 +130,8 @@ GIT_BIN="${LCARS_GIT_BIN:-git}"
 GH_BIN="${LCARS_GH_BIN:-gh}"
 PY="${LCARS_PYTHON_BIN:-python3}"
 CRONTAB_BIN="${LCARS_CRONTAB_BIN:-crontab}"
+LAUNCHCTL_BIN="${LCARS_LAUNCHCTL_BIN:-launchctl}"
+export LCARS_LAUNCHCTL_BIN="$LAUNCHCTL_BIN"
 # Only this invocation's gate may hand a resolution to a sibling target.
 unset LCARS_MISSION_RESOLUTION
 
@@ -1878,7 +1882,7 @@ PF_SETTLED_ID=""
 # none), so `pf_bounded` below is the bound.
 PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 
-# THE BOUND ON THE CRONTAB WRITE (S305). A seat reported this verbatim through
+# THE BOUND ON EVERY CRONTAB READ AND WRITE. A seat reported this verbatim through
 # the sanctioned feedback channel: "heartbeat install produced no output and
 # remained running until terminated; heartbeat status confirms not installed."
 # Two more seats hit it in an earlier session.
@@ -1893,7 +1897,7 @@ PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 # in /var/at/tabs, which needs Full Disk Access for the writing process, and the
 # permission request blocks with nobody there to answer it.
 #
-# So the write is BOUNDED and SAYS SO. It must either work or come back with
+# Both reads and writes are BOUNDED and SAY SO. They must work or come back with
 # something actionable: unattended, a verb that never returns is the whole night.
 CRONTAB_TIMEOUT="${LCARS_ECH_CRONTAB_TIMEOUT:-10}"
 
@@ -3901,8 +3905,6 @@ PYORDER
     return $?
   fi
 
-  [ -n "$(hb_current | hb_filter ours)" ] \
-    || die "init: no heartbeat clock is installed for this repo; run \`$SELF_CMD heartbeat install\`, then retry init."
   local reporting
   reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG")" || return $?
 
@@ -3912,8 +3914,15 @@ PYORDER
   (Refusing by default because overwriting it would discard the captain's recorded answers.)" 1
   fi
 
-  local HB_SETTINGS="$reporting"
-  cmd_heartbeat install || return $?
+  local HB_SETTINGS="$reporting" HB_DEFER_FALLBACK=1
+  # A failed reset must not start a watcher that edits the old run's record.
+  # Before a fresh record exists, watch start cannot monitor it at all.
+  (cmd_heartbeat install) || {
+    local clock_rc=$?
+    say "init: heartbeat clock unavailable; $APJSON was NOT overwritten."
+    say "  No run was opened. Run \`$SELF_CMD heartbeat install\`, then retry init."
+    return "$clock_rc"
+  }
 
   # D14: A DESTRUCTIVE RESET SAYS WHAT IT DISCARDED.
   #
@@ -6240,16 +6249,19 @@ cmd_ledger() {
 }
 
 # ==========================================================================
-# heartbeat — ONE crontab line
+# heartbeat — one per-repo clock, LaunchAgent on macOS, crontab elsewhere
 # ==========================================================================
-# WHY crontab AND NOT A HARNESS TOOL. The weekend's heartbeat was a Claude Code
-# cron tool, and the design notes still say so. LCARS ships to people who are
-# not inside Claude Code — a harness-only tool cannot be the ECH's
-# heartbeat, because on their machine it does not exist. `crontab` is on every
-# POSIX box, it survives the session dying, and the captain can read and delete
-# the line himself. The mode owns exactly ONE line, tagged so `remove` can find
-# it without touching anything else in his crontab.
+# WHY OS CLOCKS AND NOT A HARNESS TOOL. LCARS ships to people who are not inside
+# Claude Code: a harness-only timer cannot be the ECH's heartbeat because on
+# their machine it does not exist. Both OS backends survive the session dying.
+# macOS prefers a per-user LaunchAgent: no privileged grant, no Full Disk
+# Access, and no TCC prompt. crontab remains the portable fallback off macOS
+# (and when launchd refuses), readable and removable by the captain himself.
+# Each backend owns only this repo's agent or tagged line; remove must leave
+# every other agent and every untagged crontab byte untouched.
 HB_MARK="# LCARS-ECH"
+hb_launch() { "$PY" "$SELF_DIR/heartbeat-clock.py" "$1" "$CWD" "${@:2}"; }
+hb_has_launch() { [ -f "$(hb_launch path)" ]; }
 hb_line() {
   local minutes
   minutes="$("$PY" "$SELF_DIR/standup-clock.py" minutes "$APJSON" "${HB_SETTINGS:-}")" \
@@ -6257,7 +6269,24 @@ hb_line() {
   printf '%s * * * * cd %s && bash %s stalled >> %s/heartbeat.log 2>&1 %s %s\n' \
     "$minutes" "$CWD" "$SELF" "$APDIR" "$HB_MARK" "$CWD"
 }
-hb_current() { "$CRONTAB_BIN" -l 2>/dev/null; }
+hb_current() {
+  local out rc
+  out="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-cron-read.XXXXXX")" || return 1
+  PF_BOUNDED_OUT="$out" pf_bounded "$CRONTAB_TIMEOUT" \
+    bash -c 'exec "$1" -l 2>/dev/null' bash "$CRONTAB_BIN"
+  rc=$?
+  if [ "$rc" = 124 ]; then
+    say "heartbeat: crontab read timed out after ${CRONTAB_TIMEOUT}s (\`$CRONTAB_BIN -l\`); the read was killed." >&2
+  elif [ "$rc" = 0 ]; then
+    cat "$out"
+  elif [ "$rc" != 1 ]; then
+    say "heartbeat: crontab read failed (exit $rc): \`$CRONTAB_BIN -l\`." >&2
+  fi
+  rm -f "$out"
+  # crontab -l returns 1 when no table is installed.
+  [ "$rc" = 1 ] && return 0
+  return "$rc"
+}
 # The repo identity is the WHOLE marker suffix, not a path prefix.
 hb_filter() {
   "$PY" -c '
@@ -6334,17 +6363,35 @@ cmd_heartbeat() {
   case "$sub" in
     install)
       # The clock must exist BEFORE init can open a run.
-      if [ -f "$APJSON" ]; then require_state; fi
-      mkdir -p "$APDIR"
-      local desired
+      local desired installed
       desired="$(hb_line)" || die "heartbeat: cannot determine the recorded cadence; no table written."
-      if [ "$(hb_current | hb_filter ours)" = "$desired" ]; then
-        say "heartbeat: already installed (unchanged)."
-        return 0
+      if hb_has_launch; then
+        hb_launch check launchagent "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        return $?
+      fi
+      mkdir -p "$APDIR"
+      if [ "$(uname -s)" = Darwin ]; then
+        if hb_launch install "$SELF" "$APDIR" "$APJSON" "${HB_SETTINGS:-}"; then
+          return 0
+        fi
+        if hb_has_launch; then
+          say "heartbeat: LaunchAgent setup is incomplete at $(hb_launch path)."
+          say "  Refusing to install a duplicate crontab clock; inspect \`$SELF_CMD heartbeat status\`."
+          return 11
+        fi
+        say "heartbeat: trying crontab fallback."
+      fi
+      installed="$(hb_current | hb_filter ours)" || return 11
+      if [ -n "$installed" ]; then
+        printf '%s\n' "$installed" | hb_launch check crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        return $?
       fi
       local tbl wrc
       tbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      hb_without_ours >"$tbl"
+      if ! hb_without_ours >"$tbl"; then
+        rm -f "$tbl"
+        return 11
+      fi
       printf '%s\n' "$desired" >>"$tbl"
       hb_write install "$tbl"; wrc=$?
       rm -f "$tbl"
@@ -6353,18 +6400,39 @@ cmd_heartbeat() {
           say "heartbeat: crontab refused the new table (exit $wrc)."
           say "  init refuses to open a run until \`$SELF_CMD heartbeat install\` succeeds."
         fi
-        cmd_watch start || die "heartbeat: timerless fallback could not start" 11
+        if [ "${HB_DEFER_FALLBACK:-0}" = 1 ] || [ ! -f "$APJSON" ]; then
+          say "heartbeat: timerless fallback deferred until init writes $APJSON."
+          say "  No guard was started; a timerless guard cannot replace the required clock."
+          return 11
+        fi
+        if ! cmd_watch start; then
+          say "heartbeat: timerless fallback did not hold — watch start failed."
+          return 11
+        fi
+        local watch_pid
+        watch_pid="$(ap_j watch.pid)"
+        if ! watch_pid_live "$watch_pid"; then
+          say "heartbeat: timerless fallback did not hold — recorded pid ${watch_pid:-none} is not a live guard."
+          return 11
+        fi
         say "FALLBACK: timerless watcher active; inspect \`$SELF_CMD watch status\`."
         # 11 is this driver's "a mechanical pre-check refused" code: NOT 10,
         # which is reserved for a question recorded for the captain, and not 0,
         # which would claim an install that did not happen.
         exit 11
       fi
+      printf '%s\n' "$desired" | hb_launch record crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}" \
+        || die "heartbeat: clock installed, but could not record its cadence."
       say "heartbeat installed (one crontab line, recorded reporting cadence):"
       printf '  %s\n' "$desired"
       say "  it calls \`$SELF_CMD stalled\` to check stalls and render/publish due standups."
       ;;
     remove)
+      if hb_has_launch; then
+        hb_launch remove || return 11
+        rm -f "$APDIR/heartbeat-clock.json"
+        return 0
+      fi
       # WRITING AN EMPTY TABLE IS A SUCCESS. `{ [ -n "$rest" ] && printf …; }`
       # made the empty case exit 1 — `[ -n "" ]` is false — and under
       # `set -o pipefail` that reddened the whole pipeline, so `remove` DIED
@@ -6376,24 +6444,36 @@ cmd_heartbeat() {
       # happen.
       local rtbl rwrc
       rtbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      hb_without_ours >"$rtbl"
+      if ! hb_without_ours >"$rtbl"; then
+        rm -f "$rtbl"
+        return 11
+      fi
       hb_write remove "$rtbl"; rwrc=$?
       rm -f "$rtbl"
       if [ "$rwrc" = 124 ]; then
         exit 11
       fi
       [ "$rwrc" = 0 ] || die "heartbeat: crontab refused the new table"
-      if [ -n "$(hb_current | hb_filter ours)" ]; then
+      local remaining
+      remaining="$(hb_current | hb_filter ours)" || return 11
+      if [ -n "$remaining" ]; then
         die "heartbeat: the line is still present after remove — refusing to claim it is gone."
       fi
+      rm -f "$APDIR/heartbeat-clock.json"
       say "heartbeat removed (the captain's other crontab entries are untouched)."
       ;;
     status)
-      if [ -n "$(hb_current | hb_filter ours)" ]; then
-        say "heartbeat: installed"
-        hb_current | hb_filter ours | sed 's/^/  /'
+      if hb_has_launch; then
+        hb_launch status
       else
-        say "heartbeat: not installed for $CWD"
+        local current
+        current="$(hb_current | hb_filter ours)" || return 11
+        if [ -n "$current" ]; then
+          say "heartbeat: installed"
+          printf '%s\n' "$current" | sed 's/^/  /'
+        else
+          say "heartbeat: not installed for $CWD"
+        fi
       fi
       ;;
     *) die "heartbeat: install | remove | status" ;;
@@ -9107,6 +9187,18 @@ cmd_delegate() {
   # nothing here rewrites a close, it adds a delegate beside it.
   local superseded; superseded="$(delegate_closed "$unit")"
 
+  local deleng delmodel tsteng tstmodel estamp delrec delsub costsaid
+  deleng="$(engine_for_role delegate)"
+  delmodel="$(engine_model_for_role delegate)"
+  delrec="$(ap_j engines.delegate.engine)"
+  [ -n "$delrec" ] || delrec="copilot"
+  delmodel="$("$PY" "$SELF_DIR/delegate-launch.py" model "$delrec" "$delmodel")" || return 11
+  if [ "$delrec" != "$deleng" ]; then
+    delmodel="$("$PY" "$SELF_DIR/delegate-launch.py" model "$deleng" "$delmodel")" || return 11
+  fi
+  delsub=0
+  [ "$delrec" = "$deleng" ] || delsub=1
+
   local tpl; tpl="$(brief_template)"
   [ -n "$tpl" ] || die "delegate: could not read the template fence in $BRIEF_TEMPLATE — the brief is minted from that reviewable file, not from a heredoc in this script. Repair the file before minting."
   # AT T2 THIS IS T1's CONTRACT **AND** T2's (D4) — T2 is defined as a superset.
@@ -10056,6 +10148,9 @@ PYALLOC
   (\`$SELF_CMD delegate $unit\`). Check this before you read § 1.
 $wbase"
   local brel="${bpath#"$CWD"/}"
+  local launch_line
+  launch_line="$("$PY" "$SELF_DIR/delegate-launch.py" "$deleng" "$delmodel" "$did" \
+    "$bpath" "$CWD" "$(cd "$SKILLS_DIR/.." && pwd -P)" "$LCARS_DIR")" || return 11
   mkdir -p "$ddir" || die "delegate: could not create $ddir"
   # D14, SECOND LINE OF DEFENCE. The allocator above is supposed to have skipped
   # every occupied id, so this cannot fire in normal use — which is exactly why
@@ -10144,9 +10239,6 @@ moves neither the Mission's stage nor its verdict."
   # captain's to set and the ECH's to pass on — never a delegate's to pick
   # mid-unit. The values come out of the role -> engine matrix, which is the
   # same function `engines` prints, so the screen and the brief cannot disagree.
-  local deleng delmodel tsteng tstmodel estamp delrec delsub costsaid
-  deleng="$(engine_for_role delegate)"
-  delmodel="$(engine_model_for_role delegate)"
   # S352 FIX ROUND 1 (D8) — A FREE→BILLED SUBSTITUTION IS A FACT, AND ITS
   # PRODUCER RECORDS IT. With `copilot` recorded and absent, the matrix resolves
   # the row to claude and SAYS SO on its own line — on the `engines` screen. The
@@ -10157,10 +10249,6 @@ moves neither the Mission's stage nor its verdict."
   # default (copilot for every role below the orchestrator); a resolved engine
   # that differs from it is a substitution THIS RUN made, not a decision anyone
   # took, and both the brief and the record now carry it.
-  delrec="$(ap_j engines.delegate.engine)"
-  [ -n "$delrec" ] || delrec="copilot"
-  delsub=0
-  [ "$delrec" = "$deleng" ] || delsub=1
   # THE SEAT ROW IS ROLE-BEARING TOO (S368): *"EVERY SEAT YOU OPEN TAKES THIS
   # SAME ROW. You will open seats of your own — a worker, a tester…"* is a grant,
   # and a validation pass opens none of them. The driver's paragraph is the
@@ -10768,8 +10856,7 @@ PY
   say "  missing, that is a defect in the brief, not in the delegate."
   say ""
   say "HAND IT OVER WITH THIS ONE COMMAND:"
-  say "  cat $bpath"
-  say "  # …then start the delegate's seat with that file as its ENTIRE brief."
+  say "  $launch_line"
   say ""
   say "RECORDED: delegates.$did in $APJSON (status minted)"
   say "WHEN IT HANDS BACK: its report is a REPORT, never a verdict. You still read Number"

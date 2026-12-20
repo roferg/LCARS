@@ -54,6 +54,12 @@ def cadence(run):
         "cadence", "2 hours"))
 
 
+def clock(run):
+    interval = math.gcd(60, cadence_seconds(cadence(run)) // 60)
+    return {"intervalSeconds": interval * 60,
+            "minutes": [minute for minute in range(60) if (minute - 17) % interval == 0]}
+
+
 def prepare(order, config):
     fields = order["fields"]
     value = fields.get("cadence", "2 hours")
@@ -197,9 +203,7 @@ if __name__ == "__main__":
             print(int(now()))
         elif command == "minutes":
             run = json.loads(args[0]) if args and args[0] else read(Path(root))
-            interval = math.gcd(60, cadence_seconds(cadence(run)) // 60)
-            print(",".join(str(minute) for minute in range(60)
-                           if (minute - 17) % interval == 0))
+            print(",".join(map(str, clock(run)["minutes"])))
         elif command == "unmet":
             message = unmet(Path(root))
             if message:
