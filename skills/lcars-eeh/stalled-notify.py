@@ -24,11 +24,15 @@ def timestamp(value):
     return result if math.isfinite(result) and result >= 0 else None
 
 
-def bounded(body, count, cure, findings, context=""):
+def bounded(body, count, cure, findings, context="", *, summary=None):
     """Keep the phone bound; summarise if even the count and cure will not fit."""
     data = body.encode("utf-8")
     if len(data) <= 1024:
         return body
+    if summary is not None:
+        if len(summary.encode("utf-8")) > 1024:
+            raise ValueError("the supplied phone summary exceeds 1024 bytes")
+        return summary
     marker = "\n… [truncated] …\n"
     available = 1024 - len((marker + cure).encode("utf-8"))
     if available < len((count + "\n").encode("utf-8")):

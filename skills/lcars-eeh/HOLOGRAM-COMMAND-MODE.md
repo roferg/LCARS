@@ -1411,6 +1411,34 @@ It calls `lcars-ech stalled`, which reports a mission whose driver ended with
 nobody picking it up — decided from the **recorded pid**, not by grepping a log.
 Act on it, then `lcars-ech record drivers.<id>.pickedUpAt <ts>`.
 
+### Paste the cadence beat into chat, even when nothing changed
+
+On every recorded cadence, the main ECH **must paste the exact five-field
+progress block into the captain's chat**: FINISHED, RUNNING, LEFT, WAITING ON,
+NEXT BEAT. `stalled` composes it without a model, within 1024 UTF-8 bytes.
+An unchanged tick explicitly says "no change since <time>"; silence is not a
+healthy beat. This is cadence text, not a phone push, a state-change feed or a
+report link. The existing gate push remains unchanged.
+
+Run `lcars-ech progress-beat` to retrieve every due block. Paste each block,
+then `lcars-ech progress-beat delivered <id>` **after that paste**. Tool output
+and `heartbeat.log` do not count as delivery. Due/delivered receipts are durable
+in `.git/lcars/autopilot/progress-beat.json`; `next` and the reporting-obligation
+check surface undelivered beats until their explicit receipts. Drain them on the
+cadence and before handing back; do not mark a beat delivered merely because it
+was composed.
+
+The five alarms run directly through the existing question/gate path: an unruled
+BLOCKED delegate beat, a pending captain question, an awaitingHuman Mission, a
+below-Verify Mission without a live driver or gate, and an unfinished run with no
+live workers or gate. Open duplicates use `write_pending`'s existing
+`(mission, what)` no-op; BLOCKED-beat rulings are read from that same question
+ledger, not a second suppression file. Answering a gate does not hide a
+persisting idle/human-gate condition. Driverless Missions have a 600-second filing/stage
+grace (`LCARS_ECH_DRIVER_GRACE`, seconds). Fresh filings are not stalls.
+These alarms inspect recorded state and live process witnesses directly;
+they require no reader of `heartbeat.log`.
+
 **If `heartbeat install` refuses, fall back to the timerless watcher.** The crontab WRITE is
 bounded (`LCARS_ECH_CRONTAB_TIMEOUT`, 10s): a seat reported it "produced no
 output and remained running until terminated", and on macOS the table lands in

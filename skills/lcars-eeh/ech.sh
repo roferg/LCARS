@@ -75,6 +75,7 @@
 #   LCARS_LOG_SCRIPT LCARS_FILE_SCRIPT LCARS_RESOLVE_LOGS_SCRIPT
 #   LCARS_ESTABLISH_VISION_BIN                         (sibling skills)
 #   LCARS_NOTIFY          the walk-away ping           (lcars-run/notify.sh)
+#   LCARS_ECH_DRIVER_GRACE driverless filing/stage grace, seconds (default 600)
 #   LCARS_ECH_GRANTED_BY  grant attribution             (default captain)
 #   LCARS_SELF_CMD        the name this driver calls itself in its own output
 #                         (default: derived from $0, else `lcars-ech`)
@@ -284,6 +285,8 @@ usage() {
 
   drive <mission>      run.sh drive --mission, backgrounded, waiter on the PROCESS
   stalled              what the crontab heartbeat calls; decides from recorded pids
+  progress-beat [delivered <id>]
+                       due chat blocks; paste each, then record its delivery receipt
   publish-queue [list] | publish-queue record <id> <url>
                        standups the driver could not publish (an artifact is YOUR
                        tool, not a binary): list them, publish each yourself, record
@@ -1768,7 +1771,7 @@ playbook_heading_verbatim() {
     drive)          printf '%s' "$PB_drive" ;;
     verify-gate)    printf '%s' "$PB_verify_gate" ;;
     land)           printf '%s' "$PB_land" ;;
-    wait)           printf '%s' "$PB_wait" ;;
+    wait|progress-beat) printf '%s' "$PB_wait" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1782,7 +1785,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -4333,6 +4336,9 @@ cmd_record() {
 # that decides what happens next, so `status` and `next` can never disagree.
 build_plan() {
   "$PY" "$SELF_DIR/work-order.py" scope "$APJSON" || return $?
+  local progress_due
+  progress_due="$("$PY" "$SELF_DIR/progress-beat.py" unmet "$LCARS_DIR")" || return $?
+  [ -z "$progress_due" ] || printf 'progress-beat\t-\t%s\n' "$progress_due"
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -5252,7 +5258,7 @@ cmd_waiter() {
 # IT DECIDES FROM RECORDED PIDS, NOT FROM LOG TEXT. A pid probed with `kill -0`
 # is a measurement; a driver log is prose that a human also writes into, and a
 # marker-grep heuristic over it has mis-read a live pipeline as finished before.
-# It always exits 0: a heartbeat that fails is a heartbeat the captain deletes.
+# Legacy notification failures retain the report; clock/alarm failures are explicit.
 # ==========================================================================
 # stalled — the one question the heartbeat asks: who is nobody advancing?
 # ==========================================================================
@@ -5291,6 +5297,34 @@ cmd_publish_queue() {
   "$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" "$@"
 }
 
+cmd_progress_beat() {
+  require_state
+  if [ $# -eq 0 ]; then
+    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR"
+  else
+    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}"
+  fi
+}
+
+stalled_alarms() {
+  [ -n "$(ap_j startedAt)" ] || return 0
+  [ -z "$(ap_j workOrder.endedAt)" ] || return 0
+  local file mission what why command rollback rc=0
+  file="$(mktemp "$APDIR/stalled-alarms.XXXXXX")" || return 1
+  if ! delegate_beat_rows | "$PY" "$SELF_DIR/stalled-alarms.py" \
+      "$LCARS_DIR" "$(now)" "$1" "$DELEGATE_ROW_COLS" >"$file"; then
+    rm -f "$file"
+    return 1
+  fi
+  while IFS= read -r -d '' mission && IFS= read -r -d '' what \
+      && IFS= read -r -d '' why && IFS= read -r -d '' command \
+      && IFS= read -r -d '' rollback; do
+    (write_pending "$mission" "$what" "$why" "$command" "$rollback") || rc=$?
+  done <"$file"
+  rm -f "$file"
+  return "$rc"
+}
+
 cmd_stalled() {
   require_state
   local stall_count="" stall_excerpt stall_priority stall_failures stall_notify_cure stall_escalation
@@ -5304,7 +5338,7 @@ cmd_stalled() {
     stall_count="$standup_line"$'\n'
     stall_signatures+=("standup" "reporting" "$standup_line" "" "" "" "" "0" "" "$standup_line" "0" 'run `lcars standup --run`' "")
   fi
-  local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed
+  local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed live_missions=""
   local headline extra cure cands tab
   tab="$(printf '\t')"
   # EVERY MISSION THIS REPO KNOWS, from BOTH records, in one pass. The ECH's own
@@ -5320,7 +5354,10 @@ cmd_stalled() {
     # answered the wrong question here (see mission_work_live above): a mission
     # advanced outside the ECH's ledger has a dead recorded pid and a LIVE
     # worker, and reporting that one invites a write under a running worker.
-    if mission_work_live "$m"; then continue; fi
+    if mission_work_live "$m"; then
+      live_missions="$live_missions $m"
+      continue
+    fi
     stage="$(mstate "$m" stage)"
     [ "$stage" = "done" ] && continue
 
@@ -5633,7 +5670,12 @@ TIER_CONTRADICTIONS_EOF
     "$APDIR/stalled-notifications.json" "$NOTIFY_BIN" "$CFG" "$(now)" \
     ${stall_signatures[@]+"${stall_signatures[@]}"} \
     || printf 'lcars ech: stalled notification tracking failed\n' >&2
-  return "$standup_rc"
+  local alarm_rc=0
+  stalled_alarms "$live_missions" || alarm_rc=$?
+  "$PY" "$SELF_DIR/progress-beat.py" tick "$LCARS_DIR" "$(now)" "$live_missions" \
+    || return $?
+  [ "$standup_rc" -eq 0 ] || return "$standup_rc"
+  return "$alarm_rc"
 }
 
 # ==========================================================================
@@ -11392,7 +11434,7 @@ EOF
 #   id  unit  tier  status  mission  elapsed  basis  silent  since
 #   beatLimit  beatLimitSrc  blocked  lastLine
 #
-#   blocked 1 when the delegate's status is not `done` AND its LATEST beat's
+#   blocked 1 when the delegate's status is not `done` AND its LATEST unruled beat's
 #           line opens with `BLOCKED` — the delegate escalation channel the
 #           brief now names (S352 fix round 1, D5). It is read from the latest
 #           beat only, so a block the delegate has beat past is cured; the
@@ -11494,9 +11536,10 @@ delegate_row_extra() {
 }
 delegate_beat_rows() {
   [ -f "$APJSON" ] || return 0
-  "$PY" - "$APJSON" "$(now)" "$BEAT_LIMIT" "$BEAT_SKEW_GRACE" "$DELEGATE_ROW_COLS" "$STEP_STALL_BEATS" "$REPORT_TEXT_SAFE_PY" "$CIRCLE_BEATS" <<'PY'
-import json, sys
+  "$PY" - "$APJSON" "$(now)" "$BEAT_LIMIT" "$BEAT_SKEW_GRACE" "$DELEGATE_ROW_COLS" "$STEP_STALL_BEATS" "$REPORT_TEXT_SAFE_PY" "$CIRCLE_BEATS" "$SELF_DIR" <<'PY'
+import json, runpy, sys
 exec(sys.argv[7])
+alarms = runpy.run_path(sys.argv[9] + "/stalled-alarms.py")
 f, now, limit = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 grace = int(sys.argv[4])
 cols = sys.argv[5].split()
@@ -11582,6 +11625,10 @@ for k in sorted((d.get("delegates") or {})):
     blocked = 0
     if status != "done" and last.strip().upper().startswith("BLOCKED"):
         blocked = 1
+    if blocked and alarms["ruled"](
+            d, v.get("mission") or "-",
+            alarms["blocked_what"](k, str(since) if since is not None else "-", flat(last))):
+        blocked = 0
     step = step_value(v.get("step"))
     high, step_beats, step_since = None, 0, None
     for b in beats:
@@ -12179,6 +12226,7 @@ case "$SUB" in
   drive)       cmd_drive "$@" ;;
   _waiter)     cmd_waiter "$@" ;;
   stalled)     cmd_stalled "$@" ;;
+  progress-beat) cmd_progress_beat "$@" ;;
   publish-queue) cmd_publish_queue "$@" ;;
   land)        cmd_land "$@" ;;
   push-gated)  cmd_push_gated "$@" ;;

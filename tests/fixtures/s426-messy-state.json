@@ -1,0 +1,87 @@
+{
+  "provenance": {
+    "kind": "representative, not a live-state copy",
+    "reason": "No saved runway autopilot/Mission copy was supplied in the permitted locations. The live repository was not accessed.",
+    "shapes": "Captain-recorded S426 defects: retired driver reference, BLOCKED delegate, pending question, awaitingHuman Mission, driverless research Mission."
+  },
+  "INHERITED": [
+    {
+      "id": "s426-inherited-clock-fixtures",
+      "baseline": "563a9a1",
+      "symptom": "The older standup-clock suite supplies work orders without ceiling_policy. Init rejects them before the clock/report scenario, including a consequent missing-autopilot error.",
+      "reproducedOnUnchangedBaseline": true,
+      "failingTests": [
+        "Clock.test_01_init_refuses_without_clock",
+        "Clock.test_02_install_before_init_then_init_proceeds",
+        "Clock.test_06_init_records_work_order_cadence_or_default",
+        "Clock.test_08_thirty_minute_order_arms_same_line_and_renders_each_half_hour",
+        "Clock.test_10_gist_and_required_pictures_refuse_before_run_opens"
+      ],
+      "disposition": "Ledgered, not repaired in S426."
+    },
+    {
+      "id": "s426-inherited-retired-driver-noise",
+      "baseline": "563a9a1",
+      "symptom": "A retired Mission still in drivers is printed as STALLED at stage unknown by the pre-existing exception report.",
+      "disposition": "The fixture retains this shape. S426 does not edit the archive or cure the S427/S428 board/reference cleanup."
+    },
+    {
+      "id": "s426-inherited-escalation-scope",
+      "baseline": "563a9a1",
+      "symptom": "The existing write_pending authority check refuses questions for Missions outside the recorded job scope.",
+      "disposition": "Unchanged. S426 reports the refusal and returns nonzero, but still emits the due beat and processes other permitted alarms. No scope or ownership grant is invented."
+    }
+  ],
+  "autopilot": {
+    "startedAt": 2000000000,
+    "cadence": "10 minutes",
+    "report": {"destination": "off", "required": false},
+    "scope": ["C01", "C02", "C03", "C04"],
+    "missions": {
+      "C01": {"id": "m-blocked"},
+      "C02": {"id": "m-pending"},
+      "C03": {"id": "m-awaiting"},
+      "C04": {"id": "m-driverless"}
+    },
+    "drivers": {
+      "m-retired": {"pid": 99999999, "exitedAt": 2000000100, "exitCode": 0}
+    },
+    "delegates": {
+      "d1": {
+        "id": "d1",
+        "unit": "C01",
+        "mission": "m-blocked",
+        "tier": "T1",
+        "status": "active",
+        "createdAt": 2000000000,
+        "lastBeatAt": 2000000599,
+        "beats": [{"at": 2000000599, "line": "BLOCKED: need a ruling before continuing"}]
+      }
+    },
+    "pending": {
+      "mission": "m-pending",
+      "what": "May the next field be included?",
+      "why": "The captain owns the product decision.",
+      "command": "review",
+      "rollback": "No work changed.",
+      "raisedAt": 2000000200
+    }
+  },
+  "states": {
+    "m-blocked": {"id": "m-blocked", "stage": "implement", "created": "2033-05-18T03:33:20Z"},
+    "m-pending": {"id": "m-pending", "stage": "research", "created": "2033-05-18T03:33:20Z"},
+    "m-awaiting": {
+      "id": "m-awaiting",
+      "stage": "validate",
+      "created": "2033-05-18T03:33:20Z",
+      "awaitingHuman": true,
+      "pendingQuestion": "Approve the scope change?"
+    },
+    "m-driverless": {
+      "id": "m-driverless",
+      "stage": "research",
+      "created": "2033-05-18T03:33:20Z",
+      "stageStartedAt": "2033-05-18T03:33:20Z"
+    }
+  }
+}

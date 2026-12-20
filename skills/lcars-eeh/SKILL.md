@@ -420,8 +420,24 @@ destination, publication state and recorded URL from `standups/destinations.json
 An empty queue still shows that report; a run without a recorded URL says
 `not published yet`, never borrowing an earlier run's URL.
 
-`stalled` keeps its existing stdout report and exit status 0. When Missions
-need attention it also sends **one concise summary** through
+**Cadence chat is an obligation, not a notification.** In an active run,
+`stalled` also composes the standard five-field, phone-bounded progress beat on
+every recorded cadence, including unchanged ticks. The main orchestrator pastes
+each block from `lcars-ech progress-beat` into chat, then records
+`lcars-ech progress-beat delivered <id>` after pasting. Due beats remain visible
+to `next` and the reporting-obligation check until that receipt; tool/log output
+is not delivery. See **HOLOGRAM-COMMAND-MODE.md § 8** for the standing duty and
+the five gate alarms. The beat itself never fires a phone push or contains a
+report link. Alarms read recorded state and live process witnesses, not
+`heartbeat.log`; a driverless Mission has a configurable 600-second
+filing/stage grace (`LCARS_ECH_DRIVER_GRACE`).
+
+The legacy exception summary keeps its existing stdout report and exit status 0.
+An active run also raises unruled BLOCKED and idle/human-gate conditions through
+`write_pending`; these use its existing question ledger and one gate notify,
+not the legacy summary's tracking file. Clock/alarm errors remain explicit and
+nonzero without suppressing a composable cadence beat.
+When Missions need attention it also sends **one concise summary** through
 `LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per
 Mission. The existing Mission-count footer comes first. Subsequent pings name
 newly changed, non-selected Missions before the most urgent Mission's current
@@ -447,8 +463,9 @@ An unchanged set is quiet for **24 hours**.
 A summary resets that quiet period for all currently stalled Missions, including
 those not selected for its body. Recovery removes
 the recovered entries without a ping, so the same Mission can alert if it stalls
-again. With no stalled Missions there is no ping; delegate diagnostics remain
-in the report unchanged.
+again. With no stalled Missions there is no legacy summary ping. Delegate
+diagnostics remain in the report; an unruled BLOCKED beat in an active run now
+raises its own idempotent captain gate.
 Delivery/tracking errors are explicit on stderr without suppressing the report
 or changing its exit status. A failed hook is retried on the next heartbeat.
 

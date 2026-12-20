@@ -124,7 +124,8 @@ locate_mission() {
 set_stage() {
   local newstage="$1" tmp; tmp="$(mktemp)"
   sed "s/\(\"stage\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\(\"\)/\1$newstage\2/" "$STATE" >"$tmp" \
-    && mv "$tmp" "$STATE"
+    && mv "$tmp" "$STATE" \
+    && lcars_state_set_string "$STATE" stageStartedAt "$NOW"
 }
 
 # Close the Mission's open PR (S75): send-back returns the Mission to Research, so

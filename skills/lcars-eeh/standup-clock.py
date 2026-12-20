@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -103,10 +104,11 @@ def prepare(order, config, root, engine):
 
 
 def unmet(root):
+    beat = runpy.run_path(str(Path(__file__).with_name("progress-beat.py")))["unmet"](root)
     run = read(root / "autopilot.json")
     report = run.get("report", run.get("workOrder", {}).get("fields", {}).get("report", {}))
     if not report.get("required"):
-        return ""
+        return beat
     target = report.get("destination", read(root / "config.json").get("standup", "file"))
     scope = "run:" + str(run["startedAt"])
     saved = read(root / "standups/destinations.json").get(scope, {}).get(target) or {}
@@ -130,9 +132,10 @@ def unmet(root):
         if (url and receipt.get("status") == "published"
                 and receipt.get("destination") == target and receipt.get("url") == url
                 and timestamp(snapshot["collectedAt"]) >= timestamp(run["startedAt"])):
-            return ""
-    return (f"unmet reporting obligation: required published standup to {target}; "
-            "run `lcars standup --run` before reporting done" + fault)
+            return beat
+    return "\n".join(filter(None, (
+        beat, f"unmet reporting obligation: required published standup to {target}; "
+        "run `lcars standup --run` before reporting done" + fault)))
 
 
 def handed_off(receipt, target):
