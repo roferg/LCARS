@@ -68,6 +68,19 @@ Audit **every** ticket against the criteria below:
   "slice-pressure" hint may be supplied in your inputs to flag likely offenders;
   it is a heuristic prompt to look harder, never a verdict — you still decide.)
 - **Testability** — at least one clear, observable acceptance criterion?
+- **Executable proof scope** — each ticket uses one runner family. A Vitest
+  proof and a Playwright proof cannot share one `testRunner`; name both files
+  and runners and return that shape to Plan. Existing approved proof need not
+  change: it must actually run and prove the ordinary parent-red/tip-green
+  change. Do not demand edits solely to put an existing proof in the diff.
+- **Declared data repair** — if a ticket carries `dataRepair`, is its subject
+  genuinely JSON data inside its existing approved assertion? Its exact
+  `path`, `startMarker` and `endMarker` identify a pre-existing JSON object or
+  array. The implementation may change only that region, never the surrounding
+  scan or other authored paths. Object if this is a disguised weakening of an
+  expectation rather than repair of declared data. This category may have a
+  green parent; it proves an executed green assertion with its scan unchanged,
+  not red-on-parent, and cannot be granted by the Implement worker.
 - **Binary-asset absence** — when a ticket names a `.png`, `.jpg`, `.jpeg`,
   `.gif`, `.webp`, `.wav`, `.mp3`, `.ogg`, `.ttf`, `.otf`, `.woff` or `.woff2`
   file in its title, rationale, description, `entrypoints[].path` or criterion

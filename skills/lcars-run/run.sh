@@ -11149,17 +11149,22 @@ sha_of() { # file → hex digest
 }
 
 # Record "<hash>  <relpath>" for every declared test file of a just-proven ticket
-# (newTests ∪ testEdits paths from tickets/<id>/result.json) that exists under
+# (approved testFiles plus newTests/testEdits from result.json) that exists under
 # <tree>. Written ONCE, at gate-pass time, by cmd_implement_ticket.
 proof_snapshot_tests() { # ticketId  tree
-  local t="$1" tree="$2" out rel
+  local t="$1" tree="$2" out rel paths
   out="$(ticket_dir "$t")/proof-tests.sha256"
+  paths="$(proof_result_declared_paths "$(ticket_dir "$t")/result.json" \
+    | "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+      proof-paths "$MISSION_DIR" "$t")" || return 1
   : >"$out"
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue
     [ -f "$tree/$rel" ] || continue
     printf '%s  %s\n' "$(sha_of "$tree/$rel")" "$rel" >>"$out"
-  done < <(proof_result_declared_paths "$(ticket_dir "$t")/result.json" | LC_ALL=C sort -u)
+  done <<SNAPSHOT_PATHS_EOF
+$paths
+SNAPSHOT_PATHS_EOF
 }
 
 # The proven ticket's recorded test relpaths (one per line; empty if none).
@@ -11637,6 +11642,14 @@ proof_test_rels_in_diff() { # parent-sha worktree [existing|all] → relpaths
     if [ "$mode" = existing ] && [ ! -f "$wt/$p" ]; then continue; fi
     printf '%s\n' "$p"
   done < <(proof_diff_paths "$parent" "$wt")
+}
+
+proof_ticket_paths() { # ticket parent-sha worktree -> approved obligations + runnable edits
+  local t="$1" parent="$2" wt="$3"
+  proof_test_rels_in_diff "$parent" "$wt" existing \
+    | proof_runnable_paths "$(ticket_dir "$t")/result.json" \
+    | "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+      proof-paths "$MISSION_DIR" "$t"
 }
 
 # ZERO tests collected/ran on a leg — the S85/S106 green-on-nothing trap,
@@ -13051,6 +13064,59 @@ $(printf '%s\n' "$cout" | tail -8)"
   return 0
 }
 
+proof_corrected_scope_control() { # tree rels raw-command; update FF scope evidence
+  local tree="$1" rels="$2" cmd="$3" rel other pkg extra count why tracked index=0
+  FF_GATE_SCOPE_NARROWING=moot
+  FF_GATE_SCOPE_NARROW_WHY="recorded proof correction: package-local scope checks:"
+  FF_GATE_SCOPE_CONTROL_SECS="$(proof_control_budget "$tree" "$FF_GATE_TIMEOUT")"
+  if ! tracked="$("$GIT_BIN" -C "$tree" ls-files)"; then
+    FF_GATE_SCOPE_NARROWING=unproven
+    FF_GATE_SCOPE_NARROW_WHY="could not enumerate tracked tests for the corrected package-local proof; no filesystem scope fact was established"
+    return 0
+  fi
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    index=$((index + 1))
+    count="$(printf '%s\n' "$FF_GATE_TIP_EXEC_EACH" | awk -v i="$index" '{print $i}')"
+    pkg="$(package_of_relpath "$rel" "$tree")"
+    extra=""
+    while IFS= read -r other; do
+      [ -n "$other" ] || continue
+      proof_is_test_path "$other" || continue
+      [ "$(package_of_relpath "$other" "$tree")" = "$pkg" ] || continue
+      printf '%s\n' "$rels" | grep -qxF "$other" && continue
+      extra=1; break
+    done <<CORRECTION_TRACKED_TESTS
+$tracked
+CORRECTION_TRACKED_TESTS
+    if [ -z "$extra" ]; then
+      FF_GATE_SCOPE_NARROW_WHY="$FF_GATE_SCOPE_NARROW_WHY $rel: all package tests are approved;"
+      continue
+    fi
+    proof_scope_control_exec "$tree${pkg:+/$pkg}" "$cmd" \
+      "$FF_GATE_SCOPE_CONTROL_SECS" "${FF_TIP_EXEC%% *}"
+    FF_GATE_SCOPE_CONTROL="$PROOF_SCOPE_CONTROL"
+    FF_GATE_SCOPE_CONTROL_ZERO="$PROOF_SCOPE_CONTROL_ZERO"
+    if { [ -z "$PROOF_SCOPE_CONTROL" ] && [ -n "$PROOF_SCOPE_CONTROL_ZERO" ]; } \
+       || { [ -n "$count" ] && [ -n "$PROOF_SCOPE_CONTROL" ] \
+         && [ "${PROOF_SCOPE_CONTROL%% *}" = "${FF_TIP_EXEC%% *}" ] \
+         && [ "${PROOF_SCOPE_CONTROL##* }" != "$count" ]; }; then
+      FF_GATE_SCOPE_NARROWING=proven
+      FF_GATE_SCOPE_NARROW_WHY="$FF_GATE_SCOPE_NARROW_WHY $rel: leg=$count, control=${PROOF_SCOPE_CONTROL:-collected-zero};"
+    else
+      FF_GATE_SCOPE_NARROWING=unproven
+      why="${PROOF_SCOPE_CONTROL_WHY:-No independent narrowing was measured.}"
+      if [ -n "$PROOF_SCOPE_CONTROL" ]; then
+        why="The empty-scope count did not establish a narrowing under the leg's runner."
+      fi
+      FF_GATE_SCOPE_NARROW_WHY="cannot account for $rel using its own package's control: leg=${count:-unreadable}, control=${PROOF_SCOPE_CONTROL:-unreadable}. $why A different package's control cannot prove this file executed."
+      return 0
+    fi
+  done <<CORRECTION_SCOPE_RELS
+$rels
+CORRECTION_SCOPE_RELS
+}
+
 # === THE DECLARED-FILE ACCOUNTING MEASUREMENT (S318, D9) ===================
 # THE QUESTION THE GATE HAD NEVER ASKED: *did each DECLARED test file actually
 # execute?* Measured on the committed tip, a ticket declaring two test files —
@@ -13898,6 +13964,7 @@ PROOF_LEG_RC=0; PROOF_LEG_OUT=""; PROOF_LEG_CMD=""
 PROOF_LEG_TIMEOUT=500; PROOF_LEG_TIMEOUT_SRC=default; PROOF_LEG_TIMEOUT_NOTE=""
 PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHING=""
 PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""
+PROOF_LEG_EXECUTED_PATHS=""
 PROOF_LEG_FAILED_EXEC=""
 PROOF_LEG_FAILED_OUT=""
 PROOF_LEG_FAILURE_FEEDBACK=""
@@ -13920,6 +13987,7 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
   PROOF_LEG_RC=0; PROOF_LEG_OUT=""; PROOF_LEG_CMD=""
   PROOF_LEG_SCOPE_KIND=""; PROOF_LEG_SCOPE_WHY=""; PROOF_LEG_SCOPE_SELECTED_NOTHING=""
   PROOF_LEG_EXEC=""; PROOF_LEG_EXEC_EACH=""; PROOF_LEG_ZERO_EXEC=""
+  PROOF_LEG_EXECUTED_PATHS=""
   PROOF_LEG_FAILED_EXEC=""
   PROOF_LEG_FAILED_OUT=""
   PROOF_LEG_FAILURE_FEEDBACK=""
@@ -14001,6 +14069,20 @@ proof_scoped_leg_run() { # leg-root rels(newline) [ticket]
     # NOT in a command substitution: the kind and the reason are globals (see
     # intree_scopes_for), and a subshell would discard both.
     intree_scopes_for "$root" "$rels" >/dev/null
+    if [ -n "${6:-}" ] && [ "$INTREE_SCOPE_KIND" = ancestor ] \
+       && { [ "$declared_runner" = node ] || [ "$declared_runner" = node:test ]; }; then
+      INTREE_SCOPE_KIND=files
+      INTREE_SCOPE_WHY="approved Node proof needs per-file executed counts; each declared file runs separately so a skipped file cannot borrow its sibling's execution"
+      INTREE_SCOPES=""
+      local proof_rel
+      while IFS= read -r proof_rel; do
+        [ -n "$proof_rel" ] || continue
+        INTREE_SCOPES="${INTREE_SCOPES}${INTREE_SCOPES:+
+}$root/$proof_rel"
+      done <<NODE_PROOF_SCOPES_EOF
+$rels
+NODE_PROOF_SCOPES_EOF
+    fi
     local scopes="$INTREE_SCOPES"
     PROOF_LEG_SCOPE_KIND="$INTREE_SCOPE_KIND"; PROOF_LEG_SCOPE_WHY="$INTREE_SCOPE_WHY"
     # A dispatcher may consume the environment without mentioning it here.
@@ -14039,10 +14121,8 @@ SCOPE_GLOB_EOF
     local selnothing="" selexpr="" scope2
     while IFS= read -r scope2; do
       [ -n "$scope2" ] || continue
-      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
-        pkg="$(package_of_relpath "${scope2#"$root"/}" "$root")"
-        run_dir="$root${pkg:+/$pkg}"
-      fi
+      pkg="$(package_of_relpath "${scope2#"$root"/}" "$root")"
+      run_dir="$root${pkg:+/$pkg}"
       if proof_scope_selects_nothing "$run_dir" "$cmd" "$scope2" "$gsecs"; then
         selnothing="$scope2"; selexpr="$PROOF_SCOPE_SELECT_EXPR"; break
       fi
@@ -14109,10 +14189,8 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
     rc=0
     while IFS= read -r scope; do
       [ -n "$scope" ] || continue
-      if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
-        pkg="$(package_of_relpath "${scope#"$root"/}" "$root")"
-        run_dir="$root${pkg:+/$pkg}"
-      fi
+      pkg="$(package_of_relpath "${scope#"$root"/}" "$root")"
+      run_dir="$root${pkg:+/$pkg}"
       local one_rec scope_cmd observed evidence observed_exec observed_imports
       scope_cmd="$(proof_scope_command "$cmd" "$scope")"
       used=$(( $(date +%s 2>/dev/null || echo 0) - t0 ))
@@ -14123,7 +14201,7 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       observed="$(proof_python_command "$scope_cmd" "$evidence")"
       report_file="$(cd "$evidence" && pwd)/failures.json"
       observed="$(python3 "$SKILL_DIR/failure-report.py" command \
-        "$declared_runner" "$observed" "$report_file")"
+        "$declared_runner" "$observed" "$report_file" "${6:-}")"
       one_rec="cd $(proof_shq "$run_dir") && LCARS_TESTS_DIR=$(proof_shq "$scope") bash -c $(proof_shq "$observed")"
       if [ -n "$csep" ]; then cmdrec="$cmdrec$csep( $one_rec )"; else cmdrec="$one_rec"; fi
       csep=" && "
@@ -14150,6 +14228,19 @@ Nothing is wrong with the ticket's code: the repo's testCommand cannot SEE a tes
       if [ "$declared_runner" = playwright ]; then
         one_exec="$(python3 "$SKILL_DIR/failure-report.py" executed \
           "$declared_runner" "$report_file")"
+      elif [ -n "${6:-}" ] && [ -n "$one_exec" ] \
+           && { [ "$declared_runner" = node ] || [ "$declared_runner" = node:test ]; }; then
+        # Body completion proves participation, not success: context.skip()
+        # completes a body too. Never inflate the runner's non-skipped total.
+        observed_exec="$(python3 "$SKILL_DIR/failure-report.py" executed \
+          "$declared_runner" "$report_file")"
+        if [ -n "$observed_exec" ] && [ "${observed_exec##* }" -lt "${one_exec##* }" ]; then
+          one_exec="$observed_exec"
+        fi
+      fi
+      if [ -z "$one_exec" ] || [ "${one_exec##* }" -gt 0 ]; then
+        PROOF_LEG_EXECUTED_PATHS="${PROOF_LEG_EXECUTED_PATHS}${PROOF_LEG_EXECUTED_PATHS:+
+}$(python3 "$SKILL_DIR/failure-report.py" executed-paths "$declared_runner" "$report_file" "$root" "$gof")"
       fi
       observed_exec="$(proof_executed_count_ext "$one_out")"
       if [ -f "$scope" ] && [ "$rc" -eq 0 ] && [ "$one_exec" = "unittest 0" ] \
@@ -14630,7 +14721,7 @@ proof_parent_leg_mode() { # sources → mode token
 proof_executed_count() { # runner-output → "<runner> <executed>", or empty when unreadable
   printf '%s' "$1" | "${LCARS_PYTHON_BIN:-python3}" -c '
 import re, sys
-out = sys.stdin.read()
+out = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", sys.stdin.read())
 
 # EXECUTED, not COLLECTED. E2: the first cut read each runner\x27s TOTAL, and on
 # vitest, jest and VSTest that total INCLUDES skipped tests — so a whole block
@@ -14884,6 +14975,7 @@ FF_GATE_SCOPE_CONTROL_ZERO=""
 FF_GATE_DECL_METHOD=""; FF_GATE_DECL_EACH=""; FF_GATE_DECL_UNACC=""
 FF_GATE_DECL_WHY=""
 FF_GATE_DECL_EXCLUDED=""
+FF_DATA_REPAIR=""
 _ff_reset() {
   FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
   FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
@@ -14897,6 +14989,7 @@ _ff_reset() {
   FF_GATE_SCOPE_CONTROL_SECS=""; FF_GATE_TIP_EXEC_EACH=""; FF_GATE_SCOPE_CONTROL_ZERO=""
   FF_GATE_DECL_METHOD=""; FF_GATE_DECL_EACH=""; FF_GATE_DECL_UNACC=""; FF_GATE_DECL_WHY=""
   FF_GATE_DECL_EXCLUDED=""
+  FF_DATA_REPAIR=""
 }
 # The rels carrying a given source, space-separated (for the verdict wording).
 _ff_rels_with_source() { # source-token
@@ -14928,6 +15021,7 @@ FFS_EOF
     case "$v" in inconclusive) outcome=error ;; fail) outcome=failure ;; esac
     printf '  "outcome": "%s",\n' "$outcome"
     printf '  "reason": "%s",\n'    "$(json_escape "$r")"
+    printf '  "proofKind": "%s",\n' "$( [ -n "$FF_DATA_REPAIR" ] && printf data-repair || printf flip-flop )"
     printf '  "testFiles": [%s],\n' "$files"
     # S157 PROVENANCE, ADDITIVE and ALWAYS printed. `source` per file is which
     # copy the parent leg uses: "parent-own" (the file existed at parentSha, so
@@ -15023,7 +15117,7 @@ FFD_EOF
 $FF_GATE_DECL_EXCLUDED
 FFDX_EOF
     printf '  "declaredRan": { "checked": %s, "method": "%s", "each": "%s", "unaccounted": [%s], "excluded": [%s], "why": "%s" },\n' \
-      "$( [ "${FF_GATE_DECL_METHOD:-}" = leg-invocations ] || [ "${FF_GATE_DECL_METHOD:-}" = ablation ] && printf true || printf false )" \
+      "$( [ "${FF_GATE_DECL_METHOD:-}" = leg-invocations ] || [ "${FF_GATE_DECL_METHOD:-}" = ablation ] || [ "${FF_GATE_DECL_METHOD:-}" = leg-reporter ] && printf true || printf false )" \
       "$(json_escape "${FF_GATE_DECL_METHOD:-}")" "$(json_escape "${FF_GATE_DECL_EACH:-}")" \
       "$_dunacc" "$_dexcluded" "$(json_escape "${FF_GATE_DECL_WHY:-}")"
     local failure_field=""
@@ -15037,8 +15131,18 @@ FFDX_EOF
     echo '}'
   } >"$f"
 }
-_ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
+_ff_finish() { # ticket parent json-file verdict reason rels [approved-proof] → rc by verdict
   local t="$1" p="$2" f="$3" v="$4" r="$5" rels="$6"
+  if [ "$v" = pass ] && [ -n "${7:-}" ] && ! {
+    [ -n "$FF_PAR_EXEC" ] && [ -n "$FF_TIP_EXEC" ] \
+      && [ "${FF_PAR_EXEC%% *}" = "${FF_TIP_EXEC%% *}" ]
+  }; then
+    v=inconclusive
+    FF_GATE_DECL_METHOD=execution-unobserved
+    FF_GATE_DECL_UNACC="$7"
+    FF_GATE_DECL_WHY="approved proof execution could not be verified on both legs (PARENT: ${FF_PAR_EXEC:-unreadable}; TIP: ${FF_TIP_EXEC:-unreadable}) for: $(printf '%s' "$7" | tr '\n' ' '); file-presence attribution cannot discharge an execution obligation"
+    r="$FF_GATE_DECL_WHY"
+  fi
   case "$v" in
     inconclusive) r="ERROR — could not measure: $r" ;;
     fail) r="FAILURE — $r" ;;
@@ -15046,9 +15150,15 @@ _ff_finish() { # ticket parent json-file verdict reason rels → rc by verdict
   _ff_write_json "$f" "$t" "$p" "$v" "$r" "$rels"
   case "$v" in
     pass)
-      emit_event flip_flop_pass implement \
-        "flip-flop PASS for $t — tests GREEN on tip, RED on parent${FF_PAR_KIND:+ ($FF_PAR_KIND)}" "ticket=$t"
-      printf '  ✓ flip-flop PASS — %s\n' "$r"
+      if [ -n "$FF_DATA_REPAIR" ]; then
+        emit_event flip_flop_pass implement \
+          "data/manifest repair PASS for $t — assertion GREEN on tip, scan unchanged; no parent-red claim" "ticket=$t"
+        printf '  ✓ data/manifest repair PASS — %s\n' "$r"
+      else
+        emit_event flip_flop_pass implement \
+          "flip-flop PASS for $t — tests GREEN on tip, RED on parent${FF_PAR_KIND:+ ($FF_PAR_KIND)}" "ticket=$t"
+        printf '  ✓ flip-flop PASS — %s\n' "$r"
+      fi
       return 0 ;;
     fail)
       emit_event flip_flop_fail implement "flip-flop FAIL for $t — $r" "ticket=$t"
@@ -15074,10 +15184,26 @@ flip_flop_gate() { # ticket parent-sha worktree
   local ffj="$td/flip-flop.json" resf="$td/result.json"
   _ff_reset
 
+  local approved_proof
+  approved_proof="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+    proof-paths "$MISSION_DIR" "$t" </dev/null)" || return 1
+  local data_check
+  if ! data_check="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/data-repair.py" \
+    "$MISSION_DIR" "$t" "$parent" "$wt" 2>&1)"; then
+    _ff_finish "$t" "$parent" "$ffj" fail "$data_check" ""
+    return $?
+  fi
+  FF_DATA_REPAIR="$data_check"
+
   # Declared not-applicable → SKIP with the reason as the recorded fact
   # (declared-edits + the full suite still apply — behavior owned by S133).
   local ffdecl=""
   [ -f "$resf" ] && ffdecl="$(json_str "$resf" flipFlop)"
+  if [ -n "$FF_DATA_REPAIR" ] && [ "$ffdecl" != expected ]; then
+    _ff_finish "$t" "$parent" "$ffj" fail \
+      "approved dataRepair requires flipFlop expected; it is not a worker-awarded waiver" ""
+    return $?
+  fi
   if [ "$ffdecl" = "not-applicable" ]; then
     local why; why="$(json_str "$resf" flipFlopReason)"
     _ff_finish "$t" "$parent" "$ffj" skipped \
@@ -15085,8 +15211,7 @@ flip_flop_gate() { # ticket parent-sha worktree
     return $?
   fi
 
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
-    | proof_runnable_paths "$resf")"
+  local rels; rels="$(proof_ticket_paths "$t" "$parent" "$wt")" || return 1
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
       "no new/changed test file in the diff vs $parent — there is nothing to flip, so fail-first cannot be proven" ""
@@ -15136,7 +15261,7 @@ flip_flop_gate() { # ticket parent-sha worktree
   esac
 
   # --- TIP leg: the implemented tree must be GREEN on the ticket's tests -----
-  proof_scoped_leg_run "$wt" "$rels" "$t" "$wt" "$parent"
+  proof_scoped_leg_run "$wt" "$rels" "$t" "$wt" "$parent" "$approved_proof"
   # S308: record the gate's own two decisions from the leg that just ran.
   FF_GATE_TIMEOUT="$PROOF_LEG_TIMEOUT"; FF_GATE_TIMEOUT_SRC="$PROOF_LEG_TIMEOUT_SRC"
   FF_GATE_TIMEOUT_NOTE="$PROOF_LEG_TIMEOUT_NOTE"
@@ -15170,6 +15295,31 @@ flip_flop_gate() { # ticket parent-sha worktree
     [ "$PROOF_LEG_RC" = 98 ] && tipreason="the TIP leg's $PROOF_LEG_OUT"
     _ff_finish "$t" "$parent" "$ffj" inconclusive "$tipreason" "$rels"; return $?
   fi
+  local execution_runner approved_file
+  execution_runner="$(python3 "$SKILL_DIR/failure-report.py" declaration \
+    "$LCARS_CFG" "$MISSION_DIR/approved-plan.json" "$t")"
+  case "$execution_runner" in
+    node|node:test|vitest|jest)
+      if [ "$FF_TIP_RC" -eq 0 ] && [ -n "$approved_proof" ]; then
+        FF_GATE_DECL_METHOD=leg-reporter
+        while IFS= read -r approved_file; do
+          [ -n "$approved_file" ] || continue
+          if printf '%s\n' "$PROOF_LEG_EXECUTED_PATHS" | grep -qxF "$approved_file"; then
+            FF_GATE_DECL_EACH="${FF_GATE_DECL_EACH}${FF_GATE_DECL_EACH:+ }$approved_file=executed"
+          else
+            FF_GATE_DECL_UNACC="${FF_GATE_DECL_UNACC}${FF_GATE_DECL_UNACC:+
+}$approved_file"
+          fi
+        done <<APPROVED_EXECUTION_EOF
+$approved_proof
+APPROVED_EXECUTION_EOF
+        if [ -n "$FF_GATE_DECL_UNACC" ]; then
+          FF_GATE_DECL_WHY="approved proof was declared but never executed (no execution observed): $(printf '%s' "$FF_GATE_DECL_UNACC" | tr '\n' ' '); file-presence attribution cannot discharge an execution obligation"
+          _ff_finish "$t" "$parent" "$ffj" inconclusive "$FF_GATE_DECL_WHY" "$rels"
+          return $?
+        fi
+      fi ;;
+  esac
   # S193 FIX 1: the ticket's DECLARED test file(s) decide which cargo target the
   # zero-collect question is about — a sibling target passing is not the ticket.
   # S193 FIX 2: `$wt` is the crate root, so the cargo arm can read Cargo.toml's
@@ -15244,7 +15394,14 @@ flip_flop_gate() { # ticket parent-sha worktree
   # Every branch below assigns one, so an unprovable narrowing can no longer
   # fall through to a confident verdict by being silently unrecorded.
   FF_GATE_TIP_EXEC_EACH="$PROOF_LEG_EXEC_EACH"
-  case "$FF_GATE_SCOPE_KIND" in
+  local scope_control_kind="$FF_GATE_SCOPE_KIND"
+  if [ "$scope_control_kind" = files ] && [ "$FF_TIP_RC" -eq 0 ] \
+     && [ -f "$(dirname "$(dirname "$MISSION_DIR")")/proof-scope-corrections/$MISSION_ID/$t.json" ]; then
+    proof_corrected_scope_control "$wt" "$rels" "$PROOF_LEG_RAW_CMD"
+    scope_control_kind=corrected-files
+  fi
+  case "$scope_control_kind" in
+    corrected-files) : ;;
     file|files|ancestor)
       if [ -z "$PROOF_LEG_RUN_DIR" ] || [ -z "$PROOF_LEG_RAW_CMD" ]; then
         # No re-runnable testCommand was recorded (the native lane), so the
@@ -15459,15 +15616,51 @@ FF_DECL
   # reason. S321 requires executed-test or assertion-failure evidence on the
   # failing invocation; a non-zero exit alone is not test evidence.
   # The accounting below guards the PASS. See proof_declared_accounting.
-  proof_declared_accounting "$wt" "$rels" "$FF_GATE_SCOPE_KIND" "$FF_TIP_EXEC" \
-    "$FF_GATE_TIP_EXEC_EACH" "$PROOF_LEG_RUN_DIR" "$PROOF_LEG_RAW_CMD" \
-    "$(proof_control_budget "$wt" "$FF_GATE_TIMEOUT")" "$FF_TIP_RC" "$FF_GATE_DECL_EXCLUDED"
+  if [ -n "$approved_proof" ] && [ -z "$FF_TIP_EXEC" ]; then
+    PROOF_DECL_METHOD=execution-unobserved
+    PROOF_DECL_EACH=""; PROOF_DECL_UNACC="$approved_proof"
+    PROOF_DECL_WHY="the TIP runner supplied no readable executed-test count; file-presence or exit-status attribution cannot discharge an approved execution obligation"
+    PROOF_DECL_EXCLUDED=""
+    PROOF_DECL_FIX="Use the runner's executed-test report to prove every approved test ran; a successful file invocation alone is not proof."
+  else
+    proof_declared_accounting "$wt" "$rels" "$FF_GATE_SCOPE_KIND" "$FF_TIP_EXEC" \
+      "$FF_GATE_TIP_EXEC_EACH" "$PROOF_LEG_RUN_DIR" "$PROOF_LEG_RAW_CMD" \
+      "$(proof_control_budget "$wt" "$FF_GATE_TIMEOUT")" "$FF_TIP_RC" "$FF_GATE_DECL_EXCLUDED"
+  fi
   FF_GATE_DECL_METHOD="$PROOF_DECL_METHOD"; FF_GATE_DECL_EACH="$PROOF_DECL_EACH"
   FF_GATE_DECL_UNACC="$PROOF_DECL_UNACC";   FF_GATE_DECL_WHY="$PROOF_DECL_WHY"
   FF_GATE_DECL_EXCLUDED="$PROOF_DECL_EXCLUDED"
+  local unchanged_proof excluded
+  unchanged_proof="$(proof_test_rels_in_diff "$parent" "$wt" \
+    | "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/work-order.py" \
+      unchanged-proof "$MISSION_DIR" "$t")" || return 1
+  while IFS= read -r excluded; do
+    [ -n "$excluded" ] || continue
+    if printf '%s\n' "$unchanged_proof" | grep -qxF "$excluded"; then
+      FF_GATE_DECL_UNACC="${FF_GATE_DECL_UNACC}${FF_GATE_DECL_UNACC:+
+}$excluded"
+      FF_GATE_DECL_EXCLUDED="$(printf '%s\n' "$FF_GATE_DECL_EXCLUDED" | grep -vxF "$excluded" || :)"
+      FF_GATE_DECL_WHY="an unchanged approved test was not executed: $excluded; an inert-file exclusion cannot discharge an approved proof obligation"
+      PROOF_DECL_FIX="Run every unchanged approved test; never hide an unexecuted obligation as an inert input."
+    fi
+  done <<UNCHANGED_EXCLUDED_EOF
+$PROOF_DECL_EXCLUDED
+UNCHANGED_EXCLUDED_EOF
   if [ -n "$FF_GATE_DECL_UNACC" ]; then
-    local dl_names
+    local dl_names approved_unrun
     dl_names="$(printf '%s' "$FF_GATE_DECL_UNACC" | grep . | tr '\n' ' ' | sed 's/ $//')"
+    approved_unrun=""
+    while IFS= read -r excluded; do
+      [ -n "$excluded" ] || continue
+      if printf '%s\n' "$approved_proof" | grep -qxF "$excluded"; then
+        approved_unrun="${approved_unrun}${approved_unrun:+, }$excluded"
+      fi
+    done <<APPROVED_UNRUN_EOF
+$FF_GATE_DECL_UNACC
+APPROVED_UNRUN_EOF
+    if [ -n "$approved_unrun" ]; then
+      FF_GATE_DECL_WHY="approved proof was declared but never executed (no execution observed): $approved_unrun. $FF_GATE_DECL_WHY"
+    fi
     emit_event proof_declared_test_unaccounted implement \
       "proof leg REFUSED — the gate could not show that the ticket's DECLARED test file(s) $dl_names executed at all on this leg: $FF_GATE_DECL_WHY" "ticket=$t" || :
     # D5: THE REMEDIATION IS THE ONE FOR THIS REASON. Round 1 appended the
@@ -15675,6 +15868,17 @@ Nothing is necessarily wrong with the ticket's code. The parent leg's own select
   what the PARENT leg ran: $FF_PAR_CMD" "$rels"
       return $?
     fi
+    if [ -n "$FF_DATA_REPAIR" ]; then
+      if [ -n "$FF_TIP_EXEC" ] && [ "${FF_TIP_EXEC%% *}" = "${parent_exec%% *}" ] \
+         && [ "${FF_TIP_EXEC##* }" -lt "${parent_exec##* }" ]; then
+        _ff_finish "$t" "$parent" "$ffj" fail \
+          "dataRepair executed fewer tests on the tip than the parent; the anti-gutting control still applies" "$rels"
+      else
+        _ff_finish "$t" "$parent" "$ffj" pass \
+          "$FF_DATA_REPAIR; the assertion is green on tip and parent (no red-on-parent claim)" "$rels" "$approved_proof"
+      fi
+      return $?
+    fi
     local greenreason
     case "$FF_PAR_MODE" in
       parent-own)
@@ -15781,7 +15985,7 @@ $FF_PAR_REFUSED"
     *)
       passreason="tests GREEN on tip, RED on parent (exit $FF_PAR_RC, $FF_PAR_KIND — a compile/resolution red from the change's new symbols counts as proof)" ;;
   esac
-  _ff_finish "$t" "$parent" "$ffj" pass "$passreason" "$rels"
+  _ff_finish "$t" "$parent" "$ffj" pass "$passreason" "$rels" "$approved_proof"
 }
 
 # result.json's declared test paths: newTests ∪ testEdits[].path, one per line.
@@ -16020,7 +16224,7 @@ if not isinstance(te, list) or any(bad(e) for e in te):
   return 0
 }
 
-# THE QUALITY FLOOR. ≥1 new/changed test in the diff AND suite_has_assertions
+# THE QUALITY FLOOR. ≥1 approved or new/changed test AND suite_has_assertions
 # over those files (judged in-tree at the tip), unless the result declares
 # flipFlop=not-applicable — then the declared reason is the recorded fact and
 # the floor is waived (declared-edits + the full suite still apply).
@@ -16031,8 +16235,7 @@ proof_quality_floor() { # ticket parent-sha worktree → 0 ok/waived, 1 fail
   if [ "$ffv" = "not-applicable" ]; then
     return 0
   fi
-  local rels; rels="$(proof_test_rels_in_diff "$parent" "$wt" existing \
-    | proof_runnable_paths "$resf")"
+  local rels; rels="$(proof_ticket_paths "$t" "$parent" "$wt")" || return 1
   if [ -z "$(printf '%s' "$rels" | grep . || true)" ]; then
     printf 'proof-gate: QUALITY FLOOR — ticket %s has NO new/changed test file in its diff vs %s; at least one is required unless the result declares flipFlop "not-applicable" (with a reason).\n' \
       "$t" "$parent" >&2
@@ -16943,10 +17146,18 @@ INTREE_SCOPES=""       # newline-separated absolute scopes (also stdout)
 INTREE_SCOPE_KIND=""   # file | ancestor | files | tree
 INTREE_SCOPE_WHY=""
 intree_scopes_for() { # tree  rels(newline) → one ABSOLUTE scope per line
-  local tree="$1" rels="$2" n first ca extra rel
+  local tree="$1" rels="$2" n first ca extra rel cross_package="" first_pkg pkg
   INTREE_SCOPES=""; INTREE_SCOPE_KIND=""; INTREE_SCOPE_WHY=""
   n="$(printf '%s' "$rels" | grep -c . || true)"
   first="$(printf '%s' "$rels" | grep . | head -1)"
+  first_pkg="$(package_of_relpath "$first" "$tree")"
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    pkg="$(package_of_relpath "$rel" "$tree")"
+    if [ "$pkg" != "$first_pkg" ]; then cross_package=1; break; fi
+  done <<ITS_PACKAGES_EOF
+$rels
+ITS_PACKAGES_EOF
   if [ -z "$first" ]; then
     INTREE_SCOPE_KIND=tree
     INTREE_SCOPE_WHY="no declared test relpath reached this leg, so there was nothing to narrow to — it runs the FULL SUITE at $tree"
@@ -16964,9 +17175,9 @@ intree_scopes_for() { # tree  rels(newline) → one ABSOLUTE scope per line
     # LCARS owns — what it handed over — and names the part it has not verified.
     INTREE_SCOPE_WHY="one declared test file, handed to this repo's testCommand as \$LCARS_TESTS_DIR; whether the command's own file selection narrowed the run to that file is NOT verified by this record"
     INTREE_SCOPES="$tree/$first"
-  elif [ -n "${STATE:-}" ] && [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
+  elif [ -n "$cross_package" ] || { [ -n "${STATE:-}" ] && [ "$(json_str "$STATE" missionType)" = large-scale-change ]; }; then
     INTREE_SCOPE_KIND=files
-    INTREE_SCOPE_WHY="approved rollout: one package-local invocation per declared test file"
+    INTREE_SCOPE_WHY="one package-local invocation per declared test file; authority is checked at the proof boundary"
     while IFS= read -r rel; do
       [ -n "$rel" ] || continue
       INTREE_SCOPES="${INTREE_SCOPES:+$INTREE_SCOPES
@@ -17051,11 +17262,9 @@ intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) [ticket] → o
   rollout_root="$("$GIT_BIN" -C "$run_dir" rev-parse --show-toplevel)" || return 6
   while IFS= read -r sc; do
     [ -n "$sc" ] || continue
-    if [ "$(json_str "$STATE" missionType)" = large-scale-change ]; then
-      local rollout_pkg
-      rollout_pkg="$(package_of_relpath "${sc#"$rollout_root"/}" "$rollout_root")"
-      run_dir="$rollout_root${rollout_pkg:+/$rollout_pkg}"
-    fi
+    local rollout_pkg
+    rollout_pkg="$(package_of_relpath "${sc#"$rollout_root"/}" "$rollout_root")"
+    run_dir="$rollout_root${rollout_pkg:+/$rollout_pkg}"
     scope_cmd="$(proof_scope_command "$cmd" "$sc")"
     local evidence runner feedback outcome observed
     evidence="$(mktemp -d "${TMPDIR:-/tmp}/lcars-retest.XXXXXX")" || return 7
@@ -21534,6 +21743,21 @@ worker_fence_active() { # role
   case "$1" in repo-write) return 1 ;; *) return 0 ;; esac
 }
 
+worker_proof_authority_snapshot() {
+  local file store
+  store="$(dirname "$(dirname "$MISSION_DIR")")/proof-scope-corrections/$MISSION_ID"
+  printf 'approved-plan.json\t'
+  if [ -f "$MISSION_DIR/approved-plan.json" ]; then
+    worker_fence_hash "$MISSION_DIR/approved-plan.json"
+  else
+    printf 'ABSENT\n'
+  fi
+  for file in "$store"/*.json; do
+    [ -e "$file" ] || continue
+    printf 'proof-scope-corrections/%s\t%s\n' "${file##*/}" "$(worker_fence_hash "$file")"
+  done
+}
+
 # The front-half worktree half of the snapshot: one `wt:<path><TAB><status-code>`
 # line per porcelain entry in $FRONT_HALF_WT. Emitted ONLY while this process is
 # actually standing in such a worktree (enter_mission_worktree sets the global;
@@ -21792,6 +22016,12 @@ worker_spawn() { # role outdir prompt
   # turn (see the block above for why the window has to be exactly this tight).
   local fence_before=""
   local fence_on=0
+  local proof_authority_before="" proof_authority_on=0
+  if [ "$role" = repo-write ] && [ -n "${MISSION_DIR:-}" ]; then
+    proof_authority_on=1
+    proof_authority_before="$(worker_proof_authority_snapshot)" \
+      || die "could not snapshot approval state — no worker was started."
+  fi
   if worker_fence_active "$role"; then
     fence_on=1
     fence_before="$(worker_fence_snapshot)" || die "could not snapshot the worker fence — no worker was started."
@@ -21806,6 +22036,17 @@ worker_spawn() { # role outdir prompt
   # …and re-check it the instant the turn ends, BEFORE usage_capture emits its
   # own event. A breach dies here — never repaired, never downgraded to a retry.
   [ "$fence_on" -eq 1 ] && worker_fence_check "$role" "$fence_before" "$stage_key"
+  if [ "$proof_authority_on" -eq 1 ]; then
+    local proof_authority_after
+    proof_authority_after="$(worker_proof_authority_snapshot)" \
+      || die "could not snapshot approval state — the Stage is stopped."
+    if [ "$proof_authority_before" != "$proof_authority_after" ]; then
+      emit_event worker_fence_breach "$stage_key" \
+        "a repo-write worker changed approved-plan.json or recorded proof-scope authority" \
+        "role=$role" "files=approved-plan.json proof-scope-corrections"
+      die "WORKER FENCE BREACH — a worker cannot edit approved-plan.json or proof-scope-corrections to approve its own work. The Stage is stopped and NOTHING has been repaired. Inspect the Mission before re-running; only the captain or main may use recorded correct-ticket."
+    fi
+  fi
   # Post-exit, side-channel usage read. Guarded so a capture bug can never break a
   # Stage: preserve the worker's own exit status ($spawn_rc), swallow capture errors.
   if [ -n "$usage_sid" ]; then

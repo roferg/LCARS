@@ -9,6 +9,13 @@ import sys
 import tempfile
 import time
 import uuid
+from importlib.util import module_from_spec, spec_from_file_location
+
+
+spec = spec_from_file_location("workspace_scope", Path(__file__).with_name("workspace-scope.py"))
+workspace_scope = module_from_spec(spec)
+spec.loader.exec_module(workspace_scope)
+work_order = workspace_scope.work_order
 
 
 def load(path):
@@ -124,11 +131,14 @@ def correction(mission, ticket_id, proposal, reason, run_script):
         raise ValueError(f"{ticket_id} is already delivered; green work is immutable")
     if (directory / ".commit-sha").exists():
         raise ValueError(f"{ticket_id} has a recorded commit; correction cannot undo code")
-    if directory.exists() and any(directory.iterdir()):
+    parts = load(proposal)
+    widening = (isinstance(parts, list) and len(parts) == 1
+                and isinstance(parts[0], dict) and parts[0].get("id") == ticket_id)
+    if not widening and directory.exists() and any(directory.iterdir()):
         raise ValueError("existing proof or attempts must be repaired in place, not "
                          "reset by a split; correction only accepts unstarted tickets")
-    parts = load(proposal)
-    mutable = {"id", "dependencies", "relevantFiles", "testFiles", "acceptanceCriteria"}
+    mutable = ({"testFiles", "relevantFiles"} if widening else
+               {"id", "dependencies", "relevantFiles", "testFiles", "acceptanceCriteria"})
     scope = {k: v for k, v in original.items() if k not in mutable}
     if not isinstance(parts, list) or not parts or any(
             not isinstance(t, dict) or
@@ -144,7 +154,7 @@ def correction(mission, ticket_id, proposal, reason, run_script):
                          "acceptance criteria; no additions or removals")
     ids = [t.get("id") for t in parts]
     existing = {t["id"] for t in plan}
-    if (len(parts) < 2 or ids[-1] != ticket_id
+    if not widening and (len(parts) < 2 or ids[-1] != ticket_id
             or any(not isinstance(tid, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_-]*", tid) for tid in ids)
             or len(set(ids)) != len(ids)
@@ -164,13 +174,43 @@ def correction(mission, ticket_id, proposal, reason, run_script):
                              "is not repairing its cause")
         if field == "relevantFiles" and before != after:
             raise ValueError("scope is immutable: no new implementation paths")
+    if widening:
+        if not original.get("testFiles") or original.get("flipFlop") == "not-applicable":
+            raise ValueError("proof-scope correction requires existing runnable approved proof; "
+                             "it cannot turn a no-test waiver into a proof plan")
+        root = Path(subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], text=True,
+            capture_output=True, check=True).stdout.strip()).resolve()
+        before = {workspace_scope.owner(root, p) for p in original["testFiles"]}
+        added = set(parts[0]["testFiles"]) - set(original["testFiles"])
+        if not added or any(workspace_scope.owner(root, p) in before for p in added):
+            raise ValueError("proof-scope correction only adds cross-package testFiles "
+                             "for the measured cause; no same-package or no-op edits")
+    who = subprocess.run(
+        ["git", "var", "GIT_AUTHOR_IDENT"], text=True, capture_output=True, check=True
+    ).stdout.rsplit(" ", 2)[0]
+    record = {
+        "id": uuid.uuid4().hex, "ts": time.time(), "policy": "correct-ticket",
+        "mission": mission.name, "ticket": ticket_id, "who": who,
+        "reason": reason, "before": original, "after": parts,
+        "detail": (f"correct-ticket: {ticket_id} "
+                   f"{'proof scope widened' if widening else 'split'} by {who}; reason: {reason}"),
+    }
+    if widening:
+        record["kind"] = "proof-scope"
     with tempfile.TemporaryDirectory(prefix=".correction-", dir=mission.parent) as tmp:
         path = Path(tmp) / "candidate.json"
         path.write_text(replace_ticket(
             (mission / "approved-plan.json").read_bytes().decode(), ticket_id, parts))
+        env = dict(os.environ)
+        env.pop("LCARS_PLAN_PROOF_CORRECTION", None)
+        if widening:
+            candidate = Path(tmp) / "proof-scope.json"
+            candidate.write_text(encoded(record))
+            env["LCARS_PLAN_PROOF_CORRECTION"] = str(candidate)
         result = subprocess.run(
             ["bash", run_script, "plan-check", "--mission", mission.name,
-             "--plan", str(path)], text=True, capture_output=True, timeout=90)
+             "--plan", str(path)], text=True, capture_output=True, timeout=90, env=env)
         if result.stdout:
             print(result.stdout, end="")
         if result.stderr:
@@ -184,17 +224,9 @@ def correction(mission, ticket_id, proposal, reason, run_script):
         if current != original:
             raise ValueError("plan and approved plan disagree about the named ticket")
         updates[name] = replace_ticket(raw, ticket_id, parts).encode()
-    updates["waves.json"] = split_waves(
-        (mission / "waves.json").read_bytes().decode(), ticket_id, parts).encode()
-    who = subprocess.run(
-        ["git", "var", "GIT_AUTHOR_IDENT"], text=True, capture_output=True, check=True
-    ).stdout.rsplit(" ", 2)[0]
-    record = {
-        "id": uuid.uuid4().hex, "ts": time.time(), "policy": "correct-ticket",
-        "mission": mission.name, "ticket": ticket_id, "who": who,
-        "reason": reason, "before": original, "after": parts,
-        "detail": f"correct-ticket: {ticket_id} split by {who}; reason: {reason}",
-    }
+    waves = (mission / "waves.json").read_bytes()
+    updates["waves.json"] = (waves if widening else split_waves(
+        waves.decode(), ticket_id, parts).encode())
     with (mission / "ceiling-policy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         ledger = mission / "decisions.json"
@@ -215,6 +247,12 @@ def correction(mission, ticket_id, proposal, reason, run_script):
                 (archive / (name + ".before")).write_bytes(path.read_bytes())
             durable_write(archive / (name + ".after"), value)
             durable_write(archive / (name + ".publish"), value)
+        receipt = work_order.proof_scope_receipt(mission, ticket_id) if widening else None
+        if receipt:
+            if receipt.exists():
+                durable_write(archive / "proof-scope-receipt.before", receipt.read_bytes())
+            durable_write(archive / "proof-scope-receipt.after", (encoded(record) + "\n").encode())
+            durable_write(archive / "proof-scope-receipt.publish", (encoded(record) + "\n").encode())
         durable_write(archive / "decision.json", (encoded(record) + "\n").encode())
         pending = mission / "correction-pending.json"
         durable_write(pending, (encoded({
@@ -224,6 +262,9 @@ def correction(mission, ticket_id, proposal, reason, run_script):
         }) + "\n").encode())
         for name in ("decisions.json", "events.jsonl", "plan.json",
                      "approved-plan.json", "waves.json"):
+            if name == "plan.json" and receipt:
+                receipt.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(archive / "proof-scope-receipt.publish", receipt)
             temporary = archive / (name + ".publish")
             os.replace(temporary, mission / name)
         pending.unlink()

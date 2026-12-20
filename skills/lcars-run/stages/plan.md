@@ -52,6 +52,13 @@ For JavaScript/TypeScript `*.spec.*` tests, declare the ticket's `testRunner`
 it can infer from the spec's imports, its package's test script or the configured
 test command. If none identifies the runner, the plan is refused rather than
 silently inheriting a repository default that may belong to a different suite.
+A ticket cannot mix runner families under one `testRunner`: for example, Vitest
+and Playwright proof files must be separate tickets. Plan admission and Plan
+Review name both files and runners when refusing that shape.
+
+An existing approved test need not be edited. Name it in `testFiles` when it is
+the proof that will execute, fail on the parent and pass with the fix. Never
+require cosmetic test edits merely to make approved proof appear in the diff.
 
 **Acceptance criteria must be OBJECTIVE — split out human judgment.** Write
 each criterion so a machine can check it: placement in a named container,
@@ -231,6 +238,32 @@ still committed and still guarding. Guard preserved, proof honest.
 If you believe behaviour needs locking that **no ticket in this plan touches**,
 that work is not in this Mission's scope — say so in the ticket you do emit,
 and do not invent a lock ticket to hold it.
+
+## A declared data/manifest repair keeps its scan unchanged
+
+When the subject is data embedded inside an existing assertion, declare it in
+the plan, not later in the worker's result:
+
+```json
+"dataRepair": {
+  "path": "tests/manifest.test.js",
+  "startMarker": "// manifest:start",
+  "endMarker": "// manifest:end"
+}
+```
+
+The path must be an existing `testFiles` entry. Each marker is one exact,
+unique line around a JSON object or array. Only this JSON region may change:
+the surrounding scanner/assertion and all other authored files must remain
+byte-identical. Plan Review must agree that this declared data is the subject,
+not an expectation being weakened to excuse a product bug.
+
+This is not a `flipFlop: "not-applicable"` waiver or a standalone regression
+lock. The approved assertion must execute positively and pass without fewer
+executed tests. A green parent is allowed because the subject and proof live in
+the same file; the proof records a data repair with its scan unchanged and
+makes no red-on-parent claim. Without this prior approval, ordinary flip-flop
+rules still apply.
 
 ## Declare shared infrastructure — `establishesSharedInfrastructure`
 

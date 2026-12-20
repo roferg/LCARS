@@ -47,6 +47,31 @@ def receipt_path(mission):
     return mission.parent.parent / "rollout-approvals" / f"{mission.name}.json"
 
 
+def proof_scope_receipt(mission, ticket_id):
+    return mission.parent.parent / "proof-scope-corrections" / mission.name / f"{ticket_id}.json"
+
+
+def proof_scope_approval(mission, ticket, candidate=None):
+    if mission is None:
+        return None
+    receipt = proof_scope_receipt(mission, ticket["id"])
+    record = load(Path(candidate)) if candidate else (load(receipt) if receipt.exists() else None)
+    if record is None or (candidate and record.get("ticket") != ticket["id"]):
+        return None
+    before = record.get("before", {})
+    if (record.get("kind") != "proof-scope" or record.get("policy") != "correct-ticket"
+            or record.get("mission") != mission.name or not record.get("reason", "").strip()
+            or record.get("after") != [ticket]
+            or {k: v for k, v in before.items() if k != "testFiles"}
+            != {k: v for k, v in ticket.items() if k != "testFiles"}
+            or not set(before.get("testFiles", [])) < set(ticket.get("testFiles", []))):
+        raise Refusal(f"proof-scope correction does not cover ticket {ticket['id']}; "
+                      "obtain a recorded correct-ticket correction from the captain or main")
+    if not candidate and record not in load_object(mission / "decisions.json").get("decisions", []):
+        raise Refusal("proof-scope correction has no matching append-only decision")
+    return record
+
+
 def approval(mission, plan=None):
     state = load_object(mission / "state.json")
     file = mission / "rollout-approval.json"
@@ -70,7 +95,24 @@ def approval(mission, plan=None):
     return record
 
 
-def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False):
+def proof_paths(mission, ticket_id, paths):
+    """The approved obligations run even when the worker had no cause to edit them."""
+    file = mission / "approved-plan.json"
+    if file.exists():
+        plan = load(file)
+        tickets = plan["tickets"] if isinstance(plan, dict) else plan
+        ticket = next((t for t in tickets if t["id"] == ticket_id), None)
+        if ticket is None:
+            raise Refusal(f"ticket {ticket_id} is absent from the Mission plan")
+        approved = ticket.get("testFiles", [])
+        if not isinstance(approved, list):
+            raise Refusal(f"ticket {ticket_id} requires approved testFiles")
+        paths = list(paths) + approved
+    return sorted({safe_path(path) for path in paths if path})
+
+
+def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False,
+                 edits_only=False):
     if plan is None:
         if not (mission / "approved-plan.json").exists():
             # Historical tickets have no plan surface; their existing declared
@@ -94,9 +136,10 @@ def ticket_scope(mission, ticket_id, paths, plan=None, tests_only=False):
             raise Refusal(f"ticket {ticket_id} requires approved testFiles")
         expected = {safe_path(path) for path in approved}
         actual = {safe_path(path) for path in paths}
-        if actual != expected:
+        missing = set() if edits_only else expected - actual
+        if missing or actual - expected:
             raise Refusal(f"ticket {ticket_id} proof differs from approved testFiles; "
-                          f"missing: {', '.join(sorted(expected - actual)) or 'none'}; "
+                          f"missing: {', '.join(sorted(missing)) or 'none'}; "
                           f"unapproved: {', '.join(sorted(actual - expected)) or 'none'}. "
                           "Restore the approved tests or obtain a revised plan.")
     return record
@@ -203,6 +246,12 @@ def main():
         admit(mission, args[0])
     elif action == "scope":
         ticket_scope(mission, args[0], sys.stdin.read().splitlines())
+    elif action == "proof-paths":
+        print("\n".join(proof_paths(mission, args[0], sys.stdin.read().splitlines())))
+    elif action == "unchanged-proof":
+        edited = set(sys.stdin.read().splitlines())
+        print("\n".join(path for path in proof_paths(mission, args[0], [])
+                        if path not in edited))
     elif action == "reopen":
         reopen(mission, args[0], Path(args[1]))
     elif action == "land":
