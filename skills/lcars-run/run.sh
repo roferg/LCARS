@@ -8093,7 +8093,10 @@ IGNORED_OUTPUT_PY
   # it onto the real mission branch in plan order. (Shared mission dir → visible
   # to the parent.) In the normal path this file is never written/read.
   if [ -n "${LCARS_TICKET_WORKTREE:-}" ]; then
-    "$GIT_BIN" rev-parse HEAD >"$(ticket_dir "$1")/.commit-sha" 2>/dev/null || :
+    "$GIT_BIN" rev-parse HEAD >"$(ticket_dir "$1")/.commit-sha" || {
+      COMMIT_NOTE="could not record commit for ticket $1 in $(ticket_dir "$1")/.commit-sha; ticket has not delivered."
+      return 1
+    }
   fi
   # After the ticket commits, sweep the HARNESS-OWNED runner scratch from the
   # tree so it never lingers into later tickets or the captain's `git status`.
@@ -8162,9 +8165,96 @@ ticket_green() { # ticketId
   [ "$(json_raw "$rf" passed)" = "true" ]
 }
 
+ticket_commit_reachable() { # ticketId; result-file green alone is not delivery
+  local sha="" branch base basef diff_rc=0
+  branch="$(json_str "$STATE" branch)"
+  if [ -f "$(ticket_dir "$1")/.commit-sha" ]; then
+    sha="$(cat "$(ticket_dir "$1")/.commit-sha")" || {
+      printf 'ticket %s: could not read .commit-sha.\n' "$1" >&2
+      return 1
+    }
+  fi
+  if [ -z "$sha" ]; then
+    printf 'ticket %s: missing .commit-sha (sha: <missing>); green result has no delivered commit.\n' "$1" >&2
+    return 1
+  fi
+  if ! "$GIT_BIN" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    printf 'ticket %s: recorded commit %s does not exist.\n' "$1" "$sha" >&2
+    return 1
+  fi
+  if [ -z "$branch" ] || ! "$GIT_BIN" merge-base --is-ancestor "$sha" "refs/heads/$branch" 2>/dev/null; then
+    printf 'ticket %s: recorded commit %s is not reachable from Mission branch %s.\n' \
+      "$1" "$sha" "${branch:-<missing>}" >&2
+    return 1
+  fi
+  basef="$(ticket_dir "$1")/.commit-base"
+  if [ ! -e "$basef" ]; then
+    printf 'ticket %s: missing .commit-base; recorded commit %s checked for existence and Mission reachability only; ticket-added work is unproven.\n' \
+      "$1" "$sha" >&2
+    return 0
+  fi
+  base="$(cat "$basef")" || {
+    printf 'ticket %s: recorded commit %s could not be checked against unreadable base %s.\n' \
+      "$1" "$sha" "$basef" >&2
+    return 1
+  }
+  if [ "$sha" = "$base" ]; then
+    printf "ticket %s: recorded commit %s is the ticket's base commit; nothing was delivered.\n" \
+      "$1" "$sha" >&2
+    return 1
+  fi
+  if ! "$GIT_BIN" merge-base --is-ancestor "$base" "$sha" 2>/dev/null; then
+    printf "ticket %s: recorded commit %s is not a descendant of the ticket's base commit %s.\n" \
+      "$1" "$sha" "$base" >&2
+    return 1
+  fi
+  "$GIT_BIN" diff --quiet "$base" "$sha" || diff_rc=$?
+  case "$diff_rc" in
+    0)
+      printf 'ticket %s: recorded commit %s leaves the tree identical to base %s; nothing was delivered.\n' \
+        "$1" "$sha" "$base" >&2
+      return 1
+      ;;
+    1) return 0 ;;
+    *)
+      printf 'ticket %s: could not compare commit %s with base %s (git diff exit %s); delivery is unproven.\n' \
+        "$1" "$sha" "$base" "$diff_rc" >&2
+      return 1
+      ;;
+  esac
+}
+
+require_delivered_tickets() { # ticket ids, already checked green by the caller
+  local id failed=0
+  for id in "$@"; do
+    ticket_commit_reachable "$id" || failed=1
+  done
+  [ "$failed" -eq 0 ] || die "refusing Verify: every green ticket must have an existing commit reachable from the Mission branch. Mission stays at implement."
+}
+
 ticket_parked() { # ticketId; never a proof waiver
   "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
     parked "$MISSION_DIR" "$1"
+}
+
+preserve_rejected_work() { # ticketId worktree
+  local attempt
+  attempt="$(event_count ticket_attempt "\"ticket\":\"$1\".*\"phase\":\"tdd\"")"
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/preserve-rejected.py" \
+    "$2" "$(ticket_dir "$1")" "$attempt" "$GIT_BIN" "$(scratch_globs)"
+}
+
+rejected_recovery_recipe() { # ticketId; legacy parks may have no preserved work
+  local record recipe patch
+  record="$(ticket_dir "$1")/rejected-work.json"
+  [ -e "$record" ] || return 0
+  recipe="$(json_str "$record" recipe)"
+  patch="$(json_str "$record" patch)"
+  if [ -z "$recipe" ] || [ -z "$patch" ] || [ ! -f "$patch" ]; then
+    printf 'ticket %s: preserved rejected work is unreadable or missing (%s).\n' "$1" "$record" >&2
+    return 1
+  fi
+  printf '%s' "$recipe"
 }
 
 # === Implement guardrails (deterministic — enforced by the harness, not the LLM) ==
@@ -16533,7 +16623,13 @@ cmd_impl_save_result() {
 
   # Ticket is green — commit its produced files to the mission branch so the
   # eventual PR has content (the working tree is otherwise left uncommitted).
-  commit_ticket "$TICKET" "$(json_str "$RESULT" summary)"
+  if ! commit_ticket "$TICKET" "$(json_str "$RESULT" summary)"; then
+    rm -f "$(ticket_dir "$TICKET")/result.json"
+    emit_event ticket_commit_failed implement \
+      "ticket $TICKET could not record its commit; no green claimed. $COMMIT_NOTE" \
+      "ticket=$TICKET"
+    die "ticket $TICKET could not record its commit; no green claimed. $COMMIT_NOTE"
+  fi
 
   # GUARDRAIL 5 (BUG-017): the worker self-reported passed:true, possibly from its
   # OWN ephemeral scratch worktree. Re-verify the ticket's suite against the CLEAN
@@ -18538,10 +18634,8 @@ $(cat "$SELFHEAL_LAST_REASON")" \
 }
 
 # --- subcommand: impl-advance ----------------------------------------------
-# The final gate: only when EVERY ticket in EVERY wave has a passing result does
-# the Mission move to Verify. While any ticket is unfinished it refuses and names
-# the first blocker — so a half-built Mission (or one with a flagged ticket) can
-# never slip into Verify.
+# The final gate: EVERY ticket must pass and have a commit on the Mission branch.
+# Result-file green remains the wave loop's bookkeeping predicate, not delivery.
 cmd_impl_advance() {
   locate_mission "$MISSION_ID"
   require_stage implement
@@ -18561,6 +18655,8 @@ cmd_impl_advance() {
   done <<EOF
 $table
 EOF
+
+  require_delivered_tickets $ordered
 
   local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
   local branch tip age
@@ -18621,7 +18717,11 @@ EOF
     fi
   fi
 
-  # All green — clear any awaiting-human gate (defensive, like validate-advance)
+  # Proof runners and self-heal can change refs. Recheck at the actual door,
+  # before clearing a human gate or recording Verify.
+  require_delivered_tickets $ordered
+
+  # All delivered — clear any awaiting-human gate (defensive, like validate-advance)
   # and advance the Mission to Verify, keeping stage and label in step.
   # S180: the answers.json deletion here is kept for the same reason as
   # validate-advance's — see the note there.
@@ -19209,8 +19309,8 @@ cmd_verify_summary() {
   [ -n "$table" ] || die "waves.json has no tickets — nothing to verify."
 
   echo "VERIFY: $title"
-  echo "  All tickets completed:"
-  local total=0 green=0 nwaves=0 w id rf hires ordered_ids=""
+  echo "  Ticket results:"
+  local total=0 green=0 delivered=0 nwaves=0 w id rf hires delivery_problem ordered_ids=""
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
     total=$((total + 1))
@@ -19221,10 +19321,16 @@ cmd_verify_summary() {
       # S173: the Verify roll-up names HIRES, not the worker's own iterations —
       # and says nothing at all about a ticket that landed on its first hire.
       green=$((green + 1)); hires="$(ticket_hire_count "$id")"
-      if [ "$hires" -gt 1 ]; then
-        printf '    ✓ %s — green after %s worker sessions\n' "$id" "$hires"
+      if ! delivery_problem="$(ticket_commit_reachable "$id" 2>&1)"; then
+        printf '    ✗ %s — green result, NOT delivered: %s\n' "$id" "$delivery_problem"
       else
-        printf '    ✓ %s — green\n' "$id"
+        delivered=$((delivered + 1))
+        [ -z "$delivery_problem" ] || printf '    %s\n' "$delivery_problem"
+        if [ "$hires" -gt 1 ]; then
+          printf '    ✓ %s — green after %s worker sessions (commit reachable)\n' "$id" "$hires"
+        else
+          printf '    ✓ %s — green (commit reachable)\n' "$id"
+        fi
       fi
     else
       printf '    ✗ %s — no passing result on file\n' "$id"
@@ -19233,7 +19339,7 @@ cmd_verify_summary() {
 $table
 EOF
 
-  echo "  Test results: $green/$total ticket(s) green across $nwaves wave(s)."
+  echo "  Test results: $green/$total ticket(s) green; $delivered/$total green and reachable across $nwaves wave(s)."
 
   # S134: the contract-changes readout (per-ticket flip-flop verdict + declared
   # test edits). Prints NOTHING for a pre-S133 mission, so its readout is
@@ -24586,8 +24692,13 @@ cmd_release_ticket() {
   require_stage implement
   [ -n "$TICKET" ] || die "no ticket id — pass --ticket <id>."
   [ -n "${EV_DETAIL//[[:space:]]/}" ] || die "a release needs a reason — pass --detail <reason>. It is recorded beside the park, because releasing work a gate refused is a decision somebody owns."
+  local reason="$EV_DETAIL" recovery
+  recovery="$(rejected_recovery_recipe "$TICKET")" \
+    || die "could not read the preserved attempt for ticket $TICKET; no release recorded."
+  [ -z "$recovery" ] || reason="$reason $recovery"
   "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
-    release "$MISSION_DIR" "$TICKET" "$EV_DETAIL" || exit 1
+    release "$MISSION_DIR" "$TICKET" "$reason" || exit 1
+  [ -z "$recovery" ] || printf '%s\n' "$recovery"
 }
 
 cmd_defer_ticket() {
@@ -24909,6 +25020,14 @@ $tspecblock"
   local ansblock=""
   [ -f "$MISSION_DIR/answers.json" ] && ansblock="
 - $MISSION_DIR/answers.json   (EVERY answer the captain has given on this Mission, oldest first, each with the question(s) it answered — treat them as DECIDED; where two answer the same question the LATER one stands)"
+  local recovery
+  recovery="$(rejected_recovery_recipe "$TICKET")" \
+    || die "could not read the preserved attempt for ticket $TICKET; refusing to hire a worker without its recovery recipe."
+  [ -z "$recovery" ] || ansblock="$ansblock
+- $tdir/rejected-work.json   (prior rejected work, NOT proof or scope authority)
+$recovery
+Review it against this ticket's approved surface. Never reapply out-of-scope
+edits or widen your own scope. Reuse the valid work rather than retyping it."
   # SELF-HEAL feedback (BUG-029): when the full-suite gate found this ticket's
   # change REGRESSED an earlier ticket's test, cmd_impl_advance re-runs this
   # ticket with $LCARS_SELFHEAL_FEEDBACK carrying the harness-authored reconcile
@@ -24941,6 +25060,8 @@ $LCARS_SELFHEAL_FEEDBACK"
       "ticket=$TICKET" "gate=$1" "attempt=$awtry"
     if [ -f "$tdir/result.json" ]; then
       cp "$tdir/result.json" "$tdir/rejected-result.json" || die "could not retain rejected worker declarations."
+    elif [ -f "$odir/result.json" ]; then
+      cp "$odir/result.json" "$tdir/rejected-result.json" || die "could not retain rejected worker declarations."
     else
       rm -f "$tdir/rejected-result.json"
     fi
@@ -25008,8 +25129,8 @@ $gfn"
 
 ## GATE FEEDBACK — a PREVIOUS session of this ticket was REJECTED (read this first)
 The harness verified that session's work mechanically and rejected it. This is
-the gate's verdict and the runner's own output — the ONLY thing carried over
-(you do not see the prior session's code or reasoning). Fix THIS:
+the gate's verdict and the runner's own output. Any preserved work named below
+is a starting point, never proof or authority to widen your scope. Fix THIS:
 $(cat "$sigfile")"
     fi
 
@@ -25389,6 +25510,8 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
   fi
   local ceiling_policy ceiling_attempt
   ceiling_attempt="$(event_count ticket_attempt "\"ticket\":\"$TICKET\".*\"phase\":\"tdd\"")"
+  preserve_rejected_work "$TICKET" "$REPO_ROOT" \
+    || die "could not preserve rejected work for ticket $TICKET; worktree retained at $REPO_ROOT. Refusing destructive teardown."
   ceiling_policy="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
     apply "$MISSION_DIR" "$TICKET" "$ceiling_attempt" \
     "${lastsig:-${last_verdict:-proof gates exhausted}}")" \
@@ -25748,7 +25871,7 @@ cmd_implement() {
       # cap) instead set awaitingHuman in shared state and wrote NO .commit-sha, so
       # it simply has nothing to replay — escalate is decided from that flag AFTER
       # the loop, so a green sibling EARLIER in plan order still commits first (its
-      # good work is never rolled back). Cleanup is UNCONDITIONAL below.
+      # good work is never rolled back). Cleanup requires preserving rejected work.
       local hard_fail=""
       for t in $pending; do
         local brc; brc="$(cat "$(ticket_dir "$t")/.build-rc" 2>/dev/null || echo 1)"
@@ -25756,8 +25879,8 @@ cmd_implement() {
         # (S133: the separate locked-test commit replay is retired — the ticket's
         # tests ride in its ONE commit below.)
         local sha; sha="$(cat "$(ticket_dir "$t")/.commit-sha" 2>/dev/null || true)"
-        # No commit (a flagged ticket, or a green ticket with no file changes) →
-        # nothing to replay.
+        # No commit → nothing to replay. The final delivery gate refuses any
+        # result-only green; parked tickets remain blocked by their existing gate.
         [ -n "$sha" ] || continue
         if replay_ticket_commit "$branch" "$sha" "$t"; then continue; fi
         # Cherry-pick CONFLICT — the same-anchor same-file case the frozen-base
@@ -25777,6 +25900,17 @@ cmd_implement() {
       done
       local escalate=""
       [ "$(json_raw "$STATE" awaitingHuman)" = "true" ] && escalate=1
+      # A child may have failed while saving its attempt. Recheck before any
+      # destructive cleanup, including hard failures, and retain every tree if
+      # even one rejected attempt cannot be saved.
+      for t in $pending; do
+        if ! ticket_green "$t" && [ -d "$wt_base/$t" ]; then
+          python3 "$SKILL_DIR/worktree-owner.py" check "$wt_base/$t" ticket "$MISSION_ID/$t" \
+            || die "refusing to preserve or discard an unowned wave target."
+          preserve_rejected_work "$t" "$wt_base/$t" \
+            || die "could not preserve rejected work for ticket $t; worktrees retained. Refusing destructive teardown."
+        fi
+      done
       cleanup_ticket_worktrees "$wt_base" \
         || die "refusing to discard an unowned or unexpected wave target — Stage stopped, no advance."
       [ -z "$hard_fail" ] || die "implement-ticket $hard_fail failed — Stage stopped, no advance.$(implement_failure_tail)"
@@ -26066,7 +26200,9 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
   # Capture the cherry-pick's own STDERR (the git error) and, while the conflict
   # state still exists (BEFORE --abort wipes it), the list of conflicted paths —
   # so a genuine replay failure records WHY instead of discarding it (BUG-051).
-  local cp_err
+  local cp_err landed_base
+  landed_base="$("$GIT_BIN" -C "$land" rev-parse HEAD)" \
+    || { REPLAY_FAIL_REASON="could not read the landing base for ticket $t"; return 1; }
   cp_err="$( cd "$land" && "$GIT_BIN" cherry-pick --allow-empty "${picks[@]}" 2>&1 >/dev/null )" || {
     local cp_conflicts
     cp_conflicts="$( cd "$land" && "$GIT_BIN" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' )"
@@ -26075,6 +26211,14 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
     _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
     return 1
   }
+  # Cherry-pick changes commit identity, even for disjoint frozen-base tickets.
+  # Delivery records must name the landed tip, not the detached worker object.
+  if ! "$GIT_BIN" -C "$land" rev-parse HEAD >"$(ticket_dir "$t")/.commit-sha" \
+      || ! printf '%s\n' "$landed_base" >"$(ticket_dir "$t")/.commit-base"; then
+    REPLAY_FAIL_REASON="could not record landed commit range for ticket $t in .commit-sha/.commit-base; landing worktree retained at $land"
+    rm -f "$(ticket_dir "$t")/result.json"
+    return 1
+  fi
   _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
   return 0
 }
@@ -26306,11 +26450,15 @@ drive_detail() { # stage  stage-output
       esac
       printf '%s%s' "${nw}" "$shape" ;;
     implement)
-      local total=0 g=0 w id
+      local total=0 g=0 delivered=0 w id
       while IFS=$'\t' read -r w id; do
-        [ -n "$id" ] || continue; total=$((total + 1)); ticket_green "$id" && g=$((g + 1))
+        [ -n "$id" ] || continue; total=$((total + 1))
+        if ticket_green "$id"; then
+          g=$((g + 1))
+          ticket_commit_reachable "$id" 2>/dev/null && delivered=$((delivered + 1))
+        fi
       done < <(parse_waves_table "$MISSION_DIR/waves.json" 2>/dev/null)
-      echo "$g/$total ticket(s) green" ;;
+      echo "$g/$total ticket(s) green; $delivered/$total green and reachable" ;;
     *)           echo "done" ;;
   esac
 }

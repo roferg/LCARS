@@ -59,6 +59,19 @@ EOF
 EOF
   local tid
   for tid in t-001 t-002; do mkdir -p "$m/tickets/$tid"; done
+  # A green readout now also reports real reachability, independently of proof
+  # metadata. Give both historical and current fixtures delivered commits.
+  (
+    cd "$repo" || exit 1
+    git checkout -qb "lcars/$MID"
+    mkdir -p src
+    printf 'export const darkMode = true;\n' >src/toggle.ts
+    git add src/toggle.ts && git -c commit.gpgsign=false commit -qm "add toggle"
+    git rev-parse HEAD >"$m/tickets/t-001/.commit-sha"
+    printf 'export const persist = () => true;\n' >src/persist.ts
+    git add src/persist.ts && git -c commit.gpgsign=false commit -qm "wire persistence"
+    git rev-parse HEAD >"$m/tickets/t-002/.commit-sha"
+  ) || return 1
   if [ "$mode" = "noproof" ]; then
     printf '{ "ticketId": "t-001", "passed": true, "attempts": 2 }\n' >"$m/tickets/t-001/result.json"
     printf '{ "ticketId": "t-002", "passed": true, "attempts": 1 }\n' >"$m/tickets/t-002/result.json"
@@ -207,7 +220,7 @@ cat >"$m6/events.jsonl" <<EOF
 EOF
 make_gh_stub "$repo6/gh"; run_summary "$repo6"
 check "6. exits 0" "[ '$RC' -eq 0 ]"
-check "6. a FIRST-HIRE ticket says only 'green' (silence when nothing went wrong)" \
+check "6. a FIRST-HIRE ticket reads green without a session warning" \
   "grep -qF '✓ t-001 — green' '$OUT' && ! grep -E '✓ t-001' '$OUT' | grep -q 'session'"
 check "6. a RE-HIRED ticket names the hire count" \
   "grep -qF '✓ t-002 — green after 2 worker sessions' '$OUT'"
