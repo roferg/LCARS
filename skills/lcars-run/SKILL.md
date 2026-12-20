@@ -927,6 +927,31 @@ Automatic correction would need a separate, cause-preserving recovery protocol;
 mapping it to this command would strand the wave or launder failed proof.
 Continue to choose `ask` or `park`.
 
+### Resolve a parked ticket: retry or settle without delivery
+
+The ceiling gate prints these two exits for each parked ticket:
+
+```bash
+bash skills/lcars-run/run.sh release-ticket --mission <id> \
+  --ticket <ticket-id> --detail "<what changed and why retry>"
+python3 skills/lcars-run/ceiling-policy.py drop \
+  <mission-directory> <ticket-id> "<why no delivery is required>"
+```
+
+`release-ticket` returns the ticket to its wave for another proof attempt; it
+never marks it green. `drop` requires a park under the matching live work order
+and appends a `SETTLED-WITHOUT-DELIVERY` decision to the same `decisions.json`
+ledger as the park. It claims no delivered work and creates no green result.
+Status and the Verify boundary exclude that settled ticket from remaining work;
+an unresolved park still blocks later waves and Verify. Both exits use the
+existing cap-gate cleanup.
+
+The implement prompt inlines **only this ticket's** recorded decisions, oldest
+first, and its own `ceiling.json` record when present. Treat those rulings as
+**DECIDED**, alongside the captain's answers; a later ruling on the same
+question stands. They do not waive proof gates or widen the approved surface.
+The worker is not sent to read the whole Mission decision ledger.
+
 ### Defer an unlanded ticket instead of retrying it
 
 ```bash
@@ -982,7 +1007,8 @@ sequential-wave rule. Two outcomes:
 | Output | Meaning | What you do next |
 |---|---|---|
 | `IMPLEMENT: wave N active` | Wave N is the current wave; the line lists its pending tickets. | Build **every** listed ticket (STEP 2), then loop back to STEP 1. |
-| `IMPLEMENT: complete` | Every ticket in every wave is green. | Go to STEP 4 — advance to Verify. |
+| `IMPLEMENT: complete` | Every remaining ticket is green; any drops are named separately as settled without delivery. | Go to STEP 4 — advance to Verify. |
+| `IMPLEMENT: parked wave N` | Remaining work in this wave is parked, not delivered. | Use the printed `release-ticket` or `drop` command. |
 
 ### STEP 2 — Build each pending ticket (the unified TDD worker + proof gates)
 

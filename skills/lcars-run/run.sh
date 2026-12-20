@@ -8237,6 +8237,32 @@ ticket_parked() { # ticketId; never a proof waiver
     parked "$MISSION_DIR" "$1"
 }
 
+ticket_dropped() { # ticketId; settled without delivery, never green
+  "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
+    dropped "$MISSION_DIR" "$1"
+}
+
+parked_ticket_exits() { # ticket ids
+  local id
+  for id in "$@"; do
+    printf '  release-ticket: retry %s through its proof gates — run: bash %q release-ticket --mission %q --ticket %q --detail "<reason>"\n' \
+      "$id" "$SELF" "$MISSION_ID" "$id"
+    printf '  drop: settle %s without delivery, never green — run: %q %q drop %q %q "<reason>"\n' \
+      "$id" "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" "$MISSION_DIR" "$id"
+  done
+}
+
+cap_parked_tickets() {
+  [ -f "$MISSION_DIR/pending.json" ] || return 0
+  [ "$(json_str "$MISSION_DIR/pending.json" escalationType)" = cap ] || return 0
+  local w id
+  while IFS=$'\t' read -r w id; do
+    [ -n "$id" ] || continue
+    ticket_parked "$id" && printf '%s\n' "$id"
+  done < <(parse_waves_table "$MISSION_DIR/waves.json")
+  return 0
+}
+
 preserve_rejected_work() { # ticketId worktree
   local attempt
   attempt="$(event_count ticket_attempt "\"ticket\":\"$1\".*\"phase\":\"tdd\"")"
@@ -17025,9 +17051,13 @@ cmd_impl_status() {
 
   # Find the lowest wave with any not-green ticket, and collect that wave's
   # still-pending ticket ids (in plan order).
-  local cur="" pending="" parked="" w id
+  local cur="" pending="" parked="" dropped="" w id
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
+    if ticket_dropped "$id"; then
+      dropped="${dropped:+$dropped }$id"
+      continue
+    fi
     if ! ticket_green "$id"; then
       if [ -z "$cur" ] || [ "$w" -lt "$cur" ]; then cur="$w"; pending=""; fi
       if [ "$w" = "$cur" ]; then
@@ -17044,15 +17074,21 @@ EOF
 
   if [ -z "$cur" ]; then
     echo "IMPLEMENT: complete"
-    echo "  Every ticket in every wave is green — ready to advance to Verify."
+    if [ -n "$dropped" ]; then
+      echo "  SETTLED-WITHOUT-DELIVERY: $dropped (not green; no delivery claimed)."
+      echo "  Every remaining ticket is green — ready to advance to Verify."
+    else
+      echo "  Every ticket in every wave is green — ready to advance to Verify."
+    fi
     echo "  Run '$(drive_hint)' (or impl-advance) to move to Verify."
     exit 0
   fi
 
   if [ -z "$pending" ] && [ -n "$parked" ]; then
     echo "IMPLEMENT: parked wave $cur"
-    echo "  Dropped ticket(s): $parked — owner: main ECH, current work order."
+    echo "  Parked ticket(s): $parked — owner: main ECH, current work order."
     echo "  Remaining wave work finished; parked work must be resolved before later waves or Verify."
+    parked_ticket_exits $parked
     exit 0
   fi
 
@@ -18855,9 +18891,13 @@ cmd_impl_advance() {
   local table; table="$(parse_waves_table "$waves")"
   [ -n "$table" ] || die "waves.json has no tickets — nothing to implement."
 
-  local w id ordered=""
+  local w id ordered="" dropped=""
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
+    if ticket_dropped "$id"; then
+      dropped="${dropped:+$dropped }$id"
+      continue
+    fi
     ticket_green "$id" \
       || die "ticket $id (wave $w) is not green yet — every ticket must pass before Verify. Run '$(drive_hint)' to finish the open waves."
     ordered="${ordered:+$ordered }$id"
@@ -18942,7 +18982,12 @@ EOF
   gh_relabel "lcars:verify" "lcars:implement lcars:awaiting-human"
 
   echo "IMPLEMENT: advanced"
-  echo "  Every ticket passed across all waves. Stage:  verify"
+  if [ -n "$dropped" ]; then
+    echo "  SETTLED-WITHOUT-DELIVERY: $dropped (not green; no delivery claimed)."
+    echo "  Every remaining ticket passed across all waves. Stage:  verify"
+  else
+    echo "  Every ticket passed across all waves. Stage:  verify"
+  fi
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
   exit 0
 }
@@ -24983,6 +25028,9 @@ cmd_implement_ticket() {
   require_stage implement
   "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/ceiling-policy.py" \
     validate "$MISSION_DIR" - || exit 1
+  if [ -n "$TICKET" ] && ticket_dropped "$TICKET"; then
+    die "ticket $TICKET is SETTLED-WITHOUT-DELIVERY under this work order; it is not queued for implementation."
+  fi
   local deferred="$MISSION_DIR/deferrals/$TICKET/deferral.json" destination
   if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
       && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
@@ -25261,6 +25309,32 @@ $tspecblock"
   local ansblock=""
   [ -f "$MISSION_DIR/answers.json" ] && ansblock="
 - $MISSION_DIR/answers.json   (EVERY answer the captain has given on this Mission, oldest first, each with the question(s) it answered — treat them as DECIDED; where two answer the same question the LATER one stands)"
+  local rulingblock
+  rulingblock="$("${LCARS_PYTHON_BIN:-python3}" - "$MISSION_DIR" "$TICKET" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+mission, ticket = Path(sys.argv[1]), sys.argv[2]
+try:
+    ledger = mission / "decisions.json"
+    decisions = json.loads(ledger.read_text()).get("decisions", []) if ledger.exists() else []
+    decisions = [entry for entry in decisions
+                 if isinstance(entry, dict) and entry.get("ticket") == ticket]
+    ceiling = mission / "tickets" / ticket / "ceiling.json"
+    record = json.loads(ceiling.read_text()) if ceiling.exists() else None
+    if record is not None and record.get("ticket") != ticket:
+        raise ValueError("ceiling.json names a different ticket")
+    if decisions or record is not None:
+        print(f"\n## Recorded rulings for ticket {ticket} - treat them as DECIDED")
+        print("Decisions are oldest first; the LATER ruling on the same question stands.")
+        print("These rulings do not waive proof gates or authorize widening this ticket's scope.")
+        print(json.dumps({"decisions": decisions, "ceiling": record}, indent=2))
+except (OSError, ValueError, TypeError, AttributeError) as error:
+    print(f"ticket rulings: {error}", file=sys.stderr)
+    sys.exit(1)
+PY
+)" || die "could not read recorded rulings for ticket $TICKET; no worker hired."
   local recovery
   recovery="$(rejected_recovery_recipe "$TICKET")" \
     || die "could not read the preserved attempt for ticket $TICKET; refusing to hire a worker without its recovery recipe."
@@ -25512,7 +25586,7 @@ and the HARNESS will apply and verify it:
 
     spawn_worker implement-tdd "$STAGES_DIR/implement-tdd.md" repo-write "$odir" \
 "## Read these artifacts (your ONLY inputs)
-- $MISSION_DIR/approved-plan.json$adrblock$navblock$cblock$wtblock$setupblock$ansblock$healblock
+- $MISSION_DIR/approved-plan.json$adrblock$navblock$cblock$wtblock$setupblock$ansblock$rulingblock$healblock
 
 ## Your ticket
 $TICKET$tspecblock$retryblock" "${prior_empty:-}"
@@ -25994,7 +26068,7 @@ cmd_implement() {
     case "$st" in
       *"IMPLEMENT: parked wave "*)
         local parked_question
-        parked_question="$(printf '%s\n' "$st" | tail -2)"
+        parked_question="$(printf '%s\n' "$st" | sed '1d')"
         local parked_file; parked_file="$(mktemp)"
         printf '%s\n' "$parked_question" >"$parked_file"
         LCARS_PENDING_ESCALATION_TYPE=cap \
@@ -27282,6 +27356,14 @@ drive_halt_in_review() { # pr-url
 }
 
 drive_halt_awaiting() { # stage
+  local parked
+  parked="$(cap_parked_tickets)"
+  if [ -n "$parked" ]; then
+    printf '⏹ stopped at: %s  (parked work requires release-ticket or drop)\n' "$1"
+    parked_ticket_exits $parked
+    notify_gate awaiting-human "Parked ticket(s): $parked — use release-ticket to retry, or drop to settle without delivery."
+    return 0
+  fi
   printf '⏹ stopped at: %s  (awaiting your answer)\n' "$1"
   local pj="$MISSION_DIR/pending.json" q
   if [ -f "$pj" ]; then
@@ -28143,6 +28225,12 @@ cmd_drive() {
     # Halt conditions, checked BEFORE running anything. Each emits a `gate` event
     # to the Mission log (the halt block + notify hook below are unchanged).
     if [ "$awaiting" = "true" ]; then
+      local parked
+      parked="$(cap_parked_tickets)"
+      if [ -n "$parked" ]; then
+        emit_event gate "$stage" "parked ticket(s): $parked — resolve with release-ticket or drop"
+        drive_print_summary "$summary"; drive_halt_awaiting "$stage"; return 0
+      fi
       if [ -f "$MISSION_DIR/answers.json" ]; then
         local consumed_output
         if consumed_output="$(LCARS_RESPOND_RESUME=0 bash "$SKILL_DIR/../lcars-respond/respond.sh" \
@@ -28150,8 +28238,7 @@ cmd_drive() {
           printf '%s\n' "$consumed_output"
           continue
         fi
-        printf 'Recorded answer not consumed: %s; inspect pending.json and answers.json before retrying.\n' \
-          "$(printf '%s' "$consumed_output" | tr '\n' ' ')"
+        printf '%s\n' "$consumed_output"
         return 0
       fi
       # S202 — NUMBER ONE TAKES IT FIRST. Every gate in the pipeline lands on this

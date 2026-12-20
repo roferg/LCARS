@@ -1049,9 +1049,10 @@ elif args[:2] == ["pr", "create"]:
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(json.loads(self.state.read_text()).get("awaitingHuman"))
         reasons = [line for line in result.stdout.splitlines()
-                   if line.startswith("Recorded answer not consumed:")]
+                   if line.startswith("  Reason:")]
         self.assertEqual(len(reasons), 1, result.stdout)
         self.assertIn("no recorded answer matches", reasons[0])
+        self.assertIn("  Gate: NOT CLEARED", result.stdout)
         self.assertNotIn("awaiting your answer", result.stdout)
         self.assertEqual((self.mission / "answers.json").read_bytes(), before)
 

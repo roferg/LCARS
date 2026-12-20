@@ -83,6 +83,10 @@ When the captain asks to answer a specific Mission's gate:
   `stage` / `answer` / `questions` slot mirroring the newest entry for the cheap
   readers. Nothing is ever overwritten: three successive answers to one question
   used to erase each other (S180).
+- **Preserves `ticketId` at every stage** when the pending gate carries one.
+  Questions are copied directly from parsed `pending.json`, including quotes,
+  backslashes and embedded newlines; they are not decoded by an awk line reader
+  and re-encoded by another parser. Python is required by both writer and matcher.
 - **Records the ticket's change statement** on a structured ticket park:
   `ticketId`, `whatChanged`, and `changeReported` travel with that ledger entry.
   `--no-change` records "No change reported." Older callers omitting both flags
@@ -91,7 +95,8 @@ When the captain asks to answer a specific Mission's gate:
   The next proof-cap park shows lifetime attempts, total no-change answers, the
   trailing no-change streak, and the last statement. Legacy unstructured answers
   are not guessed into a ticket or classified from their prose.
-- **Clears the awaiting-human gate** — drops `awaitingHuman` and
+- **Matches the recorded answer before clearing the awaiting-human gate** —
+  exact stage, questions and ticket identity must agree. On a match, drops `awaitingHuman` and
   `pendingQuestion` from `state.json`. **The stage is unchanged**: the Mission
   stays parked at the stage that escalated.
 - **Removes the `lcars:awaiting-human` label** via `gh` (best-effort; `gh`
@@ -99,8 +104,8 @@ When the captain asks to answer a specific Mission's gate:
 - **Resumes the Mission itself** — it runs `run.sh drive --mission <id>` as a
   child, so the stage that escalated re-enters immediately instead of waiting for
   a second command. The driver's exit code is deliberately NOT respond's: a
-  non-zero `respond` means "your answer was not recorded" to every caller, and by
-  then it is. A logged-bug child is exempt (its resume is the parent's
+  non-zero `respond` means the answer could not clear the pending gate; by
+  then it has. A logged-bug child is exempt (its resume is the parent's
   `resolve-logs` batch, which it names instead). Set `LCARS_RESPOND_RESUME=0` to
   suppress the resume and just print the command — the viewscreen does, because
   it dispatches its own detached driver.
@@ -125,6 +130,14 @@ matches the pending stage, exact questions and ticket, keeps `answers.json`
 unchanged, and runs the normal gate-clear lifecycle. The same answer/gate pair
 cannot be consumed twice. If it cannot consume the answer, it leaves the gate
 intact and states why in one line instead of asking the captain again.
+An unmatched submission reports one refusal and exits nonzero: `Gate: NOT CLEARED`
+has one `Reason:` line, without a success headline or `SUCCESS` line. The gate
+stays intact and no resume runs. The submission remains in the append-only ledger
+for audit, reported only as a subordinate note. A matching answer clears the gate
+and succeeds as before; `consume` refuses an unmatched saved answer.
+
+A work-order ceiling park is resolved with the gate's `release-ticket` (retry)
+or `drop` (settle without delivery) command, not `respond answer`.
 
 To resume by hand instead:
 
@@ -143,8 +156,10 @@ bash ~/.claude/skills/lcars-run/run.sh drive --mission <id>
 
 ## Report
 
-Tell the captain their answer is recorded, that the gate is cleared (the Mission
-is still at its escalated stage), and that the driver has been re-entered on it
+Tell the captain whether the gate cleared or the named reason it did not. On a
+refusal, mention any ledger write only as an audit note, not success.
+Only on a clear, report that the
+driver has been re-entered on it
 (or, with `LCARS_RESPOND_RESUME=0`, the exact command that resumes it) — without
 re-asking.
 
