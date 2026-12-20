@@ -148,17 +148,20 @@ try:
                       "m-parent": {"exitedAt": 1799999940}}
     ap.write_text(json.dumps(job))
     rc, output = run("landing")
-    for mid in ("m-parent", "m-bug", "m-nested-bug", "m-driven"):
+    job_section = output.split("also stranded in this repository", 1)[0]
+    for mid in ("m-parent", "m-bug", "m-nested-bug"):
         check("current job includes %s exactly once" % mid,
               rc == 2 and sum("lcars-ech land %s`" % mid in line
-                              for line in output.splitlines()) == 1)
+                              for line in job_section.splitlines()) == 1)
+    check("driver-only history does not adopt a Mission into this job",
+          "m-driven" not in job_section and "lcars-ech land m-driven`" in output)
     check("unrelated mission is named outside this job's queue",
           "m-unrelated" in output and
           "also stranded in this repository — NOT this job's missions" in output and
           "m-unrelated" not in output.split("also stranded in this repository", 1)[0])
     rc, output = run("status")
-    check("status counts logged descendants and driver-only missions",
-          "landing queue: 4 waiting on you" in output)
+    check("status counts scoped logged descendants but not driver-only history",
+          "landing queue: 3 waiting on you" in output)
 
     saved_states = {mid: (missions / mid / "state.json").read_text()
                     for mid in ("m-parent", "m-bug", "m-nested-bug", "m-driven")}
@@ -175,8 +178,8 @@ try:
     rc, output = run("landing")
     job_section, outside_section = output.split(
         "also stranded in this repository — NOT this job's missions", 1)
-    check("only repository-wide stranded missions still raise exit 2",
-          rc == 2 and "landing queue: EMPTY" in job_section)
+    check("foreign-only stranded missions are reported without blocking this job",
+          rc == 0 and "landing queue: EMPTY" in job_section)
     for mid in ("m-carried", "m-carried-bug"):
         check("%s is named only in the not-this-job section" % mid,
               mid not in job_section and
@@ -197,7 +200,7 @@ try:
     ap.write_text(json.dumps(job))
     rc, output = run("landing")
     check("empty job membership cannot hide carried missions",
-          rc == 2 and "this job has no missions at all" in output and
+          rc == 0 and "this job has no missions at all" in output and
           "lcars-ech land m-carried`" in output and
           "lcars-ech land m-carried-bug`" in output)
     for mid in ("m-carried", "m-carried-bug"):
@@ -286,9 +289,10 @@ try:
           and "captain by name" in words and "reason and the clearing command" in words)
     check("completion contract states stranded-work cost",
           "looks like success in every record while shipping nothing" in words)
-    check("completion rule covers both sections without widening ownership",
-          "either section" in words and "not this job's work" in words and
-          "does not grant ownership or landing authority" in words)
+    check("completion rule reports foreign work without blocking or widening ownership",
+          "this job's section" in words and "not this job's work" in words and
+          "does not grant ownership or landing authority" in words and
+          "does not block this job's landing" in words)
     check("no engine, network or external verb invoked", not calls.read_text())
 finally:
     shutil.rmtree(root)

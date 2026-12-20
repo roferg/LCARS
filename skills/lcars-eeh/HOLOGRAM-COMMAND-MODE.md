@@ -455,7 +455,7 @@ lcars-ech heartbeat install
 
 `init` finishes by running `lcars-ech preflight`, and that is on purpose:
 it is the one moment a human is reliably in the room. **Do not walk away before
-that round has printed `proceeding`.** It settles six things the run cannot
+that round has printed `proceeding`.** It settles seven things the run cannot
 settle for itself later:
 
 | # | what it settles | with nobody there |
@@ -466,10 +466,24 @@ settle for itself later:
 | 4 | the forge login a pull request needs (`gh auth status`) | STOPS |
 | 5 | the engine's unattended permission — whatever `COPILOT_ALLOW_ALL` the environment carries, on a copilot run | PROCEEDS: reported, never required (see the setup section above) |
 | 6 | Number One: preserve the recorded ruling, including **OFF** | PROCEEDS without asking; only an entirely unrecorded legacy run gets the RECOMMENDED ON choice |
+| 7 | the whole-board assessment and this job's bounded plan | STOPS for one recorded yes; never assumes consent or re-asks an answered decision |
 
 1, 2 and 6 carry a RECOMMENDED default, so `yes` answers the block. Re-run
 `lcars-ech preflight` any time; a prerequisite already recorded is not
 asked about again.
+
+`lcars-ech survey` produces the seventh question's assessment without a model:
+the work order and ordered plan lead, with explicit leave-alone reasons.
+Unfinished owned Missions, BROKEN records and open questions stay in the
+briefing. Completed foreign Missions, retirements and orphan drivers and
+branches are summarised as counts. `lcars-ech survey --details` expands every
+group, including retirement reasons, relative driver exit ages and branch commit
+counts. Long recorded narratives are excerpted, not changed. Survey and `next`
+use the same scoped-descendant rule, even through retired ancestors. The assessment
+does not clean up someone else's work. The single answer lives in the existing
+question ledger (`answered <id> yes`); setup's earlier yes-to-defaults cannot
+accept this unseen plan. Historical orphan notices belong here, not in every
+ordinary verb's output.
 
 Number One is asked for **once, at preflight**, never later at a merge gate.
 An explicit `numberOne.enabled` is a ruling, even without `choice`: preflight
@@ -976,13 +990,16 @@ scope is done or a recorded captain-only condition actually blocks the work.
 **Before reporting completion or handing back for any reason, run
 `lcars-ech landing`.** It reports this job's landing queue separately from
 missions also stranded in this repository that are **not this job's work**.
-If either section is non-empty it exits 2: you are not done — clear each item through
+If **this job's section** is non-empty it exits 2: you are not done — clear each item through
 the Verify/live-check/policy sequence above, or escalate it to the captain by
 name with the reason and the clearing command printed for that mission
 (`lcars-ech land <mission-id>`). The repository-wide alarm does not grant ownership or landing authority;
-another job's missions still require their own work-order permission, otherwise
-escalate them rather than adopting them. Both sections must be empty or each
-remaining item explicitly escalated before hand-back.
+another job's missions still require their own work-order permission.
+Report foreign stranded work in the survey and progress beat, but leave it
+alone: it does not block this job's landing or require another captain decision.
+An archive with `retirement.json` is settled; an unmarked disappearance remains
+UNKNOWN. Questions naming Done or retired Missions are withdrawn with a recorded
+reason, not silently deleted.
 A hand-back with work stranded at a gate looks
 like success in every record while shipping nothing.
 

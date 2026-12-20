@@ -46,9 +46,25 @@ that location **and** legacy `.git/lcars/missions-archived/` records. It does no
 delete branches, close issues/PRs, merge, or decide how to re-file the work.
 
 `lcars-ech landing` names unreadable or incomplete Mission state as
-`stage=UNKNOWN` in the job-owned or repository-wide section and exits 2, without
-hiding healthy queue entries. Inspect and repair the named state record, or
-escalate it; UNKNOWN is not an empty queue or permission to land.
+`stage=UNKNOWN` without hiding healthy queue entries. Only this job's waiting
+or UNKNOWN Missions cause exit 2; foreign stranded work is reported without
+blocking or granting authority. An archive with `retirement.json` is settled,
+not UNKNOWN. Inspect or escalate this job's unreadable state; it is not
+permission to land.
+
+`lcars-ech survey` renders one model-free global assessment from recorded state:
+this work order and its ordered plan first, including what it will deliberately
+leave alone and why, then this job's unfinished Missions, BROKEN records and
+open questions. Completed foreign Missions, retirements and orphan drivers and
+branches are counts by default. `lcars-ech survey --details` expands the full
+MINE / SOMEONE ELSE'S / SETTLED (retired) / BROKEN inventory, retirement reasons,
+drivers (with relative exit ages) and branch commit counts; records are unchanged.
+Survey and `next` share scoped-descendant membership, including through retired
+ancestors; a retired parent does not release its live children. Preflight's
+seventh question presents that assessment and asks for one yes. Record it with
+`answered <id> yes`; the existing question ledger remembers the decision, so
+later preflights do not ask again. No terminal means STOP, not assumed consent.
+Other jobs' Missions are never adopted or modified.
 
 ### Explicit migration of pre-ceiling-policy bindings
 

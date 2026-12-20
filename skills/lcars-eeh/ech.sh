@@ -30,6 +30,7 @@
 #   ech.sh init --spec <path|url> --work-order <record> [--scope M0,M1] [--engine copilot]
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
+#   ech.sh survey [--details]
 #   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
@@ -182,13 +183,12 @@ usage() {
   init --repair-work-order --work-order <fields.work-order.json>
                        repair missing/malformed workOrder only; preserve all other bytes
                        refuses an existing valid grant; no --spec or preflight needed
-  preflight            the ONE round of setup questions, each with a RECOMMENDED
-                       default so "yes" answers the block. With NO terminal it never
-                       waits: it prints what it would have asked and the value it
-                       proceeds on, or stops deliberately (exit 10) on the one
-                       prerequisite nobody can default — nowhere to push
+  preflight            setup defaults, then ONE whole-board assessment and explicit yes
+                       With NO terminal it never waits or assumes consent:
+                       unresolved prerequisites or the unaccepted plan stop at exit 10
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
-  landing              list missions waiting on the main ECH; exit 2 until empty
+  survey [--details]   model-free briefing and plan; --details expands the preserved inventory
+  landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
                        only this Mission's chunk claim; never delete or merge
@@ -695,6 +695,9 @@ notify() { # <mission> <gate-type> <summary>
 # --- mission helpers (read-only over .git/lcars/missions) ------------------
 mstate()  { jfile "$MISSIONS/$1/state.json" "$2"; }
 mexists() { [ -f "$MISSIONS/$1/state.json" ]; }
+mission_stage() {
+  "$PY" "$SKILLS_DIR/lcars-resolve-logs/mission-record.py" "$MISSIONS" "$1" --stage
+}
 
 # Sets the canonical id and the bound handoff consumed by a sibling target.
 resolve_mission_or_die() {
@@ -2095,6 +2098,7 @@ PF_Q_FORGE_LOGIN='the forge CLI is not logged in, so no pull request can be open
 # mid-run keeps a dead stop in his inbox for ever, with no way to retire it.
 PF_Q_ALLOW_ALL='the engine has no unattended permission: COPILOT_ALLOW_ALL is not exactly `true`, so an unattended copilot run is refused on every command.'
 PF_Q_NO_LAUNCH_DIR='there is nowhere to make the launch copies: no writable directory could be found for the throwaway worktrees every live check runs from.'
+PF_Q_BOARD="Proceed with this work order's assessed board plan, leaving all other jobs alone?"
 
 # pf_bounded <secs> <cmd…> → the command's rc, or 124 if it outran <secs>.
 #
@@ -2316,12 +2320,13 @@ pf_dir_usable() {
 #
 # IT DOES NOT NOTIFY. `write_pending` holds this script's ONE notify call site;
 # retiring a question is not a new event for the captain.
-ap_withdraw() { # <what> <reason> → prints the ids it retired, space-joined
+ap_withdraw() { # <what> <reason> [question-id] → prints the ids it retired
   [ -f "$APJSON" ] || return 0
   ap_lock
-  "$PY" - "$APJSON" "$1" "$2" "$(now)" <<'PY'
+  "$PY" - "$APJSON" "$1" "$2" "$(now)" "${3:-}" <<'PY'
 import json, os, sys
 f, what, reason, ts = sys.argv[1:5]
+question_id = sys.argv[5]
 try:
     d = json.load(open(f))
 except Exception:
@@ -2332,7 +2337,8 @@ if not isinstance(qs, dict):
 hit = []
 for k in sorted(qs):
     q = qs[k]
-    if isinstance(q, dict) and not q.get("answeredAt") and q.get("what") == what:
+    if (isinstance(q, dict) and not q.get("answeredAt")
+            and (k == question_id if question_id else q.get("what") == what)):
         q["answeredAt"] = int(ts)
         q["withdrawnAt"] = int(ts)
         q["answer"] = reason
@@ -2408,6 +2414,18 @@ withdraw_obsolete() {
     pf_withdraw_say "$PF_Q_NO_LAUNCH_DIR" \
       "withdrawn: launchDir is recorded as $ld and is writable."
   fi
+  # Completion retires any Mission-specific decision, not just setup questions.
+  # Select by ledger id: another live Mission may ask the very same words.
+  local obsolete qid reason ids
+  obsolete="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" obsolete-questions)" \
+    || die "could not check obsolete Mission questions."
+  while IFS="$(printf '\t')" read -r qid reason; do
+    [ -n "$qid" ] || continue
+    ids="$(ap_withdraw "" "$reason" "$qid")"
+    [ -z "$ids" ] || say "WITHDRAWN [$ids]: $reason"
+  done <<OBSOLETE_QUESTIONS
+$obsolete
+OBSOLETE_QUESTIONS
   return 0
 }
 
@@ -2647,7 +2665,7 @@ pf_tty_present() {
   return 0
 }
 
-# pf_prompt <question> <recommended> → sets PF_VALUE
+# pf_prompt <question> <recommended> [explicit] → sets PF_VALUE
 #   rc 0  a value was chosen (typed, or the RECOMMENDED default he accepted)
 #   rc 1  NOBODY ANSWERED — no terminal, the read ran out, or he returned on a
 #         question that has no honest default. The CALLER then decides whether
@@ -2655,7 +2673,7 @@ pf_tty_present() {
 # It sets a GLOBAL rather than echoing: a `$(…)` call would put the whole thing
 # in a subshell and lose PF_ASKED and PF_YES_TO_ALL on every question.
 pf_prompt() {
-  local q="$1" rec="$2" ans=""
+  local q="$1" rec="$2" mode="${3:-}" ans=""
   PF_VALUE=""
   [ "$PF_TTY" = 1 ] || return 1
   # "yes to all" already said: take this default with no further prompt.
@@ -2687,6 +2705,11 @@ pf_prompt() {
     say "   NOBODY ANSWERED (the read came back with nothing, inside its ${ASK_TIMEOUT}s"
     say "   bound or because the terminal refused it) — taking that as nobody being here."
     return 1
+  fi
+  if [ "$mode" = explicit ]; then
+    PF_VALUE="$ans"
+    [ -n "$ans" ]
+    return
   fi
   case "$ans" in
     y|Y|yes|YES|Yes|a|A|all|ALL|'yes to all') PF_YES_TO_ALL=1; ans="" ;;
@@ -3596,7 +3619,7 @@ engine_matrix_installed_say() {
   printf '%s' "$a"
 }
 
-# --- preflight question 7: WHO RUNS WHAT (REPORTED, NEVER A PROMPT) -------
+# --- preflight engine settings (REPORTED, NEVER A PROMPT) ---------------
 # ASKED ONCE, RECORDED ONCE, NEVER RAISED AGAIN — the same contract
 # `pf_q_number_one` carries, and answerable from a pre-recorded value so an
 # unattended run never blocks on it.
@@ -3633,12 +3656,12 @@ pf_q_engines() {
   PF_ENGINES_ASKED=1
   if engines_recorded; then
     say ""
-    say "7. Who runs what (the role → engine matrix): already recorded — not asking."
+    say "Who runs what (the role → engine matrix): already recorded — not asking."
     engines_table_say "   "
     return 0
   fi
   say ""
-  say "7. Who runs what (the role → engine matrix). RECOMMENDED, and it is exactly"
+  say "Who runs what (the role → engine matrix). RECOMMENDED, and it is exactly"
   say "   what the run resolves to if you change nothing:"
   engines_table_say "   "
   # THE ORCHESTRATOR SENTENCE WAS A LIE ON THE CAPTAIN'S SCREEN UNTIL S352 FIX
@@ -3678,10 +3701,8 @@ pf_q_number_one() {
   if [ -n "$choice" ] && [ -n "$(ap_j numberOne.appliedAt)" ]; then
     say ""
     say "6. Number One: already recorded $choice (engine $(ap_j numberOne.engine)) — not asking."
-    # S352: QUESTION 7 RUNS ON EVERY EXIT PATH OF THIS ONE. `cmd_preflight` is
-    # byte-identical to the shipped build and is not this session's to edit, so
-    # the new question is called from here; `pf_q_engines`'s once-guard is what
-    # makes three call sites exactly one question.
+    # Keep the engine matrix on every Number One exit path; its once-guard
+    # makes the three call sites exactly one report.
     pf_q_engines
     return 0
   fi
@@ -3763,9 +3784,9 @@ pf_q_number_one() {
       pf_q_engines
       return 0
     }
-    out="$(cd "$CWD" && bash "$XO_SCRIPT" on --engine "$eng" --sweep 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_VERSION_WARN_FD=3 bash "$XO_SCRIPT" on --engine "$eng" --sweep 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   else
-    out="$(cd "$CWD" && bash "$XO_SCRIPT" off 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_VERSION_WARN_FD=3 bash "$XO_SCRIPT" off 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   fi
   [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  | /'
   if [ "$rc" != 0 ]; then
@@ -3783,6 +3804,47 @@ pf_q_number_one() {
   pf_withdraw_say "$what" "the recorded Number One choice was applied by its LCARS verb."
   say "   Number One $choice applied with the run's engine $eng."
   pf_q_engines   # S352 — see the note above; it runs on every exit path.
+}
+
+pf_q_board() {
+  local assessment qid qmission qwhat stopped=0 answer
+  say ""
+  say "7. Whole-board assessment"
+  if ! pf_settled "$PF_Q_BOARD"; then
+    assessment="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD")" \
+      || die "preflight: could not assess the board; no plan was accepted."
+    pf_stop "$PF_Q_BOARD" "$assessment" \
+      "$SELF_CMD preflight" \
+      "Nothing was driven or changed. A yes accepts only this job's plan, not authority over another job."
+    stopped=1
+    # A yes to earlier setup defaults cannot accept an assessment not yet seen.
+    PF_YES_TO_ALL=0
+    if ! pf_prompt "$PF_Q_BOARD" "" explicit; then
+      say "   Waiting for one yes; nothing is defaulted. Use the recorded question's answered <id> command."
+      return 0
+    fi
+    qid=""
+    while IFS="$(printf '\t')" read -r qid qmission qwhat; do
+      [ "$qwhat" != "$PF_Q_BOARD" ] || break
+      qid=""
+    done <<BOARD_QUESTIONS
+$(open_questions)
+BOARD_QUESTIONS
+    [ -n "$qid" ] || die "preflight: the assessment question is missing from the ledger."
+    cmd_answered "$qid" "$PF_VALUE"
+    pf_settled "$PF_Q_BOARD" || die "preflight: the assessment answer was not recorded."
+  fi
+  answer="$(printf '%s' "$PF_SETTLED" | tr '[:upper:]' '[:lower:]')"
+  case "$answer" in
+    y|yes)
+      [ "$stopped" = 0 ] || PF_STOPS=$((PF_STOPS - 1))
+      say "   Assessment accepted [$PF_SETTLED_ID]: the recorded yes applies to this job; not asking again."
+      ;;
+    *)
+      [ "$stopped" = 1 ] || PF_STOPS=$((PF_STOPS + 1))
+      say "   Recorded decision [$PF_SETTLED_ID]: $PF_SETTLED — not a yes, so this run stays stopped; not asking again."
+      ;;
+  esac
 }
 
 # cmd_preflight — the one round. Exits 10 when something stopped it, which is
@@ -3808,8 +3870,8 @@ cmd_preflight() {
 
   say "preflight: the setup questions, asked NOW — once you have gone there is nobody to ask."
   if [ "$PF_TTY" = 1 ]; then
-    say "  Answered once, compactly. Every question carries a RECOMMENDED default, so"
-    say "  \"yes\" is a valid answer to the whole block."
+    say "  Setup defaults are answered compactly; \"yes\" accepts their recommendations."
+    say "  The whole-board plan is shown separately and needs its own explicit yes."
   else
     # NAMES THE REASON IT FOUND, not one guess for every case. "there is no
     # /dev/tty to ask on" was printed even when stdin was merely redirected and
@@ -3830,6 +3892,7 @@ cmd_preflight() {
   pf_q_forge_login
   pf_q_engine_permission
   pf_q_number_one
+  pf_q_board
 
   trap - TTIN TTOU 2>/dev/null || true
   say ""
@@ -4398,7 +4461,9 @@ EOF
     return 0
   fi
 
-  local ms id stage any=0
+  local members
+  members="$(job_missions)" || return $?
+  local ms id stage any=0 candidates member chunk
   for ms in ${initialization:-$scope}; do
     id="$ms"
     [ "$ms" = "$initialization" ] || id="$(ap_j "missions.$ms.id")"
@@ -4407,23 +4472,30 @@ EOF
       any=1
       continue
     fi
-    stage="$(mstate "$id" stage)"
-    [ "$stage" = "done" ] && continue
-    any=1
-    if driver_live "$id"; then
-      continue
-    fi
-    # Blocked on a question of its own: its next step is the captain's answer,
-    # already emitted above. It stays OUT of the runnable work but still counts
-    # as in-scope, so `done` is never reported over a parked milestone.
-    case " $blocked " in
-      *" $id "*) continue ;;
-    esac
-    if [ "$stage" = "verify" ]; then
-      printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
-      continue
-    fi
-    printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
+    candidates="$id"
+    while IFS="$(printf '\t')" read -r member chunk; do
+      [ "$chunk" = "$ms" ] && [ "$member" != "$id" ] || continue
+      candidates="$candidates $member"
+    done <<EOF
+$members
+EOF
+    for id in $candidates; do
+      stage="$(mission_stage "$id")" || return $?
+      case "$stage" in done|SETTLED) continue ;; esac
+      any=1
+      if driver_live "$id"; then
+        continue
+      fi
+      # A question parks only its Mission; the other owned work remains runnable.
+      case " $blocked " in
+        *" $id "*) continue ;;
+      esac
+      if [ "$stage" = "verify" ]; then
+        printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
+        continue
+      fi
+      printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
+    done
   done
 
   if [ "$any" = 0 ]; then
@@ -4686,6 +4758,7 @@ watch_pid_live() {
 
 cmd_watch() {
   require_state
+  withdraw_obsolete
   local pid attempts state
   pid="$(ap_j watch.pid)"
   case "${1:-}" in
@@ -4758,6 +4831,7 @@ cmd_watch() {
   trap '[ -z "$sleeper" ] || { kill "$sleeper" 2>/dev/null || true; wait "$sleeper" 2>/dev/null || true; }; exit 0' TERM INT HUP
   say "watch: observer active now (pid $$); recorded progress is measured each cycle."
   while :; do
+    withdraw_obsolete
     if [ -n "$(open_questions)" ]; then
       say "HUMAN NEEDED: $(open_questions)"
       cmd_next_chunking --all
@@ -4828,40 +4902,13 @@ hologram_gate() {
 }
 
 job_missions() {
-  "$PY" - "$APJSON" "$MISSIONS" "${1:-job}" <<'PY'
-import json, pathlib, sys
-job = json.load(open(sys.argv[1]))
-labels = {}
-for chunk, record in (job.get("missions") or {}).items():
-    if isinstance(record, dict) and record.get("id"):
-        labels.setdefault(record["id"], chunk)
-for mid in job.get("drivers") or {}:
-    labels.setdefault(mid, "-")
-states = {}
-for directory in pathlib.Path(sys.argv[2]).glob("*"):
-    if not directory.is_dir():
-        continue
-    try:
-        state = json.loads((directory / "state.json").read_text())
-    except (OSError, ValueError):
-        state = {}
-    states[directory.name] = state if isinstance(state, dict) else {}
-# Logged fixes belong to the same ask even when only a sub-ECH drove them.
-changed = True
-while changed:
-    changed = False
-    for mid, state in states.items():
-        parent = state.get("parentMission")
-        if mid not in labels and isinstance(parent, str) and parent in labels:
-            labels[mid] = labels[parent]
-            changed = True
-if sys.argv[3] == "outside-job":
-    for mid in sorted(states.keys() - labels.keys()):
-        print("%s\t-" % mid)
-else:
-    for mid, chunk in sorted(labels.items()):
-        print("%s\t%s" % (mid, chunk))
-PY
+  "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" members "${1:-job}"
+}
+
+cmd_survey() {
+  require_state
+  case "$*" in ""|--details) ;; *) die "survey: use survey [--details]" ;; esac
+  "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" "$@"
 }
 
 mission_silence() {
@@ -4899,39 +4946,28 @@ PY
 }
 
 landing_rows() {
-  local ms id stage
-  while IFS="$(printf '\t')" read -r id ms; do
+  local ms id stage reason rows
+  rows="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" landing "${1:-job}")" || return $?
+  while IFS="$(printf '\t')" read -r id ms stage reason; do
     [ -n "$id" ] || continue
-    stage="$("$PY" - "$MISSIONS/$id/state.json" <<'PY'
-import json, sys
-try:
-    state = json.load(open(sys.argv[1]))
-    stage = state.get("stage") if isinstance(state, dict) else None
-    valid = ("align", "research", "validate", "plan", "plan-review",
-             "schedule", "implement", "verify", "done")
-    print(stage if isinstance(stage, str) and stage in valid else "UNKNOWN")
-except (OSError, ValueError):
-    print("UNKNOWN")
-PY
-)"
     if [ "$stage" = UNKNOWN ]; then
-      printf '  %s chunk=%s stage=UNKNOWN — unreadable or incomplete Mission state; inspect and repair %s/state.json before declaring the queue clean\n' \
-        "$id" "$ms" "$MISSIONS/$id"
+      printf '  %s chunk=%s stage=UNKNOWN — %s; inspect and repair %s/state.json before declaring the queue clean\n' \
+        "$id" "$ms" "$reason" "$MISSIONS/$id"
       continue
     fi
     [ -n "$(hologram_gate "$stage")" ] || continue
     printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`\n' \
       "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id"
   done <<EOF
-$(job_missions "${1:-job}")
+$rows
 EOF
 }
 
 cmd_landing() {
   require_state
   local rows stranded
-  rows="$(landing_rows)"
-  stranded="$(landing_rows outside-job)"
+  rows="$(landing_rows)" || return $?
+  stranded="$(landing_rows outside-job)" || return $?
   say "landing queue — this job"
   if [ -n "$rows" ]; then
     printf '%s\n' "$rows"
@@ -4948,7 +4984,7 @@ cmd_landing() {
   else
     say "  EMPTY"
   fi
-  [ -z "$rows$stranded" ] || return 2
+  [ -z "$rows" ] || return 2
   return 0
 }
 
@@ -4981,7 +5017,7 @@ cmd_status() {
       printf '    %-5s %-26s stage=%-12s gate=%-14s driver=%s\n' "$ms" "(unfiled)" "-" "-" "-"
       continue
     fi
-    stage="$(mstate "$id" stage)"
+    stage="$(mission_stage "$id")" || die "status: could not read Mission $id."
     [ -n "$stage" ] || stage="(no state.json)"
     if driver_live "$id"; then drv="live (pid $(ap_j "drivers.$id.pid"))"; else drv="-"; fi
     verified="$(ap_j "missions.$ms.verified")"
@@ -5006,7 +5042,7 @@ cmd_status() {
   done
   say ""
   say "  parallel slots in use: $used/$MAX_SLOTS"
-  local landing; landing="$(landing_rows)"
+  local landing; landing="$(landing_rows)" || die "status: could not read this job's landing queue."
   if [ -n "$landing" ]; then
     local waiting; waiting="$(printf '%s\n' "$landing" | grep -c '.' | tr -d ' ')"
     say "  landing queue: $waiting waiting on you"
@@ -6054,7 +6090,9 @@ cmd_land() {
 
   say "landing $m — calling the real approve verb (the mode never merges itself)"
   local out rc
-  out="$(LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" 2>&1)"; rc=$?
+  # Version diagnostics keep the caller's stderr even when refusal output is
+  # captured for a question. Real approve errors still belong in that evidence.
+  out="$(LCARS_ECH_CALLER=main LCARS_VERSION_WARN_FD=3 bash "$APPROVE_SCRIPT" --mission "$m" 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   printf '%s\n' "$out" | sed 's/^/  | /'
 
   if [ "$rc" -ne 0 ]; then
@@ -6100,7 +6138,7 @@ cmd_land() {
     evidence="$(mktemp "$APDIR/granted-action.XXXXXX")" || die "land: could not create the command evidence."
     live_evidence="$(ap_j "liveChecks.$m.evidence")"
     say "grant $grant acts: approve --mission $m --reapprove (no second question)."
-    out="$(cd "$CWD" && LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_ECH_CALLER=main LCARS_VERSION_WARN_FD=3 bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
     printf '%s\n' "$out" >"$evidence" || die "land: command ran but its evidence could not be written."
     printf '%s\n' "$out" | sed 's/^/  | /'
     entry="$("$PY" - "$grant" "$m" "$APPROVE_SCRIPT" "$out" "$rc" "$evidence" "$live_evidence" <<'PY'
@@ -12200,6 +12238,7 @@ case "$SUB" in
   migrate-bindings) "$PY" "$SELF_DIR/work-order.py" migrate-bindings "$APJSON" "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
+  survey)      cmd_survey "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;

@@ -1167,25 +1167,10 @@ Passengers: ${passenger_ids//$'\n'/, }"
     local_state="$MISSIONS_DIR/$bid/state.json"
     retired_reason=""
     if [ ! -f "$local_state" ]; then
-      # RETIRED PASSENGER (measured on Runway 2026-12-17). `retire` archives the
-      # Mission directory and leaves its id here, so this used to resolve to
-      # nothing and CRASH — `sed: no such file`, then a Python FileNotFoundError,
-      # then "could not read passenger title" — and the parent could never be
-      # approved by any path. A retirement IS an accounting: `retire` records its
-      # reason in retirement.json. So a retired passenger is SETTLED and named
-      # with that reason. An archive with no retirement.json is a disappearance,
-      # not a disposition, and is still fatal.
-      if [ -f "$ARCHIVED_DIR/$bid/retirement.json" ]; then
-        local_state="$ARCHIVED_DIR/$bid/state.json"
-        retired_reason="$(json_str "$ARCHIVED_DIR/$bid/retirement.json" reason)"
-        status="Retired - settled, not driven - $retired_reason"
-      elif [ -d "$ARCHIVED_DIR/$bid" ]; then
-        status="MISSING - archived with no retirement.json; nothing records why"
-        all_ready=0
-      else
-        status="MISSING - no Mission and no archive for this id"
-        all_ready=0
-      fi
+      resolution="$(python3 "$SKILL_DIR/mission-record.py" "$MISSIONS_DIR" "$bid" --shell)" \
+        || die "could not read disposition for $bid."
+      IFS="$(printf '\t')" read -r local_state status <<<"$resolution"
+      case "$status" in "Retired - settled, not driven - "*) ;; *) all_ready=0 ;; esac
     elif [ "$(json_str "$local_state" stage)" = "done" ]; then
       status="Done - previously completed"
     else

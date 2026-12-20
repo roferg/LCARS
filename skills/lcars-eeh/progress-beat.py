@@ -15,6 +15,7 @@ timestamp = CLOCK["timestamp"]
 bounded = runpy.run_path(str(Path(__file__).with_name("stalled-notify.py")))["bounded"]
 STAGES = ("align", "research", "validate", "plan", "plan-review",
           "schedule", "implement", "verify", "done")
+BOARD = runpy.run_path(str(Path(__file__).with_name("board.py")))
 
 
 def iso(value):
@@ -32,14 +33,19 @@ def next_beat_time(now, next_at):
     return f"in {minutes} min"
 
 
-def missions(root):
-    return {path.parent.name: read(path)
-            for path in sorted((root / "missions").glob("*/state.json"))}
-
-
 def snapshot(root, run, live):
-    return {"missions": missions(root), "delegates": run.get("delegates") or {},
-            "questions": run.get("questions") or {}, "live": sorted(live)}
+    board = BOARD["records"](root, run)
+    owned = {mid: row["state"] for mid, row in board.items()
+             if row["chunk"] is not None and row["kind"] == "live"}
+    broken = {mid: row["reason"] for mid, row in board.items()
+              if row["chunk"] is not None and row["kind"] == "broken"}
+    foreign = {mid: row["state"].get("title") or mid for mid, row in board.items()
+               if row["chunk"] is None and (row["kind"] == "broken"
+                  or row["kind"] == "live" and (row["state"].get("stage") == "verify"
+                                              or row["state"].get("awaitingHuman")))}
+    return {"missions": owned, "delegates": run.get("delegates") or {},
+            "questions": run.get("questions") or {}, "live": sorted(live),
+            "foreignStranded": foreign, "brokenOwned": broken}
 
 
 def save(path, value):
@@ -137,7 +143,8 @@ def compose(run, current, previous, now, next_at, previous_at=None):
             first_running = mid
         running.append(f"{name(mid)}/{state.get('stage', 'unknown')}/"
                        f"{','.join(seats) or 'no delegate recorded'} ({age} elapsed)")
-    left = [mid for mid, state in states.items() if state.get("stage") != "done"]
+    broken = current.get("brokenOwned") or {}
+    left = [mid for mid, state in states.items() if state.get("stage") != "done"] + list(broken)
     unfiled = [unit for unit in run.get("scope", [])
                if not (run.get("missions", {}).get(unit) or {}).get("id")]
     next_mid = next((mid for mid in left if mid not in current["live"]),
@@ -149,6 +156,11 @@ def compose(run, current, previous, now, next_at, previous_at=None):
                for key, q in current["questions"].items() if not q.get("answeredAt")]
     waiting.extend(f"{name(mid)}: captain gate" for mid, state in states.items()
                    if state.get("awaitingHuman"))
+    waiting.extend(f"{mid}: unreadable Mission record: {reason}" for mid, reason in broken.items())
+    own_waiting = len(waiting)
+    foreign = current.get("foreignStranded") or {}
+    waiting.extend(f"{title} ({mid}): stranded, not this job; no authority"
+                   for mid, title in foreign.items())
     finished_text = "; ".join(finished) if finished else "nothing recorded"
     if current == previous:
         finished_text = f"no change since {iso(previous_at)}"
@@ -172,13 +184,14 @@ def compose(run, current, previous, now, next_at, previous_at=None):
         "RUNNING: " + (f"{len(running)} Mission{'s' if len(running) != 1 else ''} (summarised); "
                        f"first: {detail(running[0], first_running)}" if running else "nothing") + ".",
         f"LEFT: {len(left) + len(unfiled)}; next: {detail(next_item, next_mid)}.",
-        "WAITING ON: " + (f"{len(waiting)} "
-                          + ("gate or captain question" if len(waiting) == 1
+        "WAITING ON: " + (f"{own_waiting} "
+                          + ("gate or captain question" if own_waiting == 1
                              else "gates and captain questions") + " (summarised)"
-                          if waiting else "nothing") + ".",
+                          if own_waiting else "nothing")
+        + (f"; {len(foreign)} foreign stranded (not this job; no authority)" if foreign else "") + ".",
         f"NEXT BEAT: {next_beat_time(now, next_at)}.",
     ))
-    return bounded(body, "", "", len(states), summary=summary)
+    return bounded(body, "", "", len(states) + len(broken) + len(foreign), summary=summary)
 
 
 def tick(root, now, live):

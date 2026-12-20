@@ -678,7 +678,9 @@ do_merge() {
   lcars_state_unset "$STATE" awaitingHuman
   lcars_state_unset "$STATE" pendingQuestion
   gh_relabel "lcars:done" "lcars:verify lcars:awaiting-human"
-  set_stage "done"
+  set_stage "done" || die "PR merged, but the Mission could not be marked Done."
+  rm -f "$MISSION_DIR/pending.json" \
+    || die "PR merged, but the completed Mission's pending.json could not be cleared."
   lcars_state_set_string "$STATE" review "merged"
   . "$SELF_DIR/../lcars-xo/release-stop.sh" \
     && lcars_xo_release_completed_stop "$MISSION_DIR" \

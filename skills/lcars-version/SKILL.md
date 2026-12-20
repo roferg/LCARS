@@ -46,6 +46,16 @@ an answer. This includes piped `y` input. Terminal prompts and their existing
 default-No behaviour are unchanged; explicit `check.sh update` remains the
 non-interactive update action.
 
+Headless `check.sh warn` diagnostics go to stderr, never machine-readable
+stdout. The unversioned-main warning is emitted once per session/source, with an
+exclusive receipt beside `LCARS_VERSION_STAMP` (or its existing install-prefix
+default). `LCARS_SESSION_ID` can identify a conversation explicitly; otherwise
+the helper uses the host, worker, terminal, or OS session identity. Machine
+`report` output always retains `verdict=drift` and does not consume that receipt.
+ECH preserves the caller's stderr on an inherited diagnostic descriptor while
+capturing prerequisite/approve refusals, so those warnings cannot become
+recorded question text even when the real refusal needs both output streams.
+
 ## Run it
 
 ```bash

@@ -3,11 +3,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import time
 
 
+MISSION_RECORD = runpy.run_path(str(
+    Path(__file__).resolve().parent.parent / "lcars-resolve-logs/mission-record.py"))
 WORK_ORDER_SCHEMA = "lcars-work-order-v1"
 MIGRATE_BINDINGS_COMMAND = "migrate-bindings"
 MIGRATABLE_BINDING_FIELDS = ("ceiling_policy",)
@@ -262,17 +265,24 @@ def recorded_order(path):
     return record, order
 
 
-def in_mission_tree(mission, roots):
+def mission_root(mission, roots):
     current, seen = mission.name, set()
     while current and current not in seen and current not in roots:
         seen.add(current)
-        state_path = mission.parent / current / "state.json"
-        parent = read(state_path).get("parentMission")
+        record = MISSION_RECORD["resolve"](mission.parent, current)
+        if record["kind"] == "broken":
+            raise ValueError(f"{current}: {record['reason']}")
+        state_path = record["statePath"]
+        parent = record["state"].get("parentMission")
         if parent is not None and not isinstance(parent, str):
             raise ValueError(f"{state_path}: parentMission must be a string or null; "
                              "repair the recorded ancestry before retrying")
         current = parent
-    return current in roots
+    return current if current in roots else None
+
+
+def in_mission_tree(mission, roots):
+    return mission_root(mission, roots) is not None
 
 
 def recorded_scope(record):
@@ -285,16 +295,19 @@ def recorded_scope(record):
     return scope
 
 
-def require_job_scope(record, mission):
+def scope_roots(record):
     scope = recorded_scope(record)
     missions = record.get("missions")
     if not isinstance(missions, dict):
         raise ValueError("autopilot.json missions must contain an object; "
                          "restore or repair the scoped Mission records before retrying")
-    roots = {value["id"] for key, value in missions.items()
-             if key in scope and isinstance(value, dict)
-             and isinstance(value.get("id"), str)}
-    if not in_mission_tree(mission, roots):
+    return {value["id"]: key for key, value in missions.items()
+            if key in scope and isinstance(value, dict)
+            and isinstance(value.get("id"), str)}
+
+
+def require_job_scope(record, mission):
+    if not in_mission_tree(mission, scope_roots(record)):
         raise ValueError("Mission is outside this work order's scoped work; "
                          "record its scoped milestone before driving it")
 

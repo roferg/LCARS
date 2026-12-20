@@ -50,6 +50,8 @@
 #                         when that is set, else ~/.claude/lcars-version-check)
 #   LCARS_VERSION_TTL     throttle window seconds       (default: 86400)
 #   LCARS_NOW_EPOCH       "now" in epoch seconds        (default: date +%s)
+#   LCARS_SESSION_ID      warning identity (else host/worker/terminal session,
+#                         then the OS session id and its recorded start time)
 #   LCARS_INSTALL_BIN     the installer            (default: $REPO/install.sh)
 #   LCARS_UPDATE_BIN      the `lcars update` script (default: installed update.sh)
 #   LCARS_GH_BIN          gh (forwarded to `lcars update`)
@@ -96,7 +98,46 @@ NOW="${LCARS_NOW_EPOCH:-$(date +%s 2>/dev/null || echo 0)}"
 INSTALL_BIN="${LCARS_INSTALL_BIN:-$REPO/install.sh}"
 UPDATE_BIN="${LCARS_UPDATE_BIN:-$HOME/.claude/skills/lcars-update/update.sh}"
 
-say() { printf '%s\n' "$1"; }
+say() { printf '%s\n' "$1" >&"${2:-1}"; }
+diagnostic() { say "$1" "${LCARS_VERSION_WARN_FD:-2}"; }
+
+warn_drift() {
+  local rc=0
+  "${LCARS_PYTHON_BIN:-python3}" - "$STAMP" "$REPO" 2>&"${LCARS_VERSION_WARN_FD:-2}" <<'PY' || rc=$?
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+try:
+    session = next((key + ":" + os.environ[key] for key in
+                    ("LCARS_SESSION_ID", "LCARS_WORKER_SESSION_ID",
+                     "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+                     "COPILOT_SESSION_ID", "TERM_SESSION_ID") if os.environ.get(key)), None)
+    if session is None:
+        sid = os.getsid(0)
+        started = subprocess.check_output(
+            ["ps", "-p", str(sid), "-o", "lstart="], text=True).strip()
+        session = f"os-session:{sid}:{started}"
+    source = str(Path(sys.argv[2]).resolve())
+    directory = Path(sys.argv[1] + ".drift-warnings")
+    directory.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256((source + "\0" + session).encode()).hexdigest()
+    # Exclusive creation elects one emitter even across concurrent cold verbs.
+    try:
+        receipt = (directory / key).open("x")
+    except FileExistsError:
+        sys.exit(1)
+    with receipt:
+        json.dump({"source": source, "session": session}, receipt)
+except (OSError, ValueError, subprocess.SubprocessError) as error:
+    print(f"LCARS drift warning: cannot record session receipt: {error}", file=sys.stderr)
+    sys.exit(2)
+PY
+  [ "$rc" = 1 ] || diagnostic "⚠ LCARS main has unversioned changes — see \`lcars release\`."
+}
 
 # --- bounded ask-to-update read (a prompt nobody can answer must not wait) --
 # `read -r` with no timeout blocks FOREVER when stdin is attached to a terminal
@@ -342,7 +383,7 @@ fi
 # --- report / act ---------------------------------------------------------
 # A fetch failure is reported in BOTH modes (informational; never blocks).
 [ "$FETCH_FAILED" = 1 ] && \
-  say "⚠ LCARS version check: could not reach origin — continuing on the current version ($RUNNING)."
+  diagnostic "⚠ LCARS version check: could not reach origin — continuing on the current version ($RUNNING)."
 
 # CURRENT — nothing more to say.
 if [ "$SOURCE_BEHIND" = 0 ] && [ "$REPO_STALE" = 0 ] && [ "$DRIFT" = 0 ]; then
@@ -352,23 +393,21 @@ fi
 # --- WARN mode: one line per verdict, no prompt, no stdin -----------------
 if [ "$MODE" != "ask" ]; then
   [ "$SOURCE_BEHIND" = 1 ] && \
-    say "⚠ LCARS $REMOTE available (running $RUNNING) — run \`lcars\` interactively to update."
+    diagnostic "⚠ LCARS $REMOTE available (running $RUNNING) — run \`lcars\` interactively to update."
   if [ "$REPO_STALE" = 1 ]; then
     if [ "$REPO_PREDATES" = 1 ]; then
-      say "⚠ this repo predates LCARS versioning — run \`lcars update\`."
+      diagnostic "⚠ this repo predates LCARS versioning — run \`lcars update\`."
     else
-      say "⚠ this repo's LCARS stamp ($STAMPED) is behind the running version ($RUNNING) — run \`lcars update\`."
+      diagnostic "⚠ this repo's LCARS stamp ($STAMPED) is behind the running version ($RUNNING) — run \`lcars update\`."
     fi
   fi
-  [ "$DRIFT" = 1 ] && \
-    say "⚠ LCARS main has unversioned changes — see \`lcars release\`."
+  [ "$DRIFT" = 1 ] && warn_drift
   exit 0
 fi
 
 # --- ASK mode: themed one-line prompt; default ENTER = No -----------------
 # DRIFT is informational even here (the repair, `lcars release`, is manual — S130).
-[ "$DRIFT" = 1 ] && \
-  say "⚠ LCARS main has unversioned changes — see \`lcars release\`."
+[ "$DRIFT" = 1 ] && warn_drift
 
 if [ "$ASK_INTERACTIVE" = 0 ]; then
   if [ "$SOURCE_BEHIND" = 1 ]; then

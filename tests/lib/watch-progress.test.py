@@ -396,7 +396,7 @@ class WatchProgress(unittest.TestCase):
         ], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("self-check passed", result.stdout)
-        self.assertIn("not a Mission", result.stderr)
+        self.assertNotIn("not a Mission", result.stderr)
 
     def test_parent_alarm_names_the_recorded_child_answer_that_clears_it(self):
         self.instrument("begin")
