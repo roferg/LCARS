@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -18,6 +19,17 @@ STAGES = ("align", "research", "validate", "plan", "plan-review",
 
 def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def next_beat_time(now, next_at):
+    if next_at < now:
+        return "overdue"
+    if next_at == now:
+        return "due now"
+    hours, minutes = divmod(math.ceil((next_at - now) / 60), 60)
+    if hours:
+        return f"in {hours} h" + (f" {minutes} min" if minutes else "")
+    return f"in {minutes} min"
 
 
 def missions(root):
@@ -89,17 +101,21 @@ def delivered(root, bid):
 
 def compose(run, current, previous, now, next_at, previous_at=None):
     states = current["missions"]
+
+    def name(mid):
+        return " ".join((states.get(mid, {}).get("title") or mid).split()) or mid
+
     before = previous.get("missions", {})
     finished = []
     for mid, state in states.items():
         stage = state.get("stage")
         old = before.get(mid, {}).get("stage")
         if old in STAGES and stage in STAGES and STAGES.index(stage) > STAGES.index(old):
-            finished.append(f"{mid}/{old}")
+            finished.append(f"{name(mid)}/{old}")
         elif not previous and stage == "done":
             completed = state.get("completedAt", state.get("doneAt"))
             if completed is not None and timestamp(completed) >= timestamp(run["startedAt"]):
-                finished.append(mid)
+                finished.append(name(mid))
     delegates = current["delegates"]
     finished.extend(f"delegate {did}" for did, seat in delegates.items()
                     if seat.get("status") == "done"
@@ -117,16 +133,21 @@ def compose(run, current, previous, now, next_at, previous_at=None):
         driver = (run.get("drivers") or {}).get(mid, {})
         since = state.get("stageStartedAt", driver.get("startedAt", state.get("created")))
         age = f"{max(0, int(now - timestamp(since))) // 60}m" if since is not None else "unknown"
-        running.append(f"{mid}/{state.get('stage', 'unknown')}/"
+        if not running:
+            first_running = mid
+        running.append(f"{name(mid)}/{state.get('stage', 'unknown')}/"
                        f"{','.join(seats) or 'no delegate recorded'} ({age} elapsed)")
     left = [mid for mid, state in states.items() if state.get("stage") != "done"]
     unfiled = [unit for unit in run.get("scope", [])
                if not (run.get("missions", {}).get(unit) or {}).get("id")]
-    next_item = next((mid for mid in left if mid not in current["live"]),
-                     next(iter(unfiled or left), "nothing"))
-    waiting = [f"{q.get('id', key)}: {q.get('what', 'captain question')}"
+    next_mid = next((mid for mid in left if mid not in current["live"]),
+                    next(iter(unfiled or left), "nothing"))
+    next_item = name(next_mid)
+    waiting = [f"{q.get('id', key)}: "
+               + (f"{name(q['mission'])}: " if q.get("mission") in states else "")
+               + q.get("what", "captain question")
                for key, q in current["questions"].items() if not q.get("answeredAt")]
-    waiting.extend(f"{mid}: captain gate" for mid, state in states.items()
+    waiting.extend(f"{name(mid)}: captain gate" for mid, state in states.items()
                    if state.get("awaitingHuman"))
     finished_text = "; ".join(finished) if finished else "nothing recorded"
     if current == previous:
@@ -136,21 +157,26 @@ def compose(run, current, previous, now, next_at, previous_at=None):
         "RUNNING: " + ("; ".join(running) if running else "nothing") + ".",
         f"LEFT: {len(left) + len(unfiled)}; next: {next_item}.",
         "WAITING ON: " + ("; ".join(waiting) if waiting else "nothing") + ".",
-        f"NEXT BEAT: {iso(next_at)}.",
+        f"NEXT BEAT: {next_beat_time(now, next_at)}.",
     ))
-    def detail(text):
+    def detail(text, mid):
         text = " ".join(text.split())
-        return text if len(text.encode("utf-8")) <= 180 else "recorded item (name exceeds phone bound)"
+        if len(text.encode("utf-8")) <= 180:
+            return text
+        shortened = text.encode("utf-8")[:177].decode("utf-8", "ignore").rpartition(" ")[0]
+        return shortened + "\u2026" if shortened else mid
 
     summary = "\n".join((
         "FINISHED: " + (finished_text if current == previous else
-                        f"{len(finished)} completions (summarised)") + ".",
-        "RUNNING: " + (f"{len(running)} Missions (summarised); "
-                       f"first: {detail(running[0])}" if running else "nothing") + ".",
-        f"LEFT: {len(left) + len(unfiled)}; next: {detail(next_item)}.",
-        "WAITING ON: " + (f"{len(waiting)} gates and captain questions (summarised)"
+                        f"{len(finished)} completion{'s' if len(finished) != 1 else ''} (summarised)") + ".",
+        "RUNNING: " + (f"{len(running)} Mission{'s' if len(running) != 1 else ''} (summarised); "
+                       f"first: {detail(running[0], first_running)}" if running else "nothing") + ".",
+        f"LEFT: {len(left) + len(unfiled)}; next: {detail(next_item, next_mid)}.",
+        "WAITING ON: " + (f"{len(waiting)} "
+                          + ("gate or captain question" if len(waiting) == 1
+                             else "gates and captain questions") + " (summarised)"
                           if waiting else "nothing") + ".",
-        f"NEXT BEAT: {iso(next_at)}.",
+        f"NEXT BEAT: {next_beat_time(now, next_at)}.",
     ))
     return bounded(body, "", "", len(states), summary=summary)
 

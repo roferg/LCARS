@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -91,7 +92,7 @@ class ProgressBeat(unittest.TestCase):
 
     def cli(self, *args):
         return subprocess.run(
-            ["/bin/bash", str(ECH), *args], cwd=self.repo, env=self.env,
+            ["bash", str(ECH), *args], cwd=self.repo, env=self.env,
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
     def tick(self, at=None):
@@ -129,7 +130,7 @@ class ProgressBeat(unittest.TestCase):
         self.assertIn("2", text.splitlines()[2])
         self.assertIn("m-next", text.splitlines()[2])
         self.assertEqual(text.splitlines()[3], "WAITING ON: nothing.")
-        self.assertEqual(text.splitlines()[4], f"NEXT BEAT: {iso(START + 1200)}.")
+        self.assertEqual(text.splitlines()[4], "NEXT BEAT: in 10 min.")
         self.assertFalse(self.calls.exists(), "A progress beat must not be a phone push")
 
     def test_02_unchanged_cadence_still_emits_and_explicitly_says_no_change(self):
@@ -139,7 +140,7 @@ class ProgressBeat(unittest.TestCase):
         self.beat(self.tick())
         text = self.beat(self.tick(START + 1200))
         self.assertIn(f"no change since {iso(START + 600)}", text)
-        self.assertEqual(text.splitlines()[-1], f"NEXT BEAT: {iso(START + 1800)}.")
+        self.assertEqual(text.splitlines()[-1], "NEXT BEAT: in 10 min.")
         early = self.tick(START + 1250)
         self.assertNotIn("FINISHED:", early.stdout, "A probe is not another cadence")
         self.assertFalse(self.calls.exists(), "An unchanged beat must not push")
@@ -283,7 +284,7 @@ class ProgressBeat(unittest.TestCase):
 
     def test_09_all_five_alarms_execute_on_measured_bash_32_without_associative_arrays(self):
         version = subprocess.check_output(
-            ["/bin/bash", "-c", 'printf "%s" "$BASH_VERSION"'], text=True)
+            ["bash", "-c", 'printf "%s" "$BASH_VERSION"'], text=True)
         if os.uname().sysname != "Darwin" and not version.startswith("3.2."):
             self.skipTest("A bash 3.2 executable is required for this measured compatibility proof")
         self.assertTrue(version.startswith("3.2."), version)
@@ -360,7 +361,7 @@ class ProgressBeat(unittest.TestCase):
         before = (self.data / "autopilot.json").read_bytes()
         self.env["LCARS_NOW"] = iso(START + 1000)
         feedback = subprocess.run(
-            ["/bin/bash", str(SOURCE / "skills/lcars-feedback/feedback.sh"),
+            ["bash", str(SOURCE / "skills/lcars-feedback/feedback.sh"),
              "--mission", "m-feedback", "--feedback", "Correct the existing field."],
             cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=30)
@@ -446,6 +447,151 @@ class ProgressBeat(unittest.TestCase):
         self.assertEqual(len(questions), 1, result.stdout + result.stderr)
         self.assertEqual(next(iter(questions.values()))["mission"], "m-z-inside")
         self.beat(result)
+
+    def test_17_next_beat_uses_human_relative_time_without_changing_its_due_time(self):
+        self.mission("m-active", "verify")
+        self.ap["drivers"]["m-active"] = {"pid": os.getpid(), "startedAt": START}
+        for minutes, expected in ((4, "in 4 min"), (25, "in 25 min"),
+                                  (70, "in 1 h 10 min")):
+            with self.subTest(minutes=minutes):
+                self.ap["cadence"] = f"{minutes} minutes"
+                self.persist()
+                text = self.beat(self.tick(START + minutes * 60))
+                self.assertEqual(text.splitlines()[-1], f"NEXT BEAT: {expected}.")
+                self.assertNotRegex(text.splitlines()[-1], r"\d{4}-\d\d-\d\dT")
+                self.assertEqual(self.read("autopilot/progress-beat.json")["nextAt"],
+                                 START + minutes * 120)
+
+    def test_18_overdue_next_beat_is_plain_and_never_a_negative_duration(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        current = {"missions": {}, "delegates": {}, "questions": {}, "live": []}
+        for offset, expected in ((-1500, "overdue"), (-1, "overdue"), (0, "due now")):
+            with self.subTest(offset=offset):
+                text = compose(self.ap, current, {}, START + 600, START + 600 + offset)
+                self.assertEqual(text.splitlines()[-1], f"NEXT BEAT: {expected}.")
+                self.assertNotRegex(text.splitlines()[-1], r"-\d")
+
+    def test_19_missions_without_titles_keep_their_ids_without_placeholders(self):
+        for number, fields in enumerate(({}, {"title": None}, {"title": ""},
+                                         {"title": " \n "})):
+            self.mission(f"m-untitled-{number}", "verify", awaitingHuman=True, **fields)
+        text = self.beat(self.tick())
+        self.assertEqual(text.splitlines()[2], "LEFT: 4; next: m-untitled-0.")
+        for number in range(4):
+            self.assertIn(f"m-untitled-{number}: captain gate", text.splitlines()[3])
+        for placeholder in ("None", "null", "unknown", "recorded item"):
+            self.assertNotIn(placeholder, text)
+
+    def test_20_next_mission_and_each_waiting_entry_show_the_recorded_title(self):
+        self.mission("m-a-next", "research", created=iso(START + 550),
+                     title="Restore Research driver pickup")
+        self.mission("m-b-gated", "verify", awaitingHuman=True,
+                     title="Review the progress beat")
+        self.mission("m-c-question", "verify", title="Publish the hourly report")
+        self.ap["questions"] = {
+            "q1": {"id": "q1", "mission": "m-c-question", "raisedAt": START,
+                   "what": "May we publish the report?"}}
+        self.persist()
+        text = self.beat(self.tick())
+        self.assertIn("Restore Research driver pickup", text.splitlines()[2])
+        entries = text.splitlines()[3].removeprefix("WAITING ON: ").split("; ")
+        self.assertGreaterEqual(len(entries), 3, text)
+        for entry in entries:
+            title = ("Publish the hourly report" if entry.startswith("q1:")
+                     else "Review the progress beat")
+            self.assertIn(title, entry)
+
+    def test_21_eighty_eight_titled_missions_summarise_without_cutting_any_field(self):
+        for number in range(88):
+            mid = f"lcars-20261207-{number:03d}-6a71"
+            title = ("Restore Research pickup and keep the captain informed"
+                     if number == 80 else f"Review Mission {number}: " + "complete work " * 80)
+            stage = "done" if number < 80 else "verify"
+            self.mission(mid, stage, title=title, completedAt=START + 200,
+                         awaitingHuman=number in (82, 83, 84))
+            if number == 81:
+                self.ap["drivers"][mid] = {"pid": os.getpid(), "startedAt": START}
+        self.persist()
+        text = self.beat(self.tick())
+        self.assertEqual(len(list((self.data / "missions").glob("*/state.json"))), 88)
+        self.assertLessEqual(len(text.encode("utf-8")), 1024, text)
+        self.assertEqual([line.split(": ", 1)[0] for line in text.splitlines()],
+                         ["FINISHED", "RUNNING", "LEFT", "WAITING ON", "NEXT BEAT"])
+        self.assertTrue(all(line.endswith(".") for line in text.splitlines()), text)
+        self.assertIn("80 completions (summarised).", text)
+        self.assertIn("LEFT: 8; next: Restore Research pickup and keep the captain informed.", text)
+        self.assertIn("summarised", text.splitlines()[3])
+        self.assertEqual(text.splitlines()[-1], "NEXT BEAT: in 10 min.")
+        self.assertNotIn("[truncated]", text)
+        self.assertNotIn("...", text)
+        self.assertRegex(text.splitlines()[1],
+                         r"first: Review Mission 81: (?:complete work )*complete(?: work)?\u2026\.$")
+        self.assertNotIn("exceeds phone bound", text)
+        print(f"88-MISSION PHONE BEAT ({len(text.encode('utf-8'))} bytes):\n{text}",
+              flush=True)
+
+    def test_22_summarised_single_counts_use_singular_nouns(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        current = {
+            "missions": {
+                "m-running": {"stage": "verify", "title": "Restore Research pickup"},
+                "m-done": {"stage": "done", "completedAt": START + 200}},
+            "delegates": {}, "live": ["m-running"],
+            "questions": {"q1": {"what": "May we proceed? " * 100}}}
+        text = compose(self.ap, current, {}, START + 600, START + 1200)
+        self.assertEqual(text.splitlines()[0], "FINISHED: 1 completion (summarised).")
+        self.assertTrue(text.splitlines()[1].startswith("RUNNING: 1 Mission (summarised); "), text)
+        self.assertEqual(text.splitlines()[2], "LEFT: 1; next: Restore Research pickup.")
+        self.assertEqual(text.splitlines()[3],
+                         "WAITING ON: 1 gate or captain question (summarised).")
+        print(f"ONE-RUNNING-MISSION BEAT:\n{text}", flush=True)
+
+    def test_23_summarised_multiple_counts_keep_plural_nouns(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        current = {
+            "missions": {
+                **{f"m-running-{i}": {"stage": "verify"} for i in range(3)},
+                **{f"m-done-{i}": {"stage": "done", "completedAt": START + 200}
+                   for i in range(3)}},
+            "delegates": {}, "live": [f"m-running-{i}" for i in range(3)],
+            "questions": {f"q{i}": {"what": "May we proceed? " * 100} for i in range(3)}}
+        text = compose(self.ap, current, {}, START + 600, START + 1200)
+        self.assertEqual(text.splitlines()[0], "FINISHED: 3 completions (summarised).")
+        self.assertTrue(text.splitlines()[1].startswith("RUNNING: 3 Missions (summarised); "), text)
+        self.assertIn("LEFT: 3;", text)
+        self.assertEqual(text.splitlines()[3],
+                         "WAITING ON: 3 gates and captain questions (summarised).")
+
+    def test_24_long_titles_keep_real_words_and_one_ellipsis_within_the_byte_bound(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        title = "Restore caf\u00e9 Research pickup" + " pr\u00e9server" * 200
+        current = {
+            "missions": {"m-long": {"stage": "verify", "title": title}},
+            "delegates": {}, "questions": {}, "live": ["m-long"]}
+        text = compose(self.ap, current, {}, START + 600, START + 1200)
+        for line, label in ((text.splitlines()[1], "first: "),
+                            (text.splitlines()[2], "next: ")):
+            with self.subTest(field=label):
+                excerpt = line.split(label, 1)[1].removesuffix(".")
+                self.assertRegex(excerpt, r"^Restore caf\u00e9 Research pickup(?: pr\u00e9server)+\u2026$")
+                self.assertEqual(excerpt.count("\u2026"), 1)
+                self.assertLessEqual(len(excerpt.encode("utf-8")), 180)
+        self.assertNotIn("exceeds phone bound", text)
+        self.assertNotIn("recorded item", text)
+
+    def test_25_unusable_titles_fall_back_to_the_mission_id_in_the_summary(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        for title in (None, "", " \n ", "x" * 1200):
+            with self.subTest(title=repr(title)[:40]):
+                current = {
+                    "missions": {"m-untitled": {"stage": "verify", "title": title}},
+                    "delegates": {}, "live": ["m-untitled"],
+                    "questions": {"q1": {"what": "May we proceed? " * 100}}}
+                text = compose(self.ap, current, {}, START + 600, START + 1200)
+                self.assertIn("first: m-untitled", text.splitlines()[1])
+                self.assertEqual(text.splitlines()[2], "LEFT: 1; next: m-untitled.")
+                self.assertNotIn("exceeds phone bound", text)
+                self.assertNotIn("recorded item", text)
 
     def test_16_answered_gate_does_not_hide_a_persisting_alarm_condition(self):
         for stage, fields, finding in (
