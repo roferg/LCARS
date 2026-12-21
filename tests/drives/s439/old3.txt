@@ -1,0 +1,6 @@
+OLD  FAIL A/434     reasoned yes WEDGES the run (exit 10)
+OLD  FAIL C/435     no write and no refusal — rc=1: heartbeat: not enough values to unpack (expected 4, go
+OLD  FAIL E/437     identity is 'Repository run' — same on every report
+OLD  FAIL B/434src  stop names 'answered', which a closed question refuses
+OLD  FAIL D/436src  no --issue: a filed issue must be duplicated
+OLD  FAIL F/438src  publishing gated on a Claude orchestrator
