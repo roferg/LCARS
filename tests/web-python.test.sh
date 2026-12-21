@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 #
 # Runs the Python viewscreen tests inside the full shell gate. The endpoint
 # suite is legitimately slow, so the whole discovery run gets the measured

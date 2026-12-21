@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 from unittest.mock import patch
 from urllib.error import HTTPError
 

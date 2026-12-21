@@ -434,6 +434,22 @@ installed**. The command starts the timerless watcher instead and prints
 Full Disk Access for the writing terminal/process. A refusal or timeout is not
 installation success; there is no need to manufacture CPU load to diagnose it.
 
+**Real-clock writes require explicit permission.** `init` installs a heartbeat
+as a side effect. By default neither that path nor `heartbeat install` may
+write the user's `~/Library/LaunchAgents`, load a job through the real
+`launchctl` (even from a redirected plist), or write the real crontab. For an
+intended real install, run `LCARS_ALLOW_REAL_CLOCK_INSTALL=1 lcars-ech init …` (or
+`LCARS_ALLOW_REAL_CLOCK_INSTALL=1 lcars-ech heartbeat install`). Removal of a
+real clock requires the same permit. A permission refusal names the destination
+and variable, returns nonzero, and does **not** try another clock or start a
+watcher; `init` opens no run. Tests must never inherit this permit: the shared
+clock harness clears it and supplies `LCARS_LAUNCHAGENTS_DIR`,
+`LCARS_LAUNCHCTL_BIN` and `LCARS_CRONTAB_BIN` backed only by disposable files.
+The read-only `tests/lib/clock_safety.py` still snapshots the real clocks,
+independently of those sandbox destinations. Use the permit per command, not
+in a shell profile: forgetting a sandbox variable must never opt into a real
+machine change.
+
 **Standups waiting on you.** A driver cannot call your artifact tool — it is a
 tool inside your turn, not a binary — so a standup it cannot publish is kept
 and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status`

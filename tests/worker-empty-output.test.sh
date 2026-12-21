@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Fast, SCOPED test for run.sh's S98 empty-worker-output DETECTION.
 #
 # S98 distinguishes a cold worker that produced NOTHING (empty stdout/stderr AND

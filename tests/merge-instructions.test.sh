@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # S377: render every driver gate/notification from its actual call site.
 set -euo pipefail
 python3 - "$@" <<'PY'

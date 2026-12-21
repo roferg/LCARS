@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 import plistlib
 import signal
+import shutil
 import subprocess
 import tempfile
 import unittest
 
-from clock_safety import agent_snapshot, assert_clocks_unchanged, guard_real_clocks
+from clock_safety import agent_snapshot, assert_clocks_unchanged
+from clock_harness import guard_clock_suite
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +19,7 @@ ENGINE_CALLS = []
 
 
 def setUpModule():
-    guard_real_clocks()
+    guard_clock_suite()
 
 
 class ClockLaunch(unittest.TestCase):
@@ -157,6 +159,127 @@ with open(os.environ['TEST_ENGINE_CALLS'], 'a') as out:
             stdout, stderr = process.communicate()
             self.fail(f"heartbeat install exceeded 6s:\n{stdout}{stderr}")
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+    def test_default_user_launchagent_requires_explicit_permit(self):
+        self.env.pop("LCARS_LAUNCHAGENTS_DIR", None)
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        path = self.home / "Library/LaunchAgents"
+        direct = subprocess.run(
+            ["python3", str(ECH.parent / "heartbeat-clock.py"), "install",
+             str(self.repo), str(ECH), str(self.data), str(self.ap), ""],
+            env=self.env, cwd=self.repo, capture_output=True, text=True, timeout=10)
+        self.assertEqual(direct.returncode, 12, direct.stdout + direct.stderr)
+        self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", direct.stderr)
+        self.assertIn(str(path), direct.stderr)
+        result = self.cli("heartbeat", "install")
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", output)
+        self.assertIn(str(path), output)
+        self.assertFalse(path.exists(), output)
+        self.assertFalse(self.loaded.exists(), output)
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+
+    def test_init_side_effect_refuses_unpermitted_user_launchagent(self):
+        self.env.pop("LCARS_LAUNCHAGENTS_DIR", None)
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        result = self.cli("init", "--spec", "captains-spec",
+                          "--work-order", str(self.order))
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", output)
+        self.assertIn(str(self.home / "Library/LaunchAgents"), output)
+        self.assertFalse((self.home / "Library/LaunchAgents").exists(), output)
+        self.assertFalse(self.ap.exists(), output)
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+
+    def test_explicit_permit_keeps_user_install_working(self):
+        self.env.pop("LCARS_LAUNCHAGENTS_DIR", None)
+        self.env["LCARS_ALLOW_REAL_CLOCK_INSTALL"] = "1"
+        result = self.cli("heartbeat", "install")
+        self.assert_ok(result)
+        agents = list((self.home / "Library/LaunchAgents").glob("*.plist"))
+        self.assertEqual(len(agents), 1, result.stdout + result.stderr)
+        self.assertTrue(self.loaded.exists())
+        self.assert_ok(self.cli("heartbeat", "remove"))
+        self.assertFalse(agents[0].exists())
+        self.assertFalse(self.loaded.exists())
+
+    def test_default_crontab_refuses_install_and_init_without_permit(self):
+        self.env.update(TEST_OS="Linux", LCARS_CRONTAB_BIN="crontab")
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        original = self.table.read_bytes()
+        for args in (("heartbeat", "install"),
+                     ("init", "--spec", "captains-spec", "--work-order", str(self.order))):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", output)
+                self.assertIn("LCARS_CRONTAB_BIN", output)
+                self.assertNotIn(["crontab", "-"], self.clock_calls())
+                self.assertEqual(self.table.read_bytes(), original)
+                self.assertFalse(self.ap.exists())
+
+    def test_explicit_crontab_permit_preserves_install_and_remove(self):
+        self.env.update(TEST_OS="Linux", LCARS_CRONTAB_BIN="crontab",
+                        LCARS_ALLOW_REAL_CLOCK_INSTALL="1")
+        original = self.table.read_bytes()
+        self.assert_ok(self.cli("heartbeat", "install"))
+        self.assertIn(["crontab", "-"], self.clock_calls())
+        self.assertIn("# LCARS-ECH", self.table.read_text())
+        self.assert_ok(self.cli("heartbeat", "remove"))
+        self.assertEqual(self.table.read_bytes(), original)
+
+    def test_explicit_system_crontab_and_symlink_still_require_permit(self):
+        binary = shutil.which("crontab", path=os.defpath)
+        if not binary:
+            self.skipTest("no system crontab executable")
+        alias = self.root / "system-crontab-alias"
+        alias.symlink_to(binary)
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        for path in (binary, str(alias)):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["python3", str(ECH.parent / "heartbeat-clock.py"),
+                     "permit-crontab", path], env=self.env, text=True,
+                    capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 12, result.stdout + result.stderr)
+                self.assertIn(path, result.stderr)
+                self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", result.stderr)
+        self.assertEqual(self.clock_calls(), [])
+
+    def test_redirecting_agent_to_user_directory_or_symlink_does_not_bypass_permit(self):
+        user_agents = self.home / "Library/LaunchAgents"
+        self.home.joinpath("Library").mkdir()
+        alias = self.root / "agent-alias"
+        alias.symlink_to(user_agents)
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        for directory in (user_agents, alias, alias / "nested"):
+            with self.subTest(directory=directory):
+                self.env["LCARS_LAUNCHAGENTS_DIR"] = str(directory)
+                result = self.cli("heartbeat", "install")
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", output)
+                self.assertFalse(user_agents.exists())
+                self.assertFalse(self.loaded.exists())
+
+    def test_sandboxed_plist_cannot_use_default_launchctl_without_permit(self):
+        self.env.pop("LCARS_LAUNCHCTL_BIN", None)
+        self.env.pop("LCARS_ALLOW_REAL_CLOCK_INSTALL", None)
+        result = self.cli("heartbeat", "install")
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("LCARS_ALLOW_REAL_CLOCK_INSTALL=1", output)
+        self.assertIn("LCARS_LAUNCHCTL_BIN", output)
+        self.assertFalse(self.loaded.exists())
+        self.assertFalse(list(self.agents.glob("*.plist")))
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+        self.env["LCARS_ALLOW_REAL_CLOCK_INSTALL"] = "1"
+        self.assert_ok(self.cli("heartbeat", "install"))
+        self.assertTrue(self.loaded.exists())
+        self.assert_ok(self.cli("heartbeat", "remove"))
 
     def test_install_with_launchagent_never_reads_hanging_crontab(self):
         self.executable("crontab", """#!/bin/sh

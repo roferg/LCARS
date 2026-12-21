@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Real update -> real flip-flop gate, with a suite slower than the default.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -7,6 +7,7 @@ import tempfile
 import sys
 import time
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 from unittest.mock import patch
 
 

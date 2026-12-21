@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 from importlib.util import module_from_spec, spec_from_file_location
 from unittest.mock import patch
 

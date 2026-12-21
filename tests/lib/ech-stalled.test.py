@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 import uuid
 
 

@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 
 SOURCE = Path(__file__).resolve().parents[2]

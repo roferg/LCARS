@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 #
 # S226 fix — MODEL-FACING STAGE PROMPTS MUST NOT DESCRIBE IMPLEMENT AS AN
 # ADVERSARIAL TEST-WRITER/IMPLEMENTER PAIR.

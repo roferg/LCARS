@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Semantic documentation contract; mutations run in memory, never on live files.
 set -euo pipefail
 cd "$(dirname "$0")/.."

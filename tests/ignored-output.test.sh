@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # S347 leg A: ignored work products are reported without changing scoped staging.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

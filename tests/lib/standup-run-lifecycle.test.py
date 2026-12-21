@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import urlopen
 
-from clock_safety import guard_real_clocks
+from clock_harness import guard_clock_suite
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -22,7 +22,7 @@ ENGINE_CALLS = []
 
 
 def setUpModule():
-    guard_real_clocks()
+    guard_clock_suite()
 
 
 class RunReports(unittest.TestCase):

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Offline, read-only claim resolution plus mutations of disposable doc copies.
 set -uo pipefail
 

@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime
 from urllib.parse import unquote, urlsplit
 
-from clock_safety import guard_real_clocks
+from clock_harness import guard_clock_suite
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -17,7 +17,7 @@ ECH = SOURCE / "skills/lcars-eeh/ech.sh"
 
 
 def setUpModule():
-    guard_real_clocks()
+    guard_clock_suite()
 
 
 class Clock(unittest.TestCase):

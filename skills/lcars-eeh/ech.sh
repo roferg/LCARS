@@ -72,6 +72,7 @@
 #   LCARS_CRONTAB_BIN     crontab                      (default crontab)
 #   LCARS_LAUNCHCTL_BIN   launchctl                    (default launchctl)
 #   LCARS_LAUNCHAGENTS_DIR                             (default ~/Library/LaunchAgents)
+#   LCARS_ALLOW_REAL_CLOCK_INSTALL  1 permits real user clock writes (default refused)
 #   LCARS_RUN_SCRIPT LCARS_APPROVE_SCRIPT LCARS_XO_SCRIPT LCARS_RESPOND_SCRIPT
 #   LCARS_LOG_SCRIPT LCARS_FILE_SCRIPT LCARS_RESOLVE_LOGS_SCRIPT
 #   LCARS_ESTABLISH_VISION_BIN                         (sibling skills)
@@ -6505,6 +6506,7 @@ hb_hung_say() {
 # either way — `crontab -` still reads it on stdin.
 hb_write() {
   local what="$1" tbl="$2" err rc
+  "$PY" "$SELF_DIR/heartbeat-clock.py" permit-crontab "$CRONTAB_BIN" || return $?
   err="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-cron.XXXXXX")"
   PF_BOUNDED_STDIN="$tbl" PF_BOUNDED_OUT="$err" \
     pf_bounded "$CRONTAB_TIMEOUT" "$CRONTAB_BIN" -
@@ -6536,6 +6538,10 @@ cmd_heartbeat() {
       if [ "$(uname -s)" = Darwin ]; then
         if hb_launch install "$SELF" "$APDIR" "$APJSON" "${HB_SETTINGS:-}"; then
           return 0
+        else
+          local launch_rc=$?
+          # A denied real-machine write must not become a cron install.
+          [ "$launch_rc" != 12 ] || return 11
         fi
         if hb_has_launch; then
           say "heartbeat: LaunchAgent setup is incomplete at $(hb_launch path)."
@@ -6559,6 +6565,7 @@ cmd_heartbeat() {
       hb_write install "$tbl"; wrc=$?
       rm -f "$tbl"
       if [ "$wrc" != 0 ]; then
+        [ "$wrc" != 12 ] || return 11
         if [ "$wrc" != 124 ]; then
           say "heartbeat: crontab refused the new table (exit $wrc)."
           say "  init refuses to open a run until \`$SELF_CMD heartbeat install\` succeeds."

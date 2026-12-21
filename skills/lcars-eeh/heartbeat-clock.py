@@ -5,11 +5,17 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
+import shutil
 import subprocess
 import sys
 
 
 CLOCK = importlib.import_module("standup-clock")
+
+
+class ClockWriteRefused(ValueError):
+    pass
 
 
 def receipt_path(directory):
@@ -122,6 +128,37 @@ def launchctl(*args):
                           timeout=10)
 
 
+def real_command(binary, name):
+    resolved = shutil.which(binary)
+    system = shutil.which(name, path=os.defpath)
+    return binary == name or (
+        resolved and system and Path(resolved).resolve() == Path(system).resolve())
+
+
+def permit_agent_write(path):
+    protected = {Path.home() / "Library/LaunchAgents",
+                 Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/LaunchAgents"}
+    destination = path.parent.resolve()
+    if os.environ.get("LCARS_ALLOW_REAL_CLOCK_INSTALL") != "1":
+        real_directory = any(
+            destination == directory.resolve() or directory.resolve() in destination.parents
+            for directory in protected)
+        binary = os.environ.get("LCARS_LAUNCHCTL_BIN", "launchctl")
+        if real_directory or real_command(binary, "launchctl"):
+            raise ClockWriteRefused(
+                f"refusing LaunchAgent write/load at {path} via {binary}; set "
+                "LCARS_ALLOW_REAL_CLOCK_INSTALL=1 to permit real clock changes, "
+                "or sandbox both LCARS_LAUNCHAGENTS_DIR and LCARS_LAUNCHCTL_BIN")
+
+
+def permit_crontab_write(binary):
+    if real_command(binary, "crontab") and os.environ.get("LCARS_ALLOW_REAL_CLOCK_INSTALL") != "1":
+        raise ClockWriteRefused(
+            f"refusing real crontab write via {shutil.which(binary) or binary}; set "
+            "LCARS_ALLOW_REAL_CLOCK_INSTALL=1 to permit real clock changes, "
+            "or set LCARS_CRONTAB_BIN to a sandbox executable")
+
+
 def launch(command, repo, *args):
     path = agent_path(repo)
     target = f"gui/{os.getuid()}/{identity(repo)}"
@@ -137,6 +174,7 @@ def launch(command, repo, *args):
             print(result.stderr, file=sys.stderr, end="")
         return result.returncode
     if command == "install":
+        permit_agent_write(path)
         script, directory, run_path, overrides = args
         clock = CLOCK.clock(settings(run_path, overrides))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +205,7 @@ def launch(command, repo, *args):
         print(f"heartbeat installed (per-user LaunchAgent): {path}")
         return 0
     if command == "remove":
+        permit_agent_write(path)
         result = launchctl("bootout", target)
         if result.returncode and launchctl("print", target).returncode == 0:
             raise ValueError(f"LaunchAgent still loaded: {path}; {result.stderr.strip()}")
@@ -188,9 +227,15 @@ if __name__ == "__main__":
             record(repo, backend, directory, CLOCK.clock(settings(run_path, overrides)),
                    sys.stdin.buffer.read())
             result = 0
+        elif command == "permit-crontab":
+            permit_crontab_write(repo)
+            result = 0
         else:
             result = launch(command, repo, *args)
         raise SystemExit(result)
+    except ClockWriteRefused as error:
+        print(f"heartbeat: {error}", file=sys.stderr)
+        raise SystemExit(12)
     except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException,
             subprocess.SubprocessError) as error:
         print(f"heartbeat: {error}", file=sys.stderr)

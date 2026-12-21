@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Local-only ruleset preparation tests; every gh invocation uses a recorder.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

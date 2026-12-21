@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 
 REPO = Path(__file__).resolve().parents[2]

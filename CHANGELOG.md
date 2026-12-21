@@ -9,6 +9,20 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S435: tests cannot silently install a real user clock
+
+- Both clock write points refuse real LaunchAgents/crontab changes unless
+  `LCARS_ALLOW_REAL_CLOCK_INSTALL=1` explicitly permits them. Resolved path
+  checks cover redirected agent paths and scheduler binary aliases; even a
+  sandboxed plist cannot load through real `launchctl` without permission. A
+  refusal cannot fall through to another backend, including during `ech init`.
+- Shared suite isolation supplies disposable agents, launchctl, crontab and
+  counting engine shims, clears inherited permits, and brackets clock-capable
+  suites with the existing read-only real-clock snapshot. A conservative
+  dependency audit enforces adoption for new suites.
+- A planted stray-agent control reports the changed filename; removing the
+  snapshot guard demonstrably makes that control fail.
+
 ### S434: a stopped board decision has an executable correction
 
 - Whole-board preflight accepts `yes`/`y` followed by reasoning, while negative

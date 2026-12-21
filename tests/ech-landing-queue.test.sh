@@ -1,3 +1,4 @@
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 set -uo pipefail
 
 # Run from the repository root; all fixtures and dependencies stay under .s402.

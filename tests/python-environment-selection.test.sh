@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Real init and persisted commands; no installed third-party packages needed.
 set -uo pipefail
 ROOT="${LCARS_S322_SOURCE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"

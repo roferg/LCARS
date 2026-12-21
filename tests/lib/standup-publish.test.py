@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 import re
 import selectors
 import sys
