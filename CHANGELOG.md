@@ -9,71 +9,6 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
-### S440: a real install permits itself
-
-- `lcars-ech init` opens a run without a human-exported clock permit, for both
-  LaunchAgents and the crontab fallback. Install, init and removal retain their
-  existing clock verification and human-assessment gates.
-- Tests explicitly inherit `LCARS_CLOCK_SUITE_ACTIVE=1` from the shared clock
-  harness. Their write/removal guards still refuse user clocks, name the path
-  and sandbox remedy, and cannot be overridden by the legacy permit.
-- Shell bootstraps recognise sourced suites through `BASH_SOURCE`, retaining
-  the test marker and isolation in their subprocesses as well as executed suites.
-- Clean installed-command controls walk the unmarked happy path. Independent
-  snapshot controls detect planted agents and crontab rows; removing the guard
-  makes both controls fail.
-
-### S437: a report says what it is a report of
-
-- Run reports state their recorded run ID, start time, work-order slice and
-  report number; same-run predecessors are labelled explicitly. A missing goal
-  is explained rather than left blank. Repository-wide totals and scope stay
-  unchanged.
-- Engine observations are aggregated by the displayed facts, with occurrence
-  counts; the full spawn ledger is preserved. Unbound-unit notes appear once
-  and describe a missing binding, not a missing Mission.
-- Next actions, landing queues, pending-input lists and Mission reports name
-  the Mission's title. Status sorts whole records without truncating decoded
-  newlines, including title-ending newlines.
-
-### S436: bind the work to what already exists
-
-- `file.sh --issue <number>` binds either filing lane to an existing open issue,
-  adds Mission labels, and never opens a duplicate. Missing, closed or unreadable
-  issues refuse; filing without the flag retains its existing create path.
-- Delegating an unbound scoped milestone refuses before minting. The diagnostic
-  names the milestone and an executable binding command for the main ECH.
-  CLI controls execute that command and drive the resulting delegate through
-  the real factory from Research to Validate with a local worker stub.
-
-### S435: tests cannot silently install a real user clock
-
-- Both clock write points refuse real LaunchAgents/crontab changes unless
-  `LCARS_ALLOW_REAL_CLOCK_INSTALL=1` explicitly permits them. Resolved path
-  checks cover redirected agent paths and scheduler binary aliases; even a
-  sandboxed plist cannot load through real `launchctl` without permission. A
-  refusal cannot fall through to another backend, including during `ech init`.
-- Shared suite isolation supplies disposable agents, launchctl, crontab and
-  counting engine shims, clears inherited permits, and brackets clock-capable
-  suites with the existing read-only real-clock snapshot. A conservative
-  dependency audit enforces adoption for new suites.
-- A planted stray-agent control reports the changed filename; removing the
-  snapshot guard demonstrably makes that control fail.
-
-### S434: a stopped board decision has an executable correction
-
-- Whole-board preflight accepts `yes`/`y` followed by reasoning, while negative
-  and ambiguous answers still stop with exit 10.
-- A stopped, already-answered decision prints its exact `record
-  questions.<id>.answer yes` correction instead of sending the captain back to
-  `answered`, which only closes open questions. The correction is documented;
-  neither the ledger nor `answered` semantics change.
-- CLI controls execute the printed open/closed-question remedies and pin
-  nonzero, matching authority refusals through `drive` and `exec`.
-- The factory driver's hard-stage-error fallback now returns 1 when an unchanged,
-  ungated stage reported exit 0. Existing nonzero child codes are preserved;
-  ordinary advancement and intentional human-gate stops are unchanged.
-
 ### S416: the top ECH has an independent, bounded recovery ladder
 
 - `ech supervise start/status/stop` observes top-ECH silence and lack of
@@ -189,6 +124,91 @@ Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is 
 - The append-only decision ledger retains attributed, timestamped old/new
   migration intent. Atomic binding writes can resume after an I/O interruption
   without duplicating that record; a completed rerun is a byte-identical no-op.
+
+## 2026.12.10 — the ECH survives a night alone
+
+Two rounds land together: the ECH opening cold on a messy board without asking
+for anything sketchy, and the faults that showed up when it did. You can now
+hand it a work order and walk away without first clearing privileges, and the
+report it leaves says which run it was and what that run was for.
+
+### S438: a run publishes its own report
+
+- Report publishing depends on a publisher being available, not on which
+  assistant is orchestrating, so a Copilot-run job publishes its own page.
+- A publisher that fails, prints nothing, or prints something that is not a
+  URL leaves the report QUEUED and says why. Nothing is ever recorded as
+  published without a real address.
+
+### S440: a real install permits itself
+
+- `lcars-ech init` opens a run without a human-exported clock permit, for both
+  LaunchAgents and the crontab fallback. Install, init and removal retain their
+  existing clock verification and human-assessment gates.
+- Tests explicitly inherit `LCARS_CLOCK_SUITE_ACTIVE=1` from the shared clock
+  harness. Their write/removal guards still refuse user clocks, name the path
+  and sandbox remedy, and cannot be overridden by the legacy permit.
+- Shell bootstraps recognise sourced suites through `BASH_SOURCE`, retaining
+  the test marker and isolation in their subprocesses as well as executed suites.
+- Clean installed-command controls walk the unmarked happy path. Independent
+  snapshot controls detect planted agents and crontab rows; removing the guard
+  makes both controls fail.
+
+### S437: a report says what it is a report of
+
+- Run reports state their recorded run ID, start time, work-order slice and
+  report number; same-run predecessors are labelled explicitly. A missing goal
+  is explained rather than left blank. Repository-wide totals and scope stay
+  unchanged.
+- Engine observations are aggregated by the displayed facts, with occurrence
+  counts; the full spawn ledger is preserved. Unbound-unit notes appear once
+  and describe a missing binding, not a missing Mission.
+- Next actions, landing queues, pending-input lists and Mission reports name
+  the Mission's title. Status sorts whole records without truncating decoded
+  newlines, including title-ending newlines.
+
+### S436: bind the work to what already exists
+
+- `file.sh --issue <number>` binds either filing lane to an existing open issue,
+  adds Mission labels, and never opens a duplicate. Missing, closed or unreadable
+  issues refuse; filing without the flag retains its existing create path.
+- Delegating an unbound scoped milestone refuses before minting. The diagnostic
+  names the milestone and an executable binding command for the main ECH.
+  CLI controls execute that command and drive the resulting delegate through
+  the real factory from Research to Validate with a local worker stub.
+
+### S435: tests cannot silently install a real user clock
+
+- Both clock write points refuse real LaunchAgents/crontab changes unless
+  `LCARS_ALLOW_REAL_CLOCK_INSTALL=1` explicitly permits them. Resolved path
+  checks cover redirected agent paths and scheduler binary aliases; even a
+  sandboxed plist cannot load through real `launchctl` without permission. A
+  refusal cannot fall through to another backend, including during `ech init`.
+- Shared suite isolation supplies disposable agents, launchctl, crontab and
+  counting engine shims, clears inherited permits, and brackets clock-capable
+  suites with the existing read-only real-clock snapshot. A conservative
+  dependency audit enforces adoption for new suites.
+- A planted stray-agent control reports the changed filename; removing the
+  snapshot guard demonstrably makes that control fail.
+
+### S434: a stopped board decision has an executable correction
+
+- Whole-board preflight accepts `yes`/`y` followed by reasoning, while negative
+  and ambiguous answers still stop with exit 10.
+- A stopped, already-answered decision prints its exact `record
+  questions.<id>.answer yes` correction instead of sending the captain back to
+  `answered`, which only closes open questions. The correction is documented;
+  neither the ledger nor `answered` semantics change.
+- CLI controls execute the printed open/closed-question remedies and pin
+  nonzero, matching authority refusals through `drive` and `exec`.
+- The factory driver's hard-stage-error fallback now returns 1 when an unchanged,
+  ungated stage reported exit 0. Existing nonzero child codes are preserved;
+  ordinary advancement and intentional human-gate stops are unchanged.
+
+### S439: the round measured against the build before it
+
+- The fixes above were re-measured on a copy of a real board against the
+  previous build: every check fails on the old one and passes on the new.
 
 ## 2026.12.9 — 2026-12-18
 
