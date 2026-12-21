@@ -89,6 +89,119 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
         config["standup"] = destination
         self.save(self.config, config)
 
+    def artifact_stub(self, stdout="https://reports.example/run-438", status=0, stderr=""):
+        publisher = self.repo / "artifact-stub"
+        publisher.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, pathlib, sys\n"
+            "page = pathlib.Path(sys.argv[-1])\n"
+            "root = pathlib.Path(os.environ['PUBLISH_CALLS']).parent\n"
+            "(root / 'publisher-args.json').write_text(json.dumps(sys.argv[1:]))\n"
+            "(root / 'publisher-received.html').write_bytes(page.read_bytes())\n"
+            f"print({stdout!r})\n"
+            f"print({stderr!r}, file=sys.stderr)\n"
+            f"sys.exit({status})\n")
+        publisher.chmod(0o755)
+        self.env["LCARS_ARTIFACT_BIN"] = str(publisher)
+        self.configure("artifact")
+        self.save(self.data / "autopilot.json",
+                  {"startedAt": 438, "engine": "claude",
+                   "report": {"destination": "artifact"}})
+
+    def test_artifact_url_stdout_is_recorded_against_the_run(self):
+        self.artifact_stub()
+        result = self.cli("standup", "--run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        received = self.repo / "publisher-received.html"
+        self.assertTrue(received.is_file(), "publisher must actually be reached")
+        url = "https://reports.example/run-438"
+        latest = (self.data / "standups/latest").resolve()
+        receipt = json.loads((latest / "publish.json").read_text())
+        self.assertEqual((receipt["status"], receipt.get("url")), ("published", url))
+        ledger = json.loads((self.data / "standups/destinations.json").read_text())
+        self.assertIn("artifact", ledger.get("run:438", {}), "success requires a recorded URL")
+        self.assertEqual(ledger["run:438"]["artifact"]["url"], url)
+        self.assertIn(url, result.stdout)
+        report = subprocess.run(
+            ["python3", str(SOURCE / "skills/lcars-standup/publish.py"), "report", str(self.data)],
+            env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("published; URL=" + url, report.stdout)
+
+    def test_artifact_receives_the_runs_own_report_bytes(self):
+        self.artifact_stub()
+        result = self.cli("standup", "--run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        received = self.repo / "publisher-received.html"
+        self.assertTrue(received.is_file(), "publisher must actually be reached")
+        latest = (self.data / "standups/latest").resolve()
+        self.assertIn(b"Recorded goal", received.read_bytes())
+        self.assertEqual(received.read_bytes(), (latest / "index.html").read_bytes())
+        args = json.loads((self.repo / "publisher-args.json").read_text())
+        self.assertEqual(args, ["create", str((latest / "index.html")
+                                             .relative_to(self.repo.resolve()))])
+
+    def test_artifact_without_publisher_keeps_the_existing_queue_message(self):
+        self.artifact_stub()
+        del self.env["LCARS_ARTIFACT_BIN"]
+        result = self.cli("standup", "--run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        latest = (self.data / "standups/latest").resolve()
+        receipt = json.loads((latest / "publish.json").read_text())
+        reason = "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+        self.assertEqual(receipt["status"], "file")
+        self.assertEqual(receipt["reason"], reason)
+        self.assertNotIn("url", receipt)
+        entries = json.loads((self.data / "standups/publish-queue.json").read_text())["entries"]
+        self.assertEqual([(e["id"], e["status"], e["scope"], e["reason"]) for e in entries],
+                         [(latest.name, "pending", "run:438", reason)])
+        self.assertIn(f"lcars standup: {reason}; kept file ", result.stderr)
+        self.assertFalse((self.repo / "publisher-received.html").exists())
+
+    def assert_artifact_failure_is_queued(self, result, reason):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        received = self.repo / "publisher-received.html"
+        self.assertTrue(received.is_file(), "publisher must be reached before testing failure")
+        latest = (self.data / "standups/latest").resolve()
+        self.assertEqual(received.read_bytes(), (latest / "index.html").read_bytes())
+        receipt = json.loads((latest / "publish.json").read_text())
+        self.assertEqual(receipt["status"], "file", result.stderr)
+        self.assertIn(reason, receipt["reason"])
+        self.assertIn(reason, result.stderr)
+        self.assertNotIn("url", receipt)
+        queue = self.data / "standups/publish-queue.json"
+        self.assertTrue(queue.is_file(), "failed publisher must leave a pending queue entry")
+        entries = json.loads(queue.read_text())["entries"]
+        entry = next(e for e in entries if e["id"] == latest.name)
+        self.assertEqual(entry["status"], "pending")
+        self.assertEqual(receipt["queued"], entry["id"])
+        self.assertNotIn("url", entry)
+        ledger = self.data / "standups/destinations.json"
+        self.assertFalse(ledger.exists(), "failed publisher must never record a destination")
+        report = subprocess.run(
+            ["python3", str(SOURCE / "skills/lcars-standup/publish.py"), "report", str(self.data)],
+            env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("not published yet (no recorded URL)", report.stdout)
+
+    def test_artifact_nonzero_even_with_url_stdout_stays_queued(self):
+        self.artifact_stub(status=17, stderr="stub upload rejected")
+        result = self.cli("standup", "--run")
+        self.assert_artifact_failure_is_queued(result, "stub upload rejected")
+
+    def test_artifact_empty_or_invalid_stdout_stays_queued(self):
+        for output in ("", "not-a-url", "https:///missing-host", "https://",
+                       "https://reports.example:bad-port/one", "https://[broken/one",
+                       "https://reports.example/one\nhttps://reports.example/two",
+                       '{"id":"one","url":""}',
+                       '{"id":"one","url":"https:///missing-host"}',
+                       '{"id":"one","url":"not-a-url"}', "{broken-json"):
+            with self.subTest(output=output):
+                self.setUp()
+                self.artifact_stub(stdout=output)
+                result = self.cli("standup", "--run")
+                self.assert_artifact_failure_is_queued(result, "artifact publisher")
+
     def test_update_validates_and_changes_only_destination(self):
         before = json.loads(self.config.read_text())
         for destination in ("off", "file", "gist", "artifact", "viewscreen"):
@@ -187,19 +300,18 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
         self.assertEqual(*outputs)
         self.assertFalse(self.calls.exists())
 
-    def test_artifact_on_copilot_degrades_to_file_with_reason(self):
-        self.configure("artifact")
-        self.env["LCARS_ARTIFACT_BIN"] = self.env["LCARS_GH_BIN"]
+    def test_artifact_on_copilot_publishes_when_a_publisher_is_available(self):
+        self.artifact_stub()
         self.save(self.data / "autopilot.json",
-                  {"engine": "claude", "engines": {"orchestrator": {"engine": "copilot"}}})
-        result = self.cli("standup", "--mission", "main")
+                  {"startedAt": 438, "engine": "claude",
+                   "engines": {"orchestrator": {"engine": "copilot"}},
+                   "report": {"destination": "artifact"}})
+        result = self.cli("standup", "--run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.data / "standups/latest/index.html").is_file())
-        self.assertIn("artifact", result.stderr)
-        self.assertIn("Claude", result.stderr)
-        self.assertIn("copilot", result.stderr)
-        self.assertIn("file", result.stderr)
-        self.assertFalse(self.calls.exists())
+        receipt = json.loads((self.data / "standups/latest/publish.json").read_text())
+        self.assertEqual(receipt["status"], "published", result.stderr)
+        self.assertEqual(receipt["url"], "https://reports.example/run-438")
+        self.assertTrue((self.repo / "publisher-received.html").is_file())
 
     def test_gist_is_private_and_updated_not_recreated_over_three_standups(self):
         self.configure("gist")
@@ -471,14 +583,35 @@ class Mutations(unittest.TestCase):
              'template = (HERE / "template.html").read_text()',
              'template = (HERE / "template.html").read_text() + os.environ.get("LCARS_WORKER_BIN", "")',
              "test_unconfigured_writes_file_and_same_record_is_engine_independent"),
-            ("copilot-artifact-reported-published", "skills/lcars-standup/publish.py",
-             'raise Unavailable(f"artifact requires a Claude orchestrator; recorded engine is {engine}")',
-             'return {"id": "fake", "url": "https://artifacts.example/fake"}',
-             "test_artifact_on_copilot_degrades_to_file_with_reason"),
-            ("copilot-artifact-crashes", "skills/lcars-standup/publish.py",
-             'raise Unavailable(f"artifact requires a Claude orchestrator; recorded engine is {engine}")',
-             'sys.exit(1)',
-             "test_artifact_on_copilot_degrades_to_file_with_reason"),
+            ("copilot-artifact-gate-restored", "skills/lcars-standup/publish.py",
+             'binary = os.environ.get("LCARS_ARTIFACT_BIN")',
+             'binary = os.environ.get("LCARS_ARTIFACT_BIN")\n'
+             '    if run.get("engines", {}).get("orchestrator", {}).get("engine") == "copilot":\n'
+             '        raise Unavailable("artifact requires Claude")',
+             "test_artifact_on_copilot_publishes_when_a_publisher_is_available"),
+            ("artifact-wrong-report-bytes", "skills/lcars-standup/publish.py",
+             'output = command(binary, *args, directory / "index.html")',
+             'output = command(binary, *args, directory / "standup.json")',
+             "test_artifact_receives_the_runs_own_report_bytes"),
+            ("artifact-unconfigured-publishes", "skills/lcars-standup/publish.py",
+             'raise Unavailable("Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)")',
+             'return os.environ["LCARS_GH_BIN"]',
+             "test_artifact_without_publisher_keeps_the_existing_queue_message"),
+            ("artifact-failure-not-queued", "skills/lcars-standup/publish.py",
+             'if isinstance(error, Unavailable) or target == "artifact":',
+             'if isinstance(error, Unavailable):',
+             "test_artifact_nonzero_even_with_url_stdout_stays_queued"),
+            ("artifact-empty-url-published", "skills/lcars-standup/publish.py",
+             'saved[target] = {**result, "snapshot": directory.name}',
+             'result["url"] = ""\n        saved[target] = {**result, "snapshot": directory.name}',
+             "test_artifact_url_stdout_is_recorded_against_the_run"),
+            ("artifact-success-not-recorded", "skills/lcars-standup/publish.py",
+             'saved[target] = {**result, "snapshot": directory.name}',
+             'pass',
+             "test_artifact_url_stdout_is_recorded_against_the_run"),
+            ("artifact-malformed-url-published", "skills/lcars-standup/publish.py",
+             'or not parsed.hostname:', ':',
+             "test_artifact_empty_or_invalid_stdout_stays_queued"),
             ("gist-recreated", "skills/lcars-standup/publish.py",
              'result = gist(directory, previous)', 'result = gist(directory, None)',
              "test_gist_is_private_and_updated_not_recreated_over_three_standups"),
@@ -515,10 +648,6 @@ class Mutations(unittest.TestCase):
             ("artifact-recreated", "skills/lcars-standup/publish.py",
              'result = artifact(root, run, directory, previous)',
              'result = artifact(root, run, directory, None)',
-             "test_artifact_adapter_reuses_identity_and_missing_adapter_degrades"),
-            ("artifact-reads-worker-engine", "skills/lcars-standup/publish.py",
-             'engines.get("orchestrator", {}).get("engine")',
-             'run.get("engine")',
              "test_artifact_adapter_reuses_identity_and_missing_adapter_degrades"),
             ("publish-error-hidden", "skills/lcars-standup/publish.py",
              'print(f"lcars standup: {error}; kept file {directory / \'index.html\'}", file=sys.stderr)',

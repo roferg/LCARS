@@ -70,8 +70,9 @@ At `lcars-ech init`, a required report must have a publisher the unattended
 heartbeat can call. An unavailable destination refuses before opening a run,
 with its reason and cure. **LCARS ships no artifact publisher:** a Claude
 artifact tool is a tool call, not `LCARS_ARTIFACT_BIN`. Required `artifact`
-therefore refuses on the shipped tree, on either engine. Choose `file` for a
-local report; `gist` remains an explicit, outward-facing choice, never a default.
+therefore refuses unless an executable publisher is configured, on either
+engine. Choose `file` for a local report; `gist` remains an explicit,
+outward-facing choice, never a default.
 
 ### Human attention clock
 
@@ -129,11 +130,11 @@ used on its own:
   the API. An existing gist must still be secret before an update is uploaded.
   Secret means unlisted, **not access-controlled**: anyone with its URL can
   read it. Do not choose this destination for sensitive records.
-- **artifact** requires a recorded Claude orchestrator and a host publishing
-  plug-in, `LCARS_ARTIFACT_BIN`. Copilot, an unrecorded orchestrator, or an
-  unset plug-in produces an explicit reason, keeps the file, and **queues** it
-  for the orchestrator (see *Publish queue*). A plug-in that is set but fails
-  is a fault, not a hand-off: it keeps the file and says why, unqueued.
+- **artifact** requires an executable publisher, `LCARS_ARTIFACT_BIN`, not a
+  particular orchestrator engine. Claude, Copilot and unrecorded orchestrators
+  use the same executable seam. An unset publisher or a failed publish keeps
+  the file, says why, and **queues** it (see *Publish queue*). No URL is recorded
+  for a failed attempt.
 - **viewscreen** reuses the already-running local daemon, at
   the run-owned route above (or `/standup/latest/index.html` without a run).
   The daemon records its address in
@@ -178,10 +179,10 @@ entry and named snapshot/archive HTML files can be downloaded together.
 Pictures are already embedded in the rendered HTML; the upload copy rewrites
 sibling HTML links without modifying the local snapshot.
 
-### Claude artifact plug-in contract
+### Artifact publisher contract
 
 If an external integration supplies `LCARS_ARTIFACT_BIN`, it must name an
-executable implementing the existing contract below. **No such executable is
+executable implementing the contract below. **No such executable is
 included in LCARS**, and a host's in-turn artifact tool does not satisfy this
 contract. It is called without a shell:
 
@@ -191,26 +192,31 @@ contract. It is called without a shell:
 ```
 
 The executable publishes the page **and its sibling feed pages and img/**
-without changing the local render. It returns one JSON object on stdout,
-`{"id":"stable-id","url":"https://..."}`, and exits zero only after publishing.
-Updates must return the same ID and URL. Diagnostics go to stderr; nonzero
-exit, timeout, malformed output or an identity change falls back explicitly
-to the file. The verb does not invent an artifact API when the host has none.
-The orchestrator is read from `autopilot.json.engines.orchestrator.engine`,
-then its legacy `engine`, then `config.json.engine` — never the worker pin.
+without changing the local render. It prints a single non-empty HTTP(S) URL on
+stdout and exits zero only after successfully publishing at that URL. The URL
+becomes the stable identity for subsequent `update` calls. The existing JSON
+response, `{"id":"stable-id","url":"https://..."}`, remains supported; updates
+must return the same ID and URL. Diagnostics go to stderr. Nonzero exit,
+timeout, empty or malformed output, or an identity change keeps the file and
+queues the snapshot with the failure reason, without recording a successful
+destination. A URL must have a host and contain no whitespace; reachability
+and completed delivery are the executable's responsibility, not inferred from
+its orchestrator engine. LCARS does not invoke a model or invent an artifact API.
 
 ### Publish queue
 
-A Claude orchestrator's artifact capability is a tool it calls **inside its own
-turn**, not an executable on `PATH`; no shell shim can reach it, and the standup
-runs from a driver that must never wait on a turn. So when no publisher is
-callable, the standup writes its file exactly as before and records one pending
+A host's in-turn artifact capability is not an executable on `PATH`; the standup
+driver cannot invoke it directly. A configured executable can publish on either
+engine. When no publisher is callable, or an artifact publish fails, the standup
+writes its file exactly as before and records one pending
 entry per snapshot in `.git/lcars/standups/publish-queue.json` — `id` (the
 snapshot directory name), `standup` (its `index.html`), `mission`, `scope`,
 `queuedAt`, `reason` — and the snapshot's `publish.json` names it in `queued`.
-Nothing outward is contacted; the driver continues at once.
+With no publisher configured, nothing outward is contacted; the driver
+continues at once.
 This is an optional/manual handoff, not a promise that an artifact publisher
-will arrive later: `init` refuses it when `report.required` is true.
+will arrive later: `init` refuses a missing executable when `report.required`
+is true.
 
 On every new `init` (including `--force`), entries belonging to previous run
 scopes are moved intact, reasons included, into a new JSON file under
@@ -257,9 +263,9 @@ destination, say — is unaffected: `stalled` exits as it would with no queue an
 prints the warning on stderr only. The fault becomes the heartbeat's headline
 only when the current standup was handed to the queue.
 
-> **The shipped unattended path cannot publish artifacts on either engine.**
-> Copilot fails the Claude-orchestrator check; Claude has no supplied executable
-> publisher. A required artifact report now refuses at init instead of becoming
+> **LCARS ships the executable seam, not an artifact publisher.**
+> Either engine can publish when `LCARS_ARTIFACT_BIN` supplies an executable.
+> Without one, a required artifact report refuses at init instead of becoming
 > a permanent pending entry. Optional artifact reports may still be queued for
 > explicit manual publication; nothing assumes that a later model turn drains
 > them.

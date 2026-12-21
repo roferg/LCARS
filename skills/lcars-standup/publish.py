@@ -312,14 +312,6 @@ def gist(directory, previous):
 
 
 def artifact_binary(root, run):
-    config = read_object(root / "config.json")
-    engines = run.get("engines", {})
-    if not isinstance(engines, dict) or not isinstance(engines.get("orchestrator", {}), dict):
-        raise ValueError("recorded orchestrator must be an object in autopilot.json.engines")
-    engine = engines.get("orchestrator", {}).get("engine") \
-        or run.get("engine") or config.get("engine") or "unrecorded"
-    if engine != "claude":
-        raise Unavailable(f"artifact requires a Claude orchestrator; recorded engine is {engine}")
     binary = os.environ.get("LCARS_ARTIFACT_BIN")
     if not binary:
         raise Unavailable("Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)")
@@ -349,11 +341,24 @@ def require_publisher(root, run, target):
 def artifact(root, run, directory, previous):
     binary = artifact_binary(root, run)
     args = ["update", previous["id"]] if previous else ["create"]
-    result = json.loads(command(binary, *args, directory / "index.html"))
+    output = command(binary, *args, directory / "index.html")
+    invalid = "artifact publisher must return an http(s) URL or JSON with id and http(s) url"
+    try:
+        result = json.loads(output) if output.startswith("{") else {
+            "id": previous["id"] if previous else output, "url": output}
+    except json.JSONDecodeError as error:
+        raise ValueError(invalid) from error
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) \
             or not result["id"].strip() or not isinstance(result.get("url"), str) \
-            or urlsplit(result["url"]).scheme not in ("https", "http"):
-        raise ValueError("artifact publisher must return JSON with id and http(s) url")
+            or not result["url"] or any(c.isspace() for c in result["url"]):
+        raise ValueError(invalid)
+    try:
+        parsed = urlsplit(result["url"])
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            raise ValueError(invalid)
+        parsed.port
+    except ValueError as error:
+        raise ValueError(invalid) from error
     result = {"id": result["id"], "url": result["url"]}
     if previous and result != previous:
         raise ValueError("artifact publisher changed the recorded destination")
@@ -472,7 +477,7 @@ def publish(root, mission, directory, target):
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         report = {"destination": target, "status": "file", "reason": str(error), "scope": scope}
         queued, busy = None, False
-        if isinstance(error, Unavailable):
+        if isinstance(error, Unavailable) or target == "artifact":
             try:
                 queued, count = enqueue(root, mission, scope, directory, target, str(error))
                 report["queued"] = queued["id"]
