@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 import re
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "order_equipment", ROOT / "tests/lib/ech-work-order.test.py")
 equipment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(equipment)
-setUpModule = equipment.setUpModule
 
 
 class BindExistingWork(equipment.WorkOrder):

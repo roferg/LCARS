@@ -136,27 +136,28 @@ def real_command(binary, name):
 
 
 def permit_agent_write(path):
-    protected = {Path.home() / "Library/LaunchAgents",
+    if os.environ.get("LCARS_CLOCK_SUITE_ACTIVE") != "1":
+        return
+    protected = {(Path.home() / "Library/LaunchAgents").resolve(),
                  Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/LaunchAgents"}
     destination = path.parent.resolve()
-    if os.environ.get("LCARS_ALLOW_REAL_CLOCK_INSTALL") != "1":
-        real_directory = any(
-            destination == directory.resolve() or directory.resolve() in destination.parents
-            for directory in protected)
-        binary = os.environ.get("LCARS_LAUNCHCTL_BIN", "launchctl")
-        if real_directory or real_command(binary, "launchctl"):
-            raise ClockWriteRefused(
-                f"refusing LaunchAgent write/load at {path} via {binary}; set "
-                "LCARS_ALLOW_REAL_CLOCK_INSTALL=1 to permit real clock changes, "
-                "or sandbox both LCARS_LAUNCHAGENTS_DIR and LCARS_LAUNCHCTL_BIN")
+    real_directory = any(
+        destination == directory or directory in destination.parents
+        for directory in protected)
+    binary = os.environ.get("LCARS_LAUNCHCTL_BIN", "launchctl")
+    if real_directory or real_command(binary, "launchctl"):
+        raise ClockWriteRefused(
+            f"refusing test-harness LaunchAgent write/load at {path} via {binary}; "
+            "sandbox both LCARS_LAUNCHAGENTS_DIR and LCARS_LAUNCHCTL_BIN. "
+            "Real installs need no clock permit.")
 
 
 def permit_crontab_write(binary):
-    if real_command(binary, "crontab") and os.environ.get("LCARS_ALLOW_REAL_CLOCK_INSTALL") != "1":
+    if os.environ.get("LCARS_CLOCK_SUITE_ACTIVE") == "1" and real_command(binary, "crontab"):
         raise ClockWriteRefused(
-            f"refusing real crontab write via {shutil.which(binary) or binary}; set "
-            "LCARS_ALLOW_REAL_CLOCK_INSTALL=1 to permit real clock changes, "
-            "or set LCARS_CRONTAB_BIN to a sandbox executable")
+            f"refusing test-harness crontab write via {shutil.which(binary) or binary}; "
+            "set LCARS_CRONTAB_BIN to a sandbox executable. "
+            "Real installs need no clock permit.")
 
 
 def launch(command, repo, *args):

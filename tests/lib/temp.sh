@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Shared suite allocation and cleanup; source before creating fixtures.
 _TEST_TEMP_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || return 1
-case "$0" in
+case "${BASH_SOURCE[1]:-$0}" in
   *.test.sh)
     if [ "${LCARS_CLOCK_SUITE_ACTIVE:-}" != 1 ]; then
+      if [ "${BASH_SOURCE[1]:-$0}" != "$0" ]; then
+        exec python3 "$_TEST_TEMP_LIB/clock_harness.py" \
+          bash -c 'source "$1" "${@:2}"' "$0" "${BASH_SOURCE[1]}" "$@"
+      fi
       exec python3 "$_TEST_TEMP_LIB/clock_harness.py" bash "$0" "$@"
     fi
     ;;

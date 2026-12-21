@@ -434,21 +434,27 @@ installed**. The command starts the timerless watcher instead and prints
 Full Disk Access for the writing terminal/process. A refusal or timeout is not
 installation success; there is no need to manufacture CPU load to diagnose it.
 
-**Real-clock writes require explicit permission.** `init` installs a heartbeat
-as a side effect. By default neither that path nor `heartbeat install` may
-write the user's `~/Library/LaunchAgents`, load a job through the real
-`launchctl` (even from a redirected plist), or write the real crontab. For an
-intended real install, run `LCARS_ALLOW_REAL_CLOCK_INSTALL=1 lcars-ech init …` (or
-`LCARS_ALLOW_REAL_CLOCK_INSTALL=1 lcars-ech heartbeat install`). Removal of a
-real clock requires the same permit. A permission refusal names the destination
-and variable, returns nonzero, and does **not** try another clock or start a
-watcher; `init` opens no run. Tests must never inherit this permit: the shared
-clock harness clears it and supplies `LCARS_LAUNCHAGENTS_DIR`,
-`LCARS_LAUNCHCTL_BIN` and `LCARS_CRONTAB_BIN` backed only by disposable files.
-The read-only `tests/lib/clock_safety.py` still snapshots the real clocks,
-independently of those sandbox destinations. Use the permit per command, not
-in a shell profile: forgetting a sandbox variable must never opt into a real
-machine change.
+**Real installs need no clock permit.** `lcars-ech init` installs its heartbeat
+and opens the run without an environment-variable ceremony. The same default
+applies to `heartbeat install` and removal, including the crontab fallback.
+
+**Tests declare themselves, rather than being guessed.** The shared
+`tests/lib/clock_harness.py` bootstrap sets `LCARS_CLOCK_SUITE_ACTIVE=1` and
+supplies `LCARS_LAUNCHAGENTS_DIR`, `LCARS_LAUNCHCTL_BIN` and
+`LCARS_CRONTAB_BIN` backed only by disposable files. Every clock-capable suite
+must enter it through the shell bootstrap or Python `setUpModule`; the
+clock-harness suite mechanically audits those entry points. This is a recorded
+test-harness contract, not detection from a path name, runner or temp directory.
+The installed product never sets this test marker.
+
+With that marker, clock writes/removals refuse user LaunchAgents, real
+`launchctl` (even for a redirected plist) and real crontab. The legacy real-clock
+permit cannot override test isolation. A refusal names the destination and
+sandbox variables, returns nonzero, and does not fall back or start a watcher;
+`init` opens no run. The independent read-only `tests/lib/clock_safety.py`
+snapshots clocks before and after the suite; redirected guard homes/binaries
+allow its planted-agent and planted-crontab controls to run without inspecting
+the user's clocks.
 
 **Standups waiting on you.** A driver cannot call your artifact tool — it is a
 tool inside your turn, not a binary — so a standup it cannot publish is kept

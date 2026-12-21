@@ -9,6 +9,20 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S440: a real install permits itself
+
+- `lcars-ech init` opens a run without a human-exported clock permit, for both
+  LaunchAgents and the crontab fallback. Install, init and removal retain their
+  existing clock verification and human-assessment gates.
+- Tests explicitly inherit `LCARS_CLOCK_SUITE_ACTIVE=1` from the shared clock
+  harness. Their write/removal guards still refuse user clocks, name the path
+  and sandbox remedy, and cannot be overridden by the legacy permit.
+- Shell bootstraps recognise sourced suites through `BASH_SOURCE`, retaining
+  the test marker and isolation in their subprocesses as well as executed suites.
+- Clean installed-command controls walk the unmarked happy path. Independent
+  snapshot controls detect planted agents and crontab rows; removing the guard
+  makes both controls fail.
+
 ### S437: a report says what it is a report of
 
 - Run reports state their recorded run ID, start time, work-order slice and

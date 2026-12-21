@@ -105,6 +105,7 @@ class ClockHarness(unittest.TestCase):
                 'test -x "$LCARS_LAUNCHCTL_BIN" || exit 23\n'
                 'test "${LCARS_ALLOW_REAL_CLOCK_INSTALL:-}" != 1 || exit 24\n'
                 'test -n "$LCARS_INSTALL_PREFIX" || exit 25\n'
+                'test "$LCARS_CLOCK_SUITE_ACTIVE" = 1 || exit 26\n'
                 'printf "SANDBOX READY\\n"\n')
             env = dict(os.environ, LCARS_ALLOW_REAL_CLOCK_INSTALL="1",
                        LCARS_INSTALL_PREFIX="")
@@ -115,7 +116,7 @@ class ClockHarness(unittest.TestCase):
                                     capture_output=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("SANDBOX READY", result.stdout)
-            self.assertIn("REAL CLOCKS UNCHANGED", result.stdout)
+            self.assertIn("CLOCKS UNCHANGED:", result.stdout)
 
     def test_guard_reports_stray_agent(self):
         with tempfile.TemporaryDirectory(prefix="clock-control-") as directory:
@@ -138,6 +139,35 @@ class ClockHarness(unittest.TestCase):
             self.assertIn("REAL CLOCKS CHANGED", result.stdout + result.stderr)
             self.assertIn("LaunchAgents appeared: com.lcars.stray.plist",
                           result.stdout + result.stderr)
+            self.assertEqual((agents / "com.lcars.stray.plist").read_text(),
+                             "planted clock")
+            print("STRAY AGENT CONTROL: planted file reached snapshot; "
+                  "guard reported LaunchAgents appeared: com.lcars.stray.plist",
+                  flush=True)
+
+    def test_guard_reports_stray_crontab(self):
+        with tempfile.TemporaryDirectory(prefix="cron-control-") as directory:
+            home = Path(directory)
+            table = home / "table"
+            table.write_text("# captain\n")
+            cron = home / "crontab"
+            cron.write_text('#!/bin/sh\ncat "$(dirname "$0")/table"\n')
+            cron.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), LCARS_CLOCK_GUARD_HOME=str(home),
+                       LCARS_CLOCK_GUARD_CRONTAB_BIN=str(cron))
+            code = ("from pathlib import Path; import os; "
+                    "(Path(os.environ['HOME']) / 'table').write_text("
+                    "'# captain\\n* * * * * planted-clock\\n')")
+            result = subprocess.run(
+                ["python3", str(HARNESS), "python3", "-c", code], env=env,
+                capture_output=True, text=True, timeout=20)
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn("real crontab -l changed", output)
+            self.assertIn("crontab appeared: b'* * * * * planted-clock'", output)
+            self.assertIn("planted-clock", table.read_text())
+            print("STRAY CRONTAB CONTROL: planted row reached snapshot; "
+                  "guard reported changed crontab bytes", flush=True)
 
     def test_stray_agent_control_fails_when_guard_is_removed(self):
         with tempfile.TemporaryDirectory(prefix="clock-mutant-") as directory:
@@ -148,17 +178,19 @@ class ClockHarness(unittest.TestCase):
             mutant.write_text(source.replace(needle, "    try:\n"))
             env = dict(os.environ, LCARS_TEST_CLOCK_HARNESS=str(mutant),
                        PYTHONPATH=str(ROOT / "tests/lib"))
-            result = subprocess.run(
-                ["python3", str(Path(__file__).resolve()),
-                 "ClockHarness.test_guard_reports_stray_agent"],
-                env=env, capture_output=True, text=True, timeout=30)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 1, output)
-            self.assertIn("AssertionError: 0 == 0", output)
-            self.assertIn("FAILED (failures=1)", output)
-            print("CLOCK GUARD MUTATION: removing the snapshot guard makes "
-                  "test_guard_reports_stray_agent FAIL (child incorrectly exits 0)",
-                  flush=True)
+            for name in ("test_guard_reports_stray_agent", "test_guard_reports_stray_crontab"):
+                with self.subTest(control=name):
+                    result = subprocess.run(
+                        ["python3", str(Path(__file__).resolve()), "ClockHarness." + name],
+                        env=env, capture_output=True, text=True, timeout=30)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 1, output)
+                    self.assertIn("AssertionError: 0 == 0", output)
+                    self.assertIn("FAILED (failures=1)", output)
+                    print("CLOCK GUARD MUTATION: removing the snapshot guard makes "
+                          + name + " FAIL (child incorrectly exits 0)\n"
+                          + "\n".join("MUTANT | " + line for line in output.splitlines()),
+                          flush=True)
 
     def test_wrapper_preserves_suite_stdin_and_failure_status(self):
         result = subprocess.run(
@@ -166,7 +198,7 @@ class ClockHarness(unittest.TestCase):
              'read -r value; [ "$value" = captain ] || exit 23; exit 7'],
             input="captain\n", capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
-        self.assertIn("REAL CLOCKS UNCHANGED", result.stdout)
+        self.assertIn("CLOCKS UNCHANGED:", result.stdout)
 
 
 if __name__ == "__main__":

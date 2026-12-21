@@ -72,7 +72,7 @@
 #   LCARS_CRONTAB_BIN     crontab                      (default crontab)
 #   LCARS_LAUNCHCTL_BIN   launchctl                    (default launchctl)
 #   LCARS_LAUNCHAGENTS_DIR                             (default ~/Library/LaunchAgents)
-#   LCARS_ALLOW_REAL_CLOCK_INSTALL  1 permits real user clock writes (default refused)
+#   LCARS_CLOCK_SUITE_ACTIVE  1 marks tests; requires sandboxed clock destinations/binaries
 #   LCARS_RUN_SCRIPT LCARS_APPROVE_SCRIPT LCARS_XO_SCRIPT LCARS_RESPOND_SCRIPT
 #   LCARS_LOG_SCRIPT LCARS_FILE_SCRIPT LCARS_RESOLVE_LOGS_SCRIPT
 #   LCARS_ESTABLISH_VISION_BIN                         (sibling skills)

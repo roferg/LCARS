@@ -1,4 +1,9 @@
-"""Suite-wide clock isolation, independent of the read-only real-clock guard."""
+"""Explicit test ownership and clock isolation, independent of snapshot guards.
+
+LCARS_CLOCK_SUITE_ACTIVE is written here, not inferred by the product from
+paths, runners or inherited fixture variables. Every clock-capable suite must
+enter this bootstrap; clock-harness.test.py audits that entry mechanically.
+"""
 from contextlib import contextmanager
 import json
 import os
