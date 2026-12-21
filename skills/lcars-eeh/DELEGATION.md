@@ -373,7 +373,15 @@ mission's `state.json`, and the tier contract above. Never from the
 orchestrator's transcript: a transcript is not on disk, so a brief built from
 one cannot be re-minted, reviewed, or trusted a day later.
 
-**A chunk need not have a Mission yet.** At either T1 or T2, hand its goal to
+**Bind scoped milestones before handing them off.** A unit in the work order's
+`scope` must have `missions.<unit>.id` pointing at a Mission on disk. Otherwise
+`delegate` exits nonzero without minting a brief and prints the binding command.
+The main ECH files the Mission (using `file.sh --issue <number>` when its issue
+already exists), sets `MISSION_ID` to that filed id, and runs the printed
+`lcars-ech record missions.<unit>.id "$MISSION_ID"` command. The delegate still
+cannot `record` or adopt foreign work.
+
+**An unscoped chunk need not have a Mission yet.** At either T1 or T2, hand its goal to
 the product with `lcars-ech delegate <unit-id> --goal <file>`. The file must be
 readable and non-empty. Its text is snapshotted as `GOAL.md` beside the brief
 and carried in section 1, escaped like every other artifact-derived value.

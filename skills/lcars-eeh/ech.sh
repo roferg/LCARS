@@ -9304,6 +9304,7 @@ cmd_delegate() {
   if [ "$tier" = "T0" ]; then
     die "delegate: $unit has a historical T0 record. T0 describes a delegate doing its handed work, not the first hologram picking up a unit. The first hologram's floor is T1. Re-tier it: \`$SELF_CMD tier $unit --tier T1 --why \"<reason>\"\`, then \`$SELF_CMD delegate $unit\`. Re-tiering appends; the T0 call survives in the ledger. A sub-ECH does its handed work or hands it back up; it does not re-tier. Spot-testing and opinions downwards stay legal. Nothing was minted."
   fi
+  "$PY" "$SELF_DIR/work-order.py" delegate "$APJSON" "$unit" "$SELF_CMD" || return $?
   budget_check delegate "$unit" || return $?
 
   # S366 — THE VALIDATION PASS TAKES A DIFFERENT DOOR, because the chunk it

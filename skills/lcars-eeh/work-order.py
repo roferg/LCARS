@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import subprocess
 import sys
 import time
@@ -312,6 +313,23 @@ def require_job_scope(record, mission):
                          "record its scoped milestone before driving it")
 
 
+def require_delegate_binding(path, unit, command):
+    record = read(path)
+    if unit not in recorded_scope(record):
+        return
+    missions = record.get("missions") or {}
+    binding = missions.get(unit) or {}
+    mid = binding.get("id") if isinstance(binding, dict) else None
+    if isinstance(mid, str) and mid and (path.parent / "missions" / mid / "state.json").is_file():
+        return
+    raise ValueError(
+        f"delegate: {unit} has no bound Mission on disk; nothing was minted. "
+        "The main ECH must file the Mission first, then set MISSION_ID to its id "
+        "and bind this scoped milestone before delegating.\n"
+        f"run: {shlex.quote(command)} record {shlex.quote('missions.' + unit + '.id')} "
+        '"${MISSION_ID:?set MISSION_ID to the filed Mission id}"')
+
+
 def escalation_scope(path, unit):
     if unit == "-":
         return
@@ -491,6 +509,8 @@ if __name__ == "__main__":
             recorded_order(Path(sys.argv[2]))
         elif sys.argv[1] == "scope":
             recorded_scope(read(Path(sys.argv[2])))
+        elif sys.argv[1] == "delegate":
+            require_delegate_binding(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
         elif sys.argv[1] == "escalate":
             escalation_scope(Path(sys.argv[2]), sys.argv[3])
         elif sys.argv[1] == "bind":

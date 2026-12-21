@@ -9,6 +9,16 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S436: bind the work to what already exists
+
+- `file.sh --issue <number>` binds either filing lane to an existing open issue,
+  adds Mission labels, and never opens a duplicate. Missing, closed or unreadable
+  issues refuse; filing without the flag retains its existing create path.
+- Delegating an unbound scoped milestone refuses before minting. The diagnostic
+  names the milestone and an executable binding command for the main ECH.
+  CLI controls execute that command and drive the resulting delegate through
+  the real factory from Research to Validate with a local worker stub.
+
 ### S435: tests cannot silently install a real user clock
 
 - Both clock write points refuse real LaunchAgents/crontab changes unless
