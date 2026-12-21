@@ -385,6 +385,20 @@ derived, and the driver overwrites it on the next write.
 to it, and it clears that mission's failed-drive counter (§ 5), because his
 answer is what unblocks it.
 
+`answered` closes OPEN questions only. To correct an already answered question,
+use `record` with its exact ledger id (shown by `status`):
+
+```bash
+lcars-ech record questions.q1.answer yes
+lcars-ech preflight
+```
+
+For the whole-board decision, `yes` or `y` may carry reasoning after a space or
+punctuation (for example, "Yes - proceed, because this leaves other jobs alone").
+A negative or ambiguous answer keeps the run stopped; its message prints the
+exact correction for that closed question. Correction changes the recorded
+answer, not the question's identity or its closed status.
+
 Write with the driver, not by hand:
 
 ```bash

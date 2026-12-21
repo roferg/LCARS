@@ -28497,7 +28497,8 @@ cmd_drive() {
     printf '⏹ stopped: %s failed\n' "$action"
     printf '%s\n' "$out"
     printf 'Fix the reported cause, then retry — run: %s\n' "$(drive_hint)"
-    return "${rc:-1}"
+    [ "$rc" -ne 0 ] || rc=1
+    return "$rc"
   done
 }
 

@@ -9,6 +9,20 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S434: a stopped board decision has an executable correction
+
+- Whole-board preflight accepts `yes`/`y` followed by reasoning, while negative
+  and ambiguous answers still stop with exit 10.
+- A stopped, already-answered decision prints its exact `record
+  questions.<id>.answer yes` correction instead of sending the captain back to
+  `answered`, which only closes open questions. The correction is documented;
+  neither the ledger nor `answered` semantics change.
+- CLI controls execute the printed open/closed-question remedies and pin
+  nonzero, matching authority refusals through `drive` and `exec`.
+- The factory driver's hard-stage-error fallback now returns 1 when an unchanged,
+  ungated stage reported exit 0. Existing nonzero child codes are preserved;
+  ordinary advancement and intentional human-gate stops are unchanged.
+
 ### S416: the top ECH has an independent, bounded recovery ladder
 
 - `ech supervise start/status/stop` observes top-ECH silence and lack of

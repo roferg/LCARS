@@ -1148,6 +1148,41 @@ with open(os.environ["WORKER_LOG"], "a") as f:
                             LCARS_WORKER_CLI="claude", LCARS_WORKER_HANG_SECS="0",
                             WORKER_LOG=str(self.home / "workers.log"))
 
+    def test_driver_hard_stop_never_returns_success_even_if_stage_exits_zero(self):
+        data = self.order("merge")
+        data["delegates"] = {"d-worker": {"unit": "M0", "mission": "m-order"}}
+        self.ap.write_text(json.dumps(data))
+        seat = self.lcars / "delegates/d-worker"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("Own M0.\n")
+        (seat / "OPEN").touch()
+        state = json.loads(self.state.read_text())
+        state.update(stage="research")
+        state.pop("prUrl")
+        state.pop("prNumber")
+        self.state.write_text(json.dumps(state, indent=2) + "\n")
+        (self.bins / "python-real").symlink_to(shutil.which("python3"))
+        python = self.bins / "python3"
+        python.write_text("""#!/usr/bin/env bash
+case "${1##*/}:${2:-}" in
+  mission-health.py:stage)
+    printf '%s\\n' "ECH authority: Mission is outside this work order's scoped work; record its scoped milestone before driving it"
+    exit "$TEST_STAGE_RC" ;;
+esac
+exec python-real "$@"
+""")
+        python.chmod(0o755)
+        for stage_rc, expected_rc in ((0, 1), (1, 1), (7, 7), (10, 10)):
+            with self.subTest(stage_rc=stage_rc):
+                result = self.command(
+                    "skills/lcars-eeh/ech.sh", "exec", "lcars-run/run.sh", "drive",
+                    "--mission", "m-order", "--step", TEST_STAGE_RC=str(stage_rc),
+                    LCARS_ECH_CALLER="main")
+                self.assertEqual(result.returncode, expected_rc, result.stdout)
+                self.assertIn("outside this work order", result.stdout)
+                self.assertIn("stopped:", result.stdout)
+                self.assertEqual(json.loads(self.state.read_text())["stage"], "research")
+
     def origin(self):
         remote = self.home / "origin.git"
         if remote.exists():

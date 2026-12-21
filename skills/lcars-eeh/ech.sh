@@ -3836,13 +3836,15 @@ BOARD_QUESTIONS
   fi
   answer="$(printf '%s' "$PF_SETTLED" | tr '[:upper:]' '[:lower:]')"
   case "$answer" in
-    y|yes)
+    y|yes|y[[:space:],.!:-]*|yes[[:space:],.!:-]*)
       [ "$stopped" = 0 ] || PF_STOPS=$((PF_STOPS - 1))
       say "   Assessment accepted [$PF_SETTLED_ID]: the recorded yes applies to this job; not asking again."
       ;;
     *)
       [ "$stopped" = 1 ] || PF_STOPS=$((PF_STOPS + 1))
       say "   Recorded decision [$PF_SETTLED_ID]: $PF_SETTLED — not a yes, so this run stays stopped; not asking again."
+      say "   If you now approve this job's plan, correct the closed question with"
+      say "   \`$SELF_CMD record questions.$PF_SETTLED_ID.answer yes\`, then \`$SELF_CMD preflight\`."
       ;;
   esac
 }
@@ -3898,8 +3900,7 @@ cmd_preflight() {
   say ""
   if [ "$PF_STOPS" -gt 0 ]; then
     say "preflight: asked $PF_ASKED question(s); STOPPING — $PF_STOPS prerequisite(s) nobody can default."
-    say "  Settle it with \`$SELF_CMD answered <id> \"<what you decided>\"\` — that answer is"
-    say "  READ on the next run, so the same question is never raised twice — or fix the"
+    say "  Use each stop's answer or correction command printed above — or fix the"
     say "  cause and re-run \`$SELF_CMD preflight\`, which retires the question itself."
     return 10
   fi

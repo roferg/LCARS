@@ -122,6 +122,16 @@ class Survey(unittest.TestCase):
             cwd=self.repo, env=self.env | env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=30)
 
+    def printed_command(self, command):
+        launcher = self.bins / "lcars-ech"
+        launcher.write_text(
+            "#!/usr/bin/env bash\nexec bash "
+            + shlex.quote(str(PRODUCT / "skills/lcars-eeh/ech.sh")) + ' "$@"\n')
+        launcher.chmod(0o755)
+        return subprocess.run(
+            shlex.split(command), cwd=self.repo, env=self.env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
     def drifting_source(self):
         (self.repo / "VERSION").write_text("2026.12.1\n")
         self.git("add", "VERSION")
@@ -659,6 +669,135 @@ class Survey(unittest.TestCase):
         self.assertIn("LEFT: 1; next: m-mine.", result.stdout)
         self.assertRegex(result.stdout, r"WAITING ON:.*m-mine.*unreadable")
         self.assertNotIn("LEFT: 0", result.stdout)
+
+    def test_preflight_accepts_affirmative_with_reasoning(self):
+        first = self.command("preflight")
+        self.assertEqual(first.returncode, 10, first.stdout + first.stderr)
+        question = next(iter(json.loads(self.ap.read_text())["questions"].values()))
+        answer = self.command("answered", question["id"],
+                              "Yes - proceed, because this plan leaves other jobs alone.")
+        self.assertEqual(answer.returncode, 0, answer.stdout + answer.stderr)
+        result = self.command("preflight")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Assessment accepted", result.stdout)
+
+    def test_preflight_open_stop_prints_an_executable_answer(self):
+        first = self.command("preflight")
+        self.assertEqual(first.returncode, 10, first.stdout + first.stderr)
+        printed = re.search(r'record his answer with: (lcars-ech answered q\d+ "<what he said>")',
+                            first.stdout)
+        self.assertIsNotNone(printed, first.stdout)
+        command = printed.group(1).replace("<what he said>", "yes")
+        answered = self.printed_command(command)
+        print(f"REMEDY EXECUTED: {command}; exit={answered.returncode}")
+        self.assertEqual(answered.returncode, 0, answered.stdout + answered.stderr)
+        resumed = self.command("preflight")
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+
+    def test_preflight_rejects_words_that_only_start_with_yes_or_y(self):
+        first = self.command("preflight")
+        self.assertEqual(first.returncode, 10, first.stdout + first.stderr)
+        question = next(iter(json.loads(self.ap.read_text())["questions"].values()))
+        for answer in ("yesterday", "yesman", "no", "No - leave the run stopped."):
+            with self.subTest(answer=answer):
+                recorded = self.command("record", f"questions.{question['id']}.answer", answer)
+                self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
+                # Close it once; later corrections must not reopen it.
+                if answer == "yesterday":
+                    closed = self.command("answered", question["id"], answer)
+                    self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+                stopped = self.command("preflight")
+                self.assertEqual(stopped.returncode, 10, stopped.stdout + stopped.stderr)
+                self.assertIn("not a yes", stopped.stdout)
+                self.assertNotIn("answered <id>", stopped.stdout)
+                self.assertIn(f"lcars-ech record questions.{question['id']}.answer yes",
+                              stopped.stdout)
+                self.assertNotIn("Assessment accepted", stopped.stdout)
+
+    def test_preflight_ambiguous_answer_prints_an_executable_correction(self):
+        first = self.command("preflight")
+        self.assertEqual(first.returncode, 10, first.stdout + first.stderr)
+        question = next(iter(json.loads(self.ap.read_text())["questions"].values()))
+        answered = self.command("answered", question["id"], "perhaps")
+        self.assertEqual(answered.returncode, 0, answered.stdout + answered.stderr)
+        stopped = self.command("preflight")
+        self.assertEqual(stopped.returncode, 10, stopped.stdout + stopped.stderr)
+        self.assertIn("not a yes", stopped.stdout)
+        commands = re.findall(r"`(lcars-ech record questions\.[^`]+)`", stopped.stdout)
+        self.assertEqual(commands, [f"lcars-ech record questions.{question['id']}.answer yes"],
+                         stopped.stdout)
+        command = commands[0]
+        corrected = self.printed_command(command)
+        print(f"REMEDY EXECUTED: {command}; exit={corrected.returncode}")
+        self.assertEqual(corrected.returncode, 0, corrected.stdout + corrected.stderr)
+        resumed = self.command("preflight")
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+        saved = json.loads(self.ap.read_text())
+        self.assertEqual(len(saved["questions"]), 1)
+        self.assertTrue(saved["questions"][question["id"]]["answeredAt"])
+        self.assertEqual(saved["questions"][question["id"]]["answer"], "yes")
+
+    def test_closed_board_decision_has_a_documented_correction(self):
+        first = self.command("preflight")
+        self.assertEqual(first.returncode, 10, first.stdout + first.stderr)
+        question = next(iter(json.loads(self.ap.read_text())["questions"].values()))
+        self.assertEqual(self.command("answered", question["id"], "no").returncode, 0)
+        docs = (PRODUCT / "skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md").read_text()
+        command = f"lcars-ech record questions.{question['id']}.answer yes"
+        self.assertTrue(command in docs, "closed-question correction is undocumented")
+        result = self.printed_command(command)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.command("preflight")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_scoped_refusal_has_the_same_nonzero_status_through_exec_and_drive(self):
+        self.mission("m-foreign", "research")
+        self.job["delegates"] = {
+            "d-foreign": {"unit": "foreign", "mission": "m-foreign"}}
+        self.save()
+        seat = self.lcars / "delegates/d-foreign"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("Foreign work; not this work order.\n")
+        (seat / "OPEN").touch()
+        direct = self.command("drive", "m-foreign")
+        through_exec = self.command("exec", "lcars-run/run.sh", "drive",
+                                    "--mission", "m-foreign")
+        for result in (direct, through_exec):
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("outside this work order", result.stderr)
+        self.assertEqual(direct.stderr, through_exec.stderr)
+        self.assertFalse((self.missions / "m-foreign/work-order.json").exists())
+        self.assertEqual(json.loads(self.ap.read_text())["drivers"], {})
+
+    def test_drive_and_exec_reject_invalid_work_order_fields_without_success(self):
+        self.job["delegates"] = {
+            "d-mine": {"unit": "current", "mission": "m-mine"}}
+        seat = self.lcars / "delegates/d-mine"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("Current work.\n")
+        (seat / "OPEN").touch()
+        original = json.loads(json.dumps(self.job))
+        invalid = {
+            "id": (None, ""),
+            "merge_policy": (None, "", "invalid"),
+            "ceiling_policy": (None, "", "invalid", "replan"),
+            "endedAt": (1800000001,),
+        }
+        for field, values in invalid.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.job = json.loads(json.dumps(original))
+                    self.job["workOrder"][field] = value
+                    self.save()
+                    direct = self.command("drive", "m-mine")
+                    through_exec = self.command("exec", "lcars-run/run.sh", "drive",
+                                                "--mission", "m-mine")
+                    for result in (direct, through_exec):
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn("ECH authority:", result.stderr)
+                    self.assertEqual(direct.stderr, through_exec.stderr)
+                    self.assertEqual(json.loads(self.ap.read_text())["drivers"], {})
+                    self.assertFalse((self.missions / "m-mine/work-order.json").exists())
 
     def test_preflight_records_one_board_decision_and_never_asks_it_again(self):
         self.mission("m-foreign", "verify")
