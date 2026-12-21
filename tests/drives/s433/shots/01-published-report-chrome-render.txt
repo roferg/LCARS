@@ -1,0 +1,9 @@
+The run's own published report (run:1797813125), rendered by Chrome's real engine at 1440x2200.
+NOT a headed-Chrome screencapture: screencapture could not reach the display ("could not create
+image from display" - machine locked or no screen-recording permission), so this is Chrome's own
+--screenshot render of the same file URL. Labelled accurately rather than claimed as headed.
+It describes THIS run (help-exits-zero, lcars-20261221-001-6a71, harness 2026.12.9) and is readable.
+Two faults visible in it: (1) it is a snapshot from 17:17, BEFORE the 17:34 merge, so it reports
+"0 of 1 done - 1 outstanding - 0%" and "Awaiting a landing"; no later report describes the finished
+work. (2) under WORK BREAKDOWN the unit prints "Progress unknown - No Mission recorded for this unit"
+TWICE, identically, and it is wrong - the Mission was recorded.

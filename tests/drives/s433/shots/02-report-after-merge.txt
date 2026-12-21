@@ -1,0 +1,6 @@
+The same report URL re-rendered after the 17:34 merge and a 17:36 standup. It now reads
+"1 of 1 done" for help-exits-zero, so the report DOES refresh to the finished state and the
+earlier "0 of 1" was simply a snapshot taken before the merge, not a stale-report defect.
+Still wrong in it: "No Mission recorded for this unit" appears TWICE, identically, for a unit
+whose Mission (lcars-20261221-001-6a71) is recorded and done.
+Chrome real-engine render; not a headed screencapture (display unreachable).
