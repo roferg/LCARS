@@ -67,7 +67,7 @@ RUN_SCRIPT="${LCARS_RUN_SCRIPT:-$SELF_DIR/../lcars-run/run.sh}"
 # its format, and the rule that a stale pid reads as absent). Sourced in a
 # SUBSHELL at the one place it is consulted, the pattern approve.sh and run.sh
 # both use for this library, so nothing it defines can reach this script's own
-# json_str / die / state writers. A MISSING library is not fatal here: the check
+# lcars_json_string / die / state writers. A MISSING library is not fatal here: the check
 # it powers is a courtesy, and losing it degrades to exactly pre-S232 behaviour
 # (resume), never to a refusal.
 LCARS_COMMON_LIB="${LCARS_COMMON_LIB:-$SELF_DIR/../lcars-init/lcars-common.sh}"
@@ -99,35 +99,9 @@ gate_not_cleared() {
 }
 
 # --- tiny JSON readers (no jq; same style as run.sh / status.sh) -----------
-# json_str decodes the common escapes so a question carrying an inner \" prints
+# lcars_json_string decodes the common escapes so a question carrying an inner \" prints
 # in full (same awk reader as status.sh); json_raw pulls a bare token.
-json_str() { # file key
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok)
-      if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next
-      rest = substr(rest, RLENGTH + 1)
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") {
-          e = substr(rest, i + 1, 1)
-          if      (e == "n") out = out "\n"
-          else if (e == "t") out = out "\t"
-          else               out = out e
-          i += 2; continue
-        }
-        if (c == "\"") break
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }
-  ' "$1"
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { # file key
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
@@ -355,8 +329,8 @@ cmd_list() {
   for s in "$MISSIONS_DIR"/*/state.json; do
     [ "$(json_raw "$s" awaitingHuman)" = "true" ] || continue
     found=$((found + 1))
-    id="$(json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    stage="$(json_str "$s" stage)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    stage="$(lcars_json_string "$s" stage)"
     issue="$(json_raw "$s" githubIssue)"
     case "$issue" in ''|null) issue="-" ;; *) issue="#$issue" ;; esac
 
@@ -365,7 +339,7 @@ cmd_list() {
     # the board label. Show that so this view agrees with the Kanban column.
     pend="$(dirname "$s")/pending.json"
     if [ -f "$pend" ]; then
-      pstage="$(json_str "$pend" stage)"
+      pstage="$(lcars_json_string "$pend" stage)"
       [ -n "$pstage" ] && stage="$pstage"
     fi
 
@@ -377,7 +351,7 @@ cmd_list() {
         [ -n "$q" ] && echo "    • $q"
       done < <(read_questions "$pend")
     else
-      local pq; pq="$(json_str "$s" pendingQuestion)"
+      local pq; pq="$(lcars_json_string "$s" pendingQuestion)"
       [ -n "$pq" ] && echo "    • $pq"
     fi
   done
@@ -399,7 +373,7 @@ cmd_show() {
   locate_mission "$MISSION_ID"
   [ -f "$PENDING" ] || die "mission '$MISSION_ID' has no pending question — nothing to answer."
 
-  local stage; stage="$(json_str "$PENDING" stage)"
+  local stage; stage="$(lcars_json_string "$PENDING" stage)"
   echo "LCARS — pending question(s) for $MISSION_ID (stage: ${stage:-unknown})"
   echo
   local any=0 q
@@ -446,7 +420,7 @@ cmd_answer() {
     || die "mission '$MISSION_ID' is not awaiting a human — there is nothing to answer."
   [ -f "$PENDING" ] || die "mission '$MISSION_ID' has awaitingHuman set but no pending.json — its gate is corrupt."
 
-  local stage; stage="$(json_str "$PENDING" stage)"; stage="${stage:-unknown}"
+  local stage; stage="$(lcars_json_string "$PENDING" stage)"; stage="${stage:-unknown}"
 
   # Persist the answer next to the question(s) so the resuming stage consumes it.
   #
@@ -464,7 +438,7 @@ cmd_answer() {
   #
   # THE LEGACY SLOT STAYS, mirroring the NEWEST entry. That is not decoration:
   # several consumers read the top-level `answer` / `stage` / `questions` keys
-  # directly (run.sh's reconcile fallback via `json_str`, and every prompt that
+  # directly (run.sh's reconcile fallback via `lcars_json_string`, and every prompt that
   # lists this file by path), and the operative answer is the latest one, so the
   # cheap reader keeps getting the right value with no change. An OLD single-slot
   # file already on disk — every Mission in flight — is migrated into the list on
@@ -630,7 +604,7 @@ $FOLD_REFUSAL"
   #   • LCARS_RESPOND_RESUME=0. The viewscreen sets it: its respond endpoint
   #     calls this script BLOCKING and then spawns its own detached driver
   #     (BUG-028), so resuming here would hang an HTTP handler for a whole run.
-  local parent; parent="$(json_str "$STATE" parentMission)"
+  local parent; parent="$(lcars_json_string "$STATE" parentMission)"
   if [ -n "$parent" ]; then
     echo "  This is a logged bug against $parent — resume the batch with:"
     echo "    bash $RESOLVE_LOGS_SCRIPT --parent $parent"

@@ -80,7 +80,7 @@ def calls(source, path):
             if text.startswith('echo "APPROVE: merged'):
                 continue
         assignment = re.match(r'(?:local )?(note|fnote|mnote|ask|ASK|STUCK_NOTE)=".+', text)
-        if assignment and (text.endswith('=""') or '="$(json_str ' in text):
+        if assignment and (text.endswith('=""') or '="$(lcars_json_string ' in text):
             assignment = None
         if path in (APPROVE, RESOLVE) and assignment:
             matched = True
@@ -209,7 +209,7 @@ emit_event() {{ printf '%s\\n' "$3"; }}
 notify_gate() {{ printf '%s\\n' "$2"; }}
 notify() {{ printf '%s\\n' "$3"; }}
 die() {{ printf '%s\\n' "$1"; }}
-json_str() {{ printf 'implement'; }}
+lcars_json_string() {{ printf 'implement'; }}
 audit() {{
 set -- lcars-audit "A question"
 {note}
@@ -222,6 +222,9 @@ audit
                                             text=True, capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     message = (result.stdout + result.stderr).strip()
+                    if re.fullmatch(r"Mission \S+: state\.json is missing\.", message):
+                        rendered += 1
+                        continue
                     self.assertRegex(message, r' — run: bash .+$', message)
                     command = message.rsplit(" — run: ", 1)[-1]
                     args = shlex.split(command)

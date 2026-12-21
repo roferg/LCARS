@@ -84,6 +84,22 @@ def event(directory, title, detail):
 
 
 def main():
+    if sys.argv[1] == "blocker":
+        root, parent_id, child_id = sys.argv[2:]
+        directory = mission_directory(Path(root), child_id)
+        path = directory / "state.json"
+        if not path.is_file():
+            print(f"Mission {child_id}: state.json is missing.")
+            return
+        child = read(path)
+        if not isinstance(child, dict) or not isinstance(child.get("stage"), str):
+            raise ValueError(f"Mission {child_id}: state.json has no current stage")
+        stage = child["stage"]
+        status = ("awaiting a captain decision" if child.get("awaitingHuman") is True
+                  else "not awaiting a captain decision")
+        print(f"Mission {child_id} is currently at {stage}, {status}; "
+              f"re-evaluate the logged-bug batch for Mission {parent_id}.")
+        return
     if sys.argv[1] == "paths":
         root = Path(sys.argv[2])
         for directory in sorted(root.iterdir()):
@@ -94,19 +110,16 @@ def main():
         print(verify_root(Path(sys.argv[2]), sys.argv[3]))
         return
     if sys.argv[1] == "gate":
-        root, parent_id, coverage = sys.argv[2:]
+        root, parent_id, coverage, ready = sys.argv[2:]
         directory = mission_directory(Path(root), parent_id)
         path = directory / "pending.json"
         state = read(directory / "state.json")
         pending = read(path) if path.exists() else {}
-        questions = pending.get("questions", [])
-        if pending.get("kind") == "reverify" or not pending:
-            questions = []
-            pending["kind"] = "reverify"
+        if pending and pending.get("kind") not in ("reverify", "reverify-blocked"):
+            raise ValueError(f"Mission {parent_id} has an unrelated gate; answer it before refreshing coverage")
+        pending = {"kind": "reverify" if ready == "1" else "reverify-blocked"}
         pending["stage"] = state["stage"]
-        pending["questions"] = [
-            q for q in questions if not q.startswith("Passenger Verify coverage")
-        ] + [coverage]
+        pending["questions"] = [coverage]
         save(path, pending)
         print("\n".join(pending["questions"]))
         return

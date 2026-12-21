@@ -28,9 +28,13 @@ Inventory counts are minted by `brief-counts.py` from `missions/*/state.json`
 and the resolved Mission's `approved-plan.json`, not from that goal. Active
 logged children exclude `done`; the brief also states the total including done.
 Missing or unreadable records produce an explicit **undetermined** count.
-Quantities in supplied goal, acceptance, tier-reason and estimate prose are
-rendered **undetermined** rather than repeated as facts; their original text
-stays in the source artifact. Identifiers and paths are not inventory counts.
+Quantities in supplied chunk-goal prose are rendered **undetermined** rather
+than repeated as facts. The captain's PRD is quoted verbatim as source, not
+inventory evidence. Recorded tier reasons and estimates preserve measurement
+quantities; only lines naming Mission, child, ticket, backlog or rollback-entry
+inventory have their quantities marked **undetermined**. These recorded values
+still pass through the D2 formatting guard. Identifiers and paths are not
+inventory counts.
 
 The four numbered sections are *the four things every hand-off must state*
 (`DELEGATION.md` § *The four things every hand-off must state*). Without all

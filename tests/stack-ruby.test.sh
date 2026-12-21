@@ -55,9 +55,9 @@ for fn in resolve_stack stack_is_native native_runner_bin native_scoped_cmd \
           proof_native_run_dir rg_signature suite_collected_zero_tests proof_zero_collected; do
   sed -n "/^$fn() {/,/^}/p" "$SCRIPT" >>"$LIB"
 done
-# json_str is referenced by resolve_stack when LCARS_STACK is unset; we always
+# lcars_json_string is referenced by resolve_stack when LCARS_STACK is unset; we always
 # set LCARS_STACK, but define a harmless stub so sourcing never explodes.
-printf 'json_str() { printf ""; }\n' >>"$LIB"
+printf 'lcars_json_string() { printf ""; }\n' >>"$LIB"
 # shellcheck source=/dev/null
 . "$LIB"
 export LCARS_STACK=ruby

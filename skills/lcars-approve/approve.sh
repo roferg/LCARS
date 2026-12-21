@@ -56,7 +56,7 @@ host() { LCARS_GH_BIN="$GH_BIN" bash "$HOST_ADAPTER" "$@"; }
 die() { printf 'lcars approve: %s\n' "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq; same style as run.sh / file.sh) -------------
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 
 
@@ -135,7 +135,7 @@ locate_mission() {
 }
 
 require_stage() {
-  local stage; stage="$(json_str "$STATE" stage)"
+  local stage; stage="$(lcars_json_string "$STATE" stage)"
   [ "$stage" = "$1" ] || die "mission is at stage '${stage:-unknown}', not '$1' — approve only ships a verified mission."
 }
 
@@ -193,7 +193,7 @@ emit_event() { # type stage detail
 # do_merge, past the merge gate), never on the merge-failed path.
 promote_test_command() {
   [ -n "${MISSION_DIR:-}" ] || return 0
-  [ "$(json_str "$STATE" missionType)" = "initialization" ] || return 0
+  [ "$(lcars_json_string "$STATE" missionType)" = "initialization" ] || return 0
   local rec="$MISSION_DIR/test-command.json" cmd=""
   # The SANCTIONED shared lib (lcars-common.sh) — the ONE home of BOTH halves of
   # this promotion: the escape-aware reader `lcars_config_get` and the writer
@@ -207,7 +207,7 @@ promote_test_command() {
     return 0
   fi
   # S185 FIX ROUND 1 — READ IT WITH THE ESCAPE-AWARE READER, NOT approve's own.
-  # approve's local json_str stops at the FIRST `\"`, and EVERY command the real
+  # approve's local lcars_json_string stops at the FIRST `\"`, and EVERY command the real
   # detector emits embeds quotes (VITEST_RELATIVIZING_CMD, the jest/mocha/
   # `npm test --` arms, pytest). Read through it, the record
   #   "npx vitest run ${LCARS_TESTS_DIR:+\"${LCARS_TESTS_DIR#\"$PWD/\"}\"}"
@@ -215,7 +215,7 @@ promote_test_command() {
   #   npx vitest run ${LCARS_TESTS_DIR:+\
   # — a fragment no shell can parse, promoted into repo config as the fact that
   # unlocks `lcars file` and the holodeck. `lcars_config_get` is the reader
-  # run.sh's json_str mirrors; it is used here on the mission-local record for
+  # run.sh's lcars_json_string mirrors; it is used here on the mission-local record for
   # exactly the same reason it is used on config.json. Sourced in a SUBSHELL —
   # see the write below: nothing the lib defines may reach do_merge's helpers.
   [ -f "$rec" ] && cmd="$( . "$lib" >/dev/null 2>&1 \
@@ -277,7 +277,7 @@ promote_test_command() {
   # `lcars update --test-command` uses, so there is exactly one way repo config
   # ever gains a testCommand. Sourced in a SUBSHELL: this runs in the middle of
   # do_merge, after the merge and before the stage flip, and approve.sh's own
-  # helpers (die / json_str / lcars_state_set_string "$STATE" / emit_event) must not be reachable
+  # helpers (die / lcars_json_string / lcars_state_set_string "$STATE" / emit_event) must not be reachable
   # by anything the lib might define. The subshell writes the file and exits;
   # nothing it defines survives. ($lib was located and checked above.)
   if ! ( . "$lib" >/dev/null 2>&1 \
@@ -345,11 +345,11 @@ fold_logged_children() {
   missions_dir="$(dirname "$MISSION_DIR")"
   for cstate in "$missions_dir"/*/state.json; do
     [ -f "$cstate" ] || continue
-    [ "$(json_str "$cstate" parentMission)" = "$MISSION_ID" ] || continue
-    [ "$(json_str "$cstate" type)" = "bug" ] || continue
-    bid="$(json_str "$cstate" id)"
+    [ "$(lcars_json_string "$cstate" parentMission)" = "$MISSION_ID" ] || continue
+    [ "$(lcars_json_string "$cstate" type)" = "bug" ] || continue
+    bid="$(lcars_json_string "$cstate" id)"
     [ -n "$bid" ] || bid="$(basename "$(dirname "$cstate")")"
-    stage="$(json_str "$cstate" stage)"
+    stage="$(lcars_json_string "$cstate" stage)"
     case "$stage" in
       verify) verified="${verified}${bid}"$'\n' ;;
       done)   : ;;
@@ -494,15 +494,15 @@ lcars_ech_authorize approve "$MISSION_DIR" || exit 1
 owner_lock_or_die "$(json_raw "$STATE" githubIssue)"
 xo_lock_or_die "$MISSION_DIR"
 
-BRANCH="$(json_str "$STATE" branch)"
-BASE="$(json_str "$STATE" base)"; BASE="${BASE:-main}"
+BRANCH="$(lcars_json_string "$STATE" branch)"
+BASE="$(lcars_json_string "$STATE" base)"; BASE="${BASE:-main}"
 
 # --- the open PR approve is here to MERGE ------------------------------------
 # Verify auto-opens the PR and records prUrl/prNumber. approve REQUIRES that PR
 # to merge. With no recorded PR, the Mission was not driven through the new
 # Verify auto-open (e.g. an old mission) — refuse, staying at verify, with an
 # actionable message. We never silently open-and-merge in one shot.
-PR_URL="$(json_str "$STATE" prUrl)"
+PR_URL="$(lcars_json_string "$STATE" prUrl)"
 PR_NUM="$(json_raw "$STATE" prNumber)"
 case "$PR_URL" in
   http*|*/pull/*) : ;;
@@ -562,7 +562,7 @@ do_merge() {
           # surface merge-failed asking the captain to re-reconcile. And a local
           # tip that is not the known green reconcileMergeSha is never forced.
           local sha local_tip recovered=0
-          sha="$(json_str "$STATE" reconcileMergeSha)"
+          sha="$(lcars_json_string "$STATE" reconcileMergeSha)"
           local_tip="$("$GIT_BIN" rev-parse "$BRANCH" 2>/dev/null)"
           if [ -n "$sha" ] && [ "$local_tip" = "$sha" ]; then
             # Refresh remote-tracking refs, then check the local branch still
@@ -710,7 +710,7 @@ do_merge() {
 # reconcile gate: reconcileStatus=awaiting-reapprove). Skip the reconcile engine
 # entirely and run ONLY the merge step.
 if [ -n "$REAPPROVE" ]; then
-  rstat="$(json_str "$STATE" reconcileStatus)"
+  rstat="$(lcars_json_string "$STATE" reconcileStatus)"
   case "$rstat" in
     awaiting-reapprove|merge-failed) : ;;  # the expected gate to clear.
     *) : ;;  # tolerate a reapprove with no recorded gate — still just merges.
@@ -753,7 +753,7 @@ refuse_if_open_logged_children
 # producer records; nothing downstream infers internality by comparing the value
 # to `workerBin` (the inference S147/S156/S188 each paid a fix round for, and
 # which would mis-silence a captain who re-asserts the same engine by hand).
-engine="$(json_str "$STATE" workerBin)"
+engine="$(lcars_json_string "$STATE" workerBin)"
 rcode=0
 # The mission engine is plumbed via the environment (an assignment prefix built
 # by expansion is parsed as a command, not a var — export into the subshell).
@@ -767,7 +767,7 @@ case "$rcode" in
   30) # BUG-067: the self-heal CONVERGED GREEN — do NOT auto-merge. The reconcile
       # gate persisted reconcileStatus=awaiting-reapprove + reconcileNote and
       # raised the awaiting-human gate. STOP here; the captain reapproves to merge.
-      note="$(json_str "$STATE" reconcileNote)"
+      note="$(lcars_json_string "$STATE" reconcileNote)"
       echo "APPROVE: ${note:-the base moved ahead and the self-heal converged green.} Mission stays at verify awaiting lcars approve $MISSION_ID --reapprove — run: $(merge_guard_approve_hint) --reapprove"
       exit 0 ;;
   *)  echo "lcars approve: reconcile failed (rc=$rcode). Mission stays at verify; fix the reported cause, then retry — run: $(merge_guard_approve_hint)" >&2; exit 1 ;;

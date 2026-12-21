@@ -5773,6 +5773,11 @@ TIER_CONTRADICTIONS_EOF
 # question is genuinely appended.
 write_pending() { # <mission> <what> <why> <command> <rollback>
   local qid
+  . "${LCARS_COMMON_LIB:-$SKILLS_DIR/lcars-init/lcars-common.sh}" || exit 1
+  if [ -d "$MISSIONS/$1" ] && [ ! -f "$MISSIONS/$1/state.json" ]; then
+    set -- "$1" "Mission $1: state.json is missing." "-" "-" "-"
+  fi
+  lcars_question_guard "$@" || exit 1
   "$PY" "$SELF_DIR/work-order.py" escalate "$APJSON" "$1" || exit 1
   # ADOPT FIRST, THEN RAISE (S233). The carry used to live INSIDE the python
   # below, which made this the second function with an opinion about what
@@ -8491,7 +8496,7 @@ PYINERT
 
 brief_prose() {
   local text
-  text="$(printf '%s' "$1" | "$PY" "$SELF_DIR/brief-counts.py" --prose)" \
+  text="$(printf '%s' "$1" | "$PY" "$SELF_DIR/brief-counts.py" "${2:---prose}")" \
     || die "delegate: could not mark unmeasured prose quantities."
   inert "$text"
 }
@@ -9400,10 +9405,10 @@ cmd_delegate() {
     tag="${line%%	*}"; val="${line#*	}"
     case "$tag" in
       SRC)  gsrc="$val" ;;
-      GOAL) ggoal="$(brief_prose "$val")" ;;
+      GOAL) ggoal="$(inert "$val")" ;;
       ACN)  gacn="$val" ;;
       AC)   gac="$gac
-- $(brief_prose "$val")" ;;
+- $(inert "$val")" ;;
     esac
   done <<EOF
 $grec
@@ -10097,10 +10102,11 @@ own at work somebody else drove.
   local est; est="$(ap_j "units.$unit.estimateShown")"
   [ -n "$est" ] || est="none"
   local why; why="$(ap_j "units.$unit.tierWhy")"
-  # BOTH COME OUT OF A JSON RECORD, which `tier`'s own refusals guard but a
-  # hand-edit does not. Render them inert before they are composed in (D2).
-  est="$(brief_prose "$est")"
-  why="$(brief_prose "$why")"
+  # Keep recorded measurements, masking only inventory-bearing lines: inventory()
+  # alone establishes Mission counts. Still render JSON values inert (D2),
+  # because a hand-edit can bypass `tier`'s formatting refusals.
+  est="$(brief_prose "$est" --recorded-prose)"
+  why="$(brief_prose "$why" --recorded-prose)"
   local at; at="$(now)"
   local stamp; stamp="$(date -u -r "$at" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
@@ -10762,11 +10768,23 @@ is **yours** for the scope you own rather than something you wait for."
         "$arts" "$wbase" "$tdeliver" "$blimit" "bash $SELF" "$estamp" "$front" \
         "$climit" "$vrole" "$handback" "$wfence" "$ahead" <<'PYREND' \
     || die "delegate: could not render the brief to $bpath"
-import sys
+from pathlib import Path
+import re, sys
 (out, tfile, did, unit, tier, why, est, goal, mission, statepath,
  contract, verbs, bounds, stamp, signoff, arts, wbase, tdeliver, blimit,
  launcher, estamp, front, climit, vrole, handback, wfence, ahead) = sys.argv[1:28]
 tpl = open(tfile).read()
+prd = Path(statepath).with_name("prd.md")
+if prd.is_file():
+    try:
+        text = prd.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        sys.exit(f"Cannot read Mission PRD: {error}.")
+    fence = chr(96) * max(3, 1 + max(
+        (len(m.group()) for m in re.finditer(chr(96) + "+", text)), default=0))
+    goal += ("\n\n### Captain PRD (verbatim source, not an inventory measurement)\n"
+             + fence + "text\n" + text
+             + ("" if text.endswith("\n") else "\n") + fence)
 slots = {
     "DELEGATE_ID": did, "UNIT": unit, "TIER": tier, "TIER_WHY": why,
     "ESTIMATE_SHOWN": est, "GOAL": goal, "MISSION": mission,
@@ -10805,8 +10823,7 @@ slots = {
     # before it WRITES, a validation pass before it LOOKS.
     "ARTIFACTS_HEADING": ahead,
 }
-for k, v in slots.items():
-    tpl = tpl.replace("{{%s}}" % k, v)
+tpl = re.sub(r"\{\{([A-Z_]+)\}\}", lambda match: slots.get(match.group(1), match.group()), tpl)
 open(out, "w").write(tpl)
 PYREND
   rm -f "$tfile"

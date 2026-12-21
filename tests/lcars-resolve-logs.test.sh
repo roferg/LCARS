@@ -1750,8 +1750,8 @@ check "S204-D2. …says what is waiting behind it" \
   "qgrep '1 more log' '$pD2/pending.json'"
 check "S204-D2. …and is plain: no 'resolve it manually', no harness words" \
   "! qgrep 'resolve it manually' '$pD2/pending.json'"
-check "S204-D2. it says plainly that nothing was folded or shipped" \
-  "qgrep -i 'nothing has been folded' '$pD2/pending.json'"
+check "S204-D2. the blocker is composed from the child's current stage" \
+  "qgrep 'currently at implement' '$pD2/pending.json'"
 check "S204-D2. the captain is pinged ONCE, on the parent" \
   "[ \"\$(wc -l <'$NOTIFY_LOG' | tr -d ' ')\" -eq 1 ] && qgrep 'mission=lcars-20260601-001' '$NOTIFY_LOG'"
 check "S204-D2. the awaiting-human label went on the parent issue" \
@@ -1964,12 +1964,12 @@ check "S222-B. …and NOT the consolidated re-verify gate (nothing is ready)" \
   "! qgrep '\"kind\": *\"reverify\",' '$pB/pending.json'"
 check "S222-B. the ask NAMES the log that needs him" \
   "qgrep 'lcars-20260601-003' '$pB/pending.json'"
-check "S222-B. …carries the question that log is actually asking" \
-  "qgrep 'Ticket T1 failed' '$pB/pending.json'"
+check "S222-B. …records the child's identity without copying its old question" \
+  "qgrep '\"blockedMission\": *\"lcars-20260601-003\"' '$pB/pending.json' && ! qgrep 'Ticket T1 failed' '$pB/pending.json'"
 check "S222-B. …and says how many are QUEUED BEHIND IT (the invisible number)" \
   "qgrep '1 more log .*queued behind it' '$pB/pending.json'"
-check "S222-B. it says plainly that nothing was folded or shipped" \
-  "qgrep -i 'nothing has been folded' '$pB/pending.json'"
+check "S222-B. it states the current stage and decision status" \
+  "qgrep 'currently at implement, awaiting a captain decision' '$pB/pending.json'"
 check "S222-B. the captain is pinged ONCE, on the parent" \
   "[ \"\$(wc -l <'$NOTIFY_LOG' | tr -d ' ')\" -eq 1 ] && qgrep 'mission=lcars-20260601-001' '$NOTIFY_LOG'"
 check "S222-B. the awaiting-human label went on the parent issue" \
@@ -2010,8 +2010,8 @@ check "S222-B2. the pre-check really did stop the batch (nothing was driven)" \
 check "S222-B2. the PARENT gets the same reverify-blocked gate" \
   "qgrep '\"awaitingHuman\": *true' '$pB2/state.json' \
    && qgrep '\"kind\": *\"reverify-blocked\"' '$pB2/pending.json'"
-check "S222-B2. …naming the parked log and its question" \
-  "qgrep 'lcars-20260601-002' '$pB2/pending.json' && qgrep 'two toolbars' '$pB2/pending.json'"
+check "S222-B2. …naming the parked log without quoting its older question" \
+  "qgrep '\"blockedMission\": *\"lcars-20260601-002\"' '$pB2/pending.json' && ! qgrep 'two toolbars' '$pB2/pending.json'"
 check "S222-B2. …and the 2 waiting behind it" \
   "qgrep '2 more logs .*queued behind it' '$pB2/pending.json'"
 check "S222-B2. pinged ONCE" \

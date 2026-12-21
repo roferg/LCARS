@@ -5,7 +5,7 @@
 # comment per event" stream.
 #
 # This file is SOURCED into run.sh (it reuses run.sh's MISSION_DIR / STATE /
-# json_str / json_raw / emit_event / host / now and the SHARED renderer's
+# lcars_json_string / json_raw / emit_event / host / now and the SHARED renderer's
 # compute_progress). It DEFINES functions and runs no code at source time.
 #
 # --- the model ----------------------------------------------------------------
@@ -119,7 +119,7 @@ cm_stage_started() { # stage
 }
 
 # cm_blockquote <text> — render <text> as a GFM blockquote: EVERY line prefixed
-# with "> ". The input may contain literal "\n" escapes (json_str leaves those
+# with "> ". The input may contain literal "\n" escapes (lcars_json_string leaves those
 # un-decoded) and/or real newlines; both are normalised to real line breaks first
 # so a multi-line answer prefixes EACH continuation line — otherwise the lazy
 # blockquote breaks and the tail renders as a plain paragraph.
@@ -149,8 +149,8 @@ cm_render_research() {
     local f q rec
     for f in "$rdir"/*.json; do
       [ -f "$f" ] || continue
-      q="$(json_str "$f" question)"
-      rec="$(json_str "$f" recommendation)"
+      q="$(lcars_json_string "$f" question)"
+      rec="$(lcars_json_string "$f" recommendation)"
       [ -n "$q" ] || continue
       nq=$((nq + 1))
       # A blank line BEFORE each block (after the first) terminates the previous

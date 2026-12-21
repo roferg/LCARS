@@ -62,7 +62,7 @@ COMMENT_MIRROR="${LCARS_COMMENT_MIRROR:-$SELF_DIR/../lcars-run/comment-mirror.sh
 die() { printf 'lcars feedback: %s\n' "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq; same style as run.sh / file.sh) -------------
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 
 
@@ -133,13 +133,13 @@ set_stage() {
 # leaves a note but never blocks the send-back (the stage reset is the contract).
 close_open_pr() {
   local pr num branch sel_args=()
-  pr="$(json_str "$STATE" prUrl)"
+  pr="$(lcars_json_string "$STATE" prUrl)"
   case "$pr" in
     http*|*/pull/*) : ;;
     *) return 0 ;;   # no PR on file → nothing to close.
   esac
   num="$(json_raw "$STATE" prNumber)"
-  branch="$(json_str "$STATE" branch)"
+  branch="$(lcars_json_string "$STATE" branch)"
   case "$num" in
     ''|null) sel_args=(--head "$branch") ;;
     *)       sel_args=(--number "$num") ;;
@@ -200,7 +200,7 @@ owner_lock_or_die "$(json_raw "$STATE" githubIssue)"
 xo_lock_or_die "$MISSION_DIR"
 
 # Record the stage we're bouncing back FROM so we can drop its label cleanly.
-PREV_STAGE="$(json_str "$STATE" stage)"
+PREV_STAGE="$(lcars_json_string "$STATE" stage)"
 
 # 1. Append the note — feedback.md grows, it is never overwritten.
 {
@@ -224,11 +224,11 @@ if command -v cm_mirror_verify_feedback >/dev/null 2>&1; then
 fi
 
 # A logged bug has no PR of its own; its Research re-entry uses grounding.
-TYPE="$(json_str "$STATE" type)"
-PARENT="$(json_str "$STATE" parentMission)"
+TYPE="$(lcars_json_string "$STATE" type)"
+PARENT="$(lcars_json_string "$STATE" parentMission)"
 
 if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
-  if [ "$(json_str "$STATE" verifyMode)" = "standalone" ]; then
+  if [ "$(lcars_json_string "$STATE" verifyMode)" = "standalone" ]; then
     close_open_pr
   fi
   # Do NOT touch any PR: a logged bug has no PR of its own (its fix rides the
@@ -253,7 +253,7 @@ if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
 
   set_stage "research"
   gh_relabel "lcars:research" "${PREV_STAGE:+lcars:$PREV_STAGE} lcars:awaiting-human"
-  if [ "$(json_str "$STATE" verifyWith)" = "$PARENT" ]; then
+  if [ "$(lcars_json_string "$STATE" verifyWith)" = "$PARENT" ]; then
     bash "$SELF_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$PARENT" \
       || die "sent $MISSION_ID back, but could not refresh its parent's passenger coverage."
   fi
@@ -267,7 +267,7 @@ if [ "$TYPE" = "bug" ] && [ -n "$PARENT" ]; then
   echo "  Appended your note to feedback.md and folded it into prd.md."
   echo "  Stage:  research (was ${PREV_STAGE:-unknown})"
   echo "  Cleared the stale plan/schedule/implement artifacts so Research re-runs against the corrected PRD."
-  if [ "$(json_str "$STATE" verifyMode)" = "standalone" ]; then
+  if [ "$(lcars_json_string "$STATE" verifyMode)" = "standalone" ]; then
     echo "  This bug keeps its independent PR and Verify path; no parent PR was touched."
     [ -z "$PR_NOTE" ] || echo "$PR_NOTE"
   else
@@ -297,7 +297,7 @@ rm -rf "$MISSION_DIR/manifests"  2>/dev/null || true
 close_open_pr
 
 # No branch tip means no measurement, not a reassuring zero or ambient HEAD.
-BRANCH="$(json_str "$STATE" branch)"
+BRANCH="$(lcars_json_string "$STATE" branch)"
 if [ -n "$BRANCH" ]; then
   if REJECTED_TIP="$(git rev-parse --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)"; then
     lcars_state_set_string "$STATE" rejectedTip "$REJECTED_TIP"

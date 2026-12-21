@@ -62,7 +62,7 @@ for fn in resolve_stack stack_is_native native_scoped_cmd \
           suite_collected_zero_tests proof_zero_collected; do
   sed -n "/^$fn() {/,/^}/p" "$SCRIPT" >>"$LIB"
 done
-printf 'json_str() { printf ""; }\n' >>"$LIB"
+printf 'lcars_json_string() { printf ""; }\n' >>"$LIB"
 # shellcheck source=/dev/null
 . "$LIB"
 

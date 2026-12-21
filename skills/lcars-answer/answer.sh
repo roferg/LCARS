@@ -42,27 +42,7 @@ FEEDBACK_SCRIPT="${LCARS_FEEDBACK_SCRIPT:-$SKILL_DIR/../lcars-feedback/feedback.
 die() { printf 'lcars answer: %s\n' "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq; same decoding awk as status.sh / respond.sh) --
-json_str() { # file key
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok); if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next
-      rest = substr(rest, RLENGTH + 1)
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") { e = substr(rest, i + 1, 1)
-          if (e == "n") out = out "\n"; else if (e == "t") out = out "\t"; else out = out e
-          i += 2; continue }
-        if (c == "\"") break
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }' "$1"
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 
 # Read pending.json's questions, one per line (same line-oriented awk as respond.sh).
@@ -122,9 +102,9 @@ cmd_list() {
     || die "could not check PR/Mission consistency."
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
-    id="$(json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    title="$(json_str "$s" title)"
-    stage="$(json_str "$s" stage)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    title="$(lcars_json_string "$s" title)"
+    stage="$(lcars_json_string "$s" stage)"
     awaiting="$(json_raw "$s" awaitingHuman)"
     issue="$(json_raw "$s" githubIssue)"
     case "$issue" in ''|null) issue="-" ;; *) issue="#$issue" ;; esac
@@ -132,7 +112,7 @@ cmd_list() {
 
     if [ "$awaiting" = "true" ]; then
       # An escalation. pending.json holds the true in-flight stage + question(s).
-      [ -f "$pend" ] && { pq="$(json_str "$pend" stage)"; [ -n "$pq" ] && stage="$pq"; }
+      [ -f "$pend" ] && { pq="$(lcars_json_string "$pend" stage)"; [ -n "$pq" ] && stage="$pq"; }
       found=$((found + 1)); [ "$found" -eq 1 ] && echo "LCARS — Inbox (decisions waiting on you)"
       echo
       printf '  %s (%s) — %s, awaiting your answer\n' "$id" "$issue" "${stage:-unknown}"
@@ -140,7 +120,7 @@ cmd_list() {
       if [ -f "$pend" ]; then
         while IFS= read -r q; do [ -n "$q" ] && echo "      • $q"; done < <(read_questions "$pend")
       else
-        pq="$(json_str "$s" pendingQuestion)"; [ -n "$pq" ] && echo "      • $pq"
+        pq="$(lcars_json_string "$s" pendingQuestion)"; [ -n "$pq" ] && echo "      • $pq"
       fi
       # S202 — NUMBER ONE ALREADY LOOKED AT THIS ONE. When the first officer
       # handed a gate back it recorded why, and what it would do. The inbox is
@@ -160,18 +140,18 @@ cmd_list() {
       fi
       printf '    → answer (lcars answer respond) — run: bash %q answer --mission %q --answer "<your answer>"\n' "$RESPOND_SCRIPT" "$id"
     elif [ "$stage" = "verify" ]; then
-      [ -z "$(json_str "$s" verifyWith)" ] || continue
+      [ -z "$(lcars_json_string "$s" verifyWith)" ] || continue
       # The Verify gate — ship or send back.
       found=$((found + 1)); [ "$found" -eq 1 ] && echo "LCARS — Inbox (decisions waiting on you)"
       echo
       printf '  %s (%s) — verify, ready for your review\n' "$id" "$issue"
       printf '    %s\n' "$title"
-      pr_url="$(json_str "$s" prUrl)"
+      pr_url="$(lcars_json_string "$s" prUrl)"
       case "$pr_url" in
         http*|*/pull/*)
           printf '    → approve (lcars approve %s) — run: bash %q --mission %q\n' "$id" "$APPROVE_SCRIPT" "$id" ;;
         *)
-          parent="$(json_str "$s" parentMission)"
+          parent="$(lcars_json_string "$s" parentMission)"
           if [ -n "$parent" ]; then
             printf '    → approve: unavailable — this logged bug ships via parent %s; gather the consolidated parent review — run: bash %q --parent %q\n' "$parent" "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" "$parent"
           else

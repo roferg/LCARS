@@ -14,6 +14,51 @@
 #   GH_BIN   the gh binary (callers set this from ${LCARS_GH_BIN:-gh})
 #
 # ---------------------------------------------------------------------------
+# JSON string fields. Decode with the JSON grammar, not a second shell parser.
+lcars_json_string() { # file key
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+from pathlib import Path
+path, key = Path(sys.argv[1]), sys.argv[2]
+try:
+    value = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError) as error:
+    sys.exit(f"Mission {path.parent.name}: cannot read {path.name} ({error.strerror if isinstance(error, OSError) else 'invalid JSON'}).")
+
+def first(value):
+    if isinstance(value, dict):
+        for name, entry in value.items():
+            if name == key and isinstance(entry, str):
+                return entry
+            found = first(entry)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for entry in value:
+            found = first(entry)
+            if found is not None:
+                return found
+    return None
+
+result = first(value)
+if result is not None:
+    sys.stdout.write(result + "\n")
+PY
+}
+
+lcars_question_guard() { # mission text...
+  python3 - "$@" <<'PY'
+import re, sys
+mission = sys.argv[1]
+diagnostic = re.compile(
+    r"Traceback\b|^\s*sed:|^\s*File \".*\", line \d+|"
+    r"^\s*\w*(?:Error|Exception):", re.M)
+if any(diagnostic.search(text) for text in sys.argv[2:]):
+    sys.exit(f"Mission {mission}: cannot write a captain question containing a tool diagnostic; inspect the Mission records and state the decision needed.")
+PY
+}
+
+# ---------------------------------------------------------------------------
 # CANONICAL LABEL SET
 # ---------------------------------------------------------------------------
 # One source of truth for the LCARS GitHub labels: their names, group colours,
@@ -2362,17 +2407,11 @@ lcars_config_has_key() {
   grep -q "\"$key\"[[:space:]]*:" "$config"
 }
 
-# lcars_config_get — print the JSON value of a top-level string key, with the
-# standard JSON escapes un-escaped (\" → ", \\ → \). Mirrors json_str in
-# skills/lcars-run/run.sh so both jq-free readers agree on a value written with
-# embedded quotes (e.g. a testCommand referencing "${LCARS_TESTS_DIR:-tests}").
-# Empty if absent.
+# Config callers retain their optional-file behavior through the shared reader.
 lcars_config_get() {
   local config="$1" key="$2"
   [ -f "$config" ] || return 0
-  sed -En "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" "$config" \
-    | head -1 \
-    | sed 's/\\"/"/g; s/\\\\/\\/g'
+  lcars_json_string "$config" "$key"
 }
 
 # lcars_config_set_string — overwrite the JSON value of ONE top-level key with a

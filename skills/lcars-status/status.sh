@@ -112,40 +112,9 @@ if [ "$MODE" != watch ]; then
 fi
 
 # (shared by snapshot + watch/once)
-# json_str  pulls a "key": "value" string; json_raw pulls a bare token
+# lcars_json_string  pulls a "key": "value" string; json_raw pulls a bare token
 # (number / true / false / null). Both take the first match.
-json_str() { # file key
-  # Scan for the first  "key": "  then read the string body up to the closing
-  # quote, treating a backslash-escaped quote (\") as part of the value rather
-  # than its end — and decode the common JSON escapes on the way out, so a
-  # question like  Say \"Dark\"?  prints in full instead of truncating at the
-  # first inner quote. POSIX awk only (no jq, no GNU-isms) so it runs on BSD awk.
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok)
-      if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next   # not "key": "…", keep looking
-      rest = substr(rest, RLENGTH + 1)                # now at the value body
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") {                              # an escape sequence
-          e = substr(rest, i + 1, 1)
-          if      (e == "n") out = out "\n"
-          else if (e == "t") out = out "\t"
-          else               out = out e              # \" \\ \/ … → the bare char
-          i += 2; continue
-        }
-        if (c == "\"") break                          # unescaped quote ends the value
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }
-  ' "$1"
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { # file key
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
@@ -222,10 +191,10 @@ stage_failure() { # events.jsonl
 # positional. Measured on a real failed drive, not reasoned about.
 mission_failure() { # mission-dir
   local st why lg ev
-  st="$(json_str "$1/state.json" failedStage)"
+  st="$(lcars_json_string "$1/state.json" failedStage)"
   if [ -n "$st" ]; then
-    why="$(json_str "$1/state.json" failedReason)"
-    lg="$(json_str "$1/state.json" failedLog)"
+    why="$(lcars_json_string "$1/state.json" failedReason)"
+    lg="$(lcars_json_string "$1/state.json" failedLog)"
     printf '%s%s%s%s%s\n' "$st" "$RS" "$lg" "$RS" "$why"
     return 0
   fi
@@ -306,15 +275,15 @@ any_paused=0  # did any row carry the live pause glyph?
 any_standby=0 # did any row carry the standby (parked / awaiting-alignment) glyph?
 any_failed=0  # did any row carry the failed glyph? (S218)
 for s in "${states[@]}"; do
-  id="$(json_str "$s" id)"
+  id="$(lcars_json_string "$s" id)"
   [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-  title="$(json_str "$s" title)"
-  stage="$(json_str "$s" stage)"
+  title="$(lcars_json_string "$s" title)"
+  stage="$(lcars_json_string "$s" stage)"
   state_stage="$stage"
-  created="$(json_str "$s" created)"
+  created="$(lcars_json_string "$s" created)"
   issue="$(json_raw "$s" githubIssue)"
   paused="$(json_raw "$s" paused)"
-  question="$(json_str "$s" pendingQuestion)"
+  question="$(lcars_json_string "$s" pendingQuestion)"
   # A PARKED mission (`lcars file --park`) sits at stage "align" but has no PRD
   # yet — it is on STANDBY, awaiting the Align grill. It reads as a distinct
   # row state (a ◇ glyph + an "awaiting alignment" stage cell), never as a
@@ -330,7 +299,7 @@ for s in "${states[@]}"; do
   awaiting="$(json_raw "$s" awaitingHuman)"
   pend="$(dirname "$s")/pending.json"
   if [ "$awaiting" = "true" ] && [ -f "$pend" ]; then
-    pstage="$(json_str "$pend" stage)"
+    pstage="$(lcars_json_string "$pend" stage)"
     [ -n "$pstage" ] && stage="$pstage"
   fi
 

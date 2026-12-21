@@ -57,9 +57,7 @@ die() { printf 'lcars launch: %s\n' "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq) --------------------------------------------
 # String field: the escape-aware idiom run.sh uses (handles \" inside values).
-json_str() {
-  sed -En "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" "$1" | head -1
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 # Bare token (number/bool/null).
 json_raw() {
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
@@ -258,7 +256,7 @@ if [ "$MAIN" -eq 1 ]; then
   # Resolve the local default branch — NO fetch, EVER (the same local rev-parse
   # the mission path uses). Preference: config mainBranch → local main → master.
   BRANCH=""
-  [ -f "$LCARS_CFG" ] && BRANCH="$(json_str "$LCARS_CFG" mainBranch)"
+  [ -f "$LCARS_CFG" ] && BRANCH="$(lcars_json_string "$LCARS_CFG" mainBranch)"
   case "$BRANCH" in ''|null) BRANCH="" ;; esac
   if [ -z "$BRANCH" ]; then
     if "$GIT_BIN" rev-parse --verify --quiet refs/heads/main >/dev/null 2>&1; then
@@ -288,7 +286,7 @@ else
   [ -f "$STATE" ] || die "mission \"$MISSION\" looks incomplete (no state.json) — re-file it before launching."
   WT="$LAUNCH_ROOT/$MISSION"               # the disposable detached worktree
   OLD_WT="$OLD_LAUNCH_ROOT/$MISSION"       # its pre-S167 in-`.git/` location
-  BRANCH="$(json_str "$STATE" branch)"
+  BRANCH="$(lcars_json_string "$STATE" branch)"
 fi
 
 LAUNCH_JSON="$MDIR/launch.json"          # the record both CLI + daemon read
@@ -364,7 +362,7 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
     cmd="$LCARS_WORKTREE_SETUP_CMD"
   else
     [ -f "$LCARS_CFG" ] || return 0
-    cmd="$(json_str "$LCARS_CFG" worktreeSetupCommand)"
+    cmd="$(lcars_json_string "$LCARS_CFG" worktreeSetupCommand)"
   fi
   case "$cmd" in ''|null) return 0 ;; esac
   SETUP_CMD="$cmd"
@@ -578,9 +576,9 @@ if [ "$STOP" -eq 1 ]; then
 
   # Refresh the record to status=stopped, preserving what we can read.
   if [ -f "$LAUNCH_JSON" ]; then
-    st_target="$(json_str "$LAUNCH_JSON" target)"
-    st_url="$(json_str "$LAUNCH_JSON" url)"
-    st_stop="$(json_str "$LAUNCH_JSON" howToStop)"
+    st_target="$(lcars_json_string "$LAUNCH_JSON" target)"
+    st_url="$(lcars_json_string "$LAUNCH_JSON" url)"
+    st_stop="$(lcars_json_string "$LAUNCH_JSON" howToStop)"
     {
       printf '{\n'
       printf '  "status": "stopped",\n'
@@ -710,7 +708,7 @@ provision_worktree "$WT" || :
 # `lcars xo`, the board and run.sh's resolver all read the shared detector in
 # skills/lcars-init/lcars-common.sh (`lcars_default_engine` / `lcars_engine_bin`),
 # and so does this. Read IN A SUBSHELL deliberately — that library is large and
-# this script has its own `json_str` / `die`, so sourcing it into this process
+# this script has its own `lcars_json_string` / `die`, so sourcing it into this process
 # could silently redefine one of them; a subshell makes it a pure question.
 _launch_common_lib() {
   printf '%s' "${LCARS_COMMON_LIB:-$SKILL_DIR/../lcars-init/lcars-common.sh}"
@@ -731,12 +729,12 @@ WORKER_BIN="${LCARS_WORKER_BIN:-}"
 # The main deploy has NO state.json, so only consult it when it exists (reading an
 # empty $STATE path with the jq-free sed reader would stall).
 if [ -z "$WORKER_BIN" ] && [ -n "$STATE" ] && [ -f "$STATE" ]; then
-  WORKER_BIN="$(json_str "$STATE" workerBin)"
+  WORKER_BIN="$(lcars_json_string "$STATE" workerBin)"
 fi
 # The repo's AMBIENT default, below the mission's own pin and above detection —
 # the same rung run.sh's resolver reads config.json at.
 if [ -z "$WORKER_BIN" ] && [ -f "$LCARS_CFG" ]; then
-  WORKER_BIN="$(json_str "$LCARS_CFG" workerBin)"
+  WORKER_BIN="$(lcars_json_string "$LCARS_CFG" workerBin)"
 fi
 # THE LAST RUNG IS WHAT IS INSTALLED, never the literal `claude`. Until S274 this
 # read `[ -n "$WORKER_BIN" ] || WORKER_BIN="claude"`, so `lcars launch --main`
@@ -798,7 +796,7 @@ mkdir -p "$OUTDIR"
 # stays empty and the no-context prompt path (today's byte-identical default) is
 # taken, exactly as a mission with no recorded base.
 BASE=""
-[ -n "$STATE" ] && [ -f "$STATE" ] && BASE="$(json_str "$STATE" base)"
+[ -n "$STATE" ] && [ -f "$STATE" ] && BASE="$(lcars_json_string "$STATE" base)"
 TOUCHED_BLOCK=""
 if [ -n "$BASE" ]; then
   _mb="$("$GIT_BIN" merge-base "$BASE" "$BRANCH" 2>/dev/null)"
@@ -907,7 +905,7 @@ LAUNCH_WT_BEFORE=""
 launch_worker_model() { # cli → flag string (stdout; may be empty)
   local cli="$1" m=""
   if [ -n "${LCARS_WORKER_MODEL:-}" ]; then printf '%s' "$LCARS_WORKER_MODEL"; return 0; fi
-  [ -f "$LCARS_CFG" ] && m="$(json_str "$LCARS_CFG" workerModel)"
+  [ -f "$LCARS_CFG" ] && m="$(lcars_json_string "$LCARS_CFG" workerModel)"
   if [ -n "$m" ]; then printf '%s' "$m"; return 0; fi
   case "$cli" in
     copilot)
@@ -930,7 +928,7 @@ write_failed() { # message  → persist a status=failed record (no pid)
   # The message a PERSON reads is wrapped onto several lines (fail_msg); the record
   # a MACHINE reads must stay one. json_esc() escapes quotes and backslashes but not
   # newlines, so a raw newline here would emit invalid JSON and truncate the message
-  # for every reader (the board, json_str, `lcars status`). fail_msg breaks exactly
+  # for every reader (the board, lcars_json_string, `lcars status`). fail_msg breaks exactly
   # where a space used to be, so collapsing restores today's record byte for byte.
   msg="$(printf '%s' "$msg" | tr '\n' ' ')"
   {
@@ -983,13 +981,13 @@ if [ ! -f "$LAUNCH_DISCOVERY" ]; then
   write_failed "$msg"
   die "$msg"
 fi
-DSTATUS="$(json_str "$LAUNCH_DISCOVERY" status)"
-TARGET="$(json_str "$LAUNCH_DISCOVERY" target)"
-CMD="$(json_str "$LAUNCH_DISCOVERY" command)"
-CWD="$(json_str "$LAUNCH_DISCOVERY" cwd)"
-URL="$(json_str "$LAUNCH_DISCOVERY" url)"
-HOWSTOP="$(json_str "$LAUNCH_DISCOVERY" howToStop)"
-WMSG="$(json_str "$LAUNCH_DISCOVERY" message)"
+DSTATUS="$(lcars_json_string "$LAUNCH_DISCOVERY" status)"
+TARGET="$(lcars_json_string "$LAUNCH_DISCOVERY" target)"
+CMD="$(lcars_json_string "$LAUNCH_DISCOVERY" command)"
+CWD="$(lcars_json_string "$LAUNCH_DISCOVERY" cwd)"
+URL="$(lcars_json_string "$LAUNCH_DISCOVERY" url)"
+HOWSTOP="$(lcars_json_string "$LAUNCH_DISCOVERY" howToStop)"
+WMSG="$(lcars_json_string "$LAUNCH_DISCOVERY" message)"
 
 if [ "$DSTATUS" = "failed" ] || [ -z "$CMD" ]; then
   # NB: an apostrophe inside a ${VAR:-default} default trips bash 3.2's parser,

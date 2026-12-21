@@ -98,7 +98,7 @@ VERSION_CHECK="${LCARS_VERSION_CHECK_BIN:-$SKILL_DIR/../lcars-version/check.sh}"
 [ -f "$VERSION_CHECK" ] && bash "$VERSION_CHECK" warn </dev/null || true
 
 # --- tiny JSON readers (no jq; same decoding as log.sh / run.sh) -----------
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 child_parent_matches() {
   python3 - "$1" "$PARENT_ID" <<'PY'
@@ -159,10 +159,10 @@ active_table() { # -> id<TAB>title<TAB>stage<TAB>issue
   local s id title stage issue
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
-    stage="$(json_str "$s" stage)"
+    stage="$(lcars_json_string "$s" stage)"
     [ "$stage" = "done" ] && continue
-    id="$(json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    title="$(json_str "$s" title)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    title="$(lcars_json_string "$s" title)"
     issue="$(json_raw "$s" githubIssue)"
     printf '%s\t%s\t%s\t%s\n' "$id" "$title" "$stage" "$issue"
   done
@@ -264,7 +264,7 @@ xo_lock_or_die "$PARENT_DIR"
 # `lcars file`). This is deliberately SEPARATE from $WORKER_BIN above, which is
 # the ORDERING worker the resolver consults — they are different concerns.
 # Empty ⇒ no engine pinned, the child host-detects exactly as before.
-PARENT_ENGINE="$(json_str "$PARENT_STATE" workerBin)"
+PARENT_ENGINE="$(lcars_json_string "$PARENT_STATE" workerBin)"
 
 # --- the linked child bug Missions, by current stage -----------------------
 # Reused by both the default drive flow (GATHER, below) and `complete`. Echoes
@@ -274,9 +274,9 @@ linked_children() { # -> id<TAB>stage
   local s bid type stage
   for s in "$MISSIONS_DIR"/*/state.json; do
     [ -f "$s" ] || continue
-    bid="$(json_str "$s" id)"; [ -n "$bid" ] || bid="$(basename "$(dirname "$s")")"
-    type="$(json_str "$s" type)"
-    stage="$(json_str "$s" stage)"
+    bid="$(lcars_json_string "$s" id)"; [ -n "$bid" ] || bid="$(basename "$(dirname "$s")")"
+    type="$(lcars_json_string "$s" type)"
+    stage="$(lcars_json_string "$s" stage)"
     [ "$type" = "bug" ] || continue
     child_parent_matches "$s" || continue
     [ "$stage" = "done" ] && continue
@@ -328,7 +328,7 @@ child_paths() { # child-id
     | sort -u
 }
 
-child_branch() { json_str "$MISSIONS_DIR/$1/state.json" branch; }
+child_branch() { lcars_json_string "$MISSIONS_DIR/$1/state.json" branch; }
 
 # Are two children INDEPENDENT (safe to co-schedule / run concurrently)?
 # Returns 0 = independent, 1 = dependent (must serialise). Conservative: empty
@@ -450,13 +450,13 @@ child_fix_on_branch() { # bug-id branch
 
 ridealong_ready() { # bug-id
   local bid="$1" s="$MISSIONS_DIR/$1/state.json" owner branch
-  [ "$(json_str "$s" stage)" = "verify" ] || {
-    echo "not verified: stage $(json_str "$s" stage)"; return 1;
+  [ "$(lcars_json_string "$s" stage)" = "verify" ] || {
+    echo "not verified: stage $(lcars_json_string "$s" stage)"; return 1;
   }
   . "$SKILL_DIR/../lcars-eeh/chunk-owners.sh" || return 1
   owner="$(lcars_chunk_claim "$LCARS_DIR" "$bid")"
   python3 "$SKILL_DIR/ridealong.py" proof "$MISSIONS_DIR/$bid" 2>&1 || return 1
-  branch="$(json_str "$PARENT_STATE" branch)"
+  branch="$(lcars_json_string "$PARENT_STATE" branch)"
   if child_recorded_a_commit "$bid"; then
     "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
       && child_fix_on_branch "$bid" "$branch" \
@@ -487,15 +487,15 @@ fold_one_child() { # bug-id
   local bid="$1" cstate stage cissue cbranch
   cstate="$MISSIONS_DIR/$bid/state.json"
   [ -f "$cstate" ] || return 1
-  stage="$(json_str "$cstate" stage)"
+  stage="$(lcars_json_string "$cstate" stage)"
   # Only fold children that reached their Verify gate. A child still mid-flight
   # (escalated / earlier stage) is left untouched — it is not "resolved" yet.
   [ "$stage" = "verify" ] || return 1
-  if [ -n "${PARENT_ID:-}" ] && [ "$(json_str "$cstate" verifyWith)" = "$PARENT_ID" ]; then
+  if [ -n "${PARENT_ID:-}" ] && [ "$(lcars_json_string "$cstate" verifyWith)" = "$PARENT_ID" ]; then
     ridealong_ready "$bid" >&2 || return 2
   fi
   # REFUSE to call it Done when its fix is not where the whole model says it is.
-  cbranch="$(json_str "$cstate" branch)"
+  cbranch="$(lcars_json_string "$cstate" branch)"
   if child_recorded_a_commit "$bid" && ! child_fix_on_branch "$bid" "$cbranch"; then
     return 2
   fi
@@ -640,6 +640,31 @@ clear_parent_gate() {
   esac
 }
 
+write_parent_gate() { # kind question [blocked-mission]
+  lcars_question_guard "$PARENT_ID" "$2" || exit 1
+  python3 - "$PARENT_DIR/pending.json" "$PARENT_STATE" "$1" "$2" "${3:-}" <<'PY'
+import json, os, sys
+path, state_path, kind, question, child = sys.argv[1:]
+try:
+    with open(state_path) as stream:
+        state = json.load(stream)
+    pending = {"stage": state["stage"], "kind": kind, "questions": [question]}
+    if child:
+        pending["blockedMission"] = child
+    temporary = path + ".tmp"
+    with open(temporary, "w") as stream:
+        json.dump(pending, stream, indent=2)
+        stream.write("\n")
+    os.replace(temporary, path)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f"Cannot write the Mission gate: {error}.")
+PY
+  [ "$?" -eq 0 ] || die "Mission $PARENT_ID: could not write the current gate."
+  lcars_state_set "$PARENT_STATE" awaitingHuman true
+  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$2"
+  lcars_state_refusal_die "lcars resolve-logs"
+}
+
 # reraise_incomplete_gate — the completeness guard's counterpart to
 # clear_parent_gate. respond.sh CLEARS the consolidated gate before delegating the
 # fold to us and never blocks on our exit code (PRD: "never blocks clearing the
@@ -651,21 +676,13 @@ reraise_incomplete_gate() { # $1 = "<id>\t<stage>" lines (the undriven set)
   local bid stage idlist=""
   while IFS=$'\t' read -r bid stage; do
     [ -n "$bid" ] || continue
+    stage="$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" stage)" \
+      || stage="state.json missing or unreadable"
     idlist="$idlist
   • $bid (stage $stage)"
   done <<<"$1"
-  local ask="Cannot accept $PARENT_ID ($PARENT_TITLE) yet — one or more logged bugs have NOT reached their Verify gate and would be silently dropped. Still unresolved:$idlist — run: $(resolve_retry_hint)"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify-blocked",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ask")"
-    echo '  ]'
-    echo '}'
-  } >"$PARENT_DIR/pending.json"
-  lcars_state_set "$PARENT_STATE" awaitingHuman true
-  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ask"
+  local ask="Re-evaluate the logged bugs before accepting $PARENT_ID ($PARENT_TITLE). Current Mission records:$idlist — run: $(resolve_retry_hint)"
+  write_parent_gate reverify-blocked "$ask"
   case "$PARENT_ISSUE" in
     ''|null) : ;;
     *) command -v "$GH_BIN" >/dev/null 2>&1 \
@@ -693,24 +710,17 @@ reraise_incomplete_gate() { # $1 = "<id>\t<stage>" lines (the undriven set)
 # where it stopped, what is waiting behind it, and the one command that moves it.
 # Folds nothing, ships nothing, and never claims a fix was accepted.
 reraise_stranded_gate() { # <stranded-id> <stranded-stage> <n-waiting>
-  local bid="$1" bstage="$2" nwait="${3:-0}" btitle ask waiting=""
-  btitle="$(json_str "$MISSIONS_DIR/$bid/state.json" title)"
+  local bid="$1" nwait="${3:-0}" ask waiting=""
   if [ "$nwait" -gt 0 ]; then
     local wnoun="logs"; [ "$nwait" -eq 1 ] && wnoun="log"
     waiting=" $nwait more $wnoun on this mission are queued behind it and have not started."
   fi
-  ask="One of the logged bugs on $PARENT_ID ($PARENT_TITLE) stopped before it could be fixed, so there is nothing to re-verify yet. It is $bid (${btitle:-no title}), and it is stuck at the $bstage step.$waiting Nothing has been folded and nothing has been shipped; retry the child — run: $(resolve_drive_hint "$bid")"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify-blocked",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ask")"
-    echo '  ]'
-    echo '}'
-  } >"$PARENT_DIR/pending.json"
-  lcars_state_set "$PARENT_STATE" awaitingHuman true
-  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ask"
+  ask="$(python3 "$SKILL_DIR/ridealong.py" blocker "$MISSIONS_DIR" "$PARENT_ID" "$bid")" \
+    || die "Mission $bid: cannot read its current state."
+  if [ -f "$MISSIONS_DIR/$bid/state.json" ]; then
+    ask="$ask$waiting Retry the child — run: $(resolve_drive_hint "$bid")"
+  fi
+  write_parent_gate reverify-blocked "$ask" "$bid"
   case "$PARENT_ISSUE" in
     ''|null) : ;;
     *) command -v "$GH_BIN" >/dev/null 2>&1 \
@@ -835,31 +845,22 @@ hand_back_to_number_one() { # [detached]
 # something is that case exactly: the batch cannot go forward and unblocking it
 # is his. Same kind, same two state writes, same single ping, same hand-back.
 #
-# THE SENTENCE CARRIES THE NUMBER HE COULD NOT SEE. It names the log, quotes
-# what that log is asking, and says how many siblings are queued behind it —
-# which is the fact that made one stuck bug look like a quiet night.
+# Re-read the log instead of copying its older pendingQuestion. The explicit
+# blockedMission field carries its identity to the watcher.
 reraise_paused_gate() { # <paused-id> <n-queued-behind>
-  local bid="$1" nwait="${2:-0}" btitle bq ask waiting=""
-  btitle="$(json_str "$MISSIONS_DIR/$bid/state.json" title)"
-  bq="$(json_str "$MISSIONS_DIR/$bid/state.json" pendingQuestion)"
+  local bid="$1" nwait="${2:-0}" ask waiting=""
   case "$nwait" in ''|*[!0-9]*) nwait=0 ;; esac
   if [ "$nwait" -eq 1 ]; then
     waiting=" 1 more log on this mission is queued behind it and has not started."
   elif [ "$nwait" -gt 1 ]; then
     waiting=" $nwait more logs on this mission are queued behind it and have not started."
   fi
-  ask="One of the logged bugs on $PARENT_ID ($PARENT_TITLE) is waiting on YOU, so the rest of the batch cannot go forward. It is $bid (${btitle:-no title}), and what it needs is: ${bq:-it recorded no question}.$waiting Nothing has been folded and nothing has been shipped; answer the child — run: $(resolve_answer_hint "$bid")"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify-blocked",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ask")"
-    echo '  ]'
-    echo '}'
-  } >"$PARENT_DIR/pending.json"
-  lcars_state_set "$PARENT_STATE" awaitingHuman true
-  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ask"
+  ask="$(python3 "$SKILL_DIR/ridealong.py" blocker "$MISSIONS_DIR" "$PARENT_ID" "$bid")" \
+    || die "Mission $bid: cannot read its current state."
+  if [ -f "$MISSIONS_DIR/$bid/state.json" ]; then
+    ask="$ask$waiting Inspect the child's current gate — run: $(resolve_answer_hint "$bid")"
+  fi
+  write_parent_gate reverify-blocked "$ask" "$bid"
   case "$PARENT_ISSUE" in
     ''|null) : ;;
     *) command -v "$GH_BIN" >/dev/null 2>&1 \
@@ -882,17 +883,7 @@ reraise_paused_gate() { # <paused-id> <n-queued-behind>
 reraise_push_failure_gate() {
   local branch="$1" out="$2"
   local ask="Cannot accept $PARENT_ID ($PARENT_TITLE) — pushing the parent branch \`$branch\` to origin FAILED, so the open PR does NOT reflect the accepted logged-bug fixes. Nothing was shipped and no logged bug was folded to Done. git push said: $out; fix the push (auth / network / non-fast-forward), then retry the push and fold — run: $(resolve_retry_hint complete)"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify-blocked",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ask")"
-    echo '  ]'
-    echo '}'
-  } >"$PARENT_DIR/pending.json"
-  lcars_state_set "$PARENT_STATE" awaitingHuman true
-  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ask"
+  write_parent_gate reverify-blocked "$ask"
   case "$PARENT_ISSUE" in
     ''|null) : ;;
     *) command -v "$GH_BIN" >/dev/null 2>&1 \
@@ -910,17 +901,7 @@ reraise_push_failure_gate() {
 # its open PR cannot be brought current and the batch was NOT folded. Folds nothing.
 reraise_no_branch_gate() {
   local ask="Cannot accept $PARENT_ID ($PARENT_TITLE) — an origin is configured (its open PR must be kept current) but the parent records NO branch, so its open PR cannot be brought current to reflect the accepted logged-bug fixes. Nothing was shipped and no logged bug was folded to Done. Record the parent's working branch in its state.json, then retry — run: $(resolve_retry_hint complete)"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify-blocked",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ask")"
-    echo '  ]'
-    echo '}'
-  } >"$PARENT_DIR/pending.json"
-  lcars_state_set "$PARENT_STATE" awaitingHuman true
-  lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ask"
+  write_parent_gate reverify-blocked "$ask"
   case "$PARENT_ISSUE" in
     ''|null) : ;;
     *) command -v "$GH_BIN" >/dev/null 2>&1 \
@@ -940,18 +921,18 @@ cmd_complete_single() { # bug-id
     || die "no such bug Mission \"$bid\" to complete."
   # Guard: the --bug must actually be a linked child of this parent.
   local cparent ctype
-  cparent="$(json_str "$MISSIONS_DIR/$bid/state.json" parentMission)"
-  ctype="$(json_str "$MISSIONS_DIR/$bid/state.json" type)"
+  cparent="$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" parentMission)"
+  ctype="$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" type)"
   [ "$ctype" = "bug" ] || die "$bid is not a bug Mission."
   child_parent_matches "$MISSIONS_DIR/$bid/state.json" \
     || die "$bid is not linked to parent $PARENT_ID (parentMission=$cparent)."
 
   fold_one_child "$bid"; fold_rc=$?
   if [ "$fold_rc" -eq 2 ]; then
-    die "$bid reached Verify but its fix is NOT on the parent branch '$(json_str "$MISSIONS_DIR/$bid/state.json" branch)' — REFUSING to mark it Done, because that would report a fix that does not exist. A logged bug's fix rides the parent's PR, so it must be present on that branch. Re-run the bug (\`lcars run $bid\`) to rebuild it, or restore the commit if the branch was reset."
+    die "$bid reached Verify but its fix is NOT on the parent branch '$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" branch)' — REFUSING to mark it Done, because that would report a fix that does not exist. A logged bug's fix rides the parent's PR, so it must be present on that branch. Re-run the bug (\`lcars run $bid\`) to rebuild it, or restore the commit if the branch was reset."
   fi
   if [ "$fold_rc" -ne 0 ]; then
-    echo "lcars resolve-logs: $bid is not at a Verify gate (stage is '$(json_str "$MISSIONS_DIR/$bid/state.json" stage)') — nothing to complete for it."
+    echo "lcars resolve-logs: $bid is not at a Verify gate (stage is '$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" stage)') — nothing to complete for it."
     exit 0
   fi
 
@@ -1034,7 +1015,7 @@ cmd_complete() {
   # When NO origin is configured (the local/test-repo escape hatch — the parent
   # branch IS the local branch with nowhere to ship) we skip the push entirely and
   # fall through to the fold, exactly as before.
-  local branch; branch="$(json_str "$PARENT_STATE" branch)"
+  local branch; branch="$(lcars_json_string "$PARENT_STATE" branch)"
   if command -v "$GIT_BIN" >/dev/null 2>&1 \
      && "$GIT_BIN" remote get-url origin >/dev/null 2>&1; then
     if [ -z "$branch" ]; then
@@ -1086,7 +1067,8 @@ cmd_complete() {
 
 raise_reverify_gate() {
   if [ "${RIDEALONG_GATE:-0}" = "1" ]; then
-    ASK="$(python3 "$SKILL_DIR/ridealong.py" gate "$MISSIONS_DIR" "$PARENT_ID" "$ASK")" \
+    lcars_question_guard "$PARENT_ID" "$ASK" || exit 1
+    ASK="$(python3 "$SKILL_DIR/ridealong.py" gate "$MISSIONS_DIR" "$PARENT_ID" "$ASK" "${all_ready:-0}")" \
       || die "could not write passenger coverage."
     if python3 - "$PARENT_STATE" "$ASK" <<'PY'
 import json, sys
@@ -1098,15 +1080,7 @@ PY
       return 0
     fi
   else
-    {
-    echo '{'
-    printf '  "stage": "%s",\n' "$(json_str "$PARENT_STATE" stage)"
-    echo '  "kind": "reverify",'
-    echo '  "questions": ['
-    printf '    "%s"\n' "$(json_escape "$ASK")"
-    echo '  ]'
-    echo '}'
-    } >"$PARENT_DIR/pending.json"
+    write_parent_gate reverify "$ASK"
   fi
   lcars_state_set "$PARENT_STATE" awaitingHuman true
   lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ASK"
@@ -1129,7 +1103,7 @@ if [ "$SUBCOMMAND" = "attach" ] || [ "$SUBCOMMAND" = "backfill" ] \
     case "$BUG_SEL" in */*|.|..) die "invalid bug id." ;; esac
     [ -f "$MISSIONS_DIR/$BUG_SEL/state.json" ] \
       && child_parent_matches "$MISSIONS_DIR/$BUG_SEL/state.json" \
-      && [ "$(json_str "$MISSIONS_DIR/$BUG_SEL/state.json" type)" = "bug" ] \
+      && [ "$(lcars_json_string "$MISSIONS_DIR/$BUG_SEL/state.json" type)" = "bug" ] \
       || die "$BUG_SEL is not a logged bug of $PARENT_ID."
   fi
   . "$SKILL_DIR/parent-open.sh" || exit 1
@@ -1142,9 +1116,9 @@ if [ "$SUBCOMMAND" = "attach" ] || [ "$SUBCOMMAND" = "backfill" ] \
   fi
   for s in "$MISSIONS_DIR"/*/state.json; do
     [ -f "$s" ] || continue
-    bid="$(json_str "$s" id)"
+    bid="$(lcars_json_string "$s" id)"
     child_parent_matches "$s" || continue
-    [ "$(json_str "$s" type)" = "bug" ] || continue
+    [ "$(lcars_json_string "$s" type)" = "bug" ] || continue
     [ -z "$BUG_SEL" ] || [ "$BUG_SEL" = "$bid" ] || continue
     case "$SUBCOMMAND" in refresh|check) continue ;; esac
     python3 "$SKILL_DIR/ridealong.py" "$MISSIONS_DIR" "$PARENT_ID" "$bid" "$reason" \
@@ -1170,7 +1144,7 @@ Passengers: ${passenger_ids//$'\n'/, }"
         || die "could not read disposition for $bid."
       IFS="$(printf '\t')" read -r local_state status <<<"$resolution"
       case "$status" in "Retired - settled, not driven - "*) ;; *) all_ready=0 ;; esac
-    elif [ "$(json_str "$local_state" stage)" = "done" ]; then
+    elif [ "$(lcars_json_string "$local_state" stage)" = "done" ]; then
       status="Done - previously completed"
     else
       status="$(ridealong_ready "$bid")" || all_ready=0
@@ -1189,7 +1163,7 @@ Passengers: ${passenger_ids//$'\n'/, }"
     [ "$all_ready" -eq 1 ]
     exit $?
   fi
-  if [ "$(json_str "$PARENT_STATE" stage)" != "verify" ] \
+  if [ "$(lcars_json_string "$PARENT_STATE" stage)" != "verify" ] \
      && [ "$(json_raw "$PARENT_STATE" awaitingHuman)" != "true" ]; then
     lcars_state_set_string "$PARENT_STATE" passengerCoverage "$ASK"
     lcars_state_refusal_die "lcars resolve-logs"
@@ -1220,9 +1194,9 @@ paused_existing=""  # an open bug already parked at awaiting-human (prior run)
 
 for s in "$MISSIONS_DIR"/*/state.json; do
   [ -f "$s" ] || continue
-  bid="$(json_str "$s" id)"; [ -n "$bid" ] || bid="$(basename "$(dirname "$s")")"
-  type="$(json_str "$s" type)"
-  stage="$(json_str "$s" stage)"
+  bid="$(lcars_json_string "$s" id)"; [ -n "$bid" ] || bid="$(basename "$(dirname "$s")")"
+  type="$(lcars_json_string "$s" type)"
+  stage="$(lcars_json_string "$s" stage)"
   awaiting="$(json_raw "$s" awaitingHuman)"
   [ "$type" = "bug" ] || continue
   child_parent_matches "$s" || continue
@@ -1256,7 +1230,7 @@ Output one bug id per line, in the order to resolve them, optionally followed by
   <mission-id>: <one-line rationale>
 The candidate bug Missions (filed order) are:"
   for id in "${work[@]}"; do
-    t="$(json_str "$MISSIONS_DIR/$id/state.json" title)"
+    t="$(lcars_json_string "$MISSIONS_DIR/$id/state.json" title)"
     prompt="$prompt
   $id  $t"
   done
@@ -1296,7 +1270,7 @@ if [ "${#work[@]}" -gt 0 ]; then
     n=1
     for r in "${RATIONALE[@]}"; do
       rid="${r%%|*}"; rwhy="${r#*|}"
-      rt="$(json_str "$MISSIONS_DIR/$rid/state.json" title)"
+      rt="$(lcars_json_string "$MISSIONS_DIR/$rid/state.json" title)"
       printf '%d. %s — %s\n   %s\n' "$n" "$rid" "$rt" "$rwhy"
       n=$((n + 1))
     done
@@ -1370,7 +1344,7 @@ run_child_driver() { # id
 
 child_outcome() { # id -> 0 reached verify | 1 paused (awaiting-human) | 2 error
   local sfile="$MISSIONS_DIR/$1/state.json" stage awaiting
-  stage="$(json_str "$sfile" stage)"
+  stage="$(lcars_json_string "$sfile" stage)"
   awaiting="$(json_raw "$sfile" awaitingHuman)"
   [ "$awaiting" = "true" ] && return 1
   [ "$stage" = "verify" ] && return 0
@@ -1379,12 +1353,8 @@ child_outcome() { # id -> 0 reached verify | 1 paused (awaiting-human) | 2 error
 }
 
 pause_at() { # id
-  local id="$1" first
-  first="$(json_str "$MISSIONS_DIR/$id/state.json" pendingQuestion)"
-  echo "lcars resolve-logs: paused at $id — it needs your answer before the batch can continue."
-  [ -n "$first" ] && echo "  • $first"
-  echo "  Already-resolved bugs are untouched."
-  echo "  Answer this child's gate, then retry the batch — run: $(resolve_answer_hint "$id")"
+  python3 "$SKILL_DIR/ridealong.py" blocker "$MISSIONS_DIR" "$PARENT_ID" "$1" \
+    || die "Mission $1: cannot read its current state."
 }
 
 # A bug already parked at awaiting-human blocks the batch up front.
@@ -1556,11 +1526,11 @@ if [ -n "$WAVE_ERRORED" ]; then
       [ "$nqueued" -lt 0 ] && nqueued=0
     fi
     reraise_stranded_gate "$WAVE_ERRORED" \
-      "$(json_str "$MISSIONS_DIR/$WAVE_ERRORED/state.json" stage)" "$nqueued"
+      "$(lcars_json_string "$MISSIONS_DIR/$WAVE_ERRORED/state.json" stage)" "$nqueued"
     lcars_state_refusal_die "lcars resolve-logs"
     exit 1
   fi
-  STUCK_NOTE="One logged bug did NOT reach its Verify gate and still needs attention: $WAVE_ERRORED (stage '$(json_str "$MISSIONS_DIR/$WAVE_ERRORED/state.json" stage)'). Retry it — run: $(resolve_drive_hint "$WAVE_ERRORED")"
+  STUCK_NOTE="One logged bug did NOT reach its Verify gate and still needs attention: $WAVE_ERRORED (stage '$(lcars_json_string "$MISSIONS_DIR/$WAVE_ERRORED/state.json" stage)'). Retry it — run: $(resolve_drive_hint "$WAVE_ERRORED")"
 fi
 
 # --- THE SINGLE RE-VERIFY ASK ----------------------------------------------
@@ -1574,7 +1544,7 @@ n="${#resolved[@]}"
 
 list_txt=""
 for id in "${resolved[@]}"; do
-  t="$(json_str "$MISSIONS_DIR/$id/state.json" title)"
+  t="$(lcars_json_string "$MISSIONS_DIR/$id/state.json" title)"
   list_txt="$list_txt
   • $id — $t"
 done

@@ -258,16 +258,12 @@ reopen_hint() { # ticketId → a literal, copy-pasteable command
 }
 
 # --- tiny JSON readers (no jq; same style as file.sh / status.sh) ----------
-json_str() { # file key  → first matching "key": "value"
-  sed -En "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" "$1" \
-    | head -1 \
-    | sed 's/\\"/"/g; s/\\\\/\\/g'
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { # file key  → first matching bare token (number/null/bool)
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
 # --- a tiny NESTED/SCOPED reader (still jq-free, same sed/awk spirit) --------
-# json_str/json_raw above are FLAT — they grab the FIRST matching key ANYWHERE in
+# lcars_json_string/json_raw above are FLAT — they grab the FIRST matching key ANYWHERE in
 # the file, so they cannot read `models.research` or `modelAliases.claude.opus`
 # without risking a same-named key elsewhere. json_scoped_str narrows the search
 # to a dotted PATH of object keys: each leading segment scopes into that object's
@@ -293,7 +289,7 @@ json_scoped_str() { # file dotted.path  → string value (or empty)
       [ -n "$blob" ] || return 0
     done
   fi
-  # Now read "key": "value" from the (possibly narrowed) blob, same decode as json_str.
+  # Now read "key": "value" from the (possibly narrowed) blob, same decode as lcars_json_string.
   printf '%s' "$blob" \
     | sed -En "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" \
     | head -1 \
@@ -2672,7 +2668,7 @@ research_claim_check() { # research-dir  [ref]
   # ambient checkout. A detached front-half worktree shares the object store, so
   # `git grep <branch>` resolves the same tree from inside one.
   if [ -z "$ref" ]; then
-    ref="$(json_str "$STATE" branch 2>/dev/null)"
+    ref="$(lcars_json_string "$STATE" branch 2>/dev/null)"
     "$GIT_BIN" -C "$REPO_ROOT" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || ref=""
     [ -n "$ref" ] || ref="HEAD"
   fi
@@ -3003,7 +2999,7 @@ S175_PY
 # code lives" block). Returns EMPTY when no branch is recorded, so a mission
 # without one produces a byte-identical prompt to before.
 mission_branch_block() {
-  local b; b="$(json_str "$STATE" branch)"
+  local b; b="$(lcars_json_string "$STATE" branch)"
   [ -n "$b" ] || return 0
   printf '
 
@@ -3156,7 +3152,7 @@ worker_input_dirs() { # → one absolute path per line; empty when there is no m
   local store parent
   store="$(dirname "${LCARS_CFG:-}")"
   parent=""
-  [ -n "${STATE:-}" ] && [ -f "${STATE:-}" ] && parent="$(json_str "$STATE" parentMission)"
+  [ -n "${STATE:-}" ] && [ -f "${STATE:-}" ] && parent="$(lcars_json_string "$STATE" parentMission)"
   case "$parent" in
     ''|null) : ;;
     *) [ -d "$store/missions/$parent" ] && printf '%s\n' "$store/missions/$parent" ;;
@@ -3355,7 +3351,7 @@ implement_nav_block() { # ticket-id
 # so we never relabel or overwrite a mission mid-flight. Research runs on
 # `align` or its in-flight `research` resume pointer; Validate runs on `validate`.
 require_stage() { # wanted-stage
-  local stage; stage="$(json_str "$STATE" stage)"
+  local stage; stage="$(lcars_json_string "$STATE" stage)"
   # Research's in-flight resume pointer feeds the same gate/save as Align.
   [ "$1" = align ] && [ "$stage" = research ] && return 0
   [ "$stage" = "$1" ] || die "mission is at stage '${stage:-unknown}', not '$1' — this Stage only runs on a mission parked at '$1'."
@@ -3447,8 +3443,8 @@ cmd_gate() {
   # it can NEVER escalate to awaiting-human from Research — treat any count as a
   # plain dispatch (no awaitingHuman flag is ever set for a bug here).
   local g_origin g_type
-  g_origin="$(json_str "$STATE" origin)"
-  g_type="$(json_str "$STATE" type)"
+  g_origin="$(lcars_json_string "$STATE" origin)"
+  g_type="$(lcars_json_string "$STATE" type)"
   if { [ "$g_origin" = "log" ] || [ "$g_type" = "bug" ]; } && [ "$n" -gt "$MAX_QUESTIONS" ]; then
     echo "GATE: dispatch $n"
     echo "  Logged bug — grounding mode never escalates; dispatching $n agent(s)."
@@ -3602,7 +3598,12 @@ cmd_save() {
 # One JSON string per non-blank line of the questions file, escaped. This is
 # the queue `lcars respond` (a later build) reads to record the answers.
 write_pending() { # questions-file  stage
-  local pj="$MISSION_DIR/pending.json"
+  local pj="$MISSION_DIR/pending.json" questions
+  [ -f "$MISSION_DIR/state.json" ] || die "Mission ${MISSION_ID:-${MISSION_DIR##*/}}: state.json is missing."
+  questions="$(cat "$1")" || die "Mission ${MISSION_ID:-${MISSION_DIR##*/}}: cannot read its questions."
+  lcars_question_guard "${MISSION_ID:-${MISSION_DIR##*/}}" "$questions" \
+    "${LCARS_PENDING_HUMAN_SUMMARY:-}" "${LCARS_PENDING_TECHNICAL_DETAIL:-}" \
+    || exit 1
   {
     echo '{'
     printf '  "stage": "%s",\n' "$2"
@@ -3624,7 +3625,7 @@ write_pending() { # questions-file  stage
       printf '  "technicalDetail": "%s",\n' "$(json_escape "$LCARS_PENDING_TECHNICAL_DETAIL")"
     echo '  "questions": ['
     awk 'NF{ gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); q[++n]=$0 }
-         END{ for(i=1;i<=n;i++) printf "    \"%s\"%s\n", q[i], (i<n?",":"") }' "$1"
+         END{ for(i=1;i<=n;i++) printf "    \"%s\"%s\n", q[i], (i<n?",":"") }' <<<"$questions"
     echo '  ]'
     echo '}'
   } >"$pj"
@@ -3701,7 +3702,7 @@ cmd_validate_advance() {
   # with this line intact.
   #
   # Removing it, on the other hand, has a specific cost: cmd_reconcile falls back
-  # to `json_str answers.json answer` when there is no dedicated
+  # to `lcars_json_string answers.json answer` when there is no dedicated
   # reconcile-answer.txt (BUG-043 put the dedicated store there precisely because
   # a generic answer could be mistaken for a reconcile decision). Keeping a
   # Validate-era answer on disk for the rest of the Mission hands that fallback a
@@ -6890,7 +6891,7 @@ cmd_schedule() {
   local plan="$MISSION_DIR/approved-plan.json"
   [ -f "$plan" ] || die "no approved-plan.json — Plan Review has not approved a plan yet."
 
-  local type; type="$(json_str "$STATE" type)"; type="${type:-feature}"
+  local type; type="$(lcars_json_string "$STATE" type)"; type="${type:-feature}"
 
   local table; table="$(mktemp)"
   parse_plan_table "$plan" >"$table"
@@ -6919,7 +6920,7 @@ cmd_schedule() {
   local input_paths="" input_path input_ignore input_rule
   if grep -q '"inputPaths"[[:space:]]*:' "$plan"; then
     if ! input_paths="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
-      "$REPO_ROOT" "$plan" "$MISSION_DIR" "$(json_str "$STATE" branch)" paths)"; then
+      "$REPO_ROOT" "$plan" "$MISSION_DIR" "$(lcars_json_string "$STATE" branch)" paths)"; then
       rm -f "$table" "$wavemap" "$scan"
       exit 1
     fi
@@ -6949,7 +6950,7 @@ cmd_schedule() {
     done <<< "$input_paths"
     local input_rc=0
     "${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/declared-inputs.py" \
-      "$REPO_ROOT" "$plan" "$MISSION_DIR" "$(json_str "$STATE" branch)" || input_rc=$?
+      "$REPO_ROOT" "$plan" "$MISSION_DIR" "$(lcars_json_string "$STATE" branch)" || input_rc=$?
     if [ "$input_rc" -ne 0 ]; then
       release_replay_lock
       rm -f "$table" "$wavemap" "$scan"
@@ -7803,7 +7804,7 @@ EOF
 # first, then the local branch. Echoes the ref (empty ⇒ unresolvable, e.g. a
 # brand-new local repo whose base is the initial unborn HEAD).
 mission_base_ref() { # → echoes refs/remotes/origin/<base> | refs/heads/<base> | ""
-  local base; base="$(json_str "$STATE" base)"; base="${base:-main}"
+  local base; base="$(lcars_json_string "$STATE" base)"; base="${base:-main}"
   if "$GIT_BIN" show-ref --verify --quiet "refs/remotes/origin/$base"; then
     printf 'refs/remotes/origin/%s' "$base"
   elif "$GIT_BIN" show-ref --verify --quiet "refs/heads/$base"; then
@@ -7844,11 +7845,9 @@ ensure_mission_branch() { # branch
 # observed ticket — and an EMPTY body. `git log --oneline` and every GitHub
 # commit list were a wall of prose, one unreadable row per ticket.
 #
-# MECHANISM. cmd_implement hands this function `json_str "$RESULT" summary`, and
-# json_str decodes only \" and \\ — NEVER \n — so the report arrives as ONE
-# physical line with literal backslash-n in it. `git commit -m "<that>"` then
-# puts the lot in the subject, because git only splits a message at a BLANK
-# LINE and there was none.
+# The former string reader left newline escapes in the summary, so the report
+# arrived as one physical line. The shared reader now decodes JSON fully;
+# commit_report_body also accepts legacy reports with literal newline escapes.
 #
 # These two turn that report back into a message. commit_report_body decodes the
 # escapes to real newlines; commit_report_subject takes the first LINE of that,
@@ -7911,7 +7910,7 @@ commit_report_rest() { # subject  report → body (may be empty)
 # leaves a note rather than blocking the (already-saved) result.
 commit_ticket() { # ticket  summary
   COMMIT_NOTE=""
-  local branch; branch="$(json_str "$STATE" branch)"
+  local branch; branch="$(lcars_json_string "$STATE" branch)"
   [ -n "$branch" ] || { COMMIT_NOTE="  ⚠ no mission branch on file — skipped commit (re-file so the mission gets a branch)."; return 0; }
 
   # WORKTREE MODE (Session 37 — intra-wave parallelism): when the ticket built in
@@ -8167,7 +8166,7 @@ ticket_green() { # ticketId
 
 ticket_commit_reachable() { # ticketId; result-file green alone is not delivery
   local sha="" branch base basef diff_rc=0
-  branch="$(json_str "$STATE" branch)"
+  branch="$(lcars_json_string "$STATE" branch)"
   if [ -f "$(ticket_dir "$1")/.commit-sha" ]; then
     sha="$(cat "$(ticket_dir "$1")/.commit-sha")" || {
       printf 'ticket %s: could not read .commit-sha.\n' "$1" >&2
@@ -8254,7 +8253,7 @@ parked_ticket_exits() { # ticket ids
 
 cap_parked_tickets() {
   [ -f "$MISSION_DIR/pending.json" ] || return 0
-  [ "$(json_str "$MISSION_DIR/pending.json" escalationType)" = cap ] || return 0
+  [ "$(lcars_json_string "$MISSION_DIR/pending.json" escalationType)" = cap ] || return 0
   local w id
   while IFS=$'\t' read -r w id; do
     [ -n "$id" ] || continue
@@ -8274,8 +8273,8 @@ rejected_recovery_recipe() { # ticketId; legacy parks may have no preserved work
   local record recipe patch
   record="$(ticket_dir "$1")/rejected-work.json"
   [ -e "$record" ] || return 0
-  recipe="$(json_str "$record" recipe)"
-  patch="$(json_str "$record" patch)"
+  recipe="$(lcars_json_string "$record" recipe)"
+  patch="$(lcars_json_string "$record" patch)"
   if [ -z "$recipe" ] || [ -z "$patch" ] || [ ! -f "$patch" ]; then
     printf 'ticket %s: preserved rejected work is unreadable or missing (%s).\n' "$1" "$record" >&2
     return 1
@@ -8295,7 +8294,7 @@ rejected_recovery_recipe() { # ticketId; legacy parks may have no preserved work
 resolve_test_cmd() {
   if [ -n "$TEST_CMD_ENV" ]; then printf '%s' "$TEST_CMD_ENV"; return 0; fi
   [ -f "$LCARS_CFG" ] || return 0
-  local c; c="$(json_str "$LCARS_CFG" testCommand)"
+  local c; c="$(lcars_json_string "$LCARS_CFG" testCommand)"
   case "$c" in ''|null) return 0 ;; esac
   printf '%s' "$c"
 }
@@ -8333,7 +8332,7 @@ test_cmd_is_blank() { # → 0 when this repo has no runnable test command at all
 resolve_stack() {
   if [ -n "${LCARS_STACK:-}" ]; then printf '%s' "$LCARS_STACK"; return 0; fi
   [ -f "$LCARS_CFG" ] || { printf 'unknown'; return 0; }
-  local s; s="$(json_str "$LCARS_CFG" stack)"
+  local s; s="$(lcars_json_string "$LCARS_CFG" stack)"
   case "$s" in ''|null) printf 'unknown' ;; *) printf '%s' "$s" ;; esac
 }
 
@@ -9638,7 +9637,7 @@ impl_failure_category_phrase() { # category → phrase
       # S131: name the PACKAGE from the mission's applied-setup marker when readable.
       local _tim_pkg=""
       [ -n "${MISSION_DIR:-}" ] && [ -f "$MISSION_DIR/test-setup-applied.json" ] \
-        && _tim_pkg="$(json_str "$MISSION_DIR/test-setup-applied.json" package)"
+        && _tim_pkg="$(lcars_json_string "$MISSION_DIR/test-setup-applied.json" package)"
       printf "test-infra mismatch (a declared test setup was applied%s but its runner config never collected the harness-placed test — the config's include and the in-tree test placement must agree; NOT a scoping problem)" "${_tim_pkg:+ in '$_tim_pkg'}" ;;
     empty-worker-output)        printf 'empty worker output (the worker produced no file and no output — likely a transient CLI failure, not a code problem)' ;;
     suite-hang)                 printf 'suite hang (the suite never settled under the hard timeout — likely an awaited / thenable mock or an infinite async init)' ;;
@@ -9722,7 +9721,7 @@ runner_preflight_env_failure() { # run-dir → 0 iff the runner cannot launch th
 worktree_setup_configured() { # → 0 if a worktreeSetupCommand is set, else 1
   [ -n "${LCARS_WORKTREE_SETUP_CMD:-}" ] && return 0
   [ -n "${LCARS_CFG:-}" ] && [ -f "$LCARS_CFG" ] || return 1
-  local c; c="$(json_str "$LCARS_CFG" worktreeSetupCommand)"
+  local c; c="$(lcars_json_string "$LCARS_CFG" worktreeSetupCommand)"
   case "$c" in ''|null) return 1 ;; *) return 0 ;; esac
 }
 
@@ -9988,7 +9987,7 @@ readiness_verdict() {
 # and the scaffold ticket's waiver is recorded and surfaced there.
 mission_type() { # → the mission's declared type ("" when the key is absent)
   [ -n "${STATE:-}" ] && [ -f "${STATE:-}" ] || return 0
-  json_str "$STATE" missionType
+  lcars_json_string "$STATE" missionType
 }
 mission_is_initialization() { [ "$(mission_type)" = "initialization" ]; }
 
@@ -10455,7 +10454,7 @@ greenfield_record_cmd() { # cmd
 impl_greenfield_adopt() { # → 0 adopted (caller must NOT park), 1 nothing to adopt
   local rec; rec="$(greenfield_cmd_record)"
   [ -n "${MISSION_DIR:-}" ] && [ -f "$rec" ] || return 1
-  local cmd; cmd="$(json_str "$rec" testCommand)"
+  local cmd; cmd="$(lcars_json_string "$rec" testCommand)"
   [ -n "$cmd" ] || return 1
   local first rest
   read -r first rest <<GF_ADOPT_EOF
@@ -10783,7 +10782,7 @@ setup_stack_arm() { # setup-dir → one detect_stack id, or "unknown"
   cfg="${REPO_ROOT:-$PWD}/.git/lcars/config.json"
   for s in "$(_setup_stack_in "${REPO_ROOT:-$PWD}")" \
            "$(_setup_stack_in "${1:-}")" \
-           "$([ -f "$cfg" ] && json_str "$cfg" stack)"; do
+           "$([ -f "$cfg" ] && lcars_json_string "$cfg" stack)"; do
     case "$s" in
       rust|go|python|js|dotnet|jvm|ruby) printf '%s' "$s"; return 0 ;;
     esac
@@ -10854,9 +10853,9 @@ apply_declared_setup() { # manifest-file  setup-dir  pkg-rel → 0 applied, 1 re
   local mf="$1" sdir="$2" pkg="$3"
   SETUP_NOTE=""
   local mpkg gap icmd
-  mpkg="$(json_str "$mf" package)"
-  gap="$(json_str "$mf" gap)"
-  icmd="$(json_str "$mf" installCommand)"
+  mpkg="$(lcars_json_string "$mf" package)"
+  gap="$(lcars_json_string "$mf" gap)"
+  icmd="$(lcars_json_string "$mf" installCommand)"
   if [ -n "${LCARS_SETUP_GREENFIELD:-}" ]; then
     # S185 SCAFFOLD ARM (salvage 04fee49, taken as-is) — the gap is the
     # REPOSITORY ITSELF, not a package inside it, so the ONLY admissible
@@ -11056,8 +11055,8 @@ setup_reapply_in_worktree() { # worktree-path
   local wt="$1" rec="${MISSION_DIR:-}/test-setup-applied.json"
   [ -n "${MISSION_DIR:-}" ] && [ -f "$rec" ] || return 0
   local pkg icmd
-  pkg="$(json_str "$rec" package)"
-  icmd="$(json_str "$rec" installCommand)"
+  pkg="$(lcars_json_string "$rec" package)"
+  icmd="$(lcars_json_string "$rec" installCommand)"
   [ -n "$icmd" ] || return 0
   # S186 fix round 1 — THE SAME TABLE, resolved for the tree being provisioned.
   # This site carried its own copy of the pre-S186 hardcoded JS pattern, so every
@@ -11100,9 +11099,9 @@ record_test_landscape() {
   local rec="$MISSION_DIR/test-setup-applied.json"
   [ -f "$rec" ] || return 0
   local pkg gap icmd dir key
-  pkg="$(json_str "$rec" package)"
-  gap="$(json_str "$rec" gap)"
-  icmd="$(json_str "$rec" installCommand)"
+  pkg="$(lcars_json_string "$rec" package)"
+  gap="$(lcars_json_string "$rec" gap)"
+  icmd="$(lcars_json_string "$rec" installCommand)"
   dir="$(dirname "$LCARS_CFG")/test-landscape"
   mkdir -p "$dir" 2>/dev/null || return 0
   key="$(printf '%s' "${pkg:-root}" | tr '/' '_')"
@@ -11246,7 +11245,7 @@ proof_tests_drift() { # ticketId  tree → drifted relpaths (newline)
 mission_branch_tip() { # → sha (empty = unknown)
   local b
   [ -n "${STATE:-}" ] && [ -f "${STATE:-}" ] || return 0
-  b="$(json_str "$STATE" branch)"
+  b="$(lcars_json_string "$STATE" branch)"
   [ -n "$b" ] || return 0
   ( cd "${REPO_ROOT:-$PWD}" && "$GIT_BIN" rev-parse --verify --quiet "refs/heads/$b" ) 2>/dev/null
 }
@@ -11305,10 +11304,10 @@ mission_folded_children() { # → child mission ids (newline)
     [ -f "$cs" ] || continue
     cid="$(basename "$(dirname "$cs")")"
     [ "$cid" = "${MISSION_ID:-}" ] && continue
-    rec="$(json_str "$cs" foldedInto)"
+    rec="$(lcars_json_string "$cs" foldedInto)"
     if [ -n "$rec" ]; then
       [ "$rec" = "${MISSION_ID:-}" ] || continue
-      fc="$(json_str "$cs" foldCommit)"
+      fc="$(lcars_json_string "$cs" foldCommit)"
       # With both a tip and a recorded sha, ancestry decides. With either missing
       # there is no ancestry to check and the RECORD is the only fact in hand —
       # honour it rather than silently dropping a fold that really happened.
@@ -11319,15 +11318,15 @@ mission_folded_children() { # → child mission ids (newline)
       continue
     fi
     # --- the ONE fallback, for children filed before the record existed -------
-    [ "$(json_str "$cs" parentMission)" = "${MISSION_ID:-}" ] || continue
-    [ "$(json_str "$cs" stage)" = "done" ] || continue
+    [ "$(lcars_json_string "$cs" parentMission)" = "${MISSION_ID:-}" ] || continue
+    [ "$(lcars_json_string "$cs" stage)" = "done" ] || continue
     child_commits_reachable "$cid" "$tip" || continue
     # Dedup DURABLY off events.jsonl, not a shell global: mission_declared_edit_paths
     # is called once per drifted ticket and runs this inside a command substitution,
     # so a process-local flag would not survive to the second call.
     grep -q "\"fold_record_absent_inferred\".*\"child\":\"$cid\"" \
          "$MISSION_DIR/events.jsonl" 2>/dev/null \
-      || emit_event fold_record_absent_inferred "$(json_str "$STATE" stage)" \
+      || emit_event fold_record_absent_inferred "$(lcars_json_string "$STATE" stage)" \
            "logged bug $cid carries no fold record (foldedInto), but a commit of its own is an ancestor of this Mission's branch tip — treating it as FOLDED so its declared test edits count. This is an INFERENCE, not a record: it exists only so Missions filed before the fold record shipped (S231) still merge." \
            "child=$cid" || :
     printf '%s\n' "$cid"
@@ -12558,7 +12557,7 @@ resolve_gate_timeout() { # [tree] → seconds (also sets GATE_TIMEOUT_SECS/SRC/N
       # and vanished into the default without a word. Read it as a STRING
       # when the bare read finds nothing, so the value can be NAMED at all.
       if [ -z "$raw" ]; then
-        raw="$(gate_timeout_config_read "$cfg" json_str 2>/dev/null)"
+        raw="$(gate_timeout_config_read "$cfg" lcars_json_string 2>/dev/null)"
         [ -n "$raw" ] && quoted=1
       fi
     fi
@@ -12914,7 +12913,7 @@ proof_control_budget() { # tree leg-secs → seconds on stdout
   if [ -n "$cfg" ]; then
     raw="$(gate_timeout_config_read "$cfg" json_raw 2>/dev/null)"
     case "$raw" in null) raw="" ;; esac
-    [ -n "$raw" ] || raw="$(gate_timeout_config_read "$cfg" json_str 2>/dev/null)"
+    [ -n "$raw" ] || raw="$(gate_timeout_config_read "$cfg" lcars_json_string 2>/dev/null)"
     raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
     # 10# forces decimal for the same reason resolve_gate_timeout does: a
     # leading zero read as octal is how the 010s gate died at 7997ms.
@@ -12979,7 +12978,7 @@ proof_suite_size() { # [tree] → the repo's RECORDED full-suite size, or ""
   [ -n "$cfg" ] || return 0
   raw="$(proof_suite_size_read "$cfg" json_raw 2>/dev/null)"
   case "$raw" in null) raw="" ;; esac
-  [ -n "$raw" ] || raw="$(proof_suite_size_read "$cfg" json_str 2>/dev/null)"
+  [ -n "$raw" ] || raw="$(proof_suite_size_read "$cfg" lcars_json_string 2>/dev/null)"
   raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
   # 10# forces decimal for the same reason resolve_gate_timeout does: a leading
   # zero read as octal is how the 010s gate died at 7997ms.
@@ -15224,14 +15223,14 @@ flip_flop_gate() { # ticket parent-sha worktree
   # Declared not-applicable → SKIP with the reason as the recorded fact
   # (declared-edits + the full suite still apply — behavior owned by S133).
   local ffdecl=""
-  [ -f "$resf" ] && ffdecl="$(json_str "$resf" flipFlop)"
+  [ -f "$resf" ] && ffdecl="$(lcars_json_string "$resf" flipFlop)"
   if [ -n "$FF_DATA_REPAIR" ] && [ "$ffdecl" != expected ]; then
     _ff_finish "$t" "$parent" "$ffj" fail \
       "approved dataRepair requires flipFlop expected; it is not a worker-awarded waiver" ""
     return $?
   fi
   if [ "$ffdecl" = "not-applicable" ]; then
-    local why; why="$(json_str "$resf" flipFlopReason)"
+    local why; why="$(lcars_json_string "$resf" flipFlopReason)"
     _ff_finish "$t" "$parent" "$ffj" skipped \
       "declared not-applicable: ${why:-no reason recorded}" ""
     return $?
@@ -16116,11 +16115,11 @@ proof_validate_result() { # result-file [ticket] → 0 valid, 1 reject (reason o
     return 1
   fi
   local rid passed attempts ffv ffr
-  rid="$(json_str "$f" ticketId)"
+  rid="$(lcars_json_string "$f" ticketId)"
   passed="$(json_raw "$f" passed)"
   attempts="$(json_raw "$f" attempts)"
-  ffv="$(json_str "$f" flipFlop)"
-  ffr="$(json_str "$f" flipFlopReason)"
+  ffv="$(lcars_json_string "$f" flipFlop)"
+  ffr="$(lcars_json_string "$f" flipFlopReason)"
   if [ -n "$t" ] && [ "$rid" != "$t" ]; then
     printf 'proof-gate: result.json REJECTED — ticketId "%s" does not match the ticket "%s".\n' "$rid" "$t" >&2
     return 1
@@ -16257,7 +16256,7 @@ if not isinstance(te, list) or any(bad(e) for e in te):
 proof_quality_floor() { # ticket parent-sha worktree → 0 ok/waived, 1 fail
   local t="$1" parent="$2" wt="$3"
   local resf; resf="$(ticket_dir "$t")/result.json"
-  local ffv=""; [ -f "$resf" ] && ffv="$(json_str "$resf" flipFlop)"
+  local ffv=""; [ -f "$resf" ] && ffv="$(lcars_json_string "$resf" flipFlop)"
   if [ "$ffv" = "not-applicable" ]; then
     return 0
   fi
@@ -16460,7 +16459,7 @@ post_commit_gate() { # ticket
     ref="$(cat "$(ticket_dir "$t")/.commit-sha" 2>/dev/null || true)"
     [ -n "$ref" ] || ref="$("$GIT_BIN" -C "$LCARS_TICKET_WORKTREE" rev-parse HEAD 2>/dev/null || true)"
   else
-    local branch; branch="$(json_str "$STATE" branch)"
+    local branch; branch="$(lcars_json_string "$STATE" branch)"
     # A BRANCH-LESS mission has NO committed state at all: commit_ticket refuses
     # outright without a branch ("no mission branch on file — skipped commit"),
     # so nothing was committed and there is nothing here to re-verify. The gate
@@ -16831,7 +16830,7 @@ cmd_impl_save_result() {
     rm -f "$(ticket_dir "$TICKET")/result.json"   # never let a failed result read as green
     local q; q="$(mktemp)"
     printf 'Ticket %s could not be made green (the worker iterated %s time(s)): %s\n' \
-      "$TICKET" "$attempts" "$(json_str "$RESULT" summary)" >"$q"
+      "$TICKET" "$attempts" "$(lcars_json_string "$RESULT" summary)" >"$q"
     write_pending "$q" "implement"
     lcars_state_set "$STATE" awaitingHuman true
     lcars_state_set_string "$STATE" pendingQuestion "Ticket $TICKET failed — needs a human."
@@ -16852,7 +16851,7 @@ cmd_impl_save_result() {
 
   # Ticket is green — commit its produced files to the mission branch so the
   # eventual PR has content (the working tree is otherwise left uncommitted).
-  if ! commit_ticket "$TICKET" "$(json_str "$RESULT" summary)"; then
+  if ! commit_ticket "$TICKET" "$(lcars_json_string "$RESULT" summary)"; then
     rm -f "$(ticket_dir "$TICKET")/result.json"
     emit_event ticket_commit_failed implement \
       "ticket $TICKET could not record its commit; no green claimed. $COMMIT_NOTE" \
@@ -16944,7 +16943,7 @@ $(cat "$pcsig")"
     if [ "${POST_COMMIT_SKIPPED_KIND:-}" = no-runner ] \
        && [ -n "${MISSION_DIR:-}" ] && [ -f "$MISSION_DIR/test-command.json" ]; then
       rm -f "$(ticket_dir "$TICKET")/result.json"
-      die "ticket $TICKET cannot be passed: this mission established its own test runner ($(json_str "$MISSION_DIR/test-command.json" testCommand)), but the post-commit gate resolved NO test command in this process and so re-verified nothing. That is a harness fault, not a fact about the ticket — refusing to record an unverified green."
+      die "ticket $TICKET cannot be passed: this mission established its own test runner ($(lcars_json_string "$MISSION_DIR/test-command.json" testCommand)), but the post-commit gate resolved NO test command in this process and so re-verified nothing. That is a harness fault, not a fact about the ticket — refusing to record an unverified green."
     fi
   else
     # The change is confirmed present and GREEN on the committed branch — record the
@@ -17211,7 +17210,7 @@ ITS_PACKAGES_EOF
     # LCARS owns — what it handed over — and names the part it has not verified.
     INTREE_SCOPE_WHY="one declared test file, handed to this repo's testCommand as \$LCARS_TESTS_DIR; whether the command's own file selection narrowed the run to that file is NOT verified by this record"
     INTREE_SCOPES="$tree/$first"
-  elif [ -n "$cross_package" ] || { [ -n "${STATE:-}" ] && [ "$(json_str "$STATE" missionType)" = large-scale-change ]; }; then
+  elif [ -n "$cross_package" ] || { [ -n "${STATE:-}" ] && [ "$(lcars_json_string "$STATE" missionType)" = large-scale-change ]; }; then
     INTREE_SCOPE_KIND=files
     INTREE_SCOPE_WHY="one package-local invocation per declared test file; authority is checked at the proof boundary"
     while IFS= read -r rel; do
@@ -17287,7 +17286,7 @@ intree_scoped_run() { # run_dir cmd scopes(newline) rels(newline) [ticket] → o
   local ticket="${5:-${TICKET:-}}" parent="" commit=""
   if [ -n "$ticket" ]; then
     parent="$(cat "$(ticket_dir "$ticket")/.commit-base" 2>/dev/null || true)"
-    [ -n "$parent" ] || parent="$(json_str "$(ticket_dir "$ticket")/flip-flop.json" parentSha)"
+    [ -n "$parent" ] || parent="$(lcars_json_string "$(ticket_dir "$ticket")/flip-flop.json" parentSha)"
     commit="$(cat "$(ticket_dir "$ticket")/.commit-sha" 2>/dev/null || true)"
   fi
   # Validate current proof paths, but charge only this ticket's committed range.
@@ -17458,7 +17457,7 @@ full_suite_gate() { # ordered ticketId...
   # cut ONE clean detached worktree at the mission-branch tip (all tickets' code
   # present) and stage each ticket's tests at a DEPTH-1 dir under that worktree
   # root via the shared retest_ticket_suites helper (also used by the reconcile).
-  local branch; branch="$(json_str "$STATE" branch)"
+  local branch; branch="$(lcars_json_string "$STATE" branch)"
   local wt_base="$MISSION_DIR/fullsuite-wt" wt=""
   # S111: with a real branch a failed worktree cut is LOUD (make_ticket_worktree
   # rc!=0) — retesting in the SHARED checkout instead would judge the suites
@@ -18306,7 +18305,7 @@ selfheal_merge_base() { # branch base
         printf 'Recovery refused: mission tip changed during the merge; no commits were replaced.\n'; exit 1;
       }
     # A base-only merge is still rejected work, at its newly published SHA.
-    if [ -n "${STATE:-}" ] && [ -n "$(json_str "$STATE" rejectedTip)" ]; then
+    if [ -n "${STATE:-}" ] && [ -n "$(lcars_json_string "$STATE" rejectedTip)" ]; then
       lcars_state_set_string "$STATE" rejectedTip "$merged" || exit 1
     fi
   )
@@ -18376,7 +18375,7 @@ selfheal_failing_set_green() { # ticketId...
   local cmd; cmd="$(resolve_test_cmd)"
   [ -n "$cmd" ] || { SELFHEAL_RECHECK_UNMEASURED="this repo has no test command, so nothing can be re-run"; return 1; }
   local branch wt_base wt rc=0
-  branch="$(json_str "$STATE" branch)"
+  branch="$(lcars_json_string "$STATE" branch)"
   wt_base="$MISSION_DIR/selfheal-recheck-wt"
   rm -rf "$wt_base" 2>/dev/null || :
   wt="$(make_ticket_worktree "$wt_base" "$branch" "recheck")" \
@@ -18466,7 +18465,7 @@ self_heal_full_suite() { # reason  ordered ticketId...
 
   # Resolve the worktree base + branch the same way cmd_implement's rebuild does so
   # the re-dispatched implementer composes on the CURRENT mission-branch tip.
-  local branch; branch="$(json_str "$STATE" branch)"
+  local branch; branch="$(lcars_json_string "$STATE" branch)"
   local wt_base="$MISSION_DIR/selfheal-wt"
 
   # S310: the counters start clean for THIS self-heal, and the ledger is written
@@ -18475,7 +18474,7 @@ self_heal_full_suite() { # reason  ordered ticketId...
   SELFHEAL_WORKERS_AVOIDED=0; SELFHEAL_STOP_REASON=""; SELFHEAL_MODES=""
   SELFHEAL_MODE_SHIFT=""; SELFHEAL_REANCHOR_FIX=""; SELFHEAL_TIP=""
   SELFHEAL_DISPATCHES=0
-  local base; base="$(json_str "$STATE" base)"
+  local base; base="$(lcars_json_string "$STATE" base)"
   selfheal_ledger_write start
 
   local round=0 fssig regressor basis pick attribution
@@ -18907,10 +18906,10 @@ EOF
 
   require_delivered_tickets $ordered
 
-  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
+  local rejected_tip; rejected_tip="$(lcars_json_string "$STATE" rejectedTip)"
   local branch tip age
   if [ -n "$rejected_tip" ]; then
-    branch="$(json_str "$STATE" branch)"
+    branch="$(lcars_json_string "$STATE" branch)"
     [ -n "$branch" ] \
       || die "rejected tip $rejected_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at implement."
     tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$branch^{commit}" 2>/dev/null)" \
@@ -19555,7 +19554,7 @@ cmd_verify_summary() {
   locate_mission "$MISSION_ID"
   require_stage verify
 
-  local title; title="$(json_str "$STATE" title)"; title="${title:-$MISSION_ID}"
+  local title; title="$(lcars_json_string "$STATE" title)"; title="${title:-$MISSION_ID}"
 
   local waves="$MISSION_DIR/waves.json"
   [ -f "$waves" ] || die "no waves.json — Implement has not run for this mission yet."
@@ -19665,9 +19664,9 @@ cmd_open_pr() {
   # own. Only TOP-LEVEL Missions open a PR. So for a parentMission mission, skip
   # the PR-open entirely (no pr_opened, no degraded gate) — resolve-logs drives it
   # to the parent's single consolidated re-verify gate.
-  local parent; parent="$(json_str "$STATE" parentMission)"
+  local parent; parent="$(lcars_json_string "$STATE" parentMission)"
   if [ -n "$parent" ] && [ "$parent" != "null" ] \
-     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
+     && [ "$(lcars_json_string "$STATE" verifyMode)" != "standalone" ]; then
     echo "OPEN-PR: skipped — Mission-Log bug child (parent $parent); its fix folds onto the parent's branch (no per-bug PR)."
     exit 0
   fi
@@ -19680,11 +19679,11 @@ cmd_open_pr() {
   # shellcheck source=skills/lcars-approve/pr-lib.sh
   . "$pr_lib"
 
-  BRANCH="$(json_str "$STATE" branch)"
-  BASE="$(json_str "$STATE" base)"; BASE="${BASE:-main}"
+  BRANCH="$(lcars_json_string "$STATE" branch)"
+  BASE="$(lcars_json_string "$STATE" base)"; BASE="${BASE:-main}"
 
   # Already recorded? Idempotent — open_pr returns the existing URL, opens none.
-  local existing; existing="$(json_str "$STATE" prUrl)"
+  local existing; existing="$(lcars_json_string "$STATE" prUrl)"
   case "$existing" in
     http*|*/pull/*)
       pr_request_reviews "$existing"
@@ -19825,7 +19824,7 @@ $conflicted_now
 EOF
 
   # The mission's own engine (BUG-D parity with the heal author).
-  local engine; engine="$(json_str "$STATE" workerBin)"
+  local engine; engine="$(lcars_json_string "$STATE" workerBin)"
   [ -n "$engine" ] || engine="$WORKER_BIN"
 
   local sumfile; sumfile="$MISSION_DIR/reconcile-failure.txt"
@@ -19850,7 +19849,7 @@ The deterministic failure summary (with the conflict hunks) is at:
   if [ -s "$MISSION_DIR/reconcile-answer.txt" ]; then
     cap_answer="$(cat "$MISSION_DIR/reconcile-answer.txt")"
   elif [ -f "$MISSION_DIR/answers.json" ]; then
-    cap_answer="$(json_str "$MISSION_DIR/answers.json" answer)"
+    cap_answer="$(lcars_json_string "$MISSION_DIR/answers.json" answer)"
   fi
   if [ -n "$cap_answer" ]; then
     extra="$extra
@@ -19969,7 +19968,7 @@ reconcile_author_and_dispatch() { # failure-summary  affected-block
 
   # The mission's own engine (BUG-D): a copilot mission self-heals on copilot. Feed
   # it to the author worker AND to log.sh so each child inherits it.
-  local engine; engine="$(json_str "$STATE" workerBin)"
+  local engine; engine="$(lcars_json_string "$STATE" workerBin)"
   [ -n "$engine" ] || engine="$WORKER_BIN"
 
   # Cold-worker authoring: feed ONLY the failure summary + the two intents (this
@@ -20111,7 +20110,7 @@ reconcile_drive_and_fold() {
 # heal rounds silently — they can always reply "just retry").
 reconcile_author_design_question() { # failure-summary  affected-block
   local summary="$1" affected="$2"
-  local engine; engine="$(json_str "$STATE" workerBin)"
+  local engine; engine="$(lcars_json_string "$STATE" workerBin)"
   [ -n "$engine" ] || engine="$WORKER_BIN"
   local sumfile; sumfile="$MISSION_DIR/reconcile-failure.txt"
   printf '%s\n' "$summary" >"$sumfile"
@@ -20155,7 +20154,7 @@ The deterministic failure summary is at:
   if [ -z "$q" ]; then
     # Harness fallback — a player-facing question framed from the mission goal,
     # carrying NO code identifiers. The captain can always answer "just retry".
-    local goal; goal="$(json_str "$STATE" title)"
+    local goal; goal="$(lcars_json_string "$STATE" title)"
     [ -f "$MISSION_DIR/prd.md" ] && { local g2; g2="$(sed -n 's/^\*\*Goal:\*\*[[:space:]]*//p' "$MISSION_DIR/prd.md" | head -1)"; [ -n "$g2" ] && goal="$g2"; }
     q="This mission (${goal:-this change}) and a change already on the branch are competing for the same part of the experience, and the harness could not make both work at once. Which should the player get — keep this mission's behaviour, keep the existing one, or some blend of the two? (Reply with the arrangement you want, or say 'just retry' to attempt the merge again.)"
   fi
@@ -20374,8 +20373,8 @@ reconcile_sync_local_branch() { # branch
 #   20 ("RECONCILE: escalated")   → K rounds exhausted → awaiting-human, no PR.
 reconcile_gate() {
   local BASE BRANCH
-  BRANCH="$(json_str "$STATE" branch)"
-  BASE="$(json_str "$STATE" base)"; BASE="${BASE:-main}"
+  BRANCH="$(lcars_json_string "$STATE" branch)"
+  BASE="$(lcars_json_string "$STATE" base)"; BASE="${BASE:-main}"
 
   # Idempotency: once this reconcile has ESCALATED (awaiting the captain's call —
   # an exhausted heal, a design trade-off, or a worktree-cut failure), a re-run of
@@ -20383,7 +20382,7 @@ reconcile_gate() {
   # awaiting-human until `lcars respond` clears the gate; only then does a fresh
   # pass re-enter the heal. This keeps "exactly one gate notification" true under
   # the BUG-045 earlier (post-heal) design-question escalation. (BUG-041/045)
-  if [ "$(json_str "$STATE" reconcileStatus)" = "escalated" ] \
+  if [ "$(lcars_json_string "$STATE" reconcileStatus)" = "escalated" ] \
      && [ "$(json_raw "$STATE" awaitingHuman)" = "true" ]; then
     echo "RECONCILE: escalated — awaiting the captain's answer; not re-asking — run: $(respond_hint)"
     return 20
@@ -20405,7 +20404,7 @@ reconcile_gate() {
   # BUG-077 occurs. The pre-PR drive_verify path (no prUrl) is unchanged: there the
   # branch's local-only commits (a fresh merge / textual-conflict resolution that
   # hasn't been pushed yet) are the authoritative work and must NOT be discarded.
-  local pr_for_reset; pr_for_reset="$(json_str "$STATE" prUrl)"
+  local pr_for_reset; pr_for_reset="$(lcars_json_string "$STATE" prUrl)"
   case "$pr_for_reset" in http*|*/pull/*) : ;; *) pr_for_reset="" ;; esac
   if [ -n "$pr_for_reset" ] \
      && "$GIT_BIN" fetch origin "$BRANCH" --quiet 2>/dev/null; then
@@ -20436,7 +20435,7 @@ reconcile_gate() {
 
   # K exhausted? If this pass would be round > K, escalate instead of re-attempting.
   if [ "$round" -gt "$RECONCILE_MAX" ]; then
-    local prev; prev="$(json_str "$STATE" reconcileDiagnosis)"
+    local prev; prev="$(lcars_json_string "$STATE" reconcileDiagnosis)"
     [ -n "$prev" ] || prev="the merged state was not green against '$BASE'."
     reconcile_escalate "$prev"
     return 20
@@ -20615,7 +20614,7 @@ $(head -80 "$cap/$fid.log" 2>/dev/null)"
   local goal=""; [ -f "$MISSION_DIR/prd.md" ] && goal="$(sed -n 's/^\*\*Goal:\*\*[[:space:]]*//p' "$MISSION_DIR/prd.md" | head -1)"
   failure_summary="$failure_summary
 
-THIS MISSION'S GOAL: ${goal:-$(json_str "$STATE" title)}
+THIS MISSION'S GOAL: ${goal:-$(lcars_json_string "$STATE" title)}
 WHAT CHANGED ON $BASE (oldest→newest):
 ${base_log:-(no log available)}"
 
@@ -20657,7 +20656,7 @@ ${base_log:-(no log available)}"
     # The no-PR path (drive_verify, before the PR is opened) is unchanged: it
     # clears the status and returns 0 so the driver proceeds to OPEN the PR — that
     # PR-open IS the human surface there.
-    local pr_open; pr_open="$(json_str "$STATE" prUrl)"
+    local pr_open; pr_open="$(lcars_json_string "$STATE" prUrl)"
     case "$pr_open" in
       http*|*/pull/*)
         local merge_sha total
@@ -20749,7 +20748,7 @@ ${base_log:-(no log available)}"
   # gate so the board's gate rendering clears the lock and the captain gets an
   # action. The author already persisted the diagnosis; surface it.
   if [ "$heal_rc" -ne 0 ]; then
-    local hd; hd="$(json_str "$STATE" reconcileDiagnosis)"
+    local hd; hd="$(lcars_json_string "$STATE" reconcileDiagnosis)"
     [ -n "$hd" ] || hd="$failure_summary"
     hd="The self-heal for this reconcile could not be completed — the dispatched fix errored before reaching a usable state. $hd"
     emit_event reconcile_red verify "the dispatched self-heal failed to reach a usable state — escalating to the human (round $round)"
@@ -20840,7 +20839,7 @@ cmd_reconcile() {
 # default) and note it via the `default` source.
 #
 # config.json's workerBin/workerModel are OPTIONAL sibling string fields (absent
-# = unset); read with the same jq-free json_str the rest of the script uses, only
+# = unset); read with the same jq-free lcars_json_string the rest of the script uses, only
 # when $LCARS_CFG points at an existing file.
 
 # Detect the host CLI from its per-process env marker. Prints the cli id, or
@@ -20880,7 +20879,7 @@ lcars_prefer_real_worker_bin() {
 # question, and a Stage refusing an engine `lcars init` had already accepted.
 #
 # IN A SUBSHELL, DELIBERATELY. lcars-common.sh is a large library and this file
-# has its own `json_str`, `die` and friends; sourcing it into this process could
+# has its own `lcars_json_string`, `die` and friends; sourcing it into this process could
 # silently redefine one of them. A subshell makes the read a pure question with
 # no possible side effect, and it is asked at most once per process.
 _lcars_common_lib() {
@@ -20999,7 +20998,7 @@ resolve_worker_bin() {
   local statef="${STATE:-}"
   [ -n "$statef" ] || { [ -n "${MISSION_DIR:-}" ] && statef="$MISSION_DIR/state.json"; }
   local misbin=""
-  [ -n "$statef" ] && [ -f "$statef" ] && misbin="$(json_str "$statef" workerBin)"
+  [ -n "$statef" ] && [ -f "$statef" ] && misbin="$(lcars_json_string "$statef" workerBin)"
   if [ -n "$misbin" ]; then
     # S222 — A PERSISTED ENGINE IS A NAME *LCARS* WROTE, so it is normalised to
     # the real CLI's absolute path before it is used. Missions filed before
@@ -21042,7 +21041,7 @@ resolve_worker_bin() {
   # The repo's AMBIENT default — still consulted, just no longer able to
   # overrule a mission that records an engine of its own (S196 A3).
   local cfgbin=""
-  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfgbin="$(json_str "$LCARS_CFG" workerBin)"
+  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfgbin="$(lcars_json_string "$LCARS_CFG" workerBin)"
   if [ -n "$cfgbin" ]; then
     WORKER_BIN="$cfgbin"; WORKER_BIN_SRC="config"; return 0
   fi
@@ -21078,7 +21077,7 @@ resolve_worker_model() {
     WORKER_MODEL="$LCARS_WORKER_MODEL"; WORKER_MODEL_SRC="env"; return 0
   fi
   local cfgmodel=""
-  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfgmodel="$(json_str "$LCARS_CFG" workerModel)"
+  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfgmodel="$(lcars_json_string "$LCARS_CFG" workerModel)"
   if [ -n "$cfgmodel" ]; then
     WORKER_MODEL="$cfgmodel"; WORKER_MODEL_SRC="config"; return 0
   fi
@@ -21377,7 +21376,7 @@ resolve_stage_model() { # stage-key → flag string (stdout; may be empty)
   # tier — keep it verbatim for back-compat). Applies to infra too.
   local cfg_global=""
   [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] \
-    && cfg_global="$(json_str "$LCARS_CFG" workerModel)"
+    && cfg_global="$(lcars_json_string "$LCARS_CFG" workerModel)"
   if [ -n "$cfg_global" ]; then printf '%s' "$cfg_global"; return 0; fi
   # (e) the ladder yielded nothing. A cold worker whose CONTRACT IS TO WRITE A
   # FILE must run on a model that HAS a write tool (S194 — see write_capable_alias
@@ -21498,8 +21497,8 @@ record_engine_provenance() {
   [ -n "$statef" ] && [ -f "$statef" ] || return 0
   local bin; bin="$(basename "$WORKER_BIN")"
   local had_bin had_src
-  had_bin="$(json_str "$statef" engineResolved)"
-  had_src="$(json_str "$statef" engineSource)"
+  had_bin="$(lcars_json_string "$statef" engineResolved)"
+  had_src="$(lcars_json_string "$statef" engineSource)"
   # Already says exactly this — write nothing (a repeat run of a settled mission
   # must not churn state.json).
   [ "$had_bin" = "$bin" ] && [ "$had_src" = "$WORKER_BIN_SRC" ] && return 0
@@ -22004,7 +22003,7 @@ worker_spawn() { # role outdir prompt
   # Context-pack and standalone worker entry points also need isolation.
   if [ "$("$GIT_BIN" rev-parse --git-dir)" = "$("$GIT_BIN" rev-parse --git-common-dir)" ]; then
     (
-      enter_mission_worktree "$(json_str "$STATE" branch)" "$role"
+      enter_mission_worktree "$(lcars_json_string "$STATE" branch)" "$role"
       worker_spawn "$role" "$outdir" "$prompt"
     )
     return $?
@@ -23452,8 +23451,8 @@ cmd_research() {
   # research/grounding.json, and advances to Validate. It NEVER generates questions,
   # NEVER fans out per-question agents, and can NEVER escalate to awaiting-human.
   local m_origin m_type
-  m_origin="$(json_str "$STATE" origin)"
-  m_type="$(json_str "$STATE" type)"
+  m_origin="$(lcars_json_string "$STATE" origin)"
+  m_type="$(lcars_json_string "$STATE" type)"
   if [ "$m_origin" = "log" ] || [ "$m_type" = "bug" ]; then
     cmd_research_grounding
     return $?
@@ -23468,7 +23467,7 @@ cmd_research() {
   # worker below (the question generator AND the per-question fan-out agents,
   # which are subprocesses of this one) inherits this cwd, so the ambient
   # checkout stops being an input to Research at all.
-  enter_mission_worktree "$(json_str "$STATE" branch)" research
+  enter_mission_worktree "$(lcars_json_string "$STATE" branch)" research
 
   # STEP 1 — question-generator worker → questions.txt
   local qdir="" tries=0
@@ -23593,7 +23592,7 @@ cmd_research_grounding() {
   # Locate the PARENT Mission's artifacts — the parent's plan names the real
   # symbols (e.g. themeStore.toggleTheme), so it is the strongest anchor.
   local parent missions_root parent_dir parent_branch
-  parent="$(json_str "$STATE" parentMission)"
+  parent="$(lcars_json_string "$STATE" parentMission)"
   missions_root="$(dirname "$MISSION_DIR")"
   [ -n "$parent" ] && parent_dir="$missions_root/$parent" || parent_dir=""
 
@@ -23609,9 +23608,9 @@ cmd_research_grounding() {
 - $parent_dir/plan.json   (the PARENT's ticket plan — HIGHEST SIGNAL: it names the real files/symbols/components the feature already ships; ground the symptom in these)"
     # A pointer to the parent's delivered code so the worker inspects the ACTUAL
     # implementation (read-only repo access is already granted by the toolset).
-    parent_branch="$(json_str "$parent_dir/state.json" branch)"
+    parent_branch="$(lcars_json_string "$parent_dir/state.json" branch)"
   fi
-  [ -n "$parent_branch" ] || parent_branch="$(json_str "$STATE" base)"
+  [ -n "$parent_branch" ] || parent_branch="$(lcars_json_string "$STATE" base)"
   if [ -n "$parent_branch" ]; then
     extra="$extra
 
@@ -23706,7 +23705,7 @@ cmd_validate() {
   # relative to the repo we are standing in, and a path into the AMBIENT checkout
   # is both the wrong Mission's facts and (under a path-sandboxed CLI) unreadable
   # from here. Resolved after the move, it names this Mission's own copy.
-  enter_mission_worktree "$(json_str "$STATE" branch)" validate
+  enter_mission_worktree "$(lcars_json_string "$STATE" branch)" validate
 
   # Zero findings is a VALID Validate input. A 0-question Research (unambiguous
   # PRD) advances align→validate via the gate's "skip" path WITHOUT creating a
@@ -24022,7 +24021,7 @@ cmd_estimate() {
   # (a tier the alias map doesn't know) means NO --model flag — never a failure.
   local est_tier="opus"
   local cfg_tier=""
-  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfg_tier="$(json_str "$LCARS_CFG" estimatorModel)"
+  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfg_tier="$(lcars_json_string "$LCARS_CFG" estimatorModel)"
   [ -n "$cfg_tier" ] && est_tier="$cfg_tier"
   local cli; cli="${LCARS_WORKER_CLI:-$(basename "${WORKER_BIN:-}")}"
   local est_model; est_model="$(alias_for_tier "$cli" "$est_tier")"
@@ -24700,7 +24699,7 @@ cmd_plan() {
   # S166 — structural pin, before `extra` (see cmd_validate for the ordering
   # reason). A Planner slicing against the wrong tree names files that do not
   # exist in the tree Implement will actually build in.
-  enter_mission_worktree "$(json_str "$STATE" branch)" plan
+  enter_mission_worktree "$(lcars_json_string "$STATE" branch)" plan
 
   # comprehensionBudget is a PLANNING TARGET (sum of read+test+new), not a hard
   # cap — see validate_plan_json's design note. Read it from config, default 1200.
@@ -24854,7 +24853,7 @@ cmd_plan_review() {
   # reason). The reviewer audits tickets AGAINST the code they claim to touch;
   # the wrong tree turns a correct ticket into a phantom-file objection, or waves
   # a real one through.
-  enter_mission_worktree "$(json_str "$STATE" branch)" plan-review
+  enter_mission_worktree "$(lcars_json_string "$STATE" branch)" plan-review
 
   # comprehensionBudget is the size yardstick the reviewer applies — a PLANNING
   # TARGET, not a hard cap (see validate_plan_json's design note). Default 1200.
@@ -25035,7 +25034,7 @@ cmd_implement_ticket() {
   if [ -f "$deferred" ] && [ -f "$MISSION_DIR/approved-plan.json" ] \
       && ! parse_plan_table "$MISSION_DIR/approved-plan.json" \
         | awk -F'\t' -v ticket="$TICKET" '$1==ticket{found=1} END{exit !found}'; then
-    destination="$(json_str "$deferred" toMission)"
+    destination="$(lcars_json_string "$deferred" toMission)"
     die "ticket $TICKET was deferred to $destination; it is no longer active here. Continue the origin with: $(drive_hint)"
   fi
   require_worker
@@ -25078,9 +25077,9 @@ cmd_implement_ticket() {
   local standalone_ticket=0
   if [ -z "${LCARS_TICKET_WT_BASE:-}" ]; then
     standalone_ticket=1
-    ensure_mission_branch "$(json_str "$STATE" branch)"
+    ensure_mission_branch "$(lcars_json_string "$STATE" branch)"
     LCARS_TICKET_WT_BASE="$MISSION_DIR/worktrees"
-    LCARS_TICKET_BRANCH="$(json_str "$STATE" branch)"
+    LCARS_TICKET_BRANCH="$(lcars_json_string "$STATE" branch)"
   fi
   if [ -n "${LCARS_TICKET_WT_BASE:-}" ]; then
     mkdir -p "$(ticket_dir "$TICKET")" || die "could not create the ticket record."
@@ -25748,7 +25747,7 @@ $(cat "$odir/.worker.out" "$odir/.worker.err" 2>/dev/null | tail -10)"
     fi
     if [ "$(json_raw "$tdir/result.json" passed)" = "false" ]; then
       _tdd_reject worker-report not-green \
-"the worker itself reports the ticket is NOT green after $(json_raw "$tdir/result.json" attempts) iteration(s): $(json_str "$tdir/result.json" summary)"
+"the worker itself reports the ticket is NOT green after $(json_raw "$tdir/result.json" attempts) iteration(s): $(lcars_json_string "$tdir/result.json" summary)"
       continue
     fi
     if ! gerr="$(declared_edits_guard "$TICKET" "$parent_sha" "$REPO_ROOT" 2>&1)"; then
@@ -25784,7 +25783,7 @@ $(cat "$tdir/flip-flop.json" 2>/dev/null)"
       if [ "$standalone_ticket" -eq 1 ]; then
         local landed_sha; landed_sha="$(cat "$tdir/.commit-sha" 2>/dev/null || true)"
         if [ -n "$landed_sha" ]; then
-          if ! replay_ticket_commit "$(json_str "$STATE" branch)" "$landed_sha" "$TICKET"; then
+          if ! replay_ticket_commit "$(lcars_json_string "$STATE" branch)" "$landed_sha" "$TICKET"; then
             local replay_reason="$REPLAY_FAIL_REASON" replay_question
             record_replay_failure "$TICKET" "$replay_reason"
             replay_question="$(mktemp)"
@@ -25979,7 +25978,7 @@ cmd_implement() {
   # branch. This guarantees make_ticket_worktree finds the branch (so every
   # ticket builds in a worktree off the correct base) and the in-tree fallback
   # never has to create it. Idempotent + best-effort; single-mission unaffected.
-  ensure_mission_branch "$(json_str "$STATE" branch)"
+  ensure_mission_branch "$(lcars_json_string "$STATE" branch)"
 
   # S168 — RESOLVE THE DURABLE CONTEXT SOURCE ONCE, HERE, BEFORE THE FAN-OUT.
   # Every ticket's prompt carries it (context_extra_block in the implement extra),
@@ -26132,7 +26131,7 @@ cmd_implement() {
     local pending; pending="$(printf '%s\n' "$st" | sed -n 's/.*Pending ticket(s) in wave [0-9]*: //p')"
     [ -n "$pending" ] || die "impl-status named an active wave but listed no pending tickets — Stage stopped."
 
-    local branch; branch="$(json_str "$STATE" branch)"
+    local branch; branch="$(lcars_json_string "$STATE" branch)"
 
     # --- INTRA-WAVE PARALLELISM (Session 37) -------------------------------
     # When a real mission branch exists we build this wave's pending tickets
@@ -26255,7 +26254,7 @@ provision_worktree() { # worktree-path → 0 (no-op or success), else the comman
   if [ -n "${LCARS_WORKTREE_SETUP_CMD:-}" ]; then
     cmd="$LCARS_WORKTREE_SETUP_CMD"
   elif [ -f "$LCARS_CFG" ]; then
-    cmd="$(json_str "$LCARS_CFG" worktreeSetupCommand)"
+    cmd="$(lcars_json_string "$LCARS_CFG" worktreeSetupCommand)"
   fi
   case "$cmd" in ''|null) cmd="" ;; esac
   if [ -n "$cmd" ]; then
@@ -26912,9 +26911,9 @@ drive_emit_base_stale() { # stage-at-drive-start
 drive_base_recheck() {
   drive_load_base_lib || return 0
   local base branch stage
-  base="$(json_str "$STATE" base)"
-  branch="$(json_str "$STATE" branch)"
-  stage="$(json_str "$STATE" stage)"
+  base="$(lcars_json_string "$STATE" base)"
+  branch="$(lcars_json_string "$STATE" branch)"
+  stage="$(lcars_json_string "$STATE" stage)"
   # No recorded base ⇒ nothing to check. Inventing one ("probably main") is the
   # substitution S158 refuses everywhere else in this record.
   [ -n "$base" ] || return 0
@@ -27006,7 +27005,7 @@ INTEGRATION HANDOFF: MAIN ECH owns cross-chunk integration. Send ONE BLOCKED: be
     return 1
   fi
   if [ -f "$MISSION_DIR/pending.json" ] \
-     && [ "$(json_str "$MISSION_DIR/pending.json" escalationType)" = freshness ]; then
+     && [ "$(lcars_json_string "$MISSION_DIR/pending.json" escalationType)" = freshness ]; then
     lcars_state_unset "$STATE" awaitingHuman
     lcars_state_unset "$STATE" pendingQuestion
     rm -f "$MISSION_DIR/pending.json"
@@ -27089,7 +27088,7 @@ drive_clear_stage_failed() {
   # located yet (and in subcommands that never touch state). No state file ⇒
   # nothing to clear, and never an error.
   [ -n "${STATE:-}" ] && [ -f "$STATE" ] || return 0
-  [ -n "$(json_str "$STATE" failedStage)" ] || return 0
+  [ -n "$(lcars_json_string "$STATE" failedStage)" ] || return 0
   lcars_state_unset "$STATE" failedStage
   lcars_state_unset "$STATE" failedAt
   lcars_state_unset "$STATE" failedReason
@@ -27126,7 +27125,7 @@ drive_early_drift_check() {
   done
   [ -n "$ids" ] || return 0
 
-  branch="$(json_str "$STATE" branch)"
+  branch="$(lcars_json_string "$STATE" branch)"
   wt_base="$MISSION_DIR/earlydrift-wt"
   # The MISSION BRANCH's tip is the tree that matters — the ambient checkout is
   # whatever the captain last looked at, and judging that would be the S110
@@ -27148,7 +27147,7 @@ drive_early_drift_check() {
   rm -rf "$wt_base" 2>/dev/null || :
   [ -n "$bad_id" ] || return 0
 
-  local stage; stage="$(json_str "$STATE" stage)"
+  local stage; stage="$(lcars_json_string "$STATE" stage)"
   emit_event ticket_locked_test_tampered "$stage" \
     "ticket $bad_id — committed test drifted from the proof-time snapshot with no declaring ticket (caught at drive START, before any stage work)" \
     "ticket=$bad_id" || :
@@ -27165,7 +27164,7 @@ $cure"
 drive_pr_merged() { # → 0 if merged, 1 otherwise
   local num branch sel_args=() out st merged
   num="$(json_raw "$STATE" prNumber)"
-  branch="$(json_str "$STATE" branch)"
+  branch="$(lcars_json_string "$STATE" branch)"
   case "$num" in
     ''|null) sel_args=(--head "$branch") ;;
     *)       sel_args=(--number "$num") ;;
@@ -27209,7 +27208,7 @@ drive_verify() { # accumulated-summary
     lcars_issue_body_refresh "$MISSION_DIR" >/dev/null 2>&1 || true
   fi
 
-  local pr; pr="$(json_str "$STATE" prUrl)"
+  local pr; pr="$(lcars_json_string "$STATE" prUrl)"
 
   # BUG-026: a Mission-Log bug child (parentMission set) FOLDS its fix onto the
   # PARENT Mission's branch — the parent's PR carries it; the bug has NO PR of its
@@ -27218,10 +27217,10 @@ drive_verify() { # accumulated-summary
   # Skip the entire reconcile + PR-open machinery; resolve-logs drives the fold and
   # raises the parent's single consolidated re-verify gate. The child simply parks
   # at verify with no PR affordance and no degraded gate.
-  local parent; parent="$(json_str "$STATE" parentMission)"
+  local parent; parent="$(lcars_json_string "$STATE" parentMission)"
   if [ -n "$parent" ] && [ "$parent" != "null" ] \
-     && [ "$(json_str "$STATE" verifyMode)" != "standalone" ]; then
-    if [ "$(json_str "$STATE" verifyWith)" = "$parent" ]; then
+     && [ "$(lcars_json_string "$STATE" verifyMode)" != "standalone" ]; then
+    if [ "$(lcars_json_string "$STATE" verifyWith)" = "$parent" ]; then
       bash "$SKILL_DIR/../lcars-resolve-logs/resolve-logs.sh" refresh --parent "$parent" \
         || { echo "Verify coverage could not be refreshed for parent $parent." >&2; return 1; }
       emit_event passenger_verify verify "fix verification reported to $parent; no independent human gate"
@@ -27250,7 +27249,7 @@ drive_verify() { # accumulated-summary
         10) # reconciling — self-heal dispatched; halt this pass, resume next pass.
             mirror_comments || true
             drive_print_summary "$summary"
-            printf 'verify       ◐  reconciling with %s — re-verifying the merged branch\n' "$(json_str "$STATE" base)"
+            printf 'verify       ◐  reconciling with %s — re-verifying the merged branch\n' "$(lcars_json_string "$STATE" base)"
             printf '%s\n' "$rcout"
             printf '⏹ stopped at: verify  (reconciling with the updated base — self-heal in flight)\n'
             printf 'It will re-merge & re-verify on the next drive pass:\n  %s\n' "$(drive_hint)"
@@ -27294,7 +27293,7 @@ drive_verify() { # accumulated-summary
   printf '%-12s ▶  opening PR…\n' "verify"
   local out rc=0
   out="$(LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" bash "$SELF" open-pr --mission "$MISSION_ID" 2>&1)" || rc=$?
-  local pr2; pr2="$(json_str "$STATE" prUrl)"
+  local pr2; pr2="$(lcars_json_string "$STATE" prUrl)"
   case "$pr2" in
     http*|*/pull/*)
       if [ "$rc" -ne 0 ]; then
@@ -27322,7 +27321,7 @@ drive_verify() { # accumulated-summary
        else
          printf 'Fix the cause (push/auth/gh), then retry the open with:\n  %s\n' "$(drive_hint)"
        fi
-       if [ "$(json_str "$STATE" verifyDegradedNotified)" != "1" ]; then
+       if [ "$(lcars_json_string "$STATE" verifyDegradedNotified)" != "1" ]; then
          notify_gate verify "Mission parked at verify — PR could not be opened automatically; fix push/auth/gh, then retry — run: $(drive_hint)"
          lcars_state_set_string "$STATE" verifyDegradedNotified "1"
        fi
@@ -27338,7 +27337,7 @@ drive_verify() { # accumulated-summary
   mirror_comments || true
   drive_print_summary "$summary"
   printf 'verify       ✓  PR opened — %s\n' "$pr2"
-  local title; title="$(json_str "$STATE" title)"; title="${title:-$MISSION_ID}"
+  local title; title="$(lcars_json_string "$STATE" title)"; title="${title:-$MISSION_ID}"
   notify_gate verify "PR open: $pr2 — merging by hand strands logged bugs; review, then lcars approve $MISSION_ID — run: $(approve_hint)"
   drive_halt_in_review "$pr2"
   return 0
@@ -27373,7 +27372,7 @@ drive_halt_awaiting() { # stage
     done < <(drive_pending_questions "$pj")
   fi
   printf 'Answer with:\n  %s\n' "$(respond_hint)"
-  local first; first="$(json_str "$STATE" pendingQuestion)"
+  local first; first="$(lcars_json_string "$STATE" pendingQuestion)"
   notify_gate awaiting-human "Needs your answer — $first — run: $(respond_hint)"
 }
 
@@ -27879,7 +27878,7 @@ drive_xo_repo_engine() {
 # down, stays his however many times he re-runs it.
 drive_engage_number_one() {
   # A terminal mission has no new work to delegate, even with the repo switch on.
-  [ "$(json_str "$STATE" stage)" = "done" ] && return 0
+  [ "$(lcars_json_string "$STATE" stage)" = "done" ] && return 0
   drive_xo_repo_on || return 0
   case "$(drive_xo_block)" in *'"optOut"'*true*) return 0 ;; esac
   local status; status="$(drive_xo_field status)"
@@ -27992,9 +27991,9 @@ drive_number_one_verify() {
   [ -f "$XO_SCRIPT" ] || return 1
   [ "$(drive_xo_field status)" = "engaged" ] || return 1
   # A bug child has no build of its own — see the header.
-  local parent; parent="$(json_str "$STATE" parentMission)"
+  local parent; parent="$(lcars_json_string "$STATE" parentMission)"
   [ -n "$parent" ] && [ "$parent" != "null" ] \
-    && [ "$(json_str "$STATE" verifyMode)" != "standalone" ] && return 1
+    && [ "$(lcars_json_string "$STATE" verifyMode)" != "standalone" ] && return 1
   # ALREADY LOOKED — the one fact that makes a second look pure spend.
   #
   # …UNLESS THE LOOK NEVER HAPPENED (S264 change 4). `xo_finish` records
@@ -28178,7 +28177,7 @@ cmd_drive() {
   # produced). Later Stage boundaries recheck it too. A refused working-branch
   # recovery or a stale base parks before any worker runs.
   if ! drive_base_recheck; then
-    drive_halt_awaiting "$(json_str "$STATE" stage)"
+    drive_halt_awaiting "$(lcars_json_string "$STATE" stage)"
     return 0
   fi
 
@@ -28188,11 +28187,11 @@ cmd_drive() {
   drive_early_drift_check
 
   local summary="" checked_stage
-  checked_stage="$(json_str "$STATE" stage)"
+  checked_stage="$(lcars_json_string "$STATE" stage)"
   while :; do
     # Re-read the live state each pass (a Stage subprocess just rewrote it).
     local stage awaiting paused
-    stage="$(json_str "$STATE" stage)"
+    stage="$(lcars_json_string "$STATE" stage)"
     awaiting="$(json_raw "$STATE" awaitingHuman)"
     paused="$(json_raw "$STATE" paused)"
 
@@ -28203,7 +28202,7 @@ cmd_drive() {
     # until `lcars resume` clears the flag.
     if [ "$paused" = "true" ]; then
       # A paused Mission still surfaces a merge that raced the entry check.
-      if [ "$stage" = verify ] && [ -n "$(json_str "$STATE" prUrl)" ] \
+      if [ "$stage" = verify ] && [ -n "$(lcars_json_string "$STATE" prUrl)" ] \
          && drive_pr_merged; then
         drive_report_merge_bypass
         return 1
@@ -28302,7 +28301,7 @@ cmd_drive() {
     # here; the stop's own sweep reaches that one.
     local stop_dir stop_parent
     stop_dir="$MISSION_DIR"
-    stop_parent="$(json_str "$STATE" parentMission)"
+    stop_parent="$(lcars_json_string "$STATE" parentMission)"
     if [ -f "$stop_dir/xo-stop" ] \
        || { [ -n "$stop_parent" ] && [ "$stop_parent" != "null" ] \
             && [ -f "$(dirname "$MISSION_DIR")/$stop_parent/xo-stop" ]; } \
@@ -28355,7 +28354,7 @@ cmd_drive() {
       # stop cleanly. Re-read state first in case the stage DID transition just
       # before the kill (then we fall through to the normal handling below).
       local wd_stage wd_await
-      wd_stage="$(json_str "$STATE" stage)"; wd_await="$(json_raw "$STATE" awaitingHuman)"
+      wd_stage="$(lcars_json_string "$STATE" stage)"; wd_await="$(json_raw "$STATE" awaitingHuman)"
       if [ "$wd_stage" = "$stage" ] && [ "$wd_await" != "true" ]; then
         local wdq="The $action stage exceeded the ${stage_timeout}s watchdog and was stopped to avoid a silent freeze (see BUG-020). Inspect the worker/heartbeat for a leaked child, then answer the gate to resume — run: $(respond_hint)"
         local wq; wq="$(mktemp)"; printf '%s\n' "$wdq" >"$wq"
@@ -28382,7 +28381,7 @@ cmd_drive() {
     fi
 
     local new_stage new_awaiting
-    new_stage="$(json_str "$STATE" stage)"
+    new_stage="$(lcars_json_string "$STATE" stage)"
     new_awaiting="$(json_raw "$STATE" awaitingHuman)"
 
     # Label the line by the Stage that actually ran (a fresh `align` runs Research).
@@ -28411,7 +28410,7 @@ cmd_drive() {
       if [ "$mode" = "step" ] && drive_number_one_gate; then
         drive_print_summary "$summary"
         printf '⏹ stepped one Stage — Number One answered the gate it raised; still at: %s\n' \
-          "$(json_str "$STATE" stage)"
+          "$(lcars_json_string "$STATE" stage)"
         printf 'Run `%s` to continue (or add `--step` for one more).\n' "$(drive_hint)"
         return 0
       fi
@@ -28713,7 +28712,7 @@ case "$SUB" in
   # test can drive both missions' branches from one mission dir). Always exits 0.
   ensure-mission-branch)
     locate_mission "$MISSION_ID"
-    ensure_mission_branch "${RC_BRANCH:-$(json_str "$STATE" branch)}" ;;
+    ensure_mission_branch "${RC_BRANCH:-$(lcars_json_string "$STATE" branch)}" ;;
   # Session 81 test hook: exercise make_ticket_worktree's provisioning. Cuts a fresh
   # detached worktree (the SHARED path for the red gate's build worktree AND the
   # full-suite gate) and — unlike the real flow — does NOT clean it up, so the test
@@ -28721,7 +28720,7 @@ case "$SUB" in
   # branch defaults to state.json's (override with --branch); ticket defaults to "all".
   provision-worktree-test)
     locate_mission "$MISSION_ID"
-    __pwt="$(make_ticket_worktree "$MISSION_DIR/wt-test" "${RC_BRANCH:-$(json_str "$STATE" branch)}" "${TICKET:-all}")" \
+    __pwt="$(make_ticket_worktree "$MISSION_DIR/wt-test" "${RC_BRANCH:-$(lcars_json_string "$STATE" branch)}" "${TICKET:-all}")" \
       || { printf 'WT-ERR: make_ticket_worktree failed loud (no silent in-tree fallback)\n'; exit 1; }
     printf 'WT=%s\n' "$__pwt"
     exit 0 ;;
@@ -28747,7 +28746,7 @@ case "$SUB" in
   replay-test)
     locate_mission "$MISSION_ID"
     [ -n "$POSARG" ] || die "usage: run.sh replay-test --mission <id> [--ticket <t>] <commit-sha>"
-    if replay_ticket_commit "${RC_BRANCH:-$(json_str "$STATE" branch)}" "$POSARG" "${TICKET:-t-001}"; then
+    if replay_ticket_commit "${RC_BRANCH:-$(lcars_json_string "$STATE" branch)}" "$POSARG" "${TICKET:-t-001}"; then
       printf 'REPLAY-OK\n'; exit 0
     else
       printf 'REPLAY-ERR: %s\n' "${REPLAY_FAIL_REASON:-failed}"; exit 1
@@ -28973,7 +28972,7 @@ FSG_EOF
   # return the LATEST answer, never the oldest.
   answers-latest-test)
     locate_mission "$MISSION_ID"
-    json_str "$MISSION_DIR/answers.json" answer
+    lcars_json_string "$MISSION_DIR/answers.json" answer
     exit 0 ;;
   # S178 test hook: the Schedule wave-shape line ALONE, over explicit numbers, so
   # the "peak 0 means UNKNOWN, not serial" branch can be driven without

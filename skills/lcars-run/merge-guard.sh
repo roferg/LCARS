@@ -29,17 +29,9 @@ else
   lcars_chunk_owner() { return 0; }
 fi
 
-# S232 fix round 2 (D3): THE GATE'S OWN READER, ITS STDERR SILENCED.
-# json_str is a `sed` call. On a `chmod 000` record sed writes
-# `sed: …/state.json: Permission denied` to STDERR, and the captain was reading
-# a tool's internal error sitting above the product's own refusal — which
-# already names that exact file, so the noise carried nothing he did not have.
-# This silences the READER only. The refusal and the warnings still go to stderr
-# untouched, and every gate below reads through this, so what the gate can read
-# stays identical to what json_str can read.
-gate_json_str() {
-  sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" 2>/dev/null | head -1
-}
+# Silence reader diagnostics at the call sites below: the gate itself reports
+# unreadable records once, naming the file and the remedy.
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 
 # open_logged_children [driven]
 #   default  → "<id>\t<title>\t<stage>" per OPEN child THAT BLOCKS
@@ -55,15 +47,15 @@ open_logged_children() {
   missions_dir="$(dirname "$MISSION_DIR")"
   for cstate in "$missions_dir"/*/state.json; do
     [ -f "$cstate" ] && [ -r "$cstate" ] || continue
-    [ "$(gate_json_str "$cstate" parentMission)" = "$MISSION_ID" ] || continue
-    [ "$(gate_json_str "$cstate" type)" = "bug" ] || continue
-    stage="$(gate_json_str "$cstate" stage)"
+    [ "$(lcars_json_string "$cstate" parentMission 2>/dev/null)" = "$MISSION_ID" ] || continue
+    [ "$(lcars_json_string "$cstate" type 2>/dev/null)" = "bug" ] || continue
+    stage="$(lcars_json_string "$cstate" stage 2>/dev/null)"
     [ "$stage" = "done" ] && continue
-    folded="$(gate_json_str "$cstate" foldedInto)"
+    folded="$(lcars_json_string "$cstate" foldedInto 2>/dev/null)"
     [ -n "$folded" ] && continue
-    bid="$(gate_json_str "$cstate" id)"
+    bid="$(lcars_json_string "$cstate" id 2>/dev/null)"
     [ -n "$bid" ] || bid="$(basename "$(dirname "$cstate")")"
-    title="$(gate_json_str "$cstate" title)"
+    title="$(lcars_json_string "$cstate" title 2>/dev/null)"
     # S365 — A BUG A SUB-ECH OWNS AND IS DRIVING IS NOT AN OBSTACLE, exactly as
     # a `foldedInto` child above is not. THE GATE IS RIGHT AND ITS TIMING WAS
     # WRONG: measured on the 2026-11-18 capstone, four bugs filed through the
@@ -87,9 +79,9 @@ open_logged_children() {
 #
 # The gate above opens with ONE line per candidate:
 #
-#     [ "$(json_str "$cstate" parentMission)" = "$MISSION_ID" ] || continue
+#     [ "$(lcars_json_string "$cstate" parentMission 2>/dev/null)" = "$MISSION_ID" ] || continue
 #
-# json_str is a sed reader, not a JSON parser. A state.json that is SCRAMBLED
+# The former private sed reader treated a state.json that was SCRAMBLED
 # (`{ not json`) or BLANK yields EMPTY for every key, so that comparison fails
 # and the child was SILENTLY skipped — a record that CANNOT BE READ was
 # indistinguishable from a record that says "not a child of this Mission". The
@@ -109,7 +101,7 @@ open_logged_children() {
 # refusal is LOUD and names the exact file, so the remedy is obvious.
 #
 # READABLE means readable BY THE GATE'S OWN READER — a non-empty `id` AND a
-# non-empty `stage` via json_str. Deliberately the same reader `open_logged_children`
+# non-empty `stage` via lcars_json_string. Deliberately the same reader `open_logged_children`
 # uses, so the two can never disagree about what a record says: anything this
 # accepts, that one can read.
 #
@@ -139,7 +131,7 @@ unreadable_mission_records() { # → one state.json path per record that cannot 
     if [ ! -f "$cstate" ] || [ ! -r "$cstate" ]; then
       printf '%s\n' "$cstate"; continue
     fi
-    [ -n "$(gate_json_str "$cstate" id)" ] && [ -n "$(gate_json_str "$cstate" stage)" ] && continue
+    [ -n "$(lcars_json_string "$cstate" id 2>/dev/null)" ] && [ -n "$(lcars_json_string "$cstate" stage 2>/dev/null)" ] && continue
     printf '%s\n' "$cstate"
   done
 }
@@ -177,13 +169,13 @@ orphan_bug_records() { # → "<id>\t<title>\t<stage>" per bug record with NO par
     # Never the Mission being approved: a standalone bug Mission IS its own
     # record, and reporting it to itself is noise, not information.
     [ "$cstate" = "$MISSION_DIR/state.json" ] && continue
-    [ "$(gate_json_str "$cstate" type)" = "bug" ] || continue
-    [ -n "$(gate_json_str "$cstate" parentMission)" ] && continue
-    stage="$(gate_json_str "$cstate" stage)"
+    [ "$(lcars_json_string "$cstate" type 2>/dev/null)" = "bug" ] || continue
+    [ -n "$(lcars_json_string "$cstate" parentMission 2>/dev/null)" ] && continue
+    stage="$(lcars_json_string "$cstate" stage 2>/dev/null)"
     [ "$stage" = "done" ] && continue
-    bid="$(gate_json_str "$cstate" id)"
+    bid="$(lcars_json_string "$cstate" id 2>/dev/null)"
     [ -n "$bid" ] || bid="$(basename "$(dirname "$cstate")")"
-    title="$(gate_json_str "$cstate" title)"
+    title="$(lcars_json_string "$cstate" title 2>/dev/null)"
     printf '%s\t%s\t%s\n' "$bid" "${title:-no title}" "${stage:-unknown}"
   done
 }
