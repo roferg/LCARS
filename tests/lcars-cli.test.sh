@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Real isolated installer + executable CLI boundaries. Run from the repo root.
 set -euo pipefail
 python3 - "$@" <<'PY'

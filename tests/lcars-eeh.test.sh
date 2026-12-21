@@ -39,6 +39,7 @@ qgrep() {
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="${LCARS_EEH_SCRIPT:-$REPO_ROOT/skills/lcars-eeh/eeh.sh}"
+export LCARS_COMMON_LIB="$REPO_ROOT/skills/lcars-init/lcars-common.sh"
 
 
 pass=0

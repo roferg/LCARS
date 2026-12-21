@@ -9,6 +9,7 @@ import re
 import tempfile
 import time
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 
 class WatchProgress(unittest.TestCase):
@@ -139,6 +140,44 @@ class WatchProgress(unittest.TestCase):
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
         self.assertEqual(self.rows()[-1]["thresholdCycles"], 3)
 
+    def test_parent_gate_uses_structured_child_and_current_decision(self):
+        child = self.root / "missions/m-child"
+        child.mkdir()
+        state = {"id": "m-child", "stage": "validate", "parentMission": "m-001"}
+        (child / "state.json").write_text(json.dumps(state))
+        self.instrument("begin")
+        state.update(awaitingHuman=True, pendingQuestion="Choose the current scope")
+        (child / "state.json").write_text(json.dumps(state))
+        (self.mission / "pending.json").write_text(json.dumps({
+            "kind": "reverify-blocked", "blockedMission": "m-child",
+            "questions": ["A wrapper without any old string-splitting markers"]}))
+        self.write_state(awaitingHuman=True, pendingQuestion="OBSOLETE WRAPPER")
+        self.instrument("cycle")
+        for _ in range(3):
+            self.instrument("cycle")
+        payload = json.loads(self.calls.read_text().splitlines()[0])[2]
+        self.assertIn("Choose the current scope", payload)
+        self.assertNotIn("OBSOLETE WRAPPER", payload)
+        self.assertIn("--mission m-child", payload)
+
+    def test_child_no_longer_awaiting_human_refreshes_parent_not_old_question(self):
+        child = self.root / "missions/m-child"
+        child.mkdir()
+        (child / "state.json").write_text(json.dumps({
+            "id": "m-child", "stage": "verify", "parentMission": "m-001"}))
+        self.instrument("begin")
+        (self.mission / "pending.json").write_text(json.dumps({
+            "kind": "reverify-blocked", "blockedMission": "m-child"}))
+        self.write_state(awaitingHuman=True, pendingQuestion="Old implement question")
+        self.instrument("cycle")
+        for _ in range(3):
+            self.instrument("cycle")
+        payloads = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        payload = next(row[2] for row in payloads if row[0] == "m-001")
+        self.assertIn("currently at verify", payload)
+        self.assertIn("lcars-resolve-logs/resolve-logs.sh refresh --parent m-001", payload)
+        self.assertNotIn("--mission m-child", payload)
+
     def test_real_long_titled_gate_delivers_decision_before_titles(self):
         fixture = Path("../../lcars-fixtures/ech-obligations/.git/lcars/missions")
         if not fixture.exists():
@@ -155,7 +194,13 @@ class WatchProgress(unittest.TestCase):
         }))
         self.state = dict(parent_state, awaitingHuman=False)
         self.write_state()
+        current_child = self.root / "missions" / child
+        current_child.mkdir()
+        child_state = json.loads((fixture / child / "state.json").read_text())
+        (current_child / "state.json").write_text(json.dumps(
+            dict(child_state, awaitingHuman=False)))
         self.assertEqual(self.instrument("begin").returncode, 0)
+        (current_child / "state.json").write_bytes((fixture / child / "state.json").read_bytes())
         self.write_state(awaitingHuman=True)
         self.assertEqual(self.instrument("cycle").returncode, 0)
         for _ in range(3):
@@ -396,7 +441,7 @@ class WatchProgress(unittest.TestCase):
         ], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("self-check passed", result.stdout)
-        self.assertIn("not a Mission", result.stderr)
+        self.assertNotIn("not a Mission", result.stderr)
 
     def test_parent_alarm_names_the_recorded_child_answer_that_clears_it(self):
         self.instrument("begin")

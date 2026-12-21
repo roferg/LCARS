@@ -16,15 +16,103 @@ import shutil
 from string import Template
 import subprocess
 import sys
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 import zlib
-from publish import destination as standup_destination, publish
+from publish import (destination as standup_destination, publish, queue_entries,
+                     queue_lock, read_object, write_object)
 
 
 HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
+GOAL_NOT_RECORDED = "Goal not recorded in the available work order or Mission PRD."
+
+
+def snapshot_identity(root, mission):
+    run = read_object(root / "autopilot.json")
+    scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "unscoped"
+    return scope, json.dumps([scope, mission])
+
+
+def retention_limit(root):
+    value = read_object(root / "config.json").get("standupRetention", 50)
+    if type(value) is not int or value < 1:
+        raise ValueError("config.json standupRetention must be a positive integer")
+    return value
+
+
+def prune_snapshots(root, limit):
+    """Keep recent snapshots and publication evidence; never follow deletion symlinks."""
+    standups = root / "standups"
+    try:
+        with queue_lock(root):
+            if standups.is_symlink():
+                raise ValueError("standups is a symlink; refusing to prune")
+            snapshots = sorted(
+                (path for path in standups.iterdir()
+                 if re.fullmatch(r"\d{8}T\d{6}(?:\.\d{6})?Z", path.name)
+                 and not path.is_symlink() and path.is_dir()
+                 and (path / "standup.json").is_file()),
+                reverse=True)
+            keep = {path.name for path in snapshots[:limit]}
+            names = {path.name for path in snapshots}
+
+            def protect_path(path):
+                resolved = path.resolve()
+                if resolved.is_relative_to(standups.resolve()):
+                    relative = resolved.relative_to(standups.resolve())
+                    if relative.parts:
+                        keep.add(relative.parts[0])
+
+            def protect_url(url):
+                parsed = urlsplit(url)
+                parts = unquote(parsed.path).split("/")
+                keep.update(names.intersection(parts))
+                if parsed.scheme == "file" and parsed.netloc in ("", "localhost"):
+                    protect_path(Path(unquote(parsed.path)))
+                elif "/standup/" in parsed.path:
+                    protect_path(standups / unquote(parsed.path.split("/standup/", 1)[1]))
+
+            protect_path(standups / "latest")
+            entries = queue_entries(root)
+            for archive in (standups / "publish-queue-archive").glob("*.json"):
+                archived = read_object(archive).get("entries", [])
+                if not isinstance(archived, list) or not all(isinstance(e, dict) for e in archived):
+                    raise ValueError(f"{archive}: entries must be a list of objects")
+                entries.extend(archived)
+            for entry in entries:
+                if entry.get("status") != "pending":
+                    continue
+                keep.add(entry.get("id"))
+                reference = Path(entry["standup"])
+                protect_path(reference if reference.is_absolute() else root / reference)
+            for saved in read_object(standups / "destinations.json").values():
+                if not isinstance(saved, dict):
+                    raise ValueError("standup destinations must contain objects")
+                for target in saved.values():
+                    if not isinstance(target, dict) or not isinstance(target.get("url"), str):
+                        raise ValueError("standup destination must contain a URL")
+                    keep.add(target.get("snapshot"))
+                    protect_url(target["url"])
+            removed = 0
+            for path in snapshots:
+                if path.name not in keep:
+                    shutil.rmtree(path)
+                    removed += 1
+            if removed:
+                index_path = standups / "latest-by-scope.json"
+                index = read_object(index_path)
+                index["snapshots"] = {
+                    key: name for key, name in index.get("snapshots", {}).items()
+                    if name in keep}
+                write_object(index_path, index)
+                print(f"lcars standup: retention pruned {removed} snapshots; kept the "
+                      f"{limit} most recent plus publication references", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"lcars standup: WARNING retention could not finish: {error}; "
+              "unverified snapshots were not pruned", file=sys.stderr)
 
 
 def load(path):
@@ -204,7 +292,7 @@ def work_breakdown(record, root, scope, states):
         mid, source = unit_mission.get(unit, (None, None))
         members = [m for m in scope if placed[m] == ("unit", unit)]
         if mid is None:
-            note = "No Mission recorded for this unit"
+            note = f"No Mission binding recorded for unit {unit}"
         elif mid not in in_scope:
             note = f"Mission {mid} is not among the repository's Mission directories"
         elif owner.get(mid) != unit:
@@ -235,6 +323,16 @@ def collect(root, mission):
     if not run_mode and (root / prd_path).is_file():
         source = record.source(prd_path, kind="text")
         goal.update(text=source["value"], sources=[source])
+    if run_mode and (root / "autopilot.json").is_file():
+        run = record.source("autopilot.json")["value"]
+        order = run.get("workOrder")
+        fields = order.get("fields") if isinstance(order, dict) else None
+        slice_text = fields.get("slice") if isinstance(fields, dict) else None
+        if recorded_string(slice_text):
+            source = record.source("autopilot.json", "/workOrder/fields/slice")
+            goal.update(text=source["value"], sources=[source])
+    if not recorded_string(goal["text"]):
+        goal.update(text=GOAL_NOT_RECORDED, unavailable=True)
     for i, attachment in enumerate(state.get("attachments", [])):
         if not isinstance(attachment, str):
             raise ValueError(f"{state_path}: attachment must be a path string")
@@ -690,9 +788,19 @@ def collect(root, mission):
         right_now["harnessVersion"] = {
             "label": "Harness version", **record.field("config.json", "/lcarsVersion")}
     previous = None
-    for candidate in sorted((root / "standups").iterdir(), reverse=True):
-        if candidate.is_symlink() or not candidate.is_dir():
+    report_scope, index_key = snapshot_identity(root, mission)
+    index = read_object(root / "standups/latest-by-scope.json")
+    candidates = [index.get("latest", {}),
+                  {"scope": report_scope, "snapshot": index.get("snapshots", {}).get(index_key)}]
+    for saved in candidates:
+        name = saved.get("snapshot")
+        if saved.get("scope") != report_scope or not name:
             continue
+        if not isinstance(name, str) or not re.fullmatch(r"\d{8}T\d{6}(?:\.\d{6})?Z", name):
+            raise ValueError("invalid standup snapshot in latest-by-scope.json")
+        candidate = root / "standups" / name
+        if candidate.is_symlink():
+            raise ValueError("indexed standup snapshot must not be a symlink")
         document = candidate / "standup.json"
         if not document.is_file() or not (candidate / "index.html").is_file():
             continue
@@ -725,8 +833,14 @@ def collect(root, mission):
     feed.sort(key=feed_time, reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
-        "identity": fact("Repository run", states) if run_mode else
+        "identity": fact(report_scope, [record.source("autopilot.json", "/startedAt")])
+                    if run_mode and report_scope != "unscoped" else
+                    fact("Repository run", states) if run_mode else
                     fact(mission, [record.source(state_path)]),
+        **({"runStartedAt": record.field("autopilot.json", "/startedAt")}
+           if run_mode and report_scope != "unscoped" else {}),
+        **({"missionTitle": record.field(state_path, "/title")}
+           if not run_mode and recorded_string(state.get("title")) else {}),
         "collectedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "scope": run_scope if run_mode else
                  [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
@@ -735,6 +849,8 @@ def collect(root, mission):
         "suites": suites, "decisions": decisions, "answers": answers,
         "questions": questions,
         "previous": previous,
+        **({"reportNumber": prior.get("reportNumber", 1) + 1 if previous else 1}
+           if run_mode else {}),
         "previousStandup": fact(
             f"../{Path(previous).parent.name}/index.html",
             [record.source(previous, "/mission")]) if previous else fact(None, []),
@@ -746,6 +862,8 @@ def collect(root, mission):
 def render(document, output):
     doc = load(document)
     template = (HERE / "template.html").read_text()
+    template = re.sub(r"<title>.*?</title>",
+                      "<title>LCARS | Ship's log — $page_title</title>", template, flags=re.DOTALL)
     pattern = r"<!-- template:(\w+) -->(.*?)<!-- /template:\1 -->"
     fragments = {name: Template(body.strip())
                  for name, body in re.findall(pattern, template, re.DOTALL)}
@@ -885,7 +1003,7 @@ def render(document, output):
     values = {
         "heading": ("Mission " if doc["mission"] is not None else "") +
                    text(doc.get("identity", {"value": doc["mission"]})["value"]),
-        "goal": goal_text(doc["goal"]["text"]),
+        "goal": GOAL_NOT_RECORDED if doc["goal"].get("unavailable") else goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
@@ -909,6 +1027,14 @@ def render(document, output):
     }
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
+    values["page_title"] = values["heading"]
+    if "missionTitle" in doc:
+        values["mission_title"] = text(doc["missionTitle"]["value"])
+        values["page_title"] += " — " + values["mission_title"]
+        template = template.replace('<main class="col">',
+                                    '<main class="col"><p>Mission title: $mission_title</p>')
+    if doc["mission"] is None and "reportNumber" in doc:
+        values["page_title"] += " · Report " + text(doc["reportNumber"])
     if doc["mission"] is None:
         def section(title, body, anchor=None):
             return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
@@ -1057,7 +1183,7 @@ def render(document, output):
                          ('<p class="tally">' + chips + '</p>' if chips else '') +
                          ('<details><summary>' + plural(len(g["missions"]), "Mission") +
                           '</summary><ul class="members">' + members + '</ul></details>'
-                          if members else '<p class="meter-line">' + text(g["note"]) + '</p>') +
+                          if members else '') +
                          '</section>')
             return section("Work breakdown", body, anchor="breakdown")
 
@@ -1168,7 +1294,14 @@ def render(document, output):
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
         run_now += breakdown()
         values["run_now"] = run_now
-        run_content = "$topline" + section(
+        run_context = ("<p>Run started: " + field_value(doc["runStartedAt"]["value"], "startedAt") +
+                       "</p>" if "runStartedAt" in doc else "")
+        if "reportNumber" in doc:
+            run_context += ("<p>Report " + text(doc["reportNumber"]) + " collected: " +
+                            text(doc["collectedAt"]) + "</p>" +
+                            ("<p>First report of this run</p>" if not doc["previous"] else ""))
+        run_content = "$topline" + run_context + section(
+            "The goal", '<div class="brief"><pre>$goal</pre></div><ul>$links</ul>') + section(
             "Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
         original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
         for part in re.split(r"(?=<h2)", original_main):
@@ -1301,6 +1434,9 @@ def render(document, output):
             if offset + page_size < len(feed) else ""
         previous = doc.get("previousStandup", {}).get("value")
         values["previous"] = fragment("previous", href=text(previous)) if previous else ""
+        if doc["mission"] is None:
+            values["previous"] = values["previous"].replace("Previous standup",
+                                                          "Previous report of this run")
         page = output if offset == 0 else output.with_name(f"feed-{offset // page_size + 1}.html")
         page.write_text(Template(re.sub(pattern, "", template, flags=re.DOTALL)).substitute(values))
 
@@ -1326,6 +1462,7 @@ def main():
     if args.mission is not None and not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
     publish_target = standup_destination(root)
+    keep_snapshots = retention_limit(root)
     standups = root / "standups"
     standups.mkdir(exist_ok=True)
     with (standups / ".lock").open("a") as lock:
@@ -1344,7 +1481,14 @@ def main():
         pointer = standups / f".latest-{name}"
         pointer.symlink_to(name)
         os.replace(pointer, standups / "latest")
+        report_scope, index_key = snapshot_identity(root, args.mission)
+        index_path = standups / "latest-by-scope.json"
+        index = read_object(index_path)
+        index["latest"] = {"scope": report_scope, "snapshot": name}
+        index.setdefault("snapshots", {})[index_key] = name
+        write_object(index_path, index)
         publish(root, args.mission or "run", directory, publish_target)
+        prune_snapshots(root, keep_snapshots)
     print(directory / "index.html")
     attention = doc["rightNow"]["humanWaits"]["value"]
     for row in attention["missions"]:

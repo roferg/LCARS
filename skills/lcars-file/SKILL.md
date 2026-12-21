@@ -3,7 +3,7 @@ name: lcars-file
 description: >-
   File a new LCARS Mission. Captures a free-form idea from the captain, runs
   an Align session to produce a PRD, then persists the mission under
-  .git/lcars/missions/ and opens a labelled GitHub issue at the align stage.
+  .git/lcars/missions/ and opens or binds a labelled GitHub issue at align.
   Use when the user runs `lcars file`, asks to start / file / open a new
   LCARS mission, feature, or bug.
 ---
@@ -18,6 +18,13 @@ persistence so it stays testable.
 Run `lcars init` first if `.git/lcars/` does not exist — `file.sh` will create
 the `missions/` dir if needed, but a repo without the LCARS labels can't be
 issue-labelled properly.
+
+When the work already has a GitHub issue, pass `--issue <number>` to `file.sh`
+with either `--prd` or `--park`. It verifies that the issue exists and is open,
+binds the new Mission to that issue, and adds the Mission labels without
+replacing its title or body. It never creates a second issue. A missing, closed,
+or unreadable issue refuses filing; omitting `--issue` keeps the usual create
+path. `--complete` uses the Mission's already-recorded issue, not `--issue`.
 
 ## STEP 0 — THE FOUNDATION GATE (run this BEFORE you say anything else)
 

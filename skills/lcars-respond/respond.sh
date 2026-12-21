@@ -67,7 +67,7 @@ RUN_SCRIPT="${LCARS_RUN_SCRIPT:-$SELF_DIR/../lcars-run/run.sh}"
 # its format, and the rule that a stale pid reads as absent). Sourced in a
 # SUBSHELL at the one place it is consulted, the pattern approve.sh and run.sh
 # both use for this library, so nothing it defines can reach this script's own
-# json_str / die / state writers. A MISSING library is not fatal here: the check
+# lcars_json_string / die / state writers. A MISSING library is not fatal here: the check
 # it powers is a courtesy, and losing it degrades to exactly pre-S232 behaviour
 # (resume), never to a refusal.
 LCARS_COMMON_LIB="${LCARS_COMMON_LIB:-$SELF_DIR/../lcars-init/lcars-common.sh}"
@@ -94,36 +94,14 @@ MAX_REVIEW_ESCALATIONS="${LCARS_MAX_REVIEW_ESCALATIONS:-3}"
 
 die() { printf 'lcars respond: %s\n' "$1" >&2; exit 1; }
 
-# --- tiny JSON readers (no jq; same style as run.sh / status.sh) -----------
-# json_str decodes the common escapes so a question carrying an inner \" prints
-# in full (same awk reader as status.sh); json_raw pulls a bare token.
-json_str() { # file key
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok)
-      if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next
-      rest = substr(rest, RLENGTH + 1)
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") {
-          e = substr(rest, i + 1, 1)
-          if      (e == "n") out = out "\n"
-          else if (e == "t") out = out "\t"
-          else               out = out e
-          i += 2; continue
-        }
-        if (c == "\"") break
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }
-  ' "$1"
+gate_not_cleared() {
+  printf '  Gate: NOT CLEARED\n  Reason: %s\n' "$(printf '%s' "$1" | tr '\n' ' ')"
 }
+
+# --- tiny JSON readers (no jq; same style as run.sh / status.sh) -----------
+# lcars_json_string decodes the common escapes so a question carrying an inner \" prints
+# in full (same awk reader as status.sh); json_raw pulls a bare token.
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { # file key
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
@@ -174,25 +152,27 @@ read_questions() { # pending.json
 #
 # Written in python3 because merging JSON with awk is how a ledger quietly loses
 # an entry, and python3 is already a hard dependency of the pipeline this file
-# feeds (run.sh's Stage machinery and the viewscreen are both python3-only). If
-# it is somehow absent we fall back to EXACTLY the pre-S180 single-slot writer —
-# the captain never loses the answer he just typed to a missing interpreter; he
-# loses only the history, which is where he already was.
+# feeds, including recorded-answer.py). Questions are copied from parsed JSON,
+# never decoded into lines and re-encoded by a different parser.
 answers_append() { # stage
   local stage="$1" out="$MISSION_DIR/answers.json"
-  local qf; qf="$(mktemp)"
-  read_questions "$PENDING" >"$qf"
   local py="${LCARS_PYTHON_BIN:-python3}"
-  if command -v "$py" >/dev/null 2>&1; then
-    if LCARS_A_STAGE="$stage" LCARS_A_AT="$NOW" LCARS_A_TEXT="$ANSWER" \
+  command -v "$py" >/dev/null 2>&1 || {
+    printf 'lcars respond: %s is required to record and match answers; gate unchanged.\n' "$py" >&2
+    return 1
+  }
+  LCARS_A_STAGE="$stage" LCARS_A_AT="$NOW" LCARS_A_TEXT="$ANSWER" \
        LCARS_A_BY="${LCARS_ANSWERED_BY:-}" \
        LCARS_A_CHANGED="$WHAT_CHANGED" LCARS_A_PENDING="$PENDING" \
-       "$py" - "$out" "$qf" <<'S180_PY'
+       "$py" - "$out" <<'S180_PY'
 import json, os, sys
 
-out, qfile = sys.argv[1], sys.argv[2]
-with open(qfile) as fh:
-    questions = [ln.rstrip("\n") for ln in fh if ln.strip()]
+out = sys.argv[1]
+with open(os.environ["LCARS_A_PENDING"]) as fh:
+    pending = json.load(fh)
+questions = pending["questions"]
+if not isinstance(questions, list) or any(not isinstance(q, str) for q in questions):
+    raise ValueError("pending.json questions must be a list of strings")
 
 entry = {
     "stage": os.environ.get("LCARS_A_STAGE", ""),
@@ -200,9 +180,7 @@ entry = {
     "answer": os.environ.get("LCARS_A_TEXT", ""),
     "questions": questions,
 }
-with open(os.environ["LCARS_A_PENDING"]) as fh:
-    pending = json.load(fh)
-if entry["stage"] == "implement" and pending.get("ticketId"):
+if pending.get("ticketId"):
     changed = os.environ["LCARS_A_CHANGED"].strip()
     entry["ticketId"] = pending["ticketId"]
     entry["whatChanged"] = changed or "No change reported."
@@ -255,29 +233,6 @@ with open(out, "w") as fh:
     json.dump(doc, fh, indent=2, ensure_ascii=False)
     fh.write("\n")
 S180_PY
-    then
-      rm -f "$qf"; return 0
-    fi
-  fi
-  # FALLBACK: the pre-S180 writer, byte for byte — plus the same attribution
-  # rule (emitted only when a delegate was named, so with no delegate this is
-  # still byte-for-byte the pre-S180 file).
-  local esc; esc="$(json_escape "$ANSWER")"
-  {
-    echo '{'
-    printf '  "stage": "%s",\n' "$stage"
-    printf '  "answeredAt": "%s",\n' "$NOW"
-    printf '  "answer": "%s",\n' "$esc"
-    [ -n "${LCARS_ANSWERED_BY:-}" ] \
-      && printf '  "answeredBy": "%s",\n' "$(json_escape "$LCARS_ANSWERED_BY")"
-    echo '  "questions": ['
-    awk 'NF{ gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); q[++n]=$0 }
-         END{ for(i=1;i<=n;i++) printf "    \"%s\"%s\n", q[i], (i<n?",":"") }' \
-      "$qf"
-    echo '  ]'
-    echo '}'
-  } >"$out"
-  rm -f "$qf"
 }
 
 # --- locate .git/lcars/missions (mirrors run.sh / status.sh) ----------------
@@ -369,13 +324,14 @@ cmd_list() {
     exit 0
   fi
 
-  local found=0 s id stage issue pend
+  local found=0 s id stage issue pend title
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
     [ "$(json_raw "$s" awaitingHuman)" = "true" ] || continue
     found=$((found + 1))
-    id="$(json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    stage="$(json_str "$s" stage)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    stage="$(lcars_json_string "$s" stage)"
+    title="$(lcars_json_string "$s" title)"
     issue="$(json_raw "$s" githubIssue)"
     case "$issue" in ''|null) issue="-" ;; *) issue="#$issue" ;; esac
 
@@ -384,19 +340,19 @@ cmd_list() {
     # the board label. Show that so this view agrees with the Kanban column.
     pend="$(dirname "$s")/pending.json"
     if [ -f "$pend" ]; then
-      pstage="$(json_str "$pend" stage)"
+      pstage="$(lcars_json_string "$pend" stage)"
       [ -n "$pstage" ] && stage="$pstage"
     fi
 
     [ "$found" -eq 1 ] && echo "LCARS — Missions awaiting your input"
     echo
-    printf '  %s (%s) — stage: %s\n' "$id" "$issue" "${stage:-unknown}"
+    printf '  %s (%s) — stage: %s%s\n' "$id" "$issue" "${stage:-unknown}" "${title:+ — $title}"
     if [ -f "$pend" ]; then
       while IFS= read -r q; do
         [ -n "$q" ] && echo "    • $q"
       done < <(read_questions "$pend")
     else
-      local pq; pq="$(json_str "$s" pendingQuestion)"
+      local pq; pq="$(lcars_json_string "$s" pendingQuestion)"
       [ -n "$pq" ] && echo "    • $pq"
     fi
   done
@@ -418,7 +374,7 @@ cmd_show() {
   locate_mission "$MISSION_ID"
   [ -f "$PENDING" ] || die "mission '$MISSION_ID' has no pending question — nothing to answer."
 
-  local stage; stage="$(json_str "$PENDING" stage)"
+  local stage; stage="$(lcars_json_string "$PENDING" stage)"
   echo "LCARS — pending question(s) for $MISSION_ID (stage: ${stage:-unknown})"
   echo
   local any=0 q
@@ -450,8 +406,10 @@ cmd_answer() {
   xo_lock_or_die "$MISSION_DIR"
   local recorded="" fingerprint=""
   if [ "$SUB" = consume ]; then
-    recorded="$("${LCARS_PYTHON_BIN:-python3}" "$SELF_DIR/recorded-answer.py" "$MISSION_DIR")" \
-      || return 1
+    recorded="$("${LCARS_PYTHON_BIN:-python3}" "$SELF_DIR/recorded-answer.py" "$MISSION_DIR" 2>&1)" || {
+      gate_not_cleared "$recorded"
+      return 1
+    }
     ANSWER="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1])["answer"])' "$recorded")" || return 1
     WHAT_CHANGED="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1]).get("whatChanged", ""))' "$recorded")" || return 1
     fingerprint="$("${LCARS_PYTHON_BIN:-python3}" -c 'import json,sys; print(json.loads(sys.argv[1])["fingerprint"])' "$recorded")" || return 1
@@ -463,7 +421,7 @@ cmd_answer() {
     || die "mission '$MISSION_ID' is not awaiting a human — there is nothing to answer."
   [ -f "$PENDING" ] || die "mission '$MISSION_ID' has awaitingHuman set but no pending.json — its gate is corrupt."
 
-  local stage; stage="$(json_str "$PENDING" stage)"; stage="${stage:-unknown}"
+  local stage; stage="$(lcars_json_string "$PENDING" stage)"; stage="${stage:-unknown}"
 
   # Persist the answer next to the question(s) so the resuming stage consumes it.
   #
@@ -481,13 +439,21 @@ cmd_answer() {
   #
   # THE LEGACY SLOT STAYS, mirroring the NEWEST entry. That is not decoration:
   # several consumers read the top-level `answer` / `stage` / `questions` keys
-  # directly (run.sh's reconcile fallback via `json_str`, and every prompt that
+  # directly (run.sh's reconcile fallback via `lcars_json_string`, and every prompt that
   # lists this file by path), and the operative answer is the latest one, so the
   # cheap reader keeps getting the right value with no change. An OLD single-slot
   # file already on disk — every Mission in flight — is migrated into the list on
   # the next answer rather than discarded.
   if [ "$SUB" != consume ]; then
-    answers_append "$stage"
+    answers_append "$stage" || die "answer was not recorded; gate unchanged."
+    recorded="$("${LCARS_PYTHON_BIN:-python3}" "$SELF_DIR/recorded-answer.py" "$MISSION_DIR" 2>&1)" || {
+      echo "RESPOND: refused $MISSION_ID"
+      gate_not_cleared "$recorded"
+      echo "  Note: submission appended to answers.json for audit; earlier answers kept."
+      return 1
+    }
+    echo "RESPOND: answer recorded $MISSION_ID"
+    echo "  Write: SUCCESS — appended to answers.json; earlier answers kept."
   fi
   if [ "$stage" = implement ]; then
     echo "  What changed: ${WHAT_CHANGED:-No change reported.}"
@@ -609,9 +575,8 @@ $FOLD_REFUSAL"
   echo "RESPOND: answered $MISSION_ID"
   if [ "$SUB" = consume ]; then
     echo "  Consumed recorded answer; answers.json unchanged (stage unchanged)."
-  else
-    echo "  Recorded your answer in answers.json (appended — earlier answers kept; stage unchanged)."
   fi
+  echo "  Gate: CLEARED — recorded answer matches the pending stage, questions and ticket."
   echo "  Stage:  $stage"
   [ -n "$REVIEW_NOTE" ] && echo "$REVIEW_NOTE"
   [ -n "$RECONCILE_NOTE" ] && echo "$RECONCILE_NOTE"
@@ -640,7 +605,7 @@ $FOLD_REFUSAL"
   #   • LCARS_RESPOND_RESUME=0. The viewscreen sets it: its respond endpoint
   #     calls this script BLOCKING and then spawns its own detached driver
   #     (BUG-028), so resuming here would hang an HTTP handler for a whole run.
-  local parent; parent="$(json_str "$STATE" parentMission)"
+  local parent; parent="$(lcars_json_string "$STATE" parentMission)"
   if [ -n "$parent" ]; then
     echo "  This is a logged bug against $parent — resume the batch with:"
     echo "    bash $RESOLVE_LOGS_SCRIPT --parent $parent"

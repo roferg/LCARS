@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -216,12 +217,11 @@ class PublishQueue(unittest.TestCase):
     # 6 CONTROL -----------------------------------------------------------
     def test_6_copilot_run_queues_and_reaches_no_outward_host(self):
         self.run_record(orchestrator="copilot")
-        self.env["LCARS_ARTIFACT_BIN"] = str(self.outward)
         result = self.standup()
         self.assertIn(result.returncode, (0, 2), result.stderr)
         self.assertEqual(self.outward_calls(), [])
         self.assertEqual([e["status"] for e in self.queue()], ["pending"])
-        self.assertIn("copilot", result.stderr)
+        self.assertIn("LCARS_ARTIFACT_BIN is unset", result.stderr)
         # With no explicit destination, nothing is outward: gist is never a default.
         (self.data / "standups/publish-queue.json").unlink()
         record = json.loads((self.data / "autopilot.json").read_text())
@@ -261,6 +261,7 @@ class PublishQueue(unittest.TestCase):
             with self.subTest(target=target):
                 self.run_record(destination=target)
                 self.env[variable] = missing
+                before = self.queue()
                 result = self.standup()
                 self.assertIn(result.returncode, (0, 2), result.stderr)
                 page = self.latest() / "index.html"
@@ -270,7 +271,11 @@ class PublishQueue(unittest.TestCase):
                 self.assertEqual((receipt["destination"], receipt["status"]), (target, "file"))
                 self.assertIn("missing-publisher", receipt["reason"])
                 self.assertIn("missing-publisher", result.stderr)
-                self.assertEqual(self.queue(), [], "a broken publisher is a fault, not a handoff")
+                if target == "artifact":
+                    self.assertEqual([e["status"] for e in self.queue()], ["pending"])
+                    self.assertNotIn("url", self.queue()[0])
+                else:
+                    self.assertEqual(self.queue(), before, "gist failures do not use the artifact queue")
 
     # 9 -------------------------------------------------------------------
     def test_9_a_held_queue_lock_never_blocks_the_driver_and_loses_nothing(self):

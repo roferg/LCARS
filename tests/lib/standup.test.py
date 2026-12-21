@@ -1231,7 +1231,9 @@ class Standup(unittest.TestCase):
                    {"ticketId": "a", "verdict": "pass"})
         self.events(self.mission, [{"type": "stage_start", "detail": ""}])
         directory, doc = self.snapshot()
-        self.assertEqual(doc["goal"], {"text": None, "sources": [], "links": []})
+        self.assertEqual(doc["goal"], {
+            "text": "Goal not recorded in the available work order or Mission PRD.",
+            "unavailable": True, "sources": [], "links": []})
         self.assertEqual(doc["rightNow"]["stage"], {"value": None, "sources": []})
         self.assertNotIn("harnessVersion", doc["rightNow"])
         for key in ("missionsShipped", "bugsFixed"):
@@ -1242,7 +1244,7 @@ class Standup(unittest.TestCase):
         self.assertNotIn("recordedElapsedSeconds", doc["figures"])
         self.assertEqual(doc["suites"][0]["durationSeconds"]["value"], 0)
         html = (directory / "index.html").read_text()
-        self.assertIn("<pre>not recorded</pre>", html)
+        self.assertIn("<pre>Goal not recorded in the available work order or Mission PRD.</pre>", html)
         self.assertIn("<td>a</td><td>not recorded</td><td>0</td>", html)
         self.assertIn("<td>stage_start</td><td></td>", html)
         self.assertIn("<td>pass</td><td>not recorded</td>", html)
@@ -1548,12 +1550,13 @@ class Standup(unittest.TestCase):
                     self.assert_display_evidence(directory, doc)
                     self.assert_sources(doc)
             self.events(child, merged)
-        # Validation must not normalize recorded strings or discard valid empty text.
+        # An empty PRD does not establish a goal; other recorded strings stay intact.
         (self.mission / "prd.md").write_text("")
         self.events(self.mission, [{"type": "ticket_attempt", "ticket": "a", "phase": "tdd "},
                                    {"type": "ticket_green", "ticket": "a"}])
         directory, doc = self.snapshot()
-        self.assertEqual(doc["goal"]["text"], "")
+        self.assertEqual(doc["goal"]["text"],
+                         "Goal not recorded in the available work order or Mission PRD.")
         self.assertEqual(doc["flow"][0]["workerSessions"]["value"], 0)
         self.assertEqual(doc["flow"][0]["state"]["value"], "green")
         self.assertEqual(doc["flow"][1]["state"]["value"], "pending")
@@ -1590,8 +1593,8 @@ class Standup(unittest.TestCase):
             ("wrong-provenance", '"pointer": pointer, "kind": kind, "value": value',
              '"pointer": "", "kind": kind, "value": value',
              "test_known_figures_trace_to_ledger_and_change_with_it"),
-            ("unsafe-html", '"goal": goal_text(doc["goal"]["text"])',
-             '"goal": doc["goal"]["text"]',
+            ("unsafe-html", 'else goal_text(doc["goal"]["text"])',
+             'else doc["goal"]["text"]',
              "test_record_mutations_reach_each_block_and_html_is_escaped"),
             ("live-render", "doc = load(document)",
              'doc = collect(document.parents[2], load(document)["mission"])',
@@ -1628,7 +1631,8 @@ class Standup(unittest.TestCase):
             ("missing-question-is-zero", "len(questions) if question_sources else None",
              "len(questions)",
              "test_questions_require_waiting_details_or_recorded_no_questions"),
-            ("missing-goal-is-empty", 'goal = {"text": None,', 'goal = {"text": "",',
+            ("missing-goal-is-empty", 'goal.update(text=GOAL_NOT_RECORDED, unavailable=True)',
+             'goal.update(text="", unavailable=True)',
              "test_sparse_measurements_are_visible_and_deltas_stay_unknown"),
             ("swallowed-real-zero", 'return "not recorded" if value is None',
              'return "not recorded" if not value',
@@ -1740,7 +1744,7 @@ class Standup(unittest.TestCase):
              'value=text(item["record"])',
              "test_recorded_values_are_readable_in_browser", "unknown scalar records need a named row"),
             ("visible-goal-markdown", "standup.py",
-             '"goal": goal_text(doc["goal"]["text"])', '"goal": text(doc["goal"]["text"])',
+             'else goal_text(doc["goal"]["text"])', 'else text(doc["goal"]["text"])',
              "test_goal_has_no_visible_markdown_markers", None),
             ("fixed-height-rail", "template.html", "align-self:stretch",
              "align-self:start;height:420px",

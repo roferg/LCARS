@@ -35,6 +35,73 @@ class Pictures(HTMLParser):
 
 
 class RunStandup(unittest.TestCase):
+    def test_unfiled_unit_note_is_stated_once_and_done_binding_is_not_missing(self):
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run.update(scope=["M0", "M1"], missions={"M0": {"id": "carried"}})
+        self.save("autopilot.json", run)
+        doc, _, page = self.snapshot("--run")
+        known = next(g for g in doc["breakdown"]["groups"] if g["unit"] == "M0")
+        self.assertEqual((known["root"], known["done"]), ("carried", 1))
+        missing = next(g for g in doc["breakdown"]["groups"] if g["unit"] == "M1")
+        self.assertEqual(page.count(missing["note"]), 1)
+        self.assertNotIn("No Mission recorded", re.search(
+            r'<section class="unit" data-group data-unit="M0">(.*?)</section>', page)[1])
+
+    def test_goal_explains_missing_evidence_instead_of_going_blank(self):
+        for args in (("--run",), ("--mission", "active")):
+            with self.subTest(args=args):
+                (self.data / "missions/active/prd.md").unlink(missing_ok=True)
+                doc, _, page = self.snapshot(*args)
+                self.assertEqual(doc["goal"]["text"],
+                                 "Goal not recorded in the available work order or Mission PRD.")
+                self.assertIn("Goal not recorded in the available work order or Mission PRD.", page)
+
+    def test_goal_explains_an_unrecorded_work_order_or_fields(self):
+        run = json.loads((self.data / "autopilot.json").read_text())
+        for order in (None, {"fields": None}, {"fields": {"slice": " \n"}}):
+            with self.subTest(order=order):
+                run["workOrder"] = order
+                self.save("autopilot.json", run)
+                doc, _, page = self.snapshot("--run")
+                self.assertEqual(doc["goal"]["text"],
+                                 "Goal not recorded in the available work order or Mission PRD.")
+                self.assertIn(doc["goal"]["text"], page)
+
+    def test_reports_distinguish_same_run_sequence_from_a_new_run(self):
+        first, _, first_page = self.snapshot("--run")
+        second, _, second_page = self.snapshot("--run")
+        self.assertIn("Report 1", first_page)
+        self.assertIn("Report 2", second_page)
+        self.assertIn("First report of this run", first_page)
+        self.assertIn("Previous report of this run", second_page)
+        self.assertNotEqual(re.search(r"<title>(.*?)</title>", first_page)[1],
+                            re.search(r"<title>(.*?)</title>", second_page)[1])
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run["startedAt"] = 1796600000
+        self.save("autopilot.json", run)
+        third, _, third_page = self.snapshot("--run")
+        self.assertIn("run:1796600000", third_page)
+        self.assertIn("Report 1", third_page)
+        self.assertIn("First report of this run", third_page)
+        self.assertIsNone(third["previousStandup"]["value"])
+        self.assertIsNotNone(second["previousStandup"]["value"])
+
+    def test_report_states_run_start_and_work_order_goal_on_its_face(self):
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run["workOrder"] = {"fields": {"slice": "Make runway --help answer instead of refusing."}}
+        self.save("autopilot.json", run)
+        doc, _, page = self.snapshot("--run")
+        visible = []
+        parser = HTMLParser()
+        parser.handle_data = visible.append
+        parser.feed(page.split("<body>", 1)[1])
+        body = " ".join(visible)
+        self.assertIn("run:1796590000", body)
+        self.assertIn("06 Dec 2026", body)
+        self.assertIn("20:46:40 UTC", body)
+        self.assertIn("Make runway --help answer instead of refusing.", body)
+        self.assertEqual(doc["goal"]["text"], "Make runway --help answer instead of refusing.")
+
     def test_theme_is_self_contained_and_disallows_network_subresources(self):
         self.snapshot("--run")
         for path in (self.data / "standups/latest").glob("*.html"):
@@ -100,9 +167,9 @@ class RunStandup(unittest.TestCase):
                     "Captain, your bridge report. Figures remain as recorded." in page,
                     "the report must address its captain directly")
 
-    def test_theme_title_bridge_headings_and_stardate_are_static(self):
+    def test_theme_title_names_the_report_and_keeps_bridge_headings_and_stardate(self):
         _, _, page = self.snapshot("--run")
-        self.assertIn("<title>LCARS | Ship's log</title>", page)
+        self.assertIn("<title>LCARS | Ship's log — run:1796590000 · Report 1</title>", page)
         self.assertIn('<span class="log-title">Ship\'s log</span>', page)
         self.assertIn('<span class="k">Bridge log</span>', page)
         self.assertIn('<span class="k">Captain\'s decisions</span>', page)
@@ -266,9 +333,9 @@ class RunStandup(unittest.TestCase):
         for width in (320, 1100):
             with self.subTest(width=width):
                 metrics = self.browser(width)
-                self.assertEqual(metrics["reading"]["headings"][:3],
-                                 ["Shipped so far", "Waiting on a human", "In flight"])
-                self.assertNotIn("The goal", metrics["sections"])
+                self.assertEqual(metrics["reading"]["headings"][:4],
+                                 ["The goal", "Shipped so far", "Waiting on a human", "In flight"])
+                self.assertIn("The goal", metrics["sections"])
                 self.assertNotIn("Work plan", metrics["sections"])
                 self.assertFalse(metrics["reading"]["railBeforeContent"])
                 # S422: the top-line banner now leads; the rail must not rise above it.
@@ -723,7 +790,7 @@ class RunStandup(unittest.TestCase):
         self.assertEqual(doc["rightNow"]["openQuestions"]["sources"][0]["path"],
                          "autopilot.json")
         self.assertEqual(doc["rightNow"]["scope"]["value"], doc["scope"])
-        self.assertIn('<h1 class="title"><span class="log-title">Ship\'s log</span>Repository run</h1>', page)
+        self.assertIn('<h1 class="title"><span class="log-title">Ship\'s log</span>run:1796590000</h1>', page)
         self.assertIn("Scope (all repository Mission directories)", page)
         for mid in doc["scope"]:
             self.assertIn(mid, page)

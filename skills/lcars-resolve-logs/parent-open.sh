@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Callers provide json_str and host, the existing forge adapter.
+# Callers provide lcars_json_string and host, the existing forge adapter.
 parent_ride_reason() {
   local state="$1" pr info status
-  [ "$(json_str "$state" stage)" != "done" ] || {
+  [ "$(lcars_json_string "$state" stage)" != "done" ] || {
     echo "Parent has landed; there is no open Mission to ride."
     return 1
   }
-  pr="$(json_str "$state" prUrl)"
+  pr="$(lcars_json_string "$state" prUrl)"
   if [ -n "$pr" ] && [ "$pr" != "null" ]; then
     info="$(host pr-view "$pr")"
     status="$(printf '%s\n' "$info" | sed -n 's/^state	//p')"

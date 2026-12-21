@@ -9,7 +9,7 @@
 #   GIT_BIN       the git binary
 #   GH_BIN        the gh binary
 #   host()        the forge adapter seam: host <op> [args…]
-#   json_str()    "key" string reader  (file key)
+#   lcars_json_string()    "key" string reader  (file key)
 #   json_raw()    bare-token reader     (file key)
 #   die()         the caller's error/exit
 #
@@ -46,7 +46,7 @@ pr_title() {
      && command -v lcars_prd_field >/dev/null 2>&1; then
     t="$(lcars_prd_field "$MISSION_DIR/prd.md" 'Mission' | head -1)"
   fi
-  [ -n "$t" ] || t="$(json_str "$STATE" title)"
+  [ -n "$t" ] || t="$(lcars_json_string "$STATE" title)"
   printf '%s' "${t:-$MISSION_ID}"
 }
 
@@ -264,7 +264,7 @@ pr_request_reviews() {
   tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$BRANCH^{commit}")" \
     || die "cannot read the PR head for its required review."
   key="$tip:$(printf '%s' "$reviewers" | tr '\n' ',')"
-  [ "$(json_str "$STATE" prReviewRequest)" != "$key" ] || return 0
+  [ "$(lcars_json_string "$STATE" prReviewRequest)" != "$key" ] || return 0
   while IFS= read -r reviewer; do
     host pr-request-review "$url" "$reviewer" \
       || die "required review request for $reviewer failed; retry open-pr --mission $MISSION_ID. Mission stays at verify."
@@ -288,20 +288,20 @@ pr_request_reviews() {
 # Reads BRANCH/BASE from the caller (set them, or this resolves from state).
 open_pr() {
   # Resolve branch/base if the caller did not.
-  [ -n "${BRANCH:-}" ] || BRANCH="$(json_str "$STATE" branch)"
-  [ -n "${BASE:-}" ]   || BASE="$(json_str "$STATE" base)"
+  [ -n "${BRANCH:-}" ] || BRANCH="$(lcars_json_string "$STATE" branch)"
+  [ -n "${BASE:-}" ]   || BASE="$(lcars_json_string "$STATE" base)"
   BASE="${BASE:-main}"
   local reviewers
   reviewers="$(pr_reviewers)" || die "resolve prReviewers before opening the PR. Mission stays at verify."
   if [ -z "$BRANCH" ]; then
-    local missing_branch_tip; missing_branch_tip="$(json_str "$STATE" rejectedTip)"
+    local missing_branch_tip; missing_branch_tip="$(lcars_json_string "$STATE" rejectedTip)"
     [ -z "$missing_branch_tip" ] \
       || die "rejected tip $missing_branch_tip (age unknown: mission has no branch recorded) cannot be checked — restore the branch in state.json before retrying. Mission stays at verify."
     die "mission has no branch on file — re-file it so it gets a branch. Mission stays at verify."
   fi
 
   # Idempotency: a recorded prUrl means the PR already exists → no second PR.
-  local existing; existing="$(json_str "$STATE" prUrl)"
+  local existing; existing="$(lcars_json_string "$STATE" prUrl)"
   case "$existing" in
     http*|*/pull/*) PR_URL="$existing"; pr_request_reviews "$PR_URL"; return 0 ;;
   esac
@@ -314,7 +314,7 @@ open_pr() {
   "$GIT_BIN" show-ref --verify --quiet "refs/heads/$BRANCH" \
     || die "mission branch '$BRANCH' does not exist — Implement never committed to it. Mission stays at verify."
 
-  local rejected_tip; rejected_tip="$(json_str "$STATE" rejectedTip)"
+  local rejected_tip; rejected_tip="$(lcars_json_string "$STATE" rejectedTip)"
   if [ -n "$rejected_tip" ]; then
     local tip age
     tip="$("$GIT_BIN" rev-parse --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" \

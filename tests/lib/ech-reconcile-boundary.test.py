@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 from importlib.util import module_from_spec, spec_from_file_location
 
 ROOT = Path(os.environ.get("LCARS_OBLIGATIONS_PRODUCT",

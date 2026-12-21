@@ -299,6 +299,10 @@ brief_front_doors_resolve() {
 s356_case() { [ -z "${LCARS_S356_CASE:-}" ] || [ "$LCARS_S356_CASE" = "$1" ]; }
 s356_repo() {
   local r; r="$(new_repo)"; ap_init "$r"
+  new_mission "$r" m356 implement
+  printf '**Goal:** Prove the budget on a bound, independently driven unit.\n' \
+    >"$r/.git/lcars/missions/m356/prd.md"
+  ech "$r" record missions.M0.id m356 >/dev/null
   ech "$r" record engines.delegate.engine claude >/dev/null
   echo "$r"
 }
@@ -1320,11 +1324,11 @@ check "and the record says which mission the unit resolved to" \
 # A label in scope that has NOT been filed yet is the REAL "no record" case.
 RD1C="$(new_repo)"; ap_init "$RD1C" M2
 ech "$RD1C" tier M2 --tier T1 --why "not filed yet" >/dev/null 2>&1
-out="$(ech "$RD1C" delegate M2 2>&1)"
-check "an UNFILED milestone still reads as having no mission record" \
-  "[ \"\$(apj '$RD1C' delegates.d1.goalSource)\" = none ]"
-check "  and the loud line says the unit is not filed, naming where it looked" \
-  "printf '%s' \"\$out\" | grep -q 'NO GOAL'"
+out="$(ech "$RD1C" delegate M2 2>&1)"; rc=$?
+check "an UNFILED scoped milestone refuses before minting a delegate" \
+  "[ $rc -ne 0 ] && [ -z \"\$(apj '$RD1C' delegates.d1)\" ] && [ ! -f '$RD1C/.git/lcars/delegates/d1/BRIEF.md' ]"
+check "the refusal names the milestone and its binding command" \
+  "printf '%s' \"\$out\" | grep -q 'M2 has no bound Mission' && printf '%s' \"\$out\" | grep -q 'lcars-ech record missions.M2.id'"
 
 printf '\n== D5. the record never claims a part the brief does not carry ==\n'
 

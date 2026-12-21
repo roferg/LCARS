@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 set -euo pipefail
 mkdir -p .s399/tmp
 export TMPDIR=.s399/tmp

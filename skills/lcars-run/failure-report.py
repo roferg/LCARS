@@ -190,8 +190,13 @@ def plan_runners(root, plan, config):
         plan.write_text(json.dumps(tickets, indent=2) + "\n")
 
 
-def adapted(runner, command, report):
+def adapted(runner, command, report, approved_proof=""):
     path = shlex.quote(report)
+    if runner in ("node", "node:test") and approved_proof:
+        observer = Path(__file__).with_name("proof-node.cjs").resolve()
+        option = shlex.quote("--require=" + json.dumps(str(observer)))
+        return ('export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }"' + option
+                + f" LCARS_NODE_EXECUTION_REPORT={path}; {command}")
     if runner == "playwright":
         guard = shlex.quote(str(Path(__file__).with_name("webserver-reporter.cjs").resolve()))
         return (f"export PLAYWRIGHT_JSON_OUTPUT_NAME={path}; "
@@ -210,6 +215,9 @@ def adapted(runner, command, report):
 
 
 def executed(runner, report):
+    if runner in ("node", "node:test"):
+        counts = node_execution(report)
+        return f"node {sum(counts.values())}" if counts is not None else ""
     if runner != "playwright" or not Path(report).is_file():
         return ""
     data = json.loads(Path(report).read_text())
@@ -218,6 +226,47 @@ def executed(runner, report):
     if any(type(value) is not int or value < 0 for value in counts):
         raise ValueError("Playwright report has no usable executed-test counts")
     return f"playwright {sum(counts)}"
+
+
+def node_execution(report):
+    report = Path(report)
+    records = list(report.parent.glob(report.name + ".*.node.json"))
+    if not records:
+        return None
+    counts = {}
+    for record in records:
+        data = json.loads(record.read_text())
+        files = data.get("files")
+        if (data.get("complete") is not True or not isinstance(files, dict)
+                or any(type(value) is not int or value < 0 for value in files.values())):
+            raise ValueError("Node report has no complete file-local execution evidence")
+        for file, count in files.items():
+            counts[file] = counts.get(file, 0) + count
+    return counts
+
+
+def executed_paths(runner, report, root, raw=None):
+    if runner in ("node", "node:test"):
+        counts = node_execution(report) or {}
+        output = ANSI.sub("", Path(raw).read_text(errors="replace")) if raw else ""
+        ignored = [re.search(rf"^[^\n]*?\b{kind} (\d+)\s*$", output, re.M)
+                   for kind in ("skipped", "todo")]
+        if not all(ignored):
+            return ""
+        # Completion events include skipped declarations. This lower bound
+        # credits a file only if some completion cannot belong to a skip/todo.
+        skipped = sum(int(match.group(1)) for match in ignored)
+        counts = {file: max(0, count - skipped) for file, count in counts.items()}
+    elif runner in ("vitest", "jest") and Path(report).is_file():
+        data = json.loads(Path(report).read_text())
+        counts = {
+            suite["name"]: sum(test.get("status") in ("passed", "failed")
+                               for test in suite.get("assertionResults", []))
+            for suite in data.get("testResults", [])
+        }
+    else:
+        return ""
+    return "\n".join(relative_file(file, root) for file, count in counts.items() if count > 0)
 
 
 def relative_file(file, root):
@@ -472,9 +521,9 @@ if __name__ == "__main__":
             print(f"unreadable testRunner declaration: {error}")
     elif action == "command":
         print(adapted(*args))
-    elif action == "executed":
+    elif action in ("executed", "executed-paths"):
         try:
-            print(executed(*args))
+            print((executed if action == "executed" else executed_paths)(*args))
         except (OSError, ValueError, TypeError, AttributeError) as error:
             print(f"test count unavailable: {error}", file=sys.stderr)
             sys.exit(1)

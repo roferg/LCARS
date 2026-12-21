@@ -76,7 +76,7 @@ VERSION_CHECK="${LCARS_VERSION_CHECK_BIN:-$SKILL_DIR/../lcars-version/check.sh}"
 [ -f "$VERSION_CHECK" ] && bash "$VERSION_CHECK" ask || true
 
 
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 
 # refuse_second_drive <mission-id> — if a drive is ALREADY running for that
 # mission, say so in the same words `lcars respond` uses and exit 0 WITHOUT
@@ -113,7 +113,7 @@ parked=0
 if [ -n "$MISSIONS_DIR" ] && [ -d "$MISSIONS_DIR" ]; then
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
-    stage="$(json_str "$s" stage)"
+    stage="$(lcars_json_string "$s" stage)"
     awaiting="$(sed -n 's/.*"awaitingHuman"[[:space:]]*:[[:space:]]*\([a-z]*\).*/\1/p' "$s" | head -1)"
     paused="$(sed -n 's/.*"paused"[[:space:]]*:[[:space:]]*\([a-z]*\).*/\1/p' "$s" | head -1)"
     prdpending="$(sed -n 's/.*"prdPending"[[:space:]]*:[[:space:]]*\([a-z]*\).*/\1/p' "$s" | head -1)"
@@ -146,7 +146,7 @@ if [ -n "$SELECTOR" ]; then
        # S232 — one driver per mission. Consulted BEFORE anything is announced,
        # so the captain is never told a run is starting that is really a no-op.
        refuse_second_drive "$mid"
-       st="$(json_str "$MISSIONS_DIR/$mid/state.json" stage)"
+       st="$(lcars_json_string "$MISSIONS_DIR/$mid/state.json" stage)"
        printf 'Driving %s%s.\n' "$mid" "${st:+ from $st}"
        echo "ROUTE: drive $mid"
        exec bash "$RUN_SCRIPT" drive --mission "$mid" ;;
@@ -198,7 +198,7 @@ if [ "$drivable" -gt 0 ]; then
          echo "ROUTE: recovery $mid"
          exit 0
        fi
-       st="$(json_str "$MISSIONS_DIR/$mid/state.json" stage)"
+       st="$(lcars_json_string "$MISSIONS_DIR/$mid/state.json" stage)"
        printf 'Driving %s%s.\n' "$mid" "${st:+ from $st}"
        echo "ROUTE: drive $mid"
        exec bash "$RUN_SCRIPT" drive --mission "$mid" ;;
@@ -227,7 +227,7 @@ if [ "$parked" -gt 0 ]; then
   out="$(bash "$RESOLVE" --scope parked)"; rc=$?
   # 0 = single id (print it); 2 = table (already tab-separated); 3 = none (shouldn't happen)
   case "$rc" in
-    0) st="$(json_str "$MISSIONS_DIR/$out/state.json" title)"
+    0) st="$(lcars_json_string "$MISSIONS_DIR/$out/state.json" title)"
        printf '  %s  %s  (◇ standby)\n' "$out" "$st" ;;
     2) printf '%s\n' "$out" | while IFS=$'\t' read -r id title stage note; do
          printf '  %s  %s  (◇ %s)\n' "$id" "$title" "$note"

@@ -45,10 +45,42 @@ its seat's other work. Stop live work first. `lcars-ech retire --list` enumerate
 that location **and** legacy `.git/lcars/missions-archived/` records. It does not
 delete branches, close issues/PRs, merge, or decide how to re-file the work.
 
+Before moving anything, retirement refuses with **every** matching
+`autopilot.json` binding and its exact
+`lcars-ech record --clear-reference <key> <expected-mission-id>` command.
+This covers milestone ids, keyed drivers/units/live checks/validations,
+delegates' mission and unit fields, questions and pending. Clearing checks the
+expected id, preserves the rest of the job and never edits a grant or seat
+status. Close a delegate with `delegate close <id>` before clearing its bindings.
+Retry retirement after clearing the whole list; no archive restoration or job
+reset is needed. An occupied archive path is preserved: retirement announces a
+new timestamped path instead, with its own exclusively created `retirement.json`.
+Filing reserves sequence numbers from both live Missions and archives.
+
 `lcars-ech landing` names unreadable or incomplete Mission state as
-`stage=UNKNOWN` in the job-owned or repository-wide section and exits 2, without
-hiding healthy queue entries. Inspect and repair the named state record, or
-escalate it; UNKNOWN is not an empty queue or permission to land.
+`stage=UNKNOWN` without hiding healthy queue entries. Only this job's waiting
+or UNKNOWN Missions cause exit 2; foreign stranded work is reported without
+blocking or granting authority. An archive with `retirement.json` is settled,
+not UNKNOWN. Inspect or escalate this job's unreadable state; it is not
+permission to land.
+
+`lcars-ech survey` renders one model-free global assessment from recorded state:
+this work order and its ordered plan first, including what it will deliberately
+leave alone and why, then this job's unfinished Missions, BROKEN records and
+open questions. Completed foreign Missions, retirements and orphan drivers and
+branches are counts by default. `lcars-ech survey --details` expands the full
+MINE / SOMEONE ELSE'S / SETTLED (retired) / BROKEN inventory, retirement reasons,
+drivers (with relative exit ages) and branch commit counts; records are unchanged.
+Survey and `next` share scoped-descendant membership, including through retired
+ancestors; a retired parent does not release its live children. Preflight's
+seventh question presents that assessment and asks for one yes. Record it with
+`answered <id> yes`; the existing question ledger remembers the decision, so
+later preflights do not ask again. No terminal means STOP, not assumed consent.
+Other jobs' Missions are never adopted or modified.
+BROKEN references remain findings in the survey, progress beat and
+`supervise status`; they never crash progress measurement or prevent `record`
+and `answered` from repairing the job. A recorded retirement remains settled,
+while an archive without `retirement.json` remains BROKEN.
 
 ### Explicit migration of pre-ceiling-policy bindings
 
@@ -402,18 +434,64 @@ installed**. The command starts the timerless watcher instead and prints
 Full Disk Access for the writing terminal/process. A refusal or timeout is not
 installation success; there is no need to manufacture CPU load to diagnose it.
 
+**Real installs need no clock permit.** `lcars-ech init` installs its heartbeat
+and opens the run without an environment-variable ceremony. The same default
+applies to `heartbeat install` and removal, including the crontab fallback.
+
+**Tests declare themselves, rather than being guessed.** The shared
+`tests/lib/clock_harness.py` bootstrap sets `LCARS_CLOCK_SUITE_ACTIVE=1` and
+supplies `LCARS_LAUNCHAGENTS_DIR`, `LCARS_LAUNCHCTL_BIN` and
+`LCARS_CRONTAB_BIN` backed only by disposable files. Every clock-capable suite
+must enter it through the shell bootstrap or Python `setUpModule`; the
+clock-harness suite mechanically audits those entry points. This is a recorded
+test-harness contract, not detection from a path name, runner or temp directory.
+The installed product never sets this test marker.
+
+With that marker, clock writes/removals refuse user LaunchAgents, real
+`launchctl` (even for a redirected plist) and real crontab. The legacy real-clock
+permit cannot override test isolation. A refusal names the destination and
+sandbox variables, returns nonzero, and does not fall back or start a watcher;
+`init` opens no run. The independent read-only `tests/lib/clock_safety.py`
+snapshots clocks before and after the suite; redirected guard homes/binaries
+allow its planted-agent and planted-crontab controls to run without inspecting
+the user's clocks.
+
 **Standups waiting on you.** A driver cannot call your artifact tool — it is a
 tool inside your turn, not a binary — so a standup it cannot publish is kept
 and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status`
 prints `standup publish queue: N waiting` once anything has queued. Drain it:
 `lcars-ech publish-queue` lists the files; publish each with your own tool, then
 `lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op.
-**A Copilot orchestrator cannot drain its own queue** — it has no artifact tool
-— so under Copilot the queue only grows, as a quiet line where the run used to
-fail loudly every tick; pick another standup destination there.
+**Required undeliverable reports refuse at init.** LCARS ships no callable
+artifact publisher, on either engine; an in-turn Claude tool is not an
+executable. Use `report.destination=file` for a local required report. Optional
+handoffs remain queued, and a publisher that becomes callable is retried by the
+heartbeat. New runs archive previous-run queue entries, with their reasons,
+under `standups/publish-queue-archive/`; init names the count and exact file.
+`publish-queue list` keeps each run under its own scope heading.
+Both `status` and `publish-queue list` show the current run's scope, report
+destination, publication state and recorded URL from `standups/destinations.json`.
+An empty queue still shows that report; a run without a recorded URL says
+`not published yet`, never borrowing an earlier run's URL.
 
-`stalled` keeps its existing stdout report and exit status 0. When Missions
-need attention it also sends **one concise summary** through
+**Cadence chat is an obligation, not a notification.** In an active run,
+`stalled` also composes the standard five-field, phone-bounded progress beat on
+every recorded cadence, including unchanged ticks. The main orchestrator pastes
+each block from `lcars-ech progress-beat` into chat, then records
+`lcars-ech progress-beat delivered <id>` after pasting. Due beats remain visible
+to `next` and the reporting-obligation check until that receipt; tool/log output
+is not delivery. See **HOLOGRAM-COMMAND-MODE.md § 8** for the standing duty and
+the five gate alarms. The beat itself never fires a phone push or contains a
+report link. Alarms read recorded state and live process witnesses, not
+`heartbeat.log`; a driverless Mission has a configurable 600-second
+filing/stage grace (`LCARS_ECH_DRIVER_GRACE`).
+
+The legacy exception summary keeps its existing stdout report and exit status 0.
+An active run also raises unruled BLOCKED and idle/human-gate conditions through
+`write_pending`; these use its existing question ledger and one gate notify,
+not the legacy summary's tracking file. Clock/alarm errors remain explicit and
+nonzero without suppressing a composable cadence beat.
+When Missions need attention it also sends **one concise summary** through
 `LCARS_NOTIFY` (the same hook/configuration as `lcars run`), not one ping per
 Mission. The existing Mission-count footer comes first. Subsequent pings name
 newly changed, non-selected Missions before the most urgent Mission's current
@@ -439,8 +517,9 @@ An unchanged set is quiet for **24 hours**.
 A summary resets that quiet period for all currently stalled Missions, including
 those not selected for its body. Recovery removes
 the recovered entries without a ping, so the same Mission can alert if it stalls
-again. With no stalled Missions there is no ping; delegate diagnostics remain
-in the report unchanged.
+again. With no stalled Missions there is no legacy summary ping. Delegate
+diagnostics remain in the report; an unruled BLOCKED beat in an active run now
+raises its own idempotent captain gate.
 Delivery/tracking errors are explicit on stderr without suppressing the report
 or changing its exit status. A failed hook is retried on the next heartbeat.
 

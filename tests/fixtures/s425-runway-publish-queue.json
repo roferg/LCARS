@@ -1,0 +1,360 @@
+{
+  "entries": [
+    {
+      "id": "20261218T001702.314446Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T001702.314446Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T00:17:02Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T011702.201127Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T011702.201127Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T01:17:02Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T021702.807371Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T021702.807371Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T02:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T031701.506663Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T031701.506663Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T03:17:01Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T041702.569818Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T041702.569818Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T04:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T051702.466197Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T051702.466197Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T05:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T150116.683700Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T150116.683700Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T15:01:17Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T154701.571005Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T154701.571005Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T15:47:02Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T161702.585715Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T161702.585715Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T16:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T171702.089863Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T171702.089863Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T17:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T181701.507740Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T181701.507740Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T18:17:02Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T191701.924677Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T191701.924677Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T19:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T201702.026537Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T201702.026537Z/index.html",
+      "mission": "run",
+      "scope": "run:1796581835",
+      "queuedAt": "2026-12-18T20:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T204622.020052Z",
+      "status": "published",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T204622.020052Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-18T20:46:22Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)",
+      "url": "https://claude.ai/artifact/F6GhTGvMSoMqLzBuS33y9g",
+      "publishedAt": "2026-12-18T20:47:01Z"
+    },
+    {
+      "id": "20261218T221708.817726Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T221708.817726Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-18T22:17:11Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261218T232216.440689Z",
+      "status": "published",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261218T232216.440689Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-18T23:22:16Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)",
+      "url": "https://claude.ai/artifact/F6GhTGvMSoMqLzBuS33y9g",
+      "publishedAt": "2026-12-18T23:23:16Z"
+    },
+    {
+      "id": "20261219T011702.360257Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T011702.360257Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T01:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T024758.723246Z",
+      "status": "published",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T024758.723246Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T02:47:59Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)",
+      "url": "https://claude.ai/artifact/F6GhTGvMSoMqLzBuS33y9g",
+      "publishedAt": "2026-12-19T02:48:14Z"
+    },
+    {
+      "id": "20261219T041702.010522Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T041702.010522Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T04:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T051702.536862Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T051702.536862Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T05:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T061703.543026Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T061703.543026Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T06:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T071708.695033Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T071708.695033Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T07:17:13Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T091702.435180Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T091702.435180Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T09:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T101703.133610Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T101703.133610Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T10:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T111709.758185Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T111709.758185Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T11:17:14Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T131702.231942Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T131702.231942Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T13:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T141702.816899Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T141702.816899Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T14:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T161702.110346Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T161702.110346Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T16:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T181702.057356Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T181702.057356Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T18:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T191702.875554Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T191702.875554Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T19:17:05Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T211702.264262Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T211702.264262Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T21:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261219T231708.870594Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261219T231708.870594Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-19T23:17:12Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261220T011702.051018Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261220T011702.051018Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-20T01:17:03Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261220T021702.257887Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261220T021702.257887Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-20T02:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    },
+    {
+      "id": "20261220T031702.559474Z",
+      "status": "pending",
+      "destination": "artifact",
+      "standup": "/home/captain/Projects/demo-repo/.git/lcars/standups/20261220T031702.559474Z/index.html",
+      "mission": "run",
+      "scope": "run:1797625695",
+      "queuedAt": "2026-12-20T03:17:04Z",
+      "reason": "Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)"
+    }
+  ]
+}

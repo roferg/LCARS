@@ -361,6 +361,26 @@ recording a fault does not summon someone to recover the run.
 **Cost.** Runway suffered two outages of about 40 minutes each; a BLOCKED message
 sat unread for 347 minutes.
 
+### Paste the progress beat on the cadence
+
+The on-duty orchestrator **must paste the product's standard progress block into
+the captain's chat on every recorded cadence**, including an unchanged tick.
+Use `lcars-ech progress-beat` to retrieve due blocks. Paste the block unchanged,
+then run `lcars-ech progress-beat delivered <id>` for that block **only after
+pasting it**. Printing it in a tool result or `heartbeat.log` is not chat delivery.
+Never substitute a phone push, a state-change update or a report link for the beat.
+
+The model-free composer records due and delivered receipts in
+`.git/lcars/autopilot/progress-beat.json`. `next` and the reporting-obligation
+check surface every undelivered beat; it remains owed until its explicit receipt.
+At each cadence and before a hand-back, drain those obligations, even if the
+Mission state did not change. The existing gate notification is separate and
+unchanged. Alarms read Mission state, delegate beats and live process witnesses;
+they do not depend on anybody opening `heartbeat.log`.
+
+**Reason.** The captain asked five times in 25 minutes whether a run was alive.
+A standing situation must speak on the clock, not only when something changes.
+
 ### A pause needs an owner and a clock
 
 **A pause is a state with an owner and a clock, not a step inside a task.**
@@ -560,7 +580,7 @@ repo needs it to hand:
    `LCARS_VERSION_STAMP`, is written by `skills/lcars-version/check.sh` rather
    than by `install.sh`, which is how it stayed uncounted for a round — and it is
    not cosmetic; see the hang rule above.
-4. **Verify.** See the scoped-suite rule below.
+4. **Verify.** See the scoped-suite rule below and the test-equipment check below.
 5. **Commit.** Source, test and doc updates are all tracked. Nothing that lives
    only in an install farm counts — it doesn't ship.
 
@@ -584,6 +604,20 @@ too — this file quotes the contract, not the reverse):
   full `tests/run.sh` is `ship-it`'s merge gate, not a session's inner loop.**
 
 ---
+
+### Test-equipment check
+
+Before committing new test equipment or fixtures, declare each in
+`tests/lib/MANIFEST` or `tests/fixtures/MANIFEST`, respectively. Name the suite
+that genuinely imports, executes or reads each path; remove stray artefacts
+rather than declaring them. Stage the new files, then run
+`python3 tests/lib/cage.py 300 bash tests/no-rigs.test.sh` before handing off.
+
+**Reason.** These are closed allow-lists checked against the Git index, so an
+unstaged file is invisible to the guard; a green scoped suite alone misses it.
+
+**Cost.** Sixteen sessions added seventeen undeclared paths, only discovered at
+the CI merge gate. This local check catches the omission in the same session.
 
 ## Readout
 

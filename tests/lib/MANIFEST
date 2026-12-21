@@ -25,22 +25,33 @@
 
 100644 tests/lib/MANIFEST                           doc        this file — the allow-list itself
 100644 tests/lib/README.md                          doc        what lives here, and the equipment-vs-rig line
+100644 tests/lib/bind-existing-work.test.py          exercised  bind-existing-work — binding an existing branch and PR
+100644 tests/lib/captain-gates.test.py               exercised  captain-gates — captain decisions at human gates
+100644 tests/lib/captain-readout.test.py             exercised  captain-readout — the captain's current-work readout
 100644 tests/lib/cage.py                            exercised  harness, lcars-eeh, lcars-xo-observe/-press/-phone/-evidence/-render-gate
 100644 tests/lib/chunk-handoff-mutations.py         exercised  chunk-handoff — broken variants for the hand-off controls
 100644 tests/lib/chunk-handoff.test.py              exercised  chunk-handoff — the suite body
 100644 tests/lib/chunking-decision-mutations.py     exercised  chunking-decision — broken variants, one designated control each
 100644 tests/lib/chunking-decision.test.py          exercised  chunking-decision — the suite body
+100644 tests/lib/clock-harness.test.py              exercised  clock-harness — isolation and snapshot guard controls
+100644 tests/lib/clock-sandbox.sh                   exercised  hygiene, ruling-input and other shell suites — clock isolation bootstrap
+100644 tests/lib/clock_harness.py                   exercised  clock-harness — imported by its Python suite and shared shell bootstraps
+100644 tests/lib/clock_safety.py                    exercised  clock-harness — snapshot guard imported through clock_harness
 100644 tests/lib/decision-inputs.py               exercised  decision-inputs — the recorded inputs a decision is made from
 100644 tests/lib/declared-inputs.py                 exercised  declared-inputs — temporary Schedule/Respond fixtures
 100644 tests/lib/defer-ticket-mutations.py         exercised  defer-ticket-mutations — broken variants, one designated public control each
 100644 tests/lib/defer-ticket.test.py              exercised  defer-ticket — public command preservation, graph and refusal controls
+100644 tests/lib/delivered-work.py                  exercised  delivered-work — delivered ticket preservation
 100644 tests/lib/doc_claims.py                      exercised  doc-claims — the claim reader
 100644 tests/lib/drive-reanchor.py                  exercised  drive-reanchor — real drive boundary with local git and fake workers
 100755 tests/lib/drive-rig.sh                       exercised  establish-vision, foundation-gate
+100644 tests/lib/ech-clock-launch.test.py           exercised  ech-clock-launch — installed clock launcher boundaries
 100644 tests/lib/ech-obligations.test.py          exercised  ech-obligations — what a seat still owes
+100644 tests/lib/ech-progress-beat.test.py          exercised  ech-progress-beat — progress beat delivery and alarm controls
 100644 tests/lib/ech-reconcile-boundary.test.py   exercised  ech-reconcile-boundary — what a reconcile worktree may touch
 100644 tests/lib/ech-stalled.test.py              exercised  lcars-ech — the stall question the heartbeat asks
 100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
+100644 tests/lib/ech-survey.test.py                 exercised  ech-survey — survey of current work
 100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls
 100644 tests/lib/ech-work-order.test.py             exercised  ech-work-order — job authority and default mutation controls
 100644 tests/lib/engine-routing.test.py           exercised  engine-routing — which CLI a role is hired on
@@ -49,6 +60,7 @@
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
 100644 tests/lib/home_marks_guard.py                exercised  lcars-xo-selfrun
 100644 tests/lib/initialization-plan.py             exercised  initialization-plan — public Plan admission and opt-in broken variants
+100644 tests/lib/json-reader.test.py                exercised  json-reader — JSON input validation
 100644 tests/lib/landing_forbidden_cures.py         exercised  lcars-xo-landing
 100644 tests/lib/lcars-brief.test.py               exercised  lcars-brief — public CLI controls and broken variants
 100644 tests/lib/lcars-ech-continuity.test.py       exercised  lcars-ech
@@ -63,9 +75,11 @@
 100644 tests/lib/parallel-chunks-mutations.py       exercised  parallel-chunks — broken variants
 100644 tests/lib/parallel-chunks.test.py            exercised  parallel-chunks — the suite body
 100644 tests/lib/phone-mkfixture.py                 exercised  lcars-xo-phone
+100644 tests/lib/proof-obligations.py               exercised  proof-obligations — proof admission and refusal controls
 100644 tests/lib/ptyreply.py                        exercised  version-check — interactive version-check pty replies
 100755 tests/lib/ptyrun.py                          exercised  harness, lcars-ech
 100755 tests/lib/real-worker.sh                     exercised  real-worker-resolution
+100644 tests/lib/ruling-input.py                    exercised  ruling-input — ruling input boundaries
 100644 tests/lib/runway-behaviour.py                exercised  runway-behaviour — real Playwright, pnpm and dispatcher gate controls
 100644 tests/lib/runway-hygiene-mutations.py        exercised  runway-hygiene — default-on known-broken checkout, chain, and two-way load controls
 100644 tests/lib/runway-hygiene.py                  exercised  runway-hygiene — checkout, replay, and load-policy controls with default mutations
@@ -88,6 +102,7 @@
 100644 tests/lib/standup-publish-queue.test.py    exercised  lcars-standup-publish — queueing when the destination is unavailable
 100644 tests/lib/standup-publish.test.py           exercised  lcars-standup-publish — destination, public hop and default mutation controls
 100644 tests/lib/standup-run.test.py              exercised  lcars-standup — rendering a record into the page
+100644 tests/lib/standup-run-lifecycle.test.py       exercised  standup-run-lifecycle — run ownership and publication lifecycle
 100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
 100644 tests/lib/temp-safety.test.py                exercised  temp-safety — disposable repository survival and shell EXIT probes

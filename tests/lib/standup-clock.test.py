@@ -9,9 +9,15 @@ import unittest
 from datetime import datetime
 from urllib.parse import unquote, urlsplit
 
+from clock_harness import guard_clock_suite
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 ECH = SOURCE / "skills/lcars-eeh/ech.sh"
+
+
+def setUpModule():
+    guard_clock_suite()
 
 
 class Clock(unittest.TestCase):
@@ -33,6 +39,38 @@ class Clock(unittest.TestCase):
         self.cron_calls = self.root / "cron-calls"
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.agents = self.root / "redirected-agents"
+        self.launch_calls = self.root / "launch-calls"
+        uname = self.bin / "uname"
+        uname.write_text("#!/bin/sh\nprintf '%s\\n' \"$CLOCK_OS\"\n")
+        uname.chmod(0o755)
+        launchctl = self.bin / "launchctl"
+        launchctl.write_text("""#!/usr/bin/env python3
+import json, os, pathlib, plistlib, sys
+args = sys.argv[1:]
+with open(os.environ['CLOCK_LAUNCH_CALLS'], 'a') as out:
+    out.write(json.dumps(args) + '\\n')
+if os.environ.get('CLOCK_LAUNCH_UNAVAILABLE') == '1':
+    print('launchctl unavailable (recording test shim)', file=sys.stderr)
+    sys.exit(127)
+loaded = pathlib.Path(os.environ['CLOCK_LOADED'])
+loaded.mkdir(exist_ok=True)
+if args[0] == 'bootstrap':
+    label = plistlib.loads(pathlib.Path(args[2]).read_bytes())['Label']
+    state = loaded / label
+    if state.exists(): sys.exit(1)
+    state.write_text(args[2])
+elif args[0] in ('print', 'bootout'):
+    state = loaded / args[1].rsplit('/', 1)[-1]
+    if not state.exists(): sys.exit(1)
+    if args[0] == 'bootout': state.unlink()
+    else: print('state = waiting')
+else:
+    sys.exit(97)
+""")
+        launchctl.chmod(0o755)
         cron = self.bin / "crontab"
         cron.write_text(
             "#!/usr/bin/env python3\nimport os, pathlib, sys\n"
@@ -55,7 +93,11 @@ class Clock(unittest.TestCase):
         gh.chmod(0o755)
         self.notifications = self.root / "notifications"
         self.env = dict(
-            os.environ, LCARS_ECH_CWD=str(self.repo), LCARS_SELF_CMD="lcars-ech",
+            os.environ, HOME=str(self.home), PATH=f"{self.bin}:{os.environ['PATH']}",
+            LCARS_ECH_CWD=str(self.repo), LCARS_SELF_CMD="lcars-ech",
+            LCARS_LAUNCHCTL_BIN=str(launchctl), LCARS_LAUNCHAGENTS_DIR=str(self.agents),
+            CLOCK_LAUNCH_CALLS=str(self.launch_calls), CLOCK_LOADED=str(self.root / "loaded"),
+            CLOCK_OS=os.uname().sysname, CLOCK_LAUNCH_UNAVAILABLE="0",
             LCARS_CRONTAB_BIN=str(cron), CLOCK_TABLE=str(self.table),
             CLOCK_CRON_CALLS=str(self.cron_calls), LCARS_NOTIFY=str(notify),
             CLOCK_NOTIFICATIONS=str(self.notifications), LCARS_GH_BIN=str(gh),
@@ -163,14 +205,22 @@ class Clock(unittest.TestCase):
             self.assertEqual(record.get("cadence"), expected)
 
     def test_07_install_is_noop_twice_remove_preserves_untagged_bytes(self):
+        # Force the portable fallback even on a Mac with launchctl installed.
+        self.env["CLOCK_LAUNCH_UNAVAILABLE"] = "1"
         original = (b"# captain\r\nMAILTO=captain\n\n5 * * * * echo untouched\n"
                     + f"17 * * * * true # LCARS-ECH {self.repo}-sibling\n\n\n".encode())
         self.table.write_bytes(original)
         self.run_record()
         first = self.cli("heartbeat", "install")
         self.assertEqual(first.returncode, 0, first.stderr)
+        installed = self.table.read_bytes()
+        receipt = self.data / "autopilot/heartbeat-clock.json"
+        recorded = receipt.read_bytes()
+        self.assertEqual(json.loads(recorded)["backend"], "crontab")
         second = self.cli("heartbeat", "install")
         self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.table.read_bytes(), installed)
+        self.assertEqual(receipt.read_bytes(), recorded)
         owned = [line for line in self.table.read_text().splitlines()
                  if line.endswith(f"# LCARS-ECH {self.repo}")]
         self.assertEqual(len(owned), 1)
@@ -178,6 +228,46 @@ class Clock(unittest.TestCase):
         removed = self.cli("heartbeat", "remove")
         self.assertEqual(removed.returncode, 0, removed.stderr)
         self.assertEqual(self.table.read_bytes(), original)
+        self.assertFalse(receipt.exists())
+
+    def test_07_launchagent_install_is_noop_twice_remove_preserves_other_agent(self):
+        self.env["CLOCK_OS"] = "Darwin"
+        original = self.table.read_bytes()
+        sibling = self.root / "other-repo"
+        subprocess.run(["git", "init", "-q", str(sibling)], check=True)
+        other = subprocess.run(
+            ["bash", str(ECH), "heartbeat", "install"], cwd=sibling,
+            env=dict(self.env, LCARS_ECH_CWD=str(sibling)), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        sibling_agents = {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                          for p in self.agents.glob("*.plist")}
+        self.assertEqual(len(sibling_agents), 1)
+        loaded = self.root / "loaded"
+        sibling_loaded = {p.name: p.read_bytes() for p in loaded.iterdir()}
+        first = self.cli("heartbeat", "install")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        installed = {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                     for p in self.agents.glob("*.plist")}
+        self.assertEqual(len(installed), 2)
+        receipt = self.data / "autopilot/heartbeat-clock.json"
+        recorded = receipt.read_bytes()
+        self.assertEqual(json.loads(recorded)["backend"], "launchagent")
+        second = self.cli("heartbeat", "install")
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                          for p in self.agents.glob("*.plist")}, installed)
+        self.assertEqual(receipt.read_bytes(), recorded)
+        calls = [json.loads(row) for row in self.launch_calls.read_text().splitlines()]
+        self.assertEqual(sum(call[0] == "bootstrap" for call in calls), 2)
+        removed = self.cli("heartbeat", "remove")
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                          for p in self.agents.glob("*.plist")}, sibling_agents)
+        self.assertEqual({p.name: p.read_bytes() for p in loaded.iterdir()}, sibling_loaded)
+        self.assertFalse(receipt.exists())
+        self.assertEqual(self.table.read_bytes(), original)
+        self.assertFalse(self.cron_calls.exists())
 
     def test_08_thirty_minute_order_arms_same_line_and_renders_each_half_hour(self):
         self.assertEqual(self.cli("heartbeat", "install").returncode, 0)

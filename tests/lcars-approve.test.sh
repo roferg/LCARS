@@ -171,6 +171,8 @@ echo "lcars approve"
 
 # --- Behaviour 1: approve MERGES the recorded open PR -----------------------
 repoA="$(new_repo_with_open_pr_mission)"; make_gh_stub "$repoA/gh"
+printf '{"stage":"verify","reason":"old answered gate"}\n' \
+  >"$repoA/.git/lcars/missions/$MID/pending.json"
 make_reconcile_stub "$repoA/recon.sh" 0
 export GH_LOG="$repoA/gh.log"; : >"$GH_LOG"
 export RECON_LOG="$repoA/recon.log"; : >"$RECON_LOG"
@@ -188,6 +190,8 @@ check "1. prints the merged PR URL" "grep -q 'pull/77' '$repoA/out.txt'"
 
 # --- Behaviour 2: a successful merge flips the Mission to Done ---------------
 check "2. advances the stage to done" "grep -q '\"stage\": *\"done\"' '$sA'"
+check "2. Done clears the Mission's own pending.json" \
+  "[ ! -e '$repoA/.git/lcars/missions/$MID/pending.json' ]"
 check "2. adds the lcars:done label" "grep -q 'add-label lcars:done' '$GH_LOG'"
 check "2. removes the lcars:verify stage label" \
   "grep -q 'remove-label lcars:verify' '$GH_LOG'"
@@ -267,6 +271,8 @@ MID="$savedMID"
 # No false Done: when `gh pr merge` fails, approve stays at verify, applies no
 # lcars:done, and exits non-zero with an actionable message.
 repoF="$(new_repo_with_open_pr_mission)"; make_gh_stub_merge_fail "$repoF/gh"
+printf '{"stage":"verify","reason":"still needs a decision"}\n' \
+  >"$repoF/.git/lcars/missions/$MID/pending.json"
 make_reconcile_stub "$repoF/recon.sh" 0
 (
   . "$REPO_ROOT/skills/lcars-init/lcars-state.sh"
@@ -279,6 +285,8 @@ rcF=0
     RECON_LOG="$repoF/recon.log" bash "$SCRIPT" \
     --mission "$MID" >out.txt 2>&1 ) || rcF=$?
 check "3. exits non-zero when gh pr merge fails" "[ '$rcF' -ne 0 ]"
+check "3. a refused merge preserves the Mission's pending.json" \
+  "[ -f '$repoF/.git/lcars/missions/$MID/pending.json' ]"
 check "3. stays at verify (does NOT advance to done) on a failed merge" \
   "grep -q '\"stage\": *\"verify\"' '$(state_of "$repoF")'"
 check "3. applies NO lcars:done label on a failed merge" \

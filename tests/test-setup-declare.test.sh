@@ -377,7 +377,7 @@ if ! type setup_reapply_in_worktree >/dev/null 2>&1; then
 else
   GIT_BIN=git
   emit_event() { :; }   # stub the event sink for the extracted functions
-  json_str() { sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -1; }
+  . "$REPO_ROOT/skills/lcars-init/lcars-common.sh"
   MISSION_DIR="$TMPROOT/g6-mission"; mkdir -p "$MISSION_DIR"
   wt="$TMPROOT/g6-wt"; mkdir -p "$wt/pkgA"
   cat > "$MISSION_DIR/test-setup-applied.json" <<JSON

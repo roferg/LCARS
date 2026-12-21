@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # S321 findings and round 3 regressions, driven through real repos and runners.
 # LCARS_S321_PYTEST_PYTHON can select an existing pytest-enabled interpreter.
 # Missing optional pytest, Go, or Node runners are SKIPPED, not passed or failed.

@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import tempfile
 import unittest
+from clock_harness import guard_clock_suite as setUpModule
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,6 +121,59 @@ class Deferral(unittest.TestCase):
                  for p in self.mission.rglob("*") if p.is_file()}
         self.assertEqual(after, before, "a refusal changed Mission artifacts")
         self.assertEqual([p.name for p in self.mission.parent.iterdir()], ["origin"])
+
+    def test_product_artifacts_agree_at_proof_and_deferral_readers(self):
+        state = self.read("state.json")
+        state["stage"] = "plan"
+        state.pop("awaitingHuman")
+        state.pop("pendingQuestion")
+        self.write("state.json", state)
+        (self.mission / "pending.json").unlink()
+        for ticket in self.plan:
+            ticket["relevantFiles"] = ["notes.py"]
+            ticket["testFiles"] = ["fixture_test.py"]
+        self.write("candidate-plan.json", self.plan)
+        self.write("review.json", {"passed": True, "issues": []})
+        for command, args in (
+                ("plan-save", ("--plan", str(self.mission / "candidate-plan.json"))),
+                ("review-save", ("--verdict", str(self.mission / "review.json"))),
+                ("schedule", ())):
+            result = self.run_command(command, *args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        self.assertEqual(self.read("approved-plan.json"), self.plan)
+        self.assertEqual(
+            [ticket["id"] for wave in self.read("waves.json")
+             for ticket in wave["tickets"]], ["t-008", "t-009", "t-010"])
+        before = (self.mission / "approved-plan.json").read_bytes()
+        for ticket in self.plan:
+            with self.subTest(ticket=ticket["id"]):
+                proof = subprocess.run(
+                    ["python3", str(SCRIPT.with_name("work-order.py")), "proof-paths",
+                     str(self.mission), ticket["id"]], input="",
+                    cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=15)
+                self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr)
+                self.assertEqual(proof.stdout.splitlines(), ["fixture_test.py"])
+                deferred = subprocess.run(
+                    ["python3", str(SCRIPT.with_name("defer-ticket.py")), "--check",
+                     str(self.mission), ticket["id"], str(SCRIPT), "respond.sh"],
+                    cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=15)
+                self.assertEqual(deferred.returncode, 0, deferred.stdout + deferred.stderr)
+        self.assertEqual((self.mission / "approved-plan.json").read_bytes(), before)
+
+    def test_fixture_only_plan_wrapper_is_not_accepted_by_one_reader(self):
+        self.plan[0]["testFiles"] = ["fixture_test.py"]
+        self.write("approved-plan.json", {"tickets": self.plan})
+        for script, args in (
+                ("defer-ticket.py", ("--check", str(self.mission), "t-008",
+                                     str(SCRIPT), "respond.sh")),
+                ("work-order.py", ("proof-paths", str(self.mission), "t-008")),
+                ("work-order.py", ("scope", str(self.mission), "t-008"))):
+            with self.subTest(script=script, args=args):
+                result = subprocess.run(
+                    ["python3", str(SCRIPT.with_name(script)), *args], input="",
+                    cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_move_preserves_spec_and_unblocks_later_wave(self):
         before = (self.mission / "approved-plan.json").read_bytes()

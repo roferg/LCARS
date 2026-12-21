@@ -6,12 +6,20 @@ import re
 import sys
 
 
-def prose(text):
+def prose(text, recorded=False):
     quantity = (r"(?<![\w/.-])\d+(?:[,.]\d+)*(?![\w/-]|\.[A-Za-z])|"
                 r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
                 r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
                 r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
                 r"eighty|ninety|hundred|thousand|million|billion|dozen)\b")
+    if recorded:
+        # Recorded measurements are not Mission inventory. Only inventory-bearing
+        # lines need quantity masking; inventory() alone establishes those counts.
+        inventory_terms = r"\b(?:missions?|children|child|tickets?|backlog|rollback entries)\b"
+        return "".join(
+            re.sub(quantity, "undetermined", line, flags=re.IGNORECASE)
+            if re.search(inventory_terms, line, flags=re.IGNORECASE) else line
+            for line in text.splitlines(keepends=True))
     return re.sub(quantity, "undetermined", text, flags=re.IGNORECASE)
 
 
@@ -25,8 +33,8 @@ def load_object(path):
 def inventory(missions, mission_id):
     print("### Counts measured from disk")
     print("Source: missions/*/state.json and this Mission's approved-plan.json. "
-          "Prose quantities are undetermined, not evidence; the original goal "
-          "remains in its source artifact.")
+          "Only these records establish inventory counts; quantities quoted "
+          "from the captain's PRD are requirements or source facts, not inventory evidence.")
     try:
         if not missions.is_dir():
             raise ValueError("Mission directory is missing")
@@ -58,7 +66,7 @@ def inventory(missions, mission_id):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--prose":
-        sys.stdout.write(prose(sys.stdin.read()))
+    if sys.argv[1] in ("--prose", "--recorded-prose"):
+        sys.stdout.write(prose(sys.stdin.read(), recorded=sys.argv[1] == "--recorded-prose"))
     else:
         inventory(Path(sys.argv[1]), sys.argv[2])

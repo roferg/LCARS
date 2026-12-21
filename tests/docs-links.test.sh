@@ -487,8 +487,9 @@ cite_out="$(docs_guard cited vision.md 2>&1)"; cite_rc=$?
 
 # ── 8. POSITIVE CONTROLS — prove the checks can actually go red ────────────
 test_temp_dir TMP; trap 'test_cleanup "$TMP"' EXIT
-printf 'see [the ledger](bugs.md)\n' >"$TMP/broken.md"
-if [ -e "$REPO_ROOT/$(md_targets "$TMP/broken.md")" ]; then
+# The source is a regular file, so no child beneath it can ever exist.
+printf 'see [the ledger](broken.md/missing)\n' >"$TMP/broken.md"
+if [ -e "$TMP/$(md_targets "$TMP/broken.md")" ]; then
   bad "control: a link to a non-existent file was not detected as missing"
 else
   ok "control: the link check does detect a target that does not exist"

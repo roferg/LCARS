@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # S322: OF11/OF4/OF2 at real init, probe, and settings-file boundaries.
 # OF2 skips without real PyYAML; LCARS_S322_YAML_PYTHON selects an interpreter.
 set -uo pipefail

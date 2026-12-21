@@ -1,5 +1,6 @@
 .dev/
 .DS_Store
+/.install/
 
 # Python bytecode caches — build detritus, not source. web/.gitignore already
 # carries this for web/lcars_serve and web/tests; skills/lcars-xo/xo-report.py

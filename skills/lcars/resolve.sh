@@ -30,33 +30,7 @@
 set -uo pipefail
 
 # --- tiny JSON readers (no jq; same decoding awk as status.sh / respond.sh) --
-_lr_json_str() { # file key  → first "key": "value", common escapes decoded
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok)
-      if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next
-      rest = substr(rest, RLENGTH + 1)
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") {
-          e = substr(rest, i + 1, 1)
-          if      (e == "n") out = out "\n"
-          else if (e == "t") out = out "\t"
-          else               out = out e
-          i += 2; continue
-        }
-        if (c == "\"") break
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }
-  ' "$1"
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 _lr_json_raw() { # file key  → first bare token (number/bool/null)
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
@@ -88,9 +62,9 @@ lcars_resolve() {
   local cands=() s id title stage awaiting pend pstage note
   shopt -s nullglob
   for s in "$mdir"/*/state.json; do
-    id="$(_lr_json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    title="$(_lr_json_str "$s" title)"
-    stage="$(_lr_json_str "$s" stage)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    title="$(lcars_json_string "$s" title)"
+    stage="$(lcars_json_string "$s" stage)"
     awaiting="$(_lr_json_raw "$s" awaitingHuman)"
     parked="$(_lr_json_raw "$s" prdPending)"
 
@@ -99,7 +73,7 @@ lcars_resolve() {
     # board label. Prefer it so this view agrees with the Kanban column.
     pend="$(dirname "$s")/pending.json"
     if [ "$awaiting" = "true" ] && [ -f "$pend" ]; then
-      pstage="$(_lr_json_str "$pend" stage)"; [ -n "$pstage" ] && stage="$pstage"
+      pstage="$(lcars_json_string "$pend" stage)"; [ -n "$pstage" ] && stage="$pstage"
     fi
 
     note=""
@@ -109,9 +83,9 @@ lcars_resolve() {
         # NOT part of the inbox/pending set.
         [ "$parked" = "true" ] && continue
         if [ "$awaiting" = "true" ]; then
-          note="$(_lr_json_str "$s" pendingQuestion)"; [ -n "$note" ] || note="awaiting your answer"
+          note="$(lcars_json_string "$s" pendingQuestion)"; [ -n "$note" ] || note="awaiting your answer"
         elif [ "$stage" = "verify" ]; then
-          [ -z "$(_lr_json_str "$s" verifyWith)" ] || continue
+          [ -z "$(lcars_json_string "$s" verifyWith)" ] || continue
           note="ready to ship — approve or send back"
         else
           continue

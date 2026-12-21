@@ -863,7 +863,7 @@ is the **reference** for what that subcommand composes; you do not normally run
 the `impl-*` subcommands by hand. The script owns every mechanical, testable
 handoff.
 
-### Correct one unstarted ticket without replanning delivered work
+### Correct one ticket without replanning delivered work
 
 ```bash
 bash skills/lcars-run/run.sh correct-ticket --mission <id> \
@@ -871,13 +871,13 @@ bash skills/lcars-run/run.sh correct-ticket --mission <id> \
 ```
 
 `split.json` is an array replacing **only the named ticket**, not a new Mission
-plan. This is a package-local split, not a general plan editor. Run it at
+plan. This is not a general plan editor. Run it at
 Implement, as the captain or main, with the driver stopped and a clean committed
-tree. The command refuses workers/delegates, delivered results, recorded commits,
-and **any existing attempt/proof artifacts**. It never clears a human gate,
+tree. The command refuses workers/delegates, delivered results and recorded
+commits. A **split** also refuses any existing attempt/proof artifacts. It never clears a human gate,
 releases a park, resets attempts, or marks work green.
 
-Copy the original ticket into each part. Only `id`, `dependencies`,
+**Split an unstarted ticket:** copy the original ticket into each part. Only `id`, `dependencies`,
 `relevantFiles`, `testFiles`, and `acceptanceCriteria` may differ. Distribute the
 exact existing criteria (including structured provenance) without adding or
 removing any. The union of implementation paths must be identical; no original
@@ -887,9 +887,20 @@ the **original ID last**, so every existing dependent still waits for the whole
 delivery. The first part retains the original dependencies; every subsequent
 part depends on the preceding part.
 
+**Widen proof to its measured cause:** supply a one-element array containing the
+original ticket with **only `testFiles` growing**. Each added test must belong to
+a package outside the original proof packages. The original must already have
+runnable approved proof, not an empty/no-test waiver. The mandatory `--detail` records
+the diagnosis: why the measured cause needs that cross-package proof. This
+captain/main-only route accepts a started or parked ticket, retaining its
+ceiling, rejected result, gate signal, attempts, waves and human gate. It cannot
+add implementation paths, remove an approved test, change criteria, or change
+any other declaration. It does not release the ticket for retry.
+
 The entire candidate passes the same `plan-check` contract used by `plan-save`,
-including S413's workspace coverage rule. New proof legs enter separate waves
-before the original ticket. Other tickets' JSON bytes and proof files are
+including S413's workspace coverage rule and runner consistency. Split proof
+legs enter separate waves before the original ticket; a proof widening leaves
+waves unchanged. Other tickets' JSON bytes and proof files are
 preserved, not reserialized. Each new leg must earn the ordinary parent-red,
 tip-green and committed/full-suite gates.
 
@@ -901,12 +912,45 @@ the recorded correction, not permission to ignore an incomplete publication.
 An interrupted publish leaves `correction-pending.json`; Mission runner commands
 refuse until an operator inspects that archive and restores or finishes the
 transaction. Do not remove the marker merely to get past the refusal.
+A widening also publishes a repository-owned receipt under
+`.git/lcars/proof-scope-corrections/<mission>/<ticket>.json`, checked against the
+decision ledger at execution. It authorizes separate package-local proof
+invocations, not a general workspace-scope bypass. Each package needs its own
+scope measurement (or the filesystem fact that all its tests are approved);
+one package's control cannot credit another package's unexecuted proof.
+A worker cannot edit this
+receipt or `approved-plan.json` to approve itself: the worker fence stops it.
 
 **`ceiling_policy: replan` remains unavailable.** A ceiling ticket already has
-attempt/proof history, which this deliberately narrow command refuses to reset.
+attempt/proof history, which this deliberately narrow command never resets.
 Automatic correction would need a separate, cause-preserving recovery protocol;
 mapping it to this command would strand the wave or launder failed proof.
 Continue to choose `ask` or `park`.
+
+### Resolve a parked ticket: retry or settle without delivery
+
+The ceiling gate prints these two exits for each parked ticket:
+
+```bash
+bash skills/lcars-run/run.sh release-ticket --mission <id> \
+  --ticket <ticket-id> --detail "<what changed and why retry>"
+python3 skills/lcars-run/ceiling-policy.py drop \
+  <mission-directory> <ticket-id> "<why no delivery is required>"
+```
+
+`release-ticket` returns the ticket to its wave for another proof attempt; it
+never marks it green. `drop` requires a park under the matching live work order
+and appends a `SETTLED-WITHOUT-DELIVERY` decision to the same `decisions.json`
+ledger as the park. It claims no delivered work and creates no green result.
+Status and the Verify boundary exclude that settled ticket from remaining work;
+an unresolved park still blocks later waves and Verify. Both exits use the
+existing cap-gate cleanup.
+
+The implement prompt inlines **only this ticket's** recorded decisions, oldest
+first, and its own `ceiling.json` record when present. Treat those rulings as
+**DECIDED**, alongside the captain's answers; a later ruling on the same
+question stands. They do not waive proof gates or widen the approved surface.
+The worker is not sent to read the whole Mission decision ledger.
 
 ### Defer an unlanded ticket instead of retrying it
 
@@ -963,13 +1007,16 @@ sequential-wave rule. Two outcomes:
 | Output | Meaning | What you do next |
 |---|---|---|
 | `IMPLEMENT: wave N active` | Wave N is the current wave; the line lists its pending tickets. | Build **every** listed ticket (STEP 2), then loop back to STEP 1. |
-| `IMPLEMENT: complete` | Every ticket in every wave is green. | Go to STEP 4 — advance to Verify. |
+| `IMPLEMENT: complete` | Every remaining ticket is green; any drops are named separately as settled without delivery. | Go to STEP 4 — advance to Verify. |
+| `IMPLEMENT: parked wave N` | Remaining work in this wave is parked, not delivered. | Use the printed `release-ticket` or `drop` command. |
 
 ### STEP 2 — Build each pending ticket (the unified TDD worker + proof gates)
 
 In a pnpm workspace, Plan requires package-local `testFiles` and validates
-membership using the workspace's own package graph. Cross-package declarations
-are refused before execution with a split-ticket reason; old plans and committed
+membership using the workspace's own package graph. Ordinary cross-package declarations
+are refused before execution with a split-ticket reason; only the recorded
+captain/main correction above (or an approved rollout) permits multiple roots.
+Old plans and committed
 retests are checked again at their proof boundary. Unknown workspace tools or an
 unavailable graph refuse explicitly. Graph command failures retain the underlying
 error (or say `no error output`), and direct the operator to check pnpm on PATH,
@@ -1008,9 +1055,16 @@ around them (see vision.md → *Implement*):
   (adds, edits, deletions, renames) must be declared (`newTests` ∪
   `testEdits[].path`, each edit with a reason); an undeclared test edit voids
   the session. Verified declarations land in `tickets/<id>/test-edits.json`.
-- **Quality floor** — ≥1 new/changed asserting test, unless the result declares
+- **Quality floor** — ≥1 asserting test among approved obligations and runnable
+  test edits, unless the result declares
   `flipFlop: "not-applicable"` with a reason.
-- **Flip-flop** — the ticket's tests must be **GREEN on the tip** and **RED on
+- **Approved proof is not an edit requirement.** An existing `testFiles` entry
+  may remain byte-identical: it must execute and satisfy the proof gate, not be
+  edited merely to appear in the diff. An unchanged approved test that does not
+  execute still refuses, including an inert-file exclusion. Test edits outside
+  the plan still refuse as `unapproved:`; declaring them in `result.json`
+  cannot widen the plan.
+- **Flip-flop** — ordinarily, the ticket's tests must be **GREEN on the tip** and **RED on
   the parent commit** (a scratch worktree at the parent sha). A test file that is
   NEW at the parent is staged into it; one that ALREADY EXISTED there runs the
   **parent's own committed copy**, so an honest REPAIR of a test that was already
@@ -1024,6 +1078,18 @@ around them (see vision.md → *Implement*):
   which path did it. Zero-collected legs are INCONCLUSIVE, never a pass. Verdict, both legs'
   runner tails, and the per-file source provenance (`parentLeg`) land in
   `tickets/<id>/flip-flop.json`.
+
+  **Approved data/manifest repair.** A ticket may declare `dataRepair` in its
+  plan: `{"path":"tests/manifest.test.js","startMarker":"// manifest:start",
+  "endMarker":"// manifest:end"}`. The named existing approved assertion must
+  contain a JSON object or array between those unique marker lines. Only that
+  JSON region may change; all surrounding scan/assertion bytes and every other
+  authored path must remain unchanged. The assertion must execute positively
+  and pass on the tip, without executing fewer tests than the parent. Its
+  parent may already pass: the artifact records `proofKind: "data-repair"` and
+  explicitly makes no parent-red claim. Plan Review judges whether declared
+  data really is the repair's subject. A worker's result cannot award this
+  category, and changing the scan refuses it.
 
   **Declared failure reporters (S386/S388).** Run
   `lcars update --test-runner <name>` with `playwright`, `vitest`, `jest`, or
@@ -1056,7 +1122,9 @@ around them (see vision.md → *Implement*):
   **"failures could not be extracted; this is the raw tail."** The reason and
   raw tail accompany that notice; this never claims extraction or "no failures".
   A dead runner yields **ERROR — could not measure**, not a test failure or a
-  pass. `flip-flop.json` adds `outcome: error|failure|pass|skipped`; its legacy
+  pass. An ordinary proof that already passed on the parent instead reports
+  **FAILURE** with that reason, never a measurement error.
+  `flip-flop.json` adds `outcome: error|failure|pass|skipped`; its legacy
   `verdict: inconclusive|fail|pass|skipped` remains for existing consumers.
   Structured records preserve `kind: error|failure` (including JUnit's actual
   element kind); setup errors and timeouts cannot prove assertion failure.

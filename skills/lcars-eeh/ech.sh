@@ -30,6 +30,7 @@
 #   ech.sh init --spec <path|url> --work-order <record> [--scope M0,M1] [--engine copilot]
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
+#   ech.sh survey [--details]
 #   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
@@ -69,10 +70,14 @@
 #   LCARS_GIT_BIN         git                          (default git)
 #   LCARS_PYTHON_BIN      python3                      (default python3)
 #   LCARS_CRONTAB_BIN     crontab                      (default crontab)
+#   LCARS_LAUNCHCTL_BIN   launchctl                    (default launchctl)
+#   LCARS_LAUNCHAGENTS_DIR                             (default ~/Library/LaunchAgents)
+#   LCARS_CLOCK_SUITE_ACTIVE  1 marks tests; requires sandboxed clock destinations/binaries
 #   LCARS_RUN_SCRIPT LCARS_APPROVE_SCRIPT LCARS_XO_SCRIPT LCARS_RESPOND_SCRIPT
 #   LCARS_LOG_SCRIPT LCARS_FILE_SCRIPT LCARS_RESOLVE_LOGS_SCRIPT
 #   LCARS_ESTABLISH_VISION_BIN                         (sibling skills)
 #   LCARS_NOTIFY          the walk-away ping           (lcars-run/notify.sh)
+#   LCARS_ECH_DRIVER_GRACE driverless filing/stage grace, seconds (default 600)
 #   LCARS_ECH_GRANTED_BY  grant attribution             (default captain)
 #   LCARS_SELF_CMD        the name this driver calls itself in its own output
 #                         (default: derived from $0, else `lcars-ech`)
@@ -128,6 +133,8 @@ GIT_BIN="${LCARS_GIT_BIN:-git}"
 GH_BIN="${LCARS_GH_BIN:-gh}"
 PY="${LCARS_PYTHON_BIN:-python3}"
 CRONTAB_BIN="${LCARS_CRONTAB_BIN:-crontab}"
+LAUNCHCTL_BIN="${LCARS_LAUNCHCTL_BIN:-launchctl}"
+export LCARS_LAUNCHCTL_BIN="$LAUNCHCTL_BIN"
 # Only this invocation's gate may hand a resolution to a sibling target.
 unset LCARS_MISSION_RESOLUTION
 
@@ -177,13 +184,12 @@ usage() {
   init --repair-work-order --work-order <fields.work-order.json>
                        repair missing/malformed workOrder only; preserve all other bytes
                        refuses an existing valid grant; no --spec or preflight needed
-  preflight            the ONE round of setup questions, each with a RECOMMENDED
-                       default so "yes" answers the block. With NO terminal it never
-                       waits: it prints what it would have asked and the value it
-                       proceeds on, or stops deliberately (exit 10) on the one
-                       prerequisite nobody can default — nowhere to push
+  preflight            setup defaults, then ONE whole-board assessment and explicit yes
+                       With NO terminal it never waits or assumes consent:
+                       unresolved prerequisites or the unaccepted plan stop at exit 10
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
-  landing              list missions waiting on the main ECH; exit 2 until empty
+  survey [--details]   model-free briefing and plan; --details expands the preserved inventory
+  landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
                        only this Mission's chunk claim; never delete or merge
@@ -280,6 +286,8 @@ usage() {
 
   drive <mission>      run.sh drive --mission, backgrounded, waiter on the PROCESS
   stalled              what the crontab heartbeat calls; decides from recorded pids
+  progress-beat [delivered <id>]
+                       due chat blocks; paste each, then record its delivery receipt
   publish-queue [list] | publish-queue record <id> <url>
                        standups the driver could not publish (an artifact is YOUR
                        tool, not a binary): list them, publish each yourself, record
@@ -687,7 +695,15 @@ notify() { # <mission> <gate-type> <summary>
 
 # --- mission helpers (read-only over .git/lcars/missions) ------------------
 mstate()  { jfile "$MISSIONS/$1/state.json" "$2"; }
+mission_title() {
+  local mid="$1"
+  [ -f "$MISSIONS/$mid/state.json" ] || mid="$(ap_j "missions.$1.id")"
+  mstate "$mid" title
+}
 mexists() { [ -f "$MISSIONS/$1/state.json" ]; }
+mission_stage() {
+  "$PY" "$SKILLS_DIR/lcars-resolve-logs/mission-record.py" "$MISSIONS" "$1" --stage
+}
 
 # Sets the canonical id and the bound handoff consumed by a sibling target.
 resolve_mission_or_die() {
@@ -1764,7 +1780,7 @@ playbook_heading_verbatim() {
     drive)          printf '%s' "$PB_drive" ;;
     verify-gate)    printf '%s' "$PB_verify_gate" ;;
     land)           printf '%s' "$PB_land" ;;
-    wait)           printf '%s' "$PB_wait" ;;
+    wait|progress-beat) printf '%s' "$PB_wait" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1778,7 +1794,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -1878,7 +1894,7 @@ PF_SETTLED_ID=""
 # none), so `pf_bounded` below is the bound.
 PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 
-# THE BOUND ON THE CRONTAB WRITE (S305). A seat reported this verbatim through
+# THE BOUND ON EVERY CRONTAB READ AND WRITE. A seat reported this verbatim through
 # the sanctioned feedback channel: "heartbeat install produced no output and
 # remained running until terminated; heartbeat status confirms not installed."
 # Two more seats hit it in an earlier session.
@@ -1893,7 +1909,7 @@ PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 # in /var/at/tabs, which needs Full Disk Access for the writing process, and the
 # permission request blocks with nobody there to answer it.
 #
-# So the write is BOUNDED and SAYS SO. It must either work or come back with
+# Both reads and writes are BOUNDED and SAY SO. They must work or come back with
 # something actionable: unattended, a verb that never returns is the whole night.
 CRONTAB_TIMEOUT="${LCARS_ECH_CRONTAB_TIMEOUT:-10}"
 
@@ -2088,6 +2104,7 @@ PF_Q_FORGE_LOGIN='the forge CLI is not logged in, so no pull request can be open
 # mid-run keeps a dead stop in his inbox for ever, with no way to retire it.
 PF_Q_ALLOW_ALL='the engine has no unattended permission: COPILOT_ALLOW_ALL is not exactly `true`, so an unattended copilot run is refused on every command.'
 PF_Q_NO_LAUNCH_DIR='there is nowhere to make the launch copies: no writable directory could be found for the throwaway worktrees every live check runs from.'
+PF_Q_BOARD="Proceed with this work order's assessed board plan, leaving all other jobs alone?"
 
 # pf_bounded <secs> <cmd…> → the command's rc, or 124 if it outran <secs>.
 #
@@ -2309,12 +2326,13 @@ pf_dir_usable() {
 #
 # IT DOES NOT NOTIFY. `write_pending` holds this script's ONE notify call site;
 # retiring a question is not a new event for the captain.
-ap_withdraw() { # <what> <reason> → prints the ids it retired, space-joined
+ap_withdraw() { # <what> <reason> [question-id] → prints the ids it retired
   [ -f "$APJSON" ] || return 0
   ap_lock
-  "$PY" - "$APJSON" "$1" "$2" "$(now)" <<'PY'
+  "$PY" - "$APJSON" "$1" "$2" "$(now)" "${3:-}" <<'PY'
 import json, os, sys
 f, what, reason, ts = sys.argv[1:5]
+question_id = sys.argv[5]
 try:
     d = json.load(open(f))
 except Exception:
@@ -2325,7 +2343,8 @@ if not isinstance(qs, dict):
 hit = []
 for k in sorted(qs):
     q = qs[k]
-    if isinstance(q, dict) and not q.get("answeredAt") and q.get("what") == what:
+    if (isinstance(q, dict) and not q.get("answeredAt")
+            and (k == question_id if question_id else q.get("what") == what)):
         q["answeredAt"] = int(ts)
         q["withdrawnAt"] = int(ts)
         q["answer"] = reason
@@ -2401,6 +2420,18 @@ withdraw_obsolete() {
     pf_withdraw_say "$PF_Q_NO_LAUNCH_DIR" \
       "withdrawn: launchDir is recorded as $ld and is writable."
   fi
+  # Completion retires any Mission-specific decision, not just setup questions.
+  # Select by ledger id: another live Mission may ask the very same words.
+  local obsolete qid reason ids
+  obsolete="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" obsolete-questions)" \
+    || die "could not check obsolete Mission questions."
+  while IFS="$(printf '\t')" read -r qid reason; do
+    [ -n "$qid" ] || continue
+    ids="$(ap_withdraw "" "$reason" "$qid")"
+    [ -z "$ids" ] || say "WITHDRAWN [$ids]: $reason"
+  done <<OBSOLETE_QUESTIONS
+$obsolete
+OBSOLETE_QUESTIONS
   return 0
 }
 
@@ -2640,7 +2671,7 @@ pf_tty_present() {
   return 0
 }
 
-# pf_prompt <question> <recommended> → sets PF_VALUE
+# pf_prompt <question> <recommended> [explicit] → sets PF_VALUE
 #   rc 0  a value was chosen (typed, or the RECOMMENDED default he accepted)
 #   rc 1  NOBODY ANSWERED — no terminal, the read ran out, or he returned on a
 #         question that has no honest default. The CALLER then decides whether
@@ -2648,7 +2679,7 @@ pf_tty_present() {
 # It sets a GLOBAL rather than echoing: a `$(…)` call would put the whole thing
 # in a subshell and lose PF_ASKED and PF_YES_TO_ALL on every question.
 pf_prompt() {
-  local q="$1" rec="$2" ans=""
+  local q="$1" rec="$2" mode="${3:-}" ans=""
   PF_VALUE=""
   [ "$PF_TTY" = 1 ] || return 1
   # "yes to all" already said: take this default with no further prompt.
@@ -2680,6 +2711,11 @@ pf_prompt() {
     say "   NOBODY ANSWERED (the read came back with nothing, inside its ${ASK_TIMEOUT}s"
     say "   bound or because the terminal refused it) — taking that as nobody being here."
     return 1
+  fi
+  if [ "$mode" = explicit ]; then
+    PF_VALUE="$ans"
+    [ -n "$ans" ]
+    return
   fi
   case "$ans" in
     y|Y|yes|YES|Yes|a|A|all|ALL|'yes to all') PF_YES_TO_ALL=1; ans="" ;;
@@ -3589,7 +3625,7 @@ engine_matrix_installed_say() {
   printf '%s' "$a"
 }
 
-# --- preflight question 7: WHO RUNS WHAT (REPORTED, NEVER A PROMPT) -------
+# --- preflight engine settings (REPORTED, NEVER A PROMPT) ---------------
 # ASKED ONCE, RECORDED ONCE, NEVER RAISED AGAIN — the same contract
 # `pf_q_number_one` carries, and answerable from a pre-recorded value so an
 # unattended run never blocks on it.
@@ -3626,12 +3662,12 @@ pf_q_engines() {
   PF_ENGINES_ASKED=1
   if engines_recorded; then
     say ""
-    say "7. Who runs what (the role → engine matrix): already recorded — not asking."
+    say "Who runs what (the role → engine matrix): already recorded — not asking."
     engines_table_say "   "
     return 0
   fi
   say ""
-  say "7. Who runs what (the role → engine matrix). RECOMMENDED, and it is exactly"
+  say "Who runs what (the role → engine matrix). RECOMMENDED, and it is exactly"
   say "   what the run resolves to if you change nothing:"
   engines_table_say "   "
   # THE ORCHESTRATOR SENTENCE WAS A LIE ON THE CAPTAIN'S SCREEN UNTIL S352 FIX
@@ -3671,10 +3707,8 @@ pf_q_number_one() {
   if [ -n "$choice" ] && [ -n "$(ap_j numberOne.appliedAt)" ]; then
     say ""
     say "6. Number One: already recorded $choice (engine $(ap_j numberOne.engine)) — not asking."
-    # S352: QUESTION 7 RUNS ON EVERY EXIT PATH OF THIS ONE. `cmd_preflight` is
-    # byte-identical to the shipped build and is not this session's to edit, so
-    # the new question is called from here; `pf_q_engines`'s once-guard is what
-    # makes three call sites exactly one question.
+    # Keep the engine matrix on every Number One exit path; its once-guard
+    # makes the three call sites exactly one report.
     pf_q_engines
     return 0
   fi
@@ -3756,9 +3790,9 @@ pf_q_number_one() {
       pf_q_engines
       return 0
     }
-    out="$(cd "$CWD" && bash "$XO_SCRIPT" on --engine "$eng" --sweep 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_VERSION_WARN_FD=3 bash "$XO_SCRIPT" on --engine "$eng" --sweep 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   else
-    out="$(cd "$CWD" && bash "$XO_SCRIPT" off 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_VERSION_WARN_FD=3 bash "$XO_SCRIPT" off 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   fi
   [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  | /'
   if [ "$rc" != 0 ]; then
@@ -3776,6 +3810,49 @@ pf_q_number_one() {
   pf_withdraw_say "$what" "the recorded Number One choice was applied by its LCARS verb."
   say "   Number One $choice applied with the run's engine $eng."
   pf_q_engines   # S352 — see the note above; it runs on every exit path.
+}
+
+pf_q_board() {
+  local assessment qid qmission qwhat stopped=0 answer
+  say ""
+  say "7. Whole-board assessment"
+  if ! pf_settled "$PF_Q_BOARD"; then
+    assessment="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD")" \
+      || die "preflight: could not assess the board; no plan was accepted."
+    pf_stop "$PF_Q_BOARD" "$assessment" \
+      "$SELF_CMD preflight" \
+      "Nothing was driven or changed. A yes accepts only this job's plan, not authority over another job."
+    stopped=1
+    # A yes to earlier setup defaults cannot accept an assessment not yet seen.
+    PF_YES_TO_ALL=0
+    if ! pf_prompt "$PF_Q_BOARD" "" explicit; then
+      say "   Waiting for one yes; nothing is defaulted. Use the recorded question's answered <id> command."
+      return 0
+    fi
+    qid=""
+    while IFS="$(printf '\t')" read -r qid qmission qwhat; do
+      [ "$qwhat" != "$PF_Q_BOARD" ] || break
+      qid=""
+    done <<BOARD_QUESTIONS
+$(open_questions)
+BOARD_QUESTIONS
+    [ -n "$qid" ] || die "preflight: the assessment question is missing from the ledger."
+    cmd_answered "$qid" "$PF_VALUE"
+    pf_settled "$PF_Q_BOARD" || die "preflight: the assessment answer was not recorded."
+  fi
+  answer="$(printf '%s' "$PF_SETTLED" | tr '[:upper:]' '[:lower:]')"
+  case "$answer" in
+    y|yes|y[[:space:],.!:-]*|yes[[:space:],.!:-]*)
+      [ "$stopped" = 0 ] || PF_STOPS=$((PF_STOPS - 1))
+      say "   Assessment accepted [$PF_SETTLED_ID]: the recorded yes applies to this job; not asking again."
+      ;;
+    *)
+      [ "$stopped" = 1 ] || PF_STOPS=$((PF_STOPS + 1))
+      say "   Recorded decision [$PF_SETTLED_ID]: $PF_SETTLED — not a yes, so this run stays stopped; not asking again."
+      say "   If you now approve this job's plan, correct the closed question with"
+      say "   \`$SELF_CMD record questions.$PF_SETTLED_ID.answer yes\`, then \`$SELF_CMD preflight\`."
+      ;;
+  esac
 }
 
 # cmd_preflight — the one round. Exits 10 when something stopped it, which is
@@ -3801,8 +3878,8 @@ cmd_preflight() {
 
   say "preflight: the setup questions, asked NOW — once you have gone there is nobody to ask."
   if [ "$PF_TTY" = 1 ]; then
-    say "  Answered once, compactly. Every question carries a RECOMMENDED default, so"
-    say "  \"yes\" is a valid answer to the whole block."
+    say "  Setup defaults are answered compactly; \"yes\" accepts their recommendations."
+    say "  The whole-board plan is shown separately and needs its own explicit yes."
   else
     # NAMES THE REASON IT FOUND, not one guess for every case. "there is no
     # /dev/tty to ask on" was printed even when stdin was merely redirected and
@@ -3823,13 +3900,13 @@ cmd_preflight() {
   pf_q_forge_login
   pf_q_engine_permission
   pf_q_number_one
+  pf_q_board
 
   trap - TTIN TTOU 2>/dev/null || true
   say ""
   if [ "$PF_STOPS" -gt 0 ]; then
     say "preflight: asked $PF_ASKED question(s); STOPPING — $PF_STOPS prerequisite(s) nobody can default."
-    say "  Settle it with \`$SELF_CMD answered <id> \"<what you decided>\"\` — that answer is"
-    say "  READ on the next run, so the same question is never raised twice — or fix the"
+    say "  Use each stop's answer or correction command printed above — or fix the"
     say "  cause and re-run \`$SELF_CMD preflight\`, which retires the question itself."
     return 10
   fi
@@ -3901,10 +3978,9 @@ PYORDER
     return $?
   fi
 
-  [ -n "$(hb_current | hb_filter ours)" ] \
-    || die "init: no heartbeat clock is installed for this repo; run \`$SELF_CMD heartbeat install\`, then retry init."
-  local reporting
-  reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG")" || return $?
+  local reporting eng="${engine:-$(jfile "$CFG" engine)}"
+  [ -n "$eng" ] || eng="copilot"
+  reporting="$("$PY" "$SELF_DIR/standup-clock.py" prepare "$order_record" "$CFG" "$eng")" || return $?
 
   if [ -f "$APJSON" ] && [ "$force" != 1 ]; then
     die "autopilot.json already exists at $APJSON — a run is already configured.
@@ -3912,8 +3988,15 @@ PYORDER
   (Refusing by default because overwriting it would discard the captain's recorded answers.)" 1
   fi
 
-  local HB_SETTINGS="$reporting"
-  cmd_heartbeat install || return $?
+  local HB_SETTINGS="$reporting" HB_DEFER_FALLBACK=1
+  # A failed reset must not start a watcher that edits the old run's record.
+  # Before a fresh record exists, watch start cannot monitor it at all.
+  (cmd_heartbeat install) || {
+    local clock_rc=$?
+    say "init: heartbeat clock unavailable; $APJSON was NOT overwritten."
+    say "  No run was opened. Run \`$SELF_CMD heartbeat install\`, then retry init."
+    return "$clock_rc"
+  }
 
   # D14: A DESTRUCTIVE RESET SAYS WHAT IT DISCARDED.
   #
@@ -3985,12 +4068,34 @@ PYDROP
   # something else over it. Re-asserting it after approve (see `land`) is only
   # possible because this snapshot exists.
   local tc; tc="$(jfile "$CFG" testCommand)"
-  local eng="${engine:-$(jfile "$CFG" engine)}"
-  [ -n "$eng" ] || eng="copilot"
 
-  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" "$reporting" <<'PY'
-import glob, json, os, sys
+  "$PY" - "$APJSON" "$spec" "$scope" "$eng" "$deadline" "$tc" "$(now)" "$MISSIONS" "$order_record" "$reporting" "$SKILLS_DIR/lcars-standup" <<'PY'
+import glob, json, math, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[11])
+from publish import archive_previous_runs, queue_entries, read_object
 f, spec, scope, engine, deadline, testcmd, started, missions = sys.argv[1:9]
+started = int(started)
+if os.path.isfile(f):
+    try:
+        prior_start = read_object(Path(f)).get("startedAt")
+    except (OSError, ValueError) as error:
+        print("lcars ech: WARNING --force replacing unreadable previous run: " + str(error),
+              file=sys.stderr)
+        prior_start = None
+    if type(prior_start) in (int, float) and math.isfinite(prior_start) \
+            and int(prior_start) == started:
+        # Two inits in one second still name different run scopes.
+        started = prior_start + 0.000001
+try:
+    reserved = set(read_object(Path(f).parent / "standups/destinations.json"))
+    reserved.update(entry["scope"] for entry in queue_entries(Path(f).parent)
+                    if isinstance(entry.get("scope"), str))
+    while "run:" + str(started) in reserved:
+        started += 0.000001
+except (OSError, ValueError) as error:
+    print("lcars ech: init: cannot reserve a fresh report scope: " + str(error), file=sys.stderr)
+    sys.exit(1)
 d = {
   "spec": spec,
   "chunkingBaseline": sorted(os.path.basename(os.path.dirname(p)) for p in
@@ -4025,7 +4130,6 @@ d = {
   # to land in, so the tester had to drop the question. It has one now.
   "deploy": {"where": "", "liveMeans": ""},
   "stopRules": {"lcarsBug": "stop-and-report"},
-  "report": {"url": ""},
   "deadline": deadline,
   "captainOnlySteps": [],
   "preauthorised": {
@@ -4042,18 +4146,29 @@ d = {
   # a second question can never delete the first.
   "questions": {},
   "pending": {},
-  "startedAt": int(started),
+  "startedAt": started,
   "lastForecast": ""
 }
 if sys.argv[9]:
     d["workOrder"] = json.loads(sys.argv[9])
 d.update(json.loads(sys.argv[10]))
+try:
+    archived, archive_path = archive_previous_runs(Path(f).parent, "run:" + str(started))
+except (OSError, ValueError) as error:
+    print("lcars ech: init: cannot archive previous publish queue: " + str(error),
+          file=sys.stderr)
+    sys.exit(1)
 tmp = f + ".tmp.%d" % os.getpid()
 with open(tmp, "w") as fh:
     json.dump(d, fh, indent=2)
     fh.write("\n")
 os.replace(tmp, f)
+if archived:
+    print("init: archived %d previous-run publish queue entries (reasons intact) to %s"
+          % (archived, archive_path))
 PY
+  local init_rc=$?
+  [ "$init_rc" = 0 ] || return "$init_rc"
 
   say "wrote $APJSON"
   if [ -n "$order_record" ]; then
@@ -4182,6 +4297,16 @@ PY
 # captain can see which record his word landed in.
 cmd_record() {
   [ $# -ge 1 ] || die "record: <dotted.key> <value>"
+  if [ "$1" = "--clear-reference" ]; then
+    [ "$#" -eq 3 ] || die "record --clear-reference <key> <expected-mission-id>"
+    [ -f "$APJSON" ] || die "record: no autopilot.json in $LCARS_DIR; nothing changed."
+    # Do not adopt a half-cleared pending mirror back into the question ledger.
+    ap_lock
+    "$PY" "$SELF_DIR/mission-bindings.py" clear "$APJSON" "$3" "$SELF_CMD" "$2"
+    local clear_rc=$?
+    ap_unlock
+    return "$clear_rc"
+  fi
   require_state
   local r=""   # S352 — the role named inside an `engines.<role>.…` key
   case "$1" in
@@ -4291,6 +4416,9 @@ cmd_record() {
 # that decides what happens next, so `status` and `next` can never disagree.
 build_plan() {
   "$PY" "$SELF_DIR/work-order.py" scope "$APJSON" || return $?
+  local progress_due
+  progress_due="$("$PY" "$SELF_DIR/progress-beat.py" unmet "$LCARS_DIR")" || return $?
+  [ -z "$progress_due" ] || printf 'progress-beat\t-\t%s\n' "$progress_due"
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -4350,7 +4478,9 @@ EOF
     return 0
   fi
 
-  local ms id stage any=0
+  local members
+  members="$(job_missions)" || return $?
+  local ms id stage any=0 candidates member chunk
   for ms in ${initialization:-$scope}; do
     id="$ms"
     [ "$ms" = "$initialization" ] || id="$(ap_j "missions.$ms.id")"
@@ -4359,23 +4489,30 @@ EOF
       any=1
       continue
     fi
-    stage="$(mstate "$id" stage)"
-    [ "$stage" = "done" ] && continue
-    any=1
-    if driver_live "$id"; then
-      continue
-    fi
-    # Blocked on a question of its own: its next step is the captain's answer,
-    # already emitted above. It stays OUT of the runnable work but still counts
-    # as in-scope, so `done` is never reported over a parked milestone.
-    case " $blocked " in
-      *" $id "*) continue ;;
-    esac
-    if [ "$stage" = "verify" ]; then
-      printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
-      continue
-    fi
-    printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
+    candidates="$id"
+    while IFS="$(printf '\t')" read -r member chunk; do
+      [ "$chunk" = "$ms" ] && [ "$member" != "$id" ] || continue
+      candidates="$candidates $member"
+    done <<EOF
+$members
+EOF
+    for id in $candidates; do
+      stage="$(mission_stage "$id")" || return $?
+      case "$stage" in done|SETTLED) continue ;; esac
+      any=1
+      if driver_live "$id"; then
+        continue
+      fi
+      # A question parks only its Mission; the other owned work remains runnable.
+      case " $blocked " in
+        *" $id "*) continue ;;
+      esac
+      if [ "$stage" = "verify" ]; then
+        printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
+        continue
+      fi
+      printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
+    done
   done
 
   if [ "$any" = 0 ]; then
@@ -4478,6 +4615,8 @@ EOF
   else
     say "NEXT: $action $arg"
   fi
+  local title; title="$(mission_title "$arg")"
+  [ -z "$title" ] || say "MISSION: $arg — $title"
   say "WHY: $why"
   say "PLAYBOOK: $(playbook_heading "$action")"
   if [ "$action" = "verify-gate" ]; then
@@ -4519,6 +4658,8 @@ EOF
         say "ALSO RUNNABLE: $r_action"
       else
         say "ALSO RUNNABLE: $r_action $r_arg"
+        title="$(mission_title "$r_arg")"
+        [ -z "$title" ] || say "  MISSION: $r_arg — $title"
       fi
       say "  ($r_why — a question on one milestone does not park the others.)"
     fi
@@ -4541,7 +4682,8 @@ EOF
       if [ "$arg" = "-" ]; then
         printf '  %s. %s — %s\n' "$n" "$action" "$why"
       else
-        printf '  %s. %s %s — %s\n' "$n" "$action" "$arg" "$why"
+        title="$(mission_title "$arg")"
+        printf '  %s. %s %s%s — %s\n' "$n" "$action" "$arg" "${title:+ — $title}" "$why"
       fi
     done <<EOF
 $(printf '%s\n' "$plan")
@@ -4638,6 +4780,7 @@ watch_pid_live() {
 
 cmd_watch() {
   require_state
+  withdraw_obsolete
   local pid attempts state
   pid="$(ap_j watch.pid)"
   case "${1:-}" in
@@ -4710,6 +4853,7 @@ cmd_watch() {
   trap '[ -z "$sleeper" ] || { kill "$sleeper" 2>/dev/null || true; wait "$sleeper" 2>/dev/null || true; }; exit 0' TERM INT HUP
   say "watch: observer active now (pid $$); recorded progress is measured each cycle."
   while :; do
+    withdraw_obsolete
     if [ -n "$(open_questions)" ]; then
       say "HUMAN NEEDED: $(open_questions)"
       cmd_next_chunking --all
@@ -4780,40 +4924,13 @@ hologram_gate() {
 }
 
 job_missions() {
-  "$PY" - "$APJSON" "$MISSIONS" "${1:-job}" <<'PY'
-import json, pathlib, sys
-job = json.load(open(sys.argv[1]))
-labels = {}
-for chunk, record in (job.get("missions") or {}).items():
-    if isinstance(record, dict) and record.get("id"):
-        labels.setdefault(record["id"], chunk)
-for mid in job.get("drivers") or {}:
-    labels.setdefault(mid, "-")
-states = {}
-for directory in pathlib.Path(sys.argv[2]).glob("*"):
-    if not directory.is_dir():
-        continue
-    try:
-        state = json.loads((directory / "state.json").read_text())
-    except (OSError, ValueError):
-        state = {}
-    states[directory.name] = state if isinstance(state, dict) else {}
-# Logged fixes belong to the same ask even when only a sub-ECH drove them.
-changed = True
-while changed:
-    changed = False
-    for mid, state in states.items():
-        parent = state.get("parentMission")
-        if mid not in labels and isinstance(parent, str) and parent in labels:
-            labels[mid] = labels[parent]
-            changed = True
-if sys.argv[3] == "outside-job":
-    for mid in sorted(states.keys() - labels.keys()):
-        print("%s\t-" % mid)
-else:
-    for mid, chunk in sorted(labels.items()):
-        print("%s\t%s" % (mid, chunk))
-PY
+  "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" members "${1:-job}"
+}
+
+cmd_survey() {
+  require_state
+  case "$*" in ""|--details) ;; *) die "survey: use survey [--details]" ;; esac
+  "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" "$@"
 }
 
 mission_silence() {
@@ -4851,39 +4968,29 @@ PY
 }
 
 landing_rows() {
-  local ms id stage
-  while IFS="$(printf '\t')" read -r id ms; do
+  local ms id stage reason rows
+  rows="$("$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" landing "${1:-job}")" || return $?
+  while IFS="$(printf '\t')" read -r id ms stage reason; do
     [ -n "$id" ] || continue
-    stage="$("$PY" - "$MISSIONS/$id/state.json" <<'PY'
-import json, sys
-try:
-    state = json.load(open(sys.argv[1]))
-    stage = state.get("stage") if isinstance(state, dict) else None
-    valid = ("align", "research", "validate", "plan", "plan-review",
-             "schedule", "implement", "verify", "done")
-    print(stage if isinstance(stage, str) and stage in valid else "UNKNOWN")
-except (OSError, ValueError):
-    print("UNKNOWN")
-PY
-)"
     if [ "$stage" = UNKNOWN ]; then
-      printf '  %s chunk=%s stage=UNKNOWN — unreadable or incomplete Mission state; inspect and repair %s/state.json before declaring the queue clean\n' \
-        "$id" "$ms" "$MISSIONS/$id"
+      printf '  %s chunk=%s stage=UNKNOWN — %s; inspect and repair %s/state.json before declaring the queue clean\n' \
+        "$id" "$ms" "$reason" "$MISSIONS/$id"
       continue
     fi
     [ -n "$(hologram_gate "$stage")" ] || continue
-    printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`\n' \
-      "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id"
+    local title; title="$(mstate "$id" title)"
+    printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`%s\n' \
+      "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id" "${title:+ — $title}"
   done <<EOF
-$(job_missions "${1:-job}")
+$rows
 EOF
 }
 
 cmd_landing() {
   require_state
   local rows stranded
-  rows="$(landing_rows)"
-  stranded="$(landing_rows outside-job)"
+  rows="$(landing_rows)" || return $?
+  stranded="$(landing_rows outside-job)" || return $?
   say "landing queue — this job"
   if [ -n "$rows" ]; then
     printf '%s\n' "$rows"
@@ -4900,7 +5007,7 @@ cmd_landing() {
   else
     say "  EMPTY"
   fi
-  [ -z "$rows$stranded" ] || return 2
+  [ -z "$rows" ] || return 2
   return 0
 }
 
@@ -4917,6 +5024,12 @@ cmd_status() {
   say "  engine:   $(ap_j engine)$ceiling_status"
   "$PY" "$SKILLS_DIR/lcars-run/engine-resolver.py" report "$LCARS_DIR" \
     || die "status: could not read engine observations."
+  local report
+  if report="$("$PY" "$SKILLS_DIR/lcars-standup/publish.py" report "$LCARS_DIR" 2>&1)"; then
+    say "  $report"
+  else
+    say "  standup report: WARNING could not read current run report — ${report#lcars publish-queue: }"
+  fi
   say "  deadline: $(ap_j deadline)    last forecast: $(ap_j lastForecast)"
   say ""
   say "  scope:"
@@ -4927,7 +5040,7 @@ cmd_status() {
       printf '    %-5s %-26s stage=%-12s gate=%-14s driver=%s\n' "$ms" "(unfiled)" "-" "-" "-"
       continue
     fi
-    stage="$(mstate "$id" stage)"
+    stage="$(mission_stage "$id")" || die "status: could not read Mission $id."
     [ -n "$stage" ] || stage="(no state.json)"
     if driver_live "$id"; then drv="live (pid $(ap_j "drivers.$id.pid"))"; else drv="-"; fi
     verified="$(ap_j "missions.$ms.verified")"
@@ -4952,7 +5065,7 @@ cmd_status() {
   done
   say ""
   say "  parallel slots in use: $used/$MAX_SLOTS"
-  local landing; landing="$(landing_rows)"
+  local landing; landing="$(landing_rows)" || die "status: could not read this job's landing queue."
   if [ -n "$landing" ]; then
     local waiting; waiting="$(printf '%s\n' "$landing" | grep -c '.' | tr -d ' ')"
     say "  landing queue: $waiting waiting on you"
@@ -5058,28 +5171,56 @@ PY
   source="$MISSIONS/$m"
   dest="$LCARS_DIR/archived-missions/$m"
   mexists "$m" || die "retire: no active Mission $m; list archives with \`$SELF_CMD retire --list\`."
-  [ ! -e "$dest" ] && [ ! -e "$LCARS_DIR/missions-archived/$m" ] \
-    || die "retire: $m already exists in an archive; inspect it with \`$SELF_CMD retire --list\`. Nothing moved."
+  (
+  ap_lock
+  trap 'ap_unlock' EXIT
+  local references
+  references="$("$PY" "$SELF_DIR/mission-bindings.py" list "$APJSON" "$m" "$SELF_CMD")" \
+    || die "retire: cannot read Mission bindings; nothing moved."
+  [ -z "$references" ] || die "retire: $m is still referenced in autopilot.json. Nothing moved.
+Clear EVERY binding below, then retry retirement:
+$references"
   if mission_work_live "$m" || [ -d "$source/bug-filing.lock" ]; then
     die "retire: $m still has live work or a bug filing. Pause it and wait for that work to stop before retiring."
   fi
   command -v lcars_chunk_forget >/dev/null 2>&1 \
     || die "retire: chunk ownership library missing; nothing moved."
   mkdir -p "$LCARS_DIR/archived-missions" || die "retire: cannot create the archive."
-  "$PY" - "$source/retirement.json" "$reason" <<'PY'
-import datetime, json, sys
-with open(sys.argv[1], "x") as stream:
-    json.dump({"reason": sys.argv[2],
-               "retiredAt": datetime.datetime.now(datetime.timezone.utc).isoformat()},
-              stream, indent=2)
-    stream.write("\n")
+  dest="$("$PY" - "$LCARS_DIR" "$m" "$reason" <<'PY'
+import datetime, json, os, pathlib, sys
+root, mid, reason = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+source = root / "missions" / mid
+now = datetime.datetime.now(datetime.timezone.utc)
+base = root / "archived-missions" / mid
+timestamped = base.with_name(mid + "--" + now.strftime("%Y%m%dT%H%M%S.%fZ"))
+dest = timestamped if (os.path.lexists(base) or os.path.lexists(root / "missions-archived" / mid)) else base
+attempt = 1
+while True:
+    try:
+        dest.mkdir()
+        break
+    except FileExistsError:
+        dest = timestamped.with_name(timestamped.name + (f"-{attempt}" if attempt > 1 else ""))
+        attempt += 1
+try:
+    with open(source / "retirement.json", "x") as stream:
+        json.dump({"reason": reason, "retiredAt": now.isoformat(timespec="microseconds")},
+                  stream, indent=2)
+        stream.write("\n")
+    source.rename(dest)
+except OSError:
+    dest.rmdir()
+    raise
+print(dest)
 PY
-  [ "$?" -eq 0 ] || die "retire: cannot record the reason; nothing moved."
-  mv "$source" "$dest" || die "retire: could not archive $m; its directory and reason remain at $source."
+)" || die "retire: could not archive $m; see the error above. Existing archives were not changed."
   lcars_chunk_forget "$LCARS_DIR" "$m" \
     || die "retire: $m is archived at $dest, but its chunk claim could NOT be released. Inspect $LCARS_DIR/chunk-owners before proceeding."
   say "RETIRED: $m — $reason"
+  [ "$dest" = "$LCARS_DIR/archived-missions/$m" ] \
+    || say "  Archive id collision: existing records preserved; using a timestamped path."
   say "  Archived intact at $dest; its chunk ownership is released. No PR was merged or closed."
+  )
 }
 
 # ==========================================================================
@@ -5204,7 +5345,7 @@ cmd_waiter() {
 # IT DECIDES FROM RECORDED PIDS, NOT FROM LOG TEXT. A pid probed with `kill -0`
 # is a measurement; a driver log is prose that a human also writes into, and a
 # marker-grep heuristic over it has mis-read a live pipeline as finished before.
-# It always exits 0: a heartbeat that fails is a heartbeat the captain deletes.
+# Legacy notification failures retain the report; clock/alarm failures are explicit.
 # ==========================================================================
 # stalled — the one question the heartbeat asks: who is nobody advancing?
 # ==========================================================================
@@ -5243,6 +5384,34 @@ cmd_publish_queue() {
   "$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" "$@"
 }
 
+cmd_progress_beat() {
+  require_state
+  if [ $# -eq 0 ]; then
+    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR"
+  else
+    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}"
+  fi
+}
+
+stalled_alarms() {
+  [ -n "$(ap_j startedAt)" ] || return 0
+  [ -z "$(ap_j workOrder.endedAt)" ] || return 0
+  local file mission what why command rollback rc=0
+  file="$(mktemp "$APDIR/stalled-alarms.XXXXXX")" || return 1
+  if ! delegate_beat_rows | "$PY" "$SELF_DIR/stalled-alarms.py" \
+      "$LCARS_DIR" "$(now)" "$1" "$DELEGATE_ROW_COLS" >"$file"; then
+    rm -f "$file"
+    return 1
+  fi
+  while IFS= read -r -d '' mission && IFS= read -r -d '' what \
+      && IFS= read -r -d '' why && IFS= read -r -d '' command \
+      && IFS= read -r -d '' rollback; do
+    (write_pending "$mission" "$what" "$why" "$command" "$rollback") || rc=$?
+  done <"$file"
+  rm -f "$file"
+  return "$rc"
+}
+
 cmd_stalled() {
   require_state
   local stall_count="" stall_excerpt stall_priority stall_failures stall_notify_cure stall_escalation
@@ -5256,7 +5425,7 @@ cmd_stalled() {
     stall_count="$standup_line"$'\n'
     stall_signatures+=("standup" "reporting" "$standup_line" "" "" "" "" "0" "" "$standup_line" "0" 'run `lcars standup --run`' "")
   fi
-  local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed
+  local m n=0 stage f fstage fat fwhy exited picked lockpid unclaimed live_missions=""
   local headline extra cure cands tab
   tab="$(printf '\t')"
   # EVERY MISSION THIS REPO KNOWS, from BOTH records, in one pass. The ECH's own
@@ -5272,7 +5441,10 @@ cmd_stalled() {
     # answered the wrong question here (see mission_work_live above): a mission
     # advanced outside the ECH's ledger has a dead recorded pid and a LIVE
     # worker, and reporting that one invites a write under a running worker.
-    if mission_work_live "$m"; then continue; fi
+    if mission_work_live "$m"; then
+      live_missions="$live_missions $m"
+      continue
+    fi
     stage="$(mstate "$m" stage)"
     [ "$stage" = "done" ] && continue
 
@@ -5585,7 +5757,12 @@ TIER_CONTRADICTIONS_EOF
     "$APDIR/stalled-notifications.json" "$NOTIFY_BIN" "$CFG" "$(now)" \
     ${stall_signatures[@]+"${stall_signatures[@]}"} \
     || printf 'lcars ech: stalled notification tracking failed\n' >&2
-  return "$standup_rc"
+  local alarm_rc=0
+  stalled_alarms "$live_missions" || alarm_rc=$?
+  "$PY" "$SELF_DIR/progress-beat.py" tick "$LCARS_DIR" "$(now)" "$live_missions" \
+    || return $?
+  [ "$standup_rc" -eq 0 ] || return "$standup_rc"
+  return "$alarm_rc"
 }
 
 # ==========================================================================
@@ -5609,6 +5786,11 @@ TIER_CONTRADICTIONS_EOF
 # question is genuinely appended.
 write_pending() { # <mission> <what> <why> <command> <rollback>
   local qid
+  . "${LCARS_COMMON_LIB:-$SKILLS_DIR/lcars-init/lcars-common.sh}" || exit 1
+  if [ -d "$MISSIONS/$1" ] && [ ! -f "$MISSIONS/$1/state.json" ]; then
+    set -- "$1" "Mission $1: state.json is missing." "-" "-" "-"
+  fi
+  lcars_question_guard "$@" || exit 1
   "$PY" "$SELF_DIR/work-order.py" escalate "$APJSON" "$1" || exit 1
   # ADOPT FIRST, THEN RAISE (S233). The carry used to live INSIDE the python
   # below, which made this the second function with an opinion about what
@@ -5964,7 +6146,9 @@ cmd_land() {
 
   say "landing $m — calling the real approve verb (the mode never merges itself)"
   local out rc
-  out="$(LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" 2>&1)"; rc=$?
+  # Version diagnostics keep the caller's stderr even when refusal output is
+  # captured for a question. Real approve errors still belong in that evidence.
+  out="$(LCARS_ECH_CALLER=main LCARS_VERSION_WARN_FD=3 bash "$APPROVE_SCRIPT" --mission "$m" 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
   printf '%s\n' "$out" | sed 's/^/  | /'
 
   if [ "$rc" -ne 0 ]; then
@@ -6010,7 +6194,7 @@ cmd_land() {
     evidence="$(mktemp "$APDIR/granted-action.XXXXXX")" || die "land: could not create the command evidence."
     live_evidence="$(ap_j "liveChecks.$m.evidence")"
     say "grant $grant acts: approve --mission $m --reapprove (no second question)."
-    out="$(cd "$CWD" && LCARS_ECH_CALLER=main bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 2>&1)"; rc=$?
+    out="$(cd "$CWD" && LCARS_ECH_CALLER=main LCARS_VERSION_WARN_FD=3 bash "$APPROVE_SCRIPT" --mission "$m" --reapprove 3>&"${LCARS_VERSION_WARN_FD:-2}" 2>&1)"; rc=$?
     printf '%s\n' "$out" >"$evidence" || die "land: command ran but its evidence could not be written."
     printf '%s\n' "$out" | sed 's/^/  | /'
     entry="$("$PY" - "$grant" "$m" "$APPROVE_SCRIPT" "$out" "$rc" "$evidence" "$live_evidence" <<'PY'
@@ -6240,16 +6424,19 @@ cmd_ledger() {
 }
 
 # ==========================================================================
-# heartbeat — ONE crontab line
+# heartbeat — one per-repo clock, LaunchAgent on macOS, crontab elsewhere
 # ==========================================================================
-# WHY crontab AND NOT A HARNESS TOOL. The weekend's heartbeat was a Claude Code
-# cron tool, and the design notes still say so. LCARS ships to people who are
-# not inside Claude Code — a harness-only tool cannot be the ECH's
-# heartbeat, because on their machine it does not exist. `crontab` is on every
-# POSIX box, it survives the session dying, and the captain can read and delete
-# the line himself. The mode owns exactly ONE line, tagged so `remove` can find
-# it without touching anything else in his crontab.
+# WHY OS CLOCKS AND NOT A HARNESS TOOL. LCARS ships to people who are not inside
+# Claude Code: a harness-only timer cannot be the ECH's heartbeat because on
+# their machine it does not exist. Both OS backends survive the session dying.
+# macOS prefers a per-user LaunchAgent: no privileged grant, no Full Disk
+# Access, and no TCC prompt. crontab remains the portable fallback off macOS
+# (and when launchd refuses), readable and removable by the captain himself.
+# Each backend owns only this repo's agent or tagged line; remove must leave
+# every other agent and every untagged crontab byte untouched.
 HB_MARK="# LCARS-ECH"
+hb_launch() { "$PY" "$SELF_DIR/heartbeat-clock.py" "$1" "$CWD" "${@:2}"; }
+hb_has_launch() { [ -f "$(hb_launch path)" ]; }
 hb_line() {
   local minutes
   minutes="$("$PY" "$SELF_DIR/standup-clock.py" minutes "$APJSON" "${HB_SETTINGS:-}")" \
@@ -6257,7 +6444,24 @@ hb_line() {
   printf '%s * * * * cd %s && bash %s stalled >> %s/heartbeat.log 2>&1 %s %s\n' \
     "$minutes" "$CWD" "$SELF" "$APDIR" "$HB_MARK" "$CWD"
 }
-hb_current() { "$CRONTAB_BIN" -l 2>/dev/null; }
+hb_current() {
+  local out rc
+  out="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-cron-read.XXXXXX")" || return 1
+  PF_BOUNDED_OUT="$out" pf_bounded "$CRONTAB_TIMEOUT" \
+    bash -c 'exec "$1" -l 2>/dev/null' bash "$CRONTAB_BIN"
+  rc=$?
+  if [ "$rc" = 124 ]; then
+    say "heartbeat: crontab read timed out after ${CRONTAB_TIMEOUT}s (\`$CRONTAB_BIN -l\`); the read was killed." >&2
+  elif [ "$rc" = 0 ]; then
+    cat "$out"
+  elif [ "$rc" != 1 ]; then
+    say "heartbeat: crontab read failed (exit $rc): \`$CRONTAB_BIN -l\`." >&2
+  fi
+  rm -f "$out"
+  # crontab -l returns 1 when no table is installed.
+  [ "$rc" = 1 ] && return 0
+  return "$rc"
+}
 # The repo identity is the WHOLE marker suffix, not a path prefix.
 hb_filter() {
   "$PY" -c '
@@ -6313,6 +6517,7 @@ hb_hung_say() {
 # either way — `crontab -` still reads it on stdin.
 hb_write() {
   local what="$1" tbl="$2" err rc
+  "$PY" "$SELF_DIR/heartbeat-clock.py" permit-crontab "$CRONTAB_BIN" || return $?
   err="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-cron.XXXXXX")"
   PF_BOUNDED_STDIN="$tbl" PF_BOUNDED_OUT="$err" \
     pf_bounded "$CRONTAB_TIMEOUT" "$CRONTAB_BIN" -
@@ -6334,37 +6539,81 @@ cmd_heartbeat() {
   case "$sub" in
     install)
       # The clock must exist BEFORE init can open a run.
-      if [ -f "$APJSON" ]; then require_state; fi
-      mkdir -p "$APDIR"
-      local desired
+      local desired installed
       desired="$(hb_line)" || die "heartbeat: cannot determine the recorded cadence; no table written."
-      if [ "$(hb_current | hb_filter ours)" = "$desired" ]; then
-        say "heartbeat: already installed (unchanged)."
-        return 0
+      if hb_has_launch; then
+        hb_launch check launchagent "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        return $?
+      fi
+      mkdir -p "$APDIR"
+      if [ "$(uname -s)" = Darwin ]; then
+        if hb_launch install "$SELF" "$APDIR" "$APJSON" "${HB_SETTINGS:-}"; then
+          return 0
+        else
+          local launch_rc=$?
+          # A denied real-machine write must not become a cron install.
+          [ "$launch_rc" != 12 ] || return 11
+        fi
+        if hb_has_launch; then
+          say "heartbeat: LaunchAgent setup is incomplete at $(hb_launch path)."
+          say "  Refusing to install a duplicate crontab clock; inspect \`$SELF_CMD heartbeat status\`."
+          return 11
+        fi
+        say "heartbeat: trying crontab fallback."
+      fi
+      installed="$(hb_current | hb_filter ours)" || return 11
+      if [ -n "$installed" ]; then
+        printf '%s\n' "$installed" | hb_launch check crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        return $?
       fi
       local tbl wrc
       tbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      hb_without_ours >"$tbl"
+      if ! hb_without_ours >"$tbl"; then
+        rm -f "$tbl"
+        return 11
+      fi
       printf '%s\n' "$desired" >>"$tbl"
       hb_write install "$tbl"; wrc=$?
       rm -f "$tbl"
       if [ "$wrc" != 0 ]; then
+        [ "$wrc" != 12 ] || return 11
         if [ "$wrc" != 124 ]; then
           say "heartbeat: crontab refused the new table (exit $wrc)."
           say "  init refuses to open a run until \`$SELF_CMD heartbeat install\` succeeds."
         fi
-        cmd_watch start || die "heartbeat: timerless fallback could not start" 11
+        if [ "${HB_DEFER_FALLBACK:-0}" = 1 ] || [ ! -f "$APJSON" ]; then
+          say "heartbeat: timerless fallback deferred until init writes $APJSON."
+          say "  No guard was started; a timerless guard cannot replace the required clock."
+          return 11
+        fi
+        if ! cmd_watch start; then
+          say "heartbeat: timerless fallback did not hold — watch start failed."
+          return 11
+        fi
+        local watch_pid
+        watch_pid="$(ap_j watch.pid)"
+        if ! watch_pid_live "$watch_pid"; then
+          say "heartbeat: timerless fallback did not hold — recorded pid ${watch_pid:-none} is not a live guard."
+          return 11
+        fi
         say "FALLBACK: timerless watcher active; inspect \`$SELF_CMD watch status\`."
         # 11 is this driver's "a mechanical pre-check refused" code: NOT 10,
         # which is reserved for a question recorded for the captain, and not 0,
         # which would claim an install that did not happen.
         exit 11
       fi
+      printf '%s\n' "$desired" | hb_launch record crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}" \
+        || die "heartbeat: clock installed, but could not record its cadence."
       say "heartbeat installed (one crontab line, recorded reporting cadence):"
       printf '  %s\n' "$desired"
       say "  it calls \`$SELF_CMD stalled\` to check stalls and render/publish due standups."
       ;;
     remove)
+      if hb_has_launch; then
+        hb_launch remove || return 11
+        rm -f "$APDIR/heartbeat-clock.json"
+        return 0
+      fi
       # WRITING AN EMPTY TABLE IS A SUCCESS. `{ [ -n "$rest" ] && printf …; }`
       # made the empty case exit 1 — `[ -n "" ]` is false — and under
       # `set -o pipefail` that reddened the whole pipeline, so `remove` DIED
@@ -6376,24 +6625,36 @@ cmd_heartbeat() {
       # happen.
       local rtbl rwrc
       rtbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
-      hb_without_ours >"$rtbl"
+      if ! hb_without_ours >"$rtbl"; then
+        rm -f "$rtbl"
+        return 11
+      fi
       hb_write remove "$rtbl"; rwrc=$?
       rm -f "$rtbl"
       if [ "$rwrc" = 124 ]; then
         exit 11
       fi
       [ "$rwrc" = 0 ] || die "heartbeat: crontab refused the new table"
-      if [ -n "$(hb_current | hb_filter ours)" ]; then
+      local remaining
+      remaining="$(hb_current | hb_filter ours)" || return 11
+      if [ -n "$remaining" ]; then
         die "heartbeat: the line is still present after remove — refusing to claim it is gone."
       fi
+      rm -f "$APDIR/heartbeat-clock.json"
       say "heartbeat removed (the captain's other crontab entries are untouched)."
       ;;
     status)
-      if [ -n "$(hb_current | hb_filter ours)" ]; then
-        say "heartbeat: installed"
-        hb_current | hb_filter ours | sed 's/^/  /'
+      if hb_has_launch; then
+        hb_launch status
       else
-        say "heartbeat: not installed for $CWD"
+        local current
+        current="$(hb_current | hb_filter ours)" || return 11
+        if [ -n "$current" ]; then
+          say "heartbeat: installed"
+          printf '%s\n' "$current" | sed 's/^/  /'
+        else
+          say "heartbeat: not installed for $CWD"
+        fi
       fi
       ;;
     *) die "heartbeat: install | remove | status" ;;
@@ -8254,7 +8515,7 @@ PYINERT
 
 brief_prose() {
   local text
-  text="$(printf '%s' "$1" | "$PY" "$SELF_DIR/brief-counts.py" --prose)" \
+  text="$(printf '%s' "$1" | "$PY" "$SELF_DIR/brief-counts.py" "${2:---prose}")" \
     || die "delegate: could not mark unmeasured prose quantities."
   inert "$text"
 }
@@ -9054,6 +9315,7 @@ cmd_delegate() {
   if [ "$tier" = "T0" ]; then
     die "delegate: $unit has a historical T0 record. T0 describes a delegate doing its handed work, not the first hologram picking up a unit. The first hologram's floor is T1. Re-tier it: \`$SELF_CMD tier $unit --tier T1 --why \"<reason>\"\`, then \`$SELF_CMD delegate $unit\`. Re-tiering appends; the T0 call survives in the ledger. A sub-ECH does its handed work or hands it back up; it does not re-tier. Spot-testing and opinions downwards stay legal. Nothing was minted."
   fi
+  "$PY" "$SELF_DIR/work-order.py" delegate "$APJSON" "$unit" "$SELF_CMD" || return $?
   budget_check delegate "$unit" || return $?
 
   # S366 — THE VALIDATION PASS TAKES A DIFFERENT DOOR, because the chunk it
@@ -9107,6 +9369,18 @@ cmd_delegate() {
   # nothing here rewrites a close, it adds a delegate beside it.
   local superseded; superseded="$(delegate_closed "$unit")"
 
+  local deleng delmodel tsteng tstmodel estamp delrec delsub costsaid
+  deleng="$(engine_for_role delegate)"
+  delmodel="$(engine_model_for_role delegate)"
+  delrec="$(ap_j engines.delegate.engine)"
+  [ -n "$delrec" ] || delrec="copilot"
+  delmodel="$("$PY" "$SELF_DIR/delegate-launch.py" model "$delrec" "$delmodel")" || return 11
+  if [ "$delrec" != "$deleng" ]; then
+    delmodel="$("$PY" "$SELF_DIR/delegate-launch.py" model "$deleng" "$delmodel")" || return 11
+  fi
+  delsub=0
+  [ "$delrec" = "$deleng" ] || delsub=1
+
   local tpl; tpl="$(brief_template)"
   [ -n "$tpl" ] || die "delegate: could not read the template fence in $BRIEF_TEMPLATE — the brief is minted from that reviewable file, not from a heredoc in this script. Repair the file before minting."
   # AT T2 THIS IS T1's CONTRACT **AND** T2's (D4) — T2 is defined as a superset.
@@ -9151,10 +9425,10 @@ cmd_delegate() {
     tag="${line%%	*}"; val="${line#*	}"
     case "$tag" in
       SRC)  gsrc="$val" ;;
-      GOAL) ggoal="$(brief_prose "$val")" ;;
+      GOAL) ggoal="$(inert "$val")" ;;
       ACN)  gacn="$val" ;;
       AC)   gac="$gac
-- $(brief_prose "$val")" ;;
+- $(inert "$val")" ;;
     esac
   done <<EOF
 $grec
@@ -9848,10 +10122,11 @@ own at work somebody else drove.
   local est; est="$(ap_j "units.$unit.estimateShown")"
   [ -n "$est" ] || est="none"
   local why; why="$(ap_j "units.$unit.tierWhy")"
-  # BOTH COME OUT OF A JSON RECORD, which `tier`'s own refusals guard but a
-  # hand-edit does not. Render them inert before they are composed in (D2).
-  est="$(brief_prose "$est")"
-  why="$(brief_prose "$why")"
+  # Keep recorded measurements, masking only inventory-bearing lines: inventory()
+  # alone establishes Mission counts. Still render JSON values inert (D2),
+  # because a hand-edit can bypass `tier`'s formatting refusals.
+  est="$(brief_prose "$est" --recorded-prose)"
+  why="$(brief_prose "$why" --recorded-prose)"
   local at; at="$(now)"
   local stamp; stamp="$(date -u -r "$at" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
@@ -10056,6 +10331,9 @@ PYALLOC
   (\`$SELF_CMD delegate $unit\`). Check this before you read § 1.
 $wbase"
   local brel="${bpath#"$CWD"/}"
+  local launch_line
+  launch_line="$("$PY" "$SELF_DIR/delegate-launch.py" "$deleng" "$delmodel" "$did" \
+    "$bpath" "$CWD" "$(cd "$SKILLS_DIR/.." && pwd -P)" "$LCARS_DIR")" || return 11
   mkdir -p "$ddir" || die "delegate: could not create $ddir"
   # D14, SECOND LINE OF DEFENCE. The allocator above is supposed to have skipped
   # every occupied id, so this cannot fire in normal use — which is exactly why
@@ -10144,9 +10422,6 @@ moves neither the Mission's stage nor its verdict."
   # captain's to set and the ECH's to pass on — never a delegate's to pick
   # mid-unit. The values come out of the role -> engine matrix, which is the
   # same function `engines` prints, so the screen and the brief cannot disagree.
-  local deleng delmodel tsteng tstmodel estamp delrec delsub costsaid
-  deleng="$(engine_for_role delegate)"
-  delmodel="$(engine_model_for_role delegate)"
   # S352 FIX ROUND 1 (D8) — A FREE→BILLED SUBSTITUTION IS A FACT, AND ITS
   # PRODUCER RECORDS IT. With `copilot` recorded and absent, the matrix resolves
   # the row to claude and SAYS SO on its own line — on the `engines` screen. The
@@ -10157,10 +10432,6 @@ moves neither the Mission's stage nor its verdict."
   # default (copilot for every role below the orchestrator); a resolved engine
   # that differs from it is a substitution THIS RUN made, not a decision anyone
   # took, and both the brief and the record now carry it.
-  delrec="$(ap_j engines.delegate.engine)"
-  [ -n "$delrec" ] || delrec="copilot"
-  delsub=0
-  [ "$delrec" = "$deleng" ] || delsub=1
   # THE SEAT ROW IS ROLE-BEARING TOO (S368): *"EVERY SEAT YOU OPEN TAKES THIS
   # SAME ROW. You will open seats of your own — a worker, a tester…"* is a grant,
   # and a validation pass opens none of them. The driver's paragraph is the
@@ -10517,11 +10788,23 @@ is **yours** for the scope you own rather than something you wait for."
         "$arts" "$wbase" "$tdeliver" "$blimit" "bash $SELF" "$estamp" "$front" \
         "$climit" "$vrole" "$handback" "$wfence" "$ahead" <<'PYREND' \
     || die "delegate: could not render the brief to $bpath"
-import sys
+from pathlib import Path
+import re, sys
 (out, tfile, did, unit, tier, why, est, goal, mission, statepath,
  contract, verbs, bounds, stamp, signoff, arts, wbase, tdeliver, blimit,
  launcher, estamp, front, climit, vrole, handback, wfence, ahead) = sys.argv[1:28]
 tpl = open(tfile).read()
+prd = Path(statepath).with_name("prd.md")
+if prd.is_file():
+    try:
+        text = prd.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        sys.exit(f"Cannot read Mission PRD: {error}.")
+    fence = chr(96) * max(3, 1 + max(
+        (len(m.group()) for m in re.finditer(chr(96) + "+", text)), default=0))
+    goal += ("\n\n### Captain PRD (verbatim source, not an inventory measurement)\n"
+             + fence + "text\n" + text
+             + ("" if text.endswith("\n") else "\n") + fence)
 slots = {
     "DELEGATE_ID": did, "UNIT": unit, "TIER": tier, "TIER_WHY": why,
     "ESTIMATE_SHOWN": est, "GOAL": goal, "MISSION": mission,
@@ -10560,8 +10843,7 @@ slots = {
     # before it WRITES, a validation pass before it LOOKS.
     "ARTIFACTS_HEADING": ahead,
 }
-for k, v in slots.items():
-    tpl = tpl.replace("{{%s}}" % k, v)
+tpl = re.sub(r"\{\{([A-Z_]+)\}\}", lambda match: slots.get(match.group(1), match.group()), tpl)
 open(out, "w").write(tpl)
 PYREND
   rm -f "$tfile"
@@ -10768,8 +11050,7 @@ PY
   say "  missing, that is a defect in the brief, not in the delegate."
   say ""
   say "HAND IT OVER WITH THIS ONE COMMAND:"
-  say "  cat $bpath"
-  say "  # …then start the delegate's seat with that file as its ENTIRE brief."
+  say "  $launch_line"
   say ""
   say "RECORDED: delegates.$did in $APJSON (status minted)"
   say "WHEN IT HANDS BACK: its report is a REPORT, never a verdict. You still read Number"
@@ -11266,7 +11547,7 @@ EOF
 #   id  unit  tier  status  mission  elapsed  basis  silent  since
 #   beatLimit  beatLimitSrc  blocked  lastLine
 #
-#   blocked 1 when the delegate's status is not `done` AND its LATEST beat's
+#   blocked 1 when the delegate's status is not `done` AND its LATEST unruled beat's
 #           line opens with `BLOCKED` — the delegate escalation channel the
 #           brief now names (S352 fix round 1, D5). It is read from the latest
 #           beat only, so a block the delegate has beat past is cured; the
@@ -11368,9 +11649,10 @@ delegate_row_extra() {
 }
 delegate_beat_rows() {
   [ -f "$APJSON" ] || return 0
-  "$PY" - "$APJSON" "$(now)" "$BEAT_LIMIT" "$BEAT_SKEW_GRACE" "$DELEGATE_ROW_COLS" "$STEP_STALL_BEATS" "$REPORT_TEXT_SAFE_PY" "$CIRCLE_BEATS" <<'PY'
-import json, sys
+  "$PY" - "$APJSON" "$(now)" "$BEAT_LIMIT" "$BEAT_SKEW_GRACE" "$DELEGATE_ROW_COLS" "$STEP_STALL_BEATS" "$REPORT_TEXT_SAFE_PY" "$CIRCLE_BEATS" "$SELF_DIR" <<'PY'
+import json, runpy, sys
 exec(sys.argv[7])
+alarms = runpy.run_path(sys.argv[9] + "/stalled-alarms.py")
 f, now, limit = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 grace = int(sys.argv[4])
 cols = sys.argv[5].split()
@@ -11456,6 +11738,10 @@ for k in sorted((d.get("delegates") or {})):
     blocked = 0
     if status != "done" and last.strip().upper().startswith("BLOCKED"):
         blocked = 1
+    if blocked and alarms["ruled"](
+            d, v.get("mission") or "-",
+            alarms["blocked_what"](k, str(since) if since is not None else "-", flat(last))):
+        blocked = 0
     step = step_value(v.get("step"))
     high, step_beats, step_since = None, 0, None
     for b in beats:
@@ -12027,6 +12313,7 @@ case "$SUB" in
   migrate-bindings) "$PY" "$SELF_DIR/work-order.py" migrate-bindings "$APJSON" "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
+  survey)      cmd_survey "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;
@@ -12053,6 +12340,7 @@ case "$SUB" in
   drive)       cmd_drive "$@" ;;
   _waiter)     cmd_waiter "$@" ;;
   stalled)     cmd_stalled "$@" ;;
+  progress-beat) cmd_progress_beat "$@" ;;
   publish-queue) cmd_publish_queue "$@" ;;
   land)        cmd_land "$@" ;;
   push-gated)  cmd_push_gated "$@" ;;

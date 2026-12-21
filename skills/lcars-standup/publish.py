@@ -9,10 +9,12 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import urlopen
+import uuid
 
 
 DESTINATIONS = ("off", "file", "gist", "artifact", "viewscreen")
@@ -102,6 +104,54 @@ def waiting(root):
     return [entry for entry in queue_entries(root) if entry.get("status") == "pending"]
 
 
+def run_report(root):
+    run = read_object(root / "autopilot.json")
+    if "startedAt" not in run:
+        return "standup report: no current run recorded"
+    scope = "run:" + str(run["startedAt"])
+    target = run.get("report", {}).get("destination",
+                 read_object(root / "config.json").get("standup", "file"))
+    heading = f"current run report: scope={scope} destination={target}"
+    if target == "off":
+        return f"{heading} - not published (reporting off)"
+    if target not in DESTINATIONS:
+        raise ValueError(f"invalid standup destination {target!r}")
+    path = root / "standups/destinations.json"
+    saved = read_object(path).get(scope, {})
+    if not isinstance(saved, dict):
+        raise ValueError(f"{path}: recorded run destinations must contain an object")
+    report = saved.get(target)
+    if report is None:
+        return f"{heading} - not published yet (no recorded URL)"
+    if not isinstance(report, dict) or not isinstance(report.get("url"), str) \
+            or not report["url"]:
+        raise ValueError(f"{path}: recorded standup destination must contain a URL")
+    return f"{heading} - published; URL={report['url']}"
+
+
+def archive_previous_runs(root, scope):
+    """Set aside prior runs' entries intact before the new run can use the queue."""
+    if not (root / QUEUE).exists():
+        return 0, None
+    with queue_lock(root):
+        entries = queue_entries(root)
+        archived = [entry for entry in entries
+                    if str(entry.get("scope", "")).startswith("run:")
+                    and entry["scope"] != scope]
+        if not archived:
+            return 0, None
+        directory = root / "standups/publish-queue-archive"
+        directory.mkdir(exist_ok=True)
+        path = directory / (uuid.uuid4().hex + ".json")
+        with path.open("x") as output:
+            json.dump({"archivedAt": stamp(), "entries": archived}, output, indent=2)
+            output.write("\n")
+        record = read_object(root / QUEUE)
+        record["entries"] = [entry for entry in entries if entry not in archived]
+        write_object(root / QUEUE, record)
+        return len(archived), path
+
+
 def queued_entry(root, directory):
     """The queue entry for this standup snapshot, if one was ever recorded."""
     for entry in queue_entries(root):
@@ -146,7 +196,8 @@ def record_published(root, ident, url):
         if directory.is_dir():
             write_object(directory / "publish.json",
                          {"destination": entry.get("destination", "artifact"),
-                          "status": "published", "url": url, "queued": ident})
+                          "status": "published", "url": url, "queued": ident,
+                          "scope": entry.get("scope")})
         return entry, True
 
 
@@ -155,10 +206,16 @@ def queue_main(root, args):
     if verb == "list" and len(args) <= 1:
         pending = waiting(root)
         print(f"standup publish queue: {len(pending)} waiting")
-        for entry in pending:
-            print(f"  {entry.get('id')}\t{entry.get('standup')}\t"
-                  f"mission={entry.get('mission')}\tscope={entry.get('scope')}\t"
-                  f"queued={entry.get('queuedAt')}")
+        print(f"  {run_report(root)}")
+        scopes = sorted({str(entry.get("scope", "unrecorded")) for entry in pending})
+        for scope in scopes:
+            grouped = [entry for entry in pending
+                       if str(entry.get("scope", "unrecorded")) == scope]
+            print(f"  scope={scope} ({len(grouped)} waiting)")
+            for entry in grouped:
+                print(f"    {entry.get('id')}\t{entry.get('standup')}\t"
+                      f"mission={entry.get('mission')}\tscope={entry.get('scope')}\t"
+                      f"queued={entry.get('queuedAt')}")
         if pending:
             print("  publish each file with your own artifact tool, then record it: "
                   "`lcars-ech publish-queue record <id> <url>`")
@@ -254,31 +311,71 @@ def gist(directory, previous):
     return result
 
 
-def artifact(root, run, directory, previous):
-    config = read_object(root / "config.json")
-    engines = run.get("engines", {})
-    if not isinstance(engines, dict) or not isinstance(engines.get("orchestrator", {}), dict):
-        raise ValueError("recorded orchestrator must be an object in autopilot.json.engines")
-    engine = engines.get("orchestrator", {}).get("engine") \
-        or run.get("engine") or config.get("engine") or "unrecorded"
-    if engine != "claude":
-        raise Unavailable(f"artifact requires a Claude orchestrator; recorded engine is {engine}")
+def artifact_binary(root, run):
     binary = os.environ.get("LCARS_ARTIFACT_BIN")
     if not binary:
         raise Unavailable("Claude artifact publisher is unavailable (LCARS_ARTIFACT_BIN is unset)")
+    return binary
+
+
+def require_publisher(root, run, target):
+    """Check only publishers the unattended process can invoke, never model tools."""
+    if target == "file":
+        return
+    if target in ("artifact", "gist"):
+        binary = artifact_binary(root, run) if target == "artifact" \
+            else os.environ.get("LCARS_GH_BIN", "gh")
+        if shutil.which(binary) is None:
+            raise ValueError(f"{target} publisher {binary!r} is not executable or not on PATH")
+        if target == "gist":
+            command(binary, "auth", "status")
+        return
+    if target == "viewscreen":
+        base = viewscreen_base(root)
+        with urlopen(base, timeout=5) as response:
+            response.read(1)
+        return
+    raise ValueError(f"{target} has no unattended publisher")
+
+
+def artifact(root, run, directory, previous):
+    binary = artifact_binary(root, run)
     args = ["update", previous["id"]] if previous else ["create"]
-    result = json.loads(command(binary, *args, directory / "index.html"))
+    output = command(binary, *args, directory / "index.html")
+    invalid = "artifact publisher must return an http(s) URL or JSON with id and http(s) url"
+    try:
+        result = json.loads(output) if output.startswith("{") else {
+            "id": previous["id"] if previous else output, "url": output}
+    except json.JSONDecodeError as error:
+        raise ValueError(invalid) from error
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) \
             or not result["id"].strip() or not isinstance(result.get("url"), str) \
-            or urlsplit(result["url"]).scheme not in ("https", "http"):
-        raise ValueError("artifact publisher must return JSON with id and http(s) url")
+            or not result["url"] or any(c.isspace() for c in result["url"]):
+        raise ValueError(invalid)
+    try:
+        parsed = urlsplit(result["url"])
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            raise ValueError(invalid)
+        parsed.port
+    except ValueError as error:
+        raise ValueError(invalid) from error
     result = {"id": result["id"], "url": result["url"]}
     if previous and result != previous:
         raise ValueError("artifact publisher changed the recorded destination")
     return result
 
 
-def viewscreen(root, directory):
+def file_pointer(root, run, directory):
+    pointer = root.resolve() / "standups/latest"
+    if "startedAt" in run:
+        pointer = root.resolve() / "standups" / ("run-" + quote(str(run["startedAt"]), safe=""))
+        temporary = pointer.with_name("." + uuid.uuid4().hex + ".tmp")
+        temporary.symlink_to(directory.name)
+        os.replace(temporary, pointer)
+    return pointer
+
+
+def viewscreen_base(root):
     record = read_object(root / "viewscreen.json")
     base = record.get("url", "")
     if not isinstance(base, str):
@@ -286,17 +383,25 @@ def viewscreen(root, directory):
     parsed = urlsplit(base)
     if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("no existing viewscreen daemon recorded; start lcars viewscreen in a terminal")
-    url = base.rstrip("/") + "/standup/latest/index.html"
+    return base
+
+
+def viewscreen(root, directory):
+    base = viewscreen_base(root)
+    pointer = file_pointer(root, read_object(root / "autopilot.json"), directory)
+    route = pointer.relative_to(root.resolve() / "standups").as_posix()
+    url = base.rstrip("/") + "/standup/" + quote(route, safe="/") + "/index.html"
     with urlopen(url, timeout=5) as response:
         if response.read() != (directory / "index.html").read_bytes():
             raise ValueError("existing viewscreen is not serving this standup")
-    return {"id": "latest", "url": url}
+    return {"id": route, "url": url}
 
 
 def publish(root, mission, directory, target):
     # A corrupt queue is a side-file fault: reported beside the outcome, never instead
     # of it. The publish proceeds (or fails for its own reason) as if no queue existed.
     warning = None
+    scope = None
     try:
         try:
             entry = queued_entry(root, directory) if target == "artifact" else None
@@ -306,10 +411,12 @@ def publish(root, mission, directory, target):
             # The orchestrator already published this snapshot; never a second time.
             write_object(directory / "publish.json",
                          {"destination": target, "status": "published",
-                          "url": entry["url"], "queued": entry["id"]})
+                          "url": entry["url"], "queued": entry["id"],
+                          "scope": entry.get("scope")})
             print(entry["url"])
             return
         run = read_object(root / "autopilot.json")
+        scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "mission:" + mission
         if run.get("engines") or (root / "engine-spawns.jsonl").is_file():
             resolver = Path(__file__).parent / "../lcars-run/engine-resolver.py"
             engines = command(sys.executable, "-B", resolver, "report", root)
@@ -320,7 +427,6 @@ def publish(root, mission, directory, target):
                      + escape(engines)
                      + '</pre><a href="engine-report.txt">Engine provenance</a></section>')
             page.write_text(page.read_text().replace("</main>", panel + "</main>", 1))
-        scope = "run:" + str(run["startedAt"]) if "startedAt" in run else "mission:" + mission
         ledger = root / "standups/destinations.json"
         destinations = read_object(ledger)
         saved = destinations.setdefault(scope, {})
@@ -331,9 +437,11 @@ def publish(root, mission, directory, target):
                                      or not isinstance(previous.get("id"), str)
                                      or not isinstance(previous.get("url"), str)):
             raise ValueError("recorded standup destination must contain id and url")
+        if previous is not None:
+            previous = {key: previous[key] for key in ("id", "url")}
         if target == "file":
-            result = {"id": "latest",
-                      "url": (root.resolve() / "standups/latest/index.html").as_uri()}
+            pointer = file_pointer(root, run, directory)
+            result = {"id": scope, "url": (pointer / "index.html").as_uri()}
         elif target == "gist":
             result = gist(directory, previous)
         elif target == "artifact":
@@ -342,7 +450,7 @@ def publish(root, mission, directory, target):
             result = viewscreen(root, directory)
         else:
             raise ValueError(f"{target} publisher is unavailable")
-        saved[target] = result
+        saved[target] = {**result, "snapshot": directory.name}
         # Save before verification so an interrupted read-back cannot cause
         # the next invocation to create a second destination.
         write_object(ledger, destinations)
@@ -351,7 +459,14 @@ def publish(root, mission, directory, target):
                                          "api", f"gists/{result['id']}"))
             if not isinstance(privacy, dict) or privacy.get("public") is not False:
                 raise ValueError("gist privacy could not be verified")
-        report = {"destination": target, "status": "published", "url": result["url"]}
+        report = {"destination": target, "status": "published", "url": result["url"],
+                  "scope": scope}
+        if entry:
+            try:
+                record_published(root, entry["id"], result["url"])
+                report["queued"] = entry["id"]
+            except (OSError, ValueError) as fault:
+                warning = str(fault)
         if warning:
             report["queueWarning"] = warning
         write_object(directory / "publish.json", report)
@@ -360,9 +475,9 @@ def publish(root, mission, directory, target):
             print(f"lcars standup: WARNING publish queue unreadable — {warning}",
                   file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        report = {"destination": target, "status": "file", "reason": str(error)}
+        report = {"destination": target, "status": "file", "reason": str(error), "scope": scope}
         queued, busy = None, False
-        if isinstance(error, Unavailable):
+        if isinstance(error, Unavailable) or target == "artifact":
             try:
                 queued, count = enqueue(root, mission, scope, directory, target, str(error))
                 report["queued"] = queued["id"]
@@ -393,9 +508,13 @@ def publish(root, mission, directory, target):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) < 3 or sys.argv[1] != "queue":
-            raise ValueError("usage: publish.py queue <lcars-dir> [list|count|record <id> <url>]")
-        queue_main(Path(sys.argv[2]), sys.argv[3:])
+        if len(sys.argv) == 3 and sys.argv[1] == "report":
+            print(run_report(Path(sys.argv[2])))
+        elif len(sys.argv) >= 3 and sys.argv[1] == "queue":
+            queue_main(Path(sys.argv[2]), sys.argv[3:])
+        else:
+            raise ValueError("usage: publish.py report <lcars-dir> | "
+                             "queue <lcars-dir> [list|count|record <id> <url>]")
     except (OSError, ValueError) as error:
         print(f"lcars publish-queue: {error}", file=sys.stderr)
         sys.exit(1)

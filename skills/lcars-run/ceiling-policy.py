@@ -83,6 +83,49 @@ def release(mission, ticket, reason):
     print("released")
 
 
+def drop(mission, ticket, reason):
+    """Settle parked work without claiming it was delivered."""
+    if not reason.strip():
+        raise ValueError("a drop must carry a reason; it is recorded beside the park")
+    path = mission / "tickets" / ticket / "ceiling.json"
+    with (mission / "ceiling-policy.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not parked(mission, ticket):
+            raise ValueError(f"ticket {ticket} is not parked under this work order; nothing to drop")
+        parked_decision = authority["read"](path)
+        decision = {"ts": time.time(), "policy": "drop", "ticket": ticket,
+                    "status": "SETTLED-WITHOUT-DELIVERY",
+                    "attempt": parked_decision.get("attempt"), "owner": "main",
+                    "workOrderId": parked_decision.get("workOrderId"),
+                    "reason": reason,
+                    "detail": (f"drop: ticket {ticket} SETTLED-WITHOUT-DELIVERY; "
+                               f"NOT marked green, no work claimed delivered; reason: {reason}")}
+        ledger_path = mission / "decisions.json"
+        ledger = authority["read"](ledger_path) if ledger_path.exists() else {"decisions": []}
+        ledger["decisions"].append(decision)
+        save(ledger_path, ledger)
+        path.unlink()
+        clear_cap_gate(mission)
+    print(f"ticket {ticket}: SETTLED-WITHOUT-DELIVERY (NOT marked green)")
+
+
+def dropped(mission, ticket):
+    ledger_path = mission / "decisions.json"
+    if not ledger_path.exists() or (mission / "tickets" / ticket / "ceiling.json").exists():
+        return False
+    ledger = authority["read"](ledger_path)
+    decision = next((entry for entry in reversed(ledger["decisions"])
+                     if entry.get("ticket") == ticket
+                     and entry.get("policy") in ("ask", "park", "release", "drop")), {})
+    if decision.get("policy") != "drop":
+        return False
+    order = order_for(mission)
+    return (order is not None and order["ceiling_policy"] == "park"
+            and decision.get("status") == "SETTLED-WITHOUT-DELIVERY"
+            and decision.get("owner") == "main"
+            and decision.get("workOrderId") == order["id"])
+
+
 def clear_cap_gate(mission):
     """Take down the cap gate once nothing is parked behind it.
 
@@ -146,6 +189,10 @@ if __name__ == "__main__":
             apply(mission, ticket, int(sys.argv[4]), sys.argv[5])
         elif action == "release":
             release(mission, ticket, sys.argv[4])
+        elif action == "drop":
+            drop(mission, ticket, sys.argv[4])
+        elif action == "dropped":
+            sys.exit(0 if dropped(mission, ticket) else 1)
         elif action == "validate":
             order_for(mission)
         else:

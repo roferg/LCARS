@@ -521,6 +521,24 @@ check "6. the fingerprint helper returns 4 lowercase hex chars ('${FPOUT:-none}'
 check "6. and it matches the fingerprint baked into that clone's ids" \
   "[ \"\$(printf '%s' '$IDA' | sed 's/.*-//')\" = '$FPOUT' ]"
 
+# The shared minter and both no-library fallbacks reserve canonical, legacy and
+# timestamped archives too. No retired directory is modified by allocation.
+ARCHMINT="$TMPROOT/archive-mint"
+mkdir -p "$ARCHMINT/missions/lcars-20260530-002-abcd" \
+  "$ARCHMINT/archived-missions/lcars-20260530-009-abcd" \
+  "$ARCHMINT/missions-archived/lcars-20260530-011" \
+  "$ARCHMINT/archived-missions/lcars-20260530-013-abcd--20260530T120000.000000Z"
+for minter in "$COMMON_LIB" "$FILE_SCRIPT" "$LOG_SCRIPT"; do
+  lib="$minter"
+  if [ "$minter" != "$COMMON_LIB" ]; then
+    lib="$TMPROOT/degraded-minter.sh"
+    sed -n '/^if ! command -v lcars_mint_mission_id /,/^fi$/p' "$minter" >"$lib"
+  fi
+  archived_id="$( . "$lib"; lcars_mint_mission_id "$ARCHMINT/missions" 20260530 abcd )"
+  check "6b. $(basename "$minter") reserves every archived sequence (got '$archived_id')" \
+    "[ '$archived_id' = 'lcars-20260530-014-abcd' ]"
+done
+
 # ==========================================================================
 # 7. ZERO MODEL SPEND
 # ==========================================================================

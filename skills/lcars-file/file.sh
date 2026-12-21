@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# lcars file — persist a new Mission and open its GitHub issue.
+# lcars file — persist a new Mission and open or bind its GitHub issue.
 #
 # This is the mechanical half of `lcars file`. The conversational half
 # (Capture + Align) is driven by Claude per SKILL.md and produces a PRD on
@@ -12,7 +12,7 @@
 #                                    one shared branch. Pre-S196 ids keep their
 #                                    shape for ever — nothing is re-minted.)
 #   2. creates .git/lcars/missions/<id>/ with prd.md + state.json
-#   3. opens a GitHub issue labelled lcars:align + lcars:<type> + lcars:mission
+#   3. opens a GitHub issue (or binds --issue) with the Mission labels
 #   4. prints a confirmation summary
 #
 # Type and title are read from the PRD itself (the `**Type:**` and
@@ -155,7 +155,9 @@ if ! command -v lcars_mint_mission_id >/dev/null 2>&1; then
   lcars_mint_mission_id() {
     local mdir="$1" date="$2" fp="${3:-}" max=0 d n
     shopt -s nullglob
-    for d in "$mdir"/lcars-"$date"-*; do
+    for d in "$mdir"/lcars-"$date"-* \
+             "$mdir"/../archived-missions/lcars-"$date"-* \
+             "$mdir"/../missions-archived/lcars-"$date"-*; do
       n="${d##*/}"; n="${n#lcars-$date-}"; n="${n%%-*}"
       case "$n" in ''|*[!0-9]*) continue ;; esac
       n=$((10#$n)); [ "$n" -gt "$max" ] && max="$n"
@@ -626,7 +628,11 @@ do_park() {
   # Open the GitHub issue — labels lcars:align + lcars:mission ONLY (NO type
   # label; type is unknown until the grill). Body = the idea + a standby note.
   local ISSUE="" GH_NOTE=""
-  if command -v "$GH_BIN" >/dev/null 2>&1; then
+  if [ -n "$EXISTING_ISSUE" ]; then
+    "$GH_BIN" issue edit "$EXISTING_ISSUE" --add-label "lcars:align,lcars:mission" \
+      || die "could not label existing issue #$EXISTING_ISSUE; no new issue was opened."
+    ISSUE="$EXISTING_ISSUE"
+  elif command -v "$GH_BIN" >/dev/null 2>&1; then
     # LANE 1 (park). ONE composer, shared with every other lane — see
     # skills/lcars-run/issue-body.sh. Byte-identical to the inline body this lane
     # built before S188, plus the appended `lcars:handoff` envelope (which
@@ -1071,6 +1077,7 @@ do_complete() {
 # Mission (an engineering ADR set); a trivial Mission ships no adr.md at all.
 PRD_SRC=""
 ADR_SRC=""
+EXISTING_ISSUE=""
 # Captain model override (session 62). A natural-language override the Align
 # session normalized to a structured "<scope>:<tier>" string. scope ∈
 # {all,reasoning,implementation}; tier ∈ {sonnet,opus}. Empty = no override.
@@ -1120,6 +1127,11 @@ while [ $# -gt 0 ]; do
     --engine=*) ENGINE="${1#--engine=}"; shift ;;
     --prd)   PRD_SRC="${2:-}"; shift 2 ;;
     --prd=*) PRD_SRC="${1#--prd=}"; shift ;;
+    --issue) [ $# -ge 2 ] && [ -n "$2" ] || die "--issue needs an existing issue number."
+             EXISTING_ISSUE="$2"; shift 2 ;;
+    --issue=*) EXISTING_ISSUE="${1#--issue=}"
+               [ -n "$EXISTING_ISSUE" ] || die "--issue needs an existing issue number."
+               shift ;;
     --adr)   ADR_SRC="${2:-}"; shift 2 ;;
     --adr=*) ADR_SRC="${1#--adr=}"; shift ;;
     --model-override)   MODEL_OVERRIDE="${2:-}"; shift 2 ;;
@@ -1130,6 +1142,20 @@ while [ $# -gt 0 ]; do
     *)       POSITIONAL+=("$1"); shift ;;
   esac
 done
+
+if [ -n "$EXISTING_ISSUE" ]; then
+  case "$EXISTING_ISSUE" in
+    *[!0-9]*|0*) die "--issue must be a positive issue number (got '$EXISTING_ISSUE')." ;;
+  esac
+  [ "$MODE" != complete ] || die "--issue cannot rebind an existing Mission through --complete."
+  EXISTING_ISSUE_STATE="$("$GH_BIN" issue view "$EXISTING_ISSUE" --json state --jq .state 2>&1)" \
+    || die "issue #$EXISTING_ISSUE could not be found or read: $EXISTING_ISSUE_STATE"
+  case "$EXISTING_ISSUE_STATE" in
+    OPEN) : ;;
+    CLOSED) die "issue #$EXISTING_ISSUE is already closed; no Mission was filed." ;;
+    *) die "issue #$EXISTING_ISSUE has an unreadable state '$EXISTING_ISSUE_STATE'; no Mission was filed." ;;
+  esac
+fi
 
 # Dispatch the two new lanes BEFORE the grill-first checks. Each owns its whole
 # flow and exits; the grill-first path below runs only when neither flag is set,
@@ -1468,10 +1494,14 @@ if [ -f "$RUN_BIN" ] && [ -f "$MISSION_DIR/estimate.json" ]; then
   EST_ISSUE="$(bash "$RUN_BIN" render-estimate --mission "$ID" --surface issue 2>/dev/null)"
 fi
 
-# --- open the GitHub issue ------------------------------------------------
+# --- bind the existing GitHub issue, or open a new one ---------------------
 ISSUE=""
 GH_NOTE=""
-if command -v "$GH_BIN" >/dev/null 2>&1; then
+if [ -n "$EXISTING_ISSUE" ]; then
+  "$GH_BIN" issue edit "$EXISTING_ISSUE" --add-label "lcars:align,lcars:$TYPE,lcars:mission" \
+    || die "could not label existing issue #$EXISTING_ISSUE; no new issue was opened."
+  ISSUE="$EXISTING_ISSUE"
+elif command -v "$GH_BIN" >/dev/null 2>&1; then
   # Build the issue body. PRD always comes first. For a complex Mission an
   # adr.md exists; append the ADR set after a `\n\n---\n\n` separator so the
   # board reader sees the architectural decisions too. When an estimate exists,

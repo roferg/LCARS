@@ -229,11 +229,6 @@ reproduction quoting the real output, re-proves each fix on deliberately
 different data, writes down every decision it made alone, and says so plainly
 when a check found nothing.
 
-On the run that proved it, in one night, it built a command-line tool, a page
-and a CI workflow, needed its operator **once**, and **found two real bugs a
-fully green suite had passed**. A human still ran the final landing; it is not
-claimed to ship with nobody there.
-
 A big ask gets **split** across helpers one layer deep, and finished work
 **cannot merge while a bug is logged against it** — merging early orphans the fix.
 

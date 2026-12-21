@@ -241,7 +241,7 @@ if ! is_lcars_checkout "$REPO"; then
 fi
 
 # --- tiny JSON readers (mirror status.sh) ---------------------------------
-# json_str reads the string body up to the closing quote, treating a
+# lcars_json_string reads the string body up to the closing quote, treating a
 # backslash-escaped quote (\") as part of the value rather than its end, and
 # decodes the common JSON escapes on the way out. This is not a corner case for
 # the EEH: S148 makes every testCommand LCARS seeds QUOTE its $LCARS_TESTS_DIR
@@ -251,7 +251,7 @@ fi
 # truncated the same way. POSIX awk only (no jq, no GNU-isms) so it runs on BSD
 # awk; kept byte-identical to skills/lcars-status/status.sh so the two readers
 # can never disagree — which is what this comment claimed all along.
-# S207 R3 — SAY "UNSET", DON'T PRINT NOTHING. `json_str` returns an empty
+# S207 R3 — SAY "UNSET", DON'T PRINT NOTHING. `lcars_json_string` returns an empty
 # string for a key that is absent, for one set to `null`, and for one genuinely
 # set to "" — three different facts, one blank. In this readout that printed
 #
@@ -260,41 +260,14 @@ fi
 # a bare label with nothing after it, which reads as a rendering bug rather than
 # as the answer to the question the EEH is here to answer (why does this repo
 # have no test command?). The distinction that matters to a reader is
-# "configured" vs "not configured", so that is what it prints. json_str itself
+# "configured" vs "not configured", so that is what it prints. lcars_json_string itself
 # is untouched: it is a value reader, and this is a RENDERING decision.
 cfg_show() { # file key
-  local v; v="$(json_str "$1" "$2")"
+  local v; v="$(lcars_json_string "$1" "$2")"
   if [ -n "$v" ]; then printf '%s' "$v"; else printf '(unset)'; fi
 }
 
-json_str() { # file key
-  [ -f "$1" ] || return 0
-  awk -v k="$2" '
-    done { next }
-    {
-      tok = "\"" k "\""
-      p = index($0, tok)
-      if (p == 0) next
-      rest = substr($0, p + length(tok))
-      if (match(rest, /^[ \t]*:[ \t]*"/) == 0) next   # not "key": "…", keep looking
-      rest = substr(rest, RLENGTH + 1)                # now at the value body
-      out = ""; i = 1; n = length(rest)
-      while (i <= n) {
-        c = substr(rest, i, 1)
-        if (c == "\\") {                              # an escape sequence
-          e = substr(rest, i + 1, 1)
-          if      (e == "n") out = out "\n"
-          else if (e == "t") out = out "\t"
-          else               out = out e              # \" \\ \/ … → the bare char
-          i += 2; continue
-        }
-        if (c == "\"") break                          # unescaped quote ends the value
-        out = out c; i += 1
-      }
-      print out; done = 1
-    }
-  ' "$1" 2>/dev/null
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" 2>/dev/null | head -1; }
 
 hr() { printf -- '────────────────────────────────────────────────────────\n'; }
@@ -565,12 +538,12 @@ else
     [ -f "$s" ] || continue
     found=1
     d="$(dirname "$s")"
-    id="$(json_str "$s" id)"
-    stage="$(json_str "$s" stage)"
-    title="$(json_str "$s" title)"
+    id="$(lcars_json_string "$s" id)"
+    stage="$(lcars_json_string "$s" stage)"
+    title="$(lcars_json_string "$s" title)"
     paused="$(json_raw "$s" paused)"
     awaiting="$(json_raw "$s" awaitingHuman)"
-    worker="$(json_str "$s" workerBin)"
+    worker="$(lcars_json_string "$s" workerBin)"
     status=""
     [ "$paused" = "true" ] && [ "$stage" != "done" ] && status="$status ⏸ paused"
     [ "$awaiting" = "true" ] && status="$status ⚠ awaiting-human"

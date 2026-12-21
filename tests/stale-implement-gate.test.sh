@@ -51,7 +51,7 @@ MISSION_DIR=.git/lcars/missions/m-001
 STATE="$MISSION_DIR/state.json"
 GIT_BIN="${LCARS_GIT_BIN:-git}"
 GH_BIN="$LCARS_GH_BIN"
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "$TEST_ROOT/skills/lcars-init/lcars-common.sh"
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 die() { printf 'open_pr: %s\n' "$1" >&2; exit 1; }
 host() { bash "$TEST_ROOT/skills/lcars-run/host-adapter.sh" "$@"; }

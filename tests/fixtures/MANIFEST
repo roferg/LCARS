@@ -107,6 +107,8 @@
 100644 tests/fixtures/s346-controls/vacuous-asset-plan.json
 100644 tests/fixtures/s401-notifier-argv.json
 100644 tests/fixtures/s407-negative-control.log
+100644 tests/fixtures/s425-runway-publish-queue.json
+100644 tests/fixtures/s426-messy-state.json
 100644 tests/fixtures/standup-before-s403.html
 100644 tests/fixtures/standup-mission-baseline.json
 100644 tests/fixtures/usage/claude-output-json.json

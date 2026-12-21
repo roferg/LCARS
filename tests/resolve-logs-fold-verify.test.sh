@@ -54,7 +54,7 @@ sed -n '/^fold_one_child() {/,/^}/p'          "$SRC" >>"$LIB"
 # --- the harness fold_one_child leans on -----------------------------------
 GIT_BIN=git
 GH_BIN=/nonexistent-gh          # label move is best-effort; skip it
-json_str() { sed -En "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" "$1" | head -1; }
+. "$REPO_ROOT/skills/lcars-init/lcars-common.sh"
 json_raw() { sed -En "s/.*\"$2\"[[:space:]]*:[[:space:]]*([^,}\"[:space:]]*).*/\1/p" "$1" | head -1; }
 # THE STATE WRITER IS THE REAL ONE (S207). This harness used to define its own
 # `state_set_str` — a NINTH copy of the house field writer, living under tests/
@@ -108,7 +108,7 @@ EOF
   cd "$root"
 }
 
-stage_of() { json_str "$MISSIONS_DIR/bug-001/state.json" stage; }
+stage_of() { lcars_json_string "$MISSIONS_DIR/bug-001/state.json" stage; }
 
 echo "resolve-logs — never fold a bug to Done without its fix"
 

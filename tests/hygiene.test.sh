@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Public-source hygiene: scan only git ls-files paths, including unstaged edits.
 # Usage: bash tests/hygiene.test.sh
 set -euo pipefail

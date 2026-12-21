@@ -37,17 +37,14 @@ CURL_BIN="${LCARS_CURL_BIN:-curl}"
 CFG="${LCARS_CFG:-}"
 
 # --- tiny JSON reader (no jq; same style as run.sh / file.sh) --------------
-cfg_str() { # key  → first matching "key": "value" in the config (or empty)
-  [ -n "$CFG" ] && [ -f "$CFG" ] || return 0
-  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CFG" | head -1
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 
 # Env wins over config for every opt-in channel.
-TOPIC="${LCARS_NTFY_TOPIC:-}";        [ -z "$TOPIC" ] && TOPIC="$(cfg_str notifyNtfyTopic)"
-SERVER="${LCARS_NTFY_SERVER:-}";      [ -z "$SERVER" ] && SERVER="$(cfg_str notifyNtfyServer)"
+TOPIC="${LCARS_NTFY_TOPIC:-}";        [ -z "$TOPIC" ] && [ -f "$CFG" ] && TOPIC="$(lcars_json_string "$CFG" notifyNtfyTopic)"
+SERVER="${LCARS_NTFY_SERVER:-}";      [ -z "$SERVER" ] && [ -f "$CFG" ] && SERVER="$(lcars_json_string "$CFG" notifyNtfyServer)"
 [ -n "$SERVER" ] || SERVER="https://ntfy.sh"
-PO_TOKEN="${LCARS_PUSHOVER_TOKEN:-}"; [ -z "$PO_TOKEN" ] && PO_TOKEN="$(cfg_str notifyPushoverToken)"
-PO_USER="${LCARS_PUSHOVER_USER:-}";   [ -z "$PO_USER" ] && PO_USER="$(cfg_str notifyPushoverUser)"
+PO_TOKEN="${LCARS_PUSHOVER_TOKEN:-}"; [ -z "$PO_TOKEN" ] && [ -f "$CFG" ] && PO_TOKEN="$(lcars_json_string "$CFG" notifyPushoverToken)"
+PO_USER="${LCARS_PUSHOVER_USER:-}";   [ -z "$PO_USER" ] && [ -f "$CFG" ] && PO_USER="$(lcars_json_string "$CFG" notifyPushoverUser)"
 
 TITLE="LCARS $ID"
 

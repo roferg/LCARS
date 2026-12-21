@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -54,7 +55,13 @@ def cadence(run):
         "cadence", "2 hours"))
 
 
-def prepare(order, config):
+def clock(run):
+    interval = math.gcd(60, cadence_seconds(cadence(run)) // 60)
+    return {"intervalSeconds": interval * 60,
+            "minutes": [minute for minute in range(60) if (minute - 17) % interval == 0]}
+
+
+def prepare(order, config, root, engine):
     fields = order["fields"]
     value = fields.get("cadence", "2 hours")
     cadence_seconds(value)
@@ -73,22 +80,43 @@ def prepare(order, config):
                          "choose a picture-capable standup destination")
     if target == "off" and required:
         raise ValueError("a required published standup contradicts destination off")
+    if required:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+        from publish import require_publisher
+        try:
+            require_publisher(root, {"engine": engine}, target)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            cure = {
+                "artifact": "choose report.destination=file, or supply an executable "
+                            "LCARS_ARTIFACT_BIN to a Claude orchestrator; LCARS ships no "
+                            "artifact publisher and a tool call is not a binary",
+                "gist": "authenticate the configured LCARS_GH_BIN with gh auth login, "
+                        "or choose report.destination=file",
+                "viewscreen": "start the existing viewscreen from a normal terminal, "
+                              "or choose report.destination=file",
+                "file": "make the local standup directory writable",
+            }[target]
+            raise ValueError(f"required report destination {target!r} is not deliverable "
+                             f"unattended: {error}. Cure: {cure}") from error
     return {"cadence": value,
             "report": {"destination": target, "pictures": pictures,
-                       "required": required, "url": ""}}
+                       "required": required}}
 
 
 def unmet(root):
+    beat = runpy.run_path(str(Path(__file__).with_name("progress-beat.py")))["unmet"](root)
     run = read(root / "autopilot.json")
     report = run.get("report", run.get("workOrder", {}).get("fields", {}).get("report", {}))
     if not report.get("required"):
-        return ""
+        return beat
     target = report.get("destination", read(root / "config.json").get("standup", "file"))
     scope = "run:" + str(run["startedAt"])
     saved = read(root / "standups/destinations.json").get(scope, {}).get(target) or {}
     queue, fault = None, ""
     for path in (root / "standups").glob("*/publish.json"):
         receipt = read(path)
+        if receipt.get("scope", scope) != scope:
+            continue
         snapshot = read(path.with_name("standup.json"))
         # Published by this process (ledger) or by the orchestrator (queue record).
         # The queue is read only for a receipt that was handed to it; its fault is
@@ -104,9 +132,10 @@ def unmet(root):
         if (url and receipt.get("status") == "published"
                 and receipt.get("destination") == target and receipt.get("url") == url
                 and timestamp(snapshot["collectedAt"]) >= timestamp(run["startedAt"])):
-            return ""
-    return (f"unmet reporting obligation: required published standup to {target}; "
-            "run `lcars standup --run` before reporting done" + fault)
+            return beat
+    return "\n".join(filter(None, (
+        beat, f"unmet reporting obligation: required published standup to {target}; "
+        "run `lcars standup --run` before reporting done" + fault)))
 
 
 def handed_off(receipt, target):
@@ -143,23 +172,34 @@ def tick(root, skills):
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = now()
         latest = read(root / "standups/latest/standup.json")
+        receipt = read(root / "standups/latest/publish.json")
+        latest_scope = receipt.get("scope") or read(
+            root / "standups/latest-by-scope.json").get("latest", {}).get("scope")
+        if latest_scope != "run:" + str(run["startedAt"]):
+            latest = {}
         previous = max(timestamp(run["startedAt"]),
                        timestamp(latest["collectedAt"]) if latest else 0)
         interval = cadence_seconds(cadence(run))
         sys.path.insert(0, str(skills / "lcars-standup"))
-        from publish import destination, publish, waiting
+        from publish import destination, publish, require_publisher, Unavailable, waiting
         if run.get("report", {}).get("destination",
                read(root / "config.json").get("standup", "file")) == "off":
             return
         target = destination(root)
-        receipt = read(root / "standups/latest/publish.json")
         pending = (latest and timestamp(latest["collectedAt"]) >= timestamp(run["startedAt"])
                    and (receipt.get("status") != "published"
                         or receipt.get("destination") != target))
         if current - previous < interval:
             if not pending:
                 return report_queue(root, waiting)
-            if not handed_off(receipt, target):
+            reachable = not handed_off(receipt, target)
+            if not reachable:
+                try:
+                    require_publisher(root, run, target)
+                    reachable = True
+                except Unavailable:
+                    pass  # Still a model-tool handoff; do not enqueue it again.
+            if reachable:
                 print("UNPUBLISHED STANDUP: published standup obligation is unmet; "
                       "run `lcars standup --run`.", flush=True)
                 publish(root, "run", (root / "standups/latest").resolve(), target)
@@ -192,14 +232,13 @@ if __name__ == "__main__":
         if command == "tick":
             tick(Path(root), Path(args[0]))
         elif command == "prepare":
-            print(json.dumps(prepare(json.loads(root), read(Path(args[0])))))
+            config = Path(args[0])
+            print(json.dumps(prepare(json.loads(root), read(config), config.parent, args[1])))
         elif command == "now":
             print(int(now()))
         elif command == "minutes":
             run = json.loads(args[0]) if args and args[0] else read(Path(root))
-            interval = math.gcd(60, cadence_seconds(cadence(run)) // 60)
-            print(",".join(str(minute) for minute in range(60)
-                           if (minute - 17) % interval == 0))
+            print(",".join(map(str, clock(run)["minutes"])))
         elif command == "unmet":
             message = unmet(Path(root))
             if message:

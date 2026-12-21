@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/lib/clock-sandbox.sh" || exit 1
 # Semantic documentation contract; mutations run in memory, never on live files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,6 +14,16 @@ ORCHESTRATION = "skills/lcars-eeh/ORCHESTRATION.md"
 # Each facet is required in one Markdown section, not scattered across a file.
 # Alternatives allow wording/formatting changes, but not loss of the obligation.
 RULES = {
+    "test-equipment": (ORCHESTRATION, [
+        r"before committing.{0,100}(test equipment|fixtures)",
+        r"tests/lib/manifest",
+        r"tests/fixtures/manifest",
+        r"(name|identify).{0,80}(suite|consumer).{0,80}(imports|executes|reads)",
+        r"stage.{0,80}(files|equipment).{0,100}python3 tests/lib/cage.py 300 bash tests/no-rigs.test.sh",
+    ], [
+        r"reason.{0,180}(closed|allow.list).{0,100}(index|staged)",
+        r"cost.{0,100}sixteen sessions.{0,100}seventeen.{0,80}undeclared",
+    ]),
     "branch-ground-truth": (ECH, [
         r"verify against ground truth.{0,80}(on the branch|branch contents)",
         r"not.{0,60}log line.{0,40}exit code",

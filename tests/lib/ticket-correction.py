@@ -156,6 +156,216 @@ class Correction(unittest.TestCase):
                 self.refused("existing proof")
                 path.unlink()
 
+    def parked_proof_expansion(self):
+        self.ticket["relevantFiles"] = ["packages/a/value.js"]
+        self.expanded = copy.deepcopy(self.ticket)
+        self.expanded["testFiles"].append("packages/b/tests/value.test.js")
+        for package in ("a", "b"):
+            write(self.repo / f"packages/{package}/tests/value.test.js",
+                  "const {test} = require('node:test');\n"
+                  "const assert = require('node:assert/strict');\n"
+                  f"test('{package} is two', () => "
+                  "assert.equal(require('../value.js'), 2));\n")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "approved proof and measured cause test")
+        for name in ("plan.json", "approved-plan.json"):
+            dump(self.md / name, self.plan)
+        directory = self.md / "tickets/t-003"
+        dump(directory / "ceiling.json", {"policy": "park", "ticket": "t-003"})
+        write(directory / "gate-signal.txt",
+              "GATE: declared-edits — implementation package packages/b is not covered\n")
+        dump(directory / "rejected-result.json", {
+            "passed": True, "summary": "Cause measured in packages/b/value.js"})
+        write(directory / ".commit-base", self.call("git", "rev-parse", "HEAD"))
+
+    def test_parked_proof_expansion_is_recorded_preserves_attempts_and_passes_gates(self):
+        self.parked_proof_expansion()
+        dump(self.md / "decisions.json", {"decisions": [{"detail": "Previous park"}]})
+        write(self.md / "events.jsonl", '{"type":"ticket_parked"}\n')
+        before = self.snapshot()
+        reason = "Measured packages/b/value.js as the cause outside packages/a"
+        result = self.correct(parts=[self.expanded], reason=reason)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        after = self.snapshot()
+        for name, value in before.items():
+            if name.startswith("tickets/") or name in ("state.json", "waves.json"):
+                self.assertEqual(value, after[name], name)
+        ledger = json.loads(after["decisions.json"])["decisions"]
+        self.assertEqual(ledger[0], {"detail": "Previous park"})
+        self.assertEqual(ledger[-1]["reason"], reason)
+        self.assertEqual(ledger[-1]["before"], self.ticket)
+        self.assertEqual(ledger[-1]["after"], [self.expanded])
+        self.assertTrue(after["events.jsonl"].startswith(before["events.jsonl"]))
+        event = json.loads(after["events.jsonl"].splitlines()[-1])
+        self.assertEqual(event["data"], ledger[-1])
+        self.assertEqual(json.loads(after["approved-plan.json"])[-1], self.expanded)
+        checked = self.plan_check()
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        parent = self.call("git", "rev-parse", "HEAD").strip()
+        for package in ("a", "b"):
+            write(self.repo / f"packages/{package}/value.js", "module.exports = 2;\n")
+        dump(self.md / "tickets/t-003/result.json", {
+            "ticketId": "t-003", "passed": True, "attempts": 1, "summary": "Cause fixed",
+            "newTests": [], "testEdits": [], "flipFlop": "expected"})
+        for gate, marker in (("declared-edits-guard-test", "DERC=0"),
+                             ("proof-quality-floor-test", "QFRC=0"),
+                             ("flip-flop-gate-test", "FFRC=0")):
+            output = self.call("bash", self.script, gate, "--mission", "m-correct",
+                               "--ticket", "t-003", "--sha", parent)
+            self.assertIn(marker, output)
+        proof = json.loads(
+            (self.md / "tickets/t-003/flip-flop.json").read_text())
+        self.assertEqual(proof["verdict"], "pass", proof)
+        self.assertEqual(proof["gate"]["scopeKind"], "files")
+        self.assertIn("/packages/a", proof["tip"]["cmd"])
+        self.assertIn("/packages/b", proof["tip"]["cmd"])
+        write(self.md / "tickets/t-003/proof-tests.sha256", "".join(
+            f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {path}\n"
+            for path in self.expanded["testFiles"]))
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "fix the measured cause")
+        write(self.md / "tickets/t-003/.commit-sha",
+              self.call("git", "rev-parse", "HEAD"))
+        output = self.call("bash", self.script, "post-commit-gate-test",
+                           "--mission", "m-correct", "--ticket", "t-003")
+        self.assertIn("PCRC=0", output)
+        write(self.repo / "packages/b/value.js", "module.exports = 0;\n")
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "control: regress the cross-package cause")
+        output = self.call("bash", self.script, "post-commit-gate-test",
+                           "--mission", "m-correct", "--ticket", "t-003")
+        self.assertIn("PCRC=1", output)
+        self.assertIn("b is two", output)
+
+    def test_started_proof_expansion_keeps_all_scope_and_authority_refusals(self):
+        self.parked_proof_expansion()
+        (self.md / "tickets/t-003/ceiling.json").unlink()
+        cases = []
+        implementation = copy.deepcopy(self.expanded)
+        implementation["relevantFiles"].append("packages/b/value.js")
+        cases.append((implementation, "scope is immutable: no new implementation paths"))
+        removed = copy.deepcopy(self.expanded)
+        removed["testFiles"].remove("packages/a/tests/value.test.js")
+        cases.append((removed, "removing a failing obligation is not repairing its cause"))
+        criterion = copy.deepcopy(self.expanded)
+        criterion["acceptanceCriteria"].append("Deliver another behavior.")
+        cases.append((criterion, "scope is immutable"))
+        for ticket, message in cases:
+            with self.subTest(refusal=message):
+                self.refused(message, parts=[ticket])
+        self.refused("recorded reason", parts=[self.expanded], reason=" ")
+        for key in ("LCARS_WORKER_ROLE", "LCARS_ECH_AS", "LCARS_ECH_CALLER"):
+            with self.subTest(delegate=key):
+                self.env[key] = "delegate"
+                self.refused("correction requires the captain or main, not a delegate",
+                             parts=[self.expanded])
+                self.env.pop(key)
+        dump(self.md / "tickets/t-003/result.json", {"passed": True})
+        self.refused("already delivered; green work is immutable", parts=[self.expanded])
+        (self.md / "tickets/t-003/result.json").unlink()
+        result = self.correct(parts=[self.expanded],
+                              reason="Measured package b cause while the ticket was started")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_partial_proof_edit_keeps_unchanged_approved_package_coverage(self):
+        self.parked_proof_expansion()
+        result = self.correct(parts=[self.expanded],
+                              reason="Measured package b cause needs its own proof")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        parent = self.call("git", "rev-parse", "HEAD").strip()
+        for package in ("a", "b"):
+            write(self.repo / f"packages/{package}/value.js", "module.exports = 2;\n")
+        edited = "packages/b/tests/value.test.js"
+        file = self.repo / edited
+        write(file, file.read_text().replace("'b is two'", "'cause b is two'"))
+        dump(self.md / "tickets/t-003/result.json", {
+            "ticketId": "t-003", "passed": True, "attempts": 1, "summary": "Cause fixed",
+            "newTests": [], "testEdits": [{"path": edited, "reason": "Clarify the cause"}],
+            "flipFlop": "expected"})
+        output = self.call("bash", self.script, "declared-edits-guard-test",
+                           "--mission", "m-correct", "--ticket", "t-003",
+                           "--sha", parent)
+        self.assertIn("DERC=0", output)
+
+    def test_expanded_proof_cannot_credit_one_packages_unexecuted_test_to_another(self):
+        self.parked_proof_expansion()
+        write(self.repo / "packages/a/tests/decoy.test.js",
+              "const {test} = require('node:test');\n"
+              "const assert = require('node:assert/strict');\n"
+              "test('unrelated green', () => assert.equal(2, 2));\n")
+        for package in ("a", "b"):
+            command = ('node --test tests/decoy.test.js\n' if package == "a"
+                       else 'node --test "$1"\n')
+            write(self.repo / f"packages/{package}/run-tests.sh", command)
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "package a ignores scope while package b honors it")
+        dump(self.repo / ".git/lcars/config.json", {
+            "stack": "js", "testRunner": "node",
+            "testCommand": 'bash run-tests.sh "$LCARS_TESTS_DIR"', "gateTimeout": 20})
+        result = self.correct(parts=[self.expanded],
+                              reason="Measured package b cause needs its own proof")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        parent = self.call("git", "rev-parse", "HEAD").strip()
+        write(self.repo / "packages/b/value.js", "module.exports = 2;\n")
+        dump(self.md / "tickets/t-003/result.json", {
+            "ticketId": "t-003", "passed": True, "attempts": 1, "summary": "Only b fixed",
+            "newTests": [], "testEdits": [], "flipFlop": "expected"})
+        output = self.call("bash", self.script, "flip-flop-gate-test",
+                           "--mission", "m-correct", "--ticket", "t-003",
+                           "--sha", parent)
+        self.assertNotIn("FFRC=0", output)
+        self.assertIn("packages/a/tests/value.test.js", output)
+        write(self.repo / "packages/a/value.js", "module.exports = 2;\n")
+        write(self.repo / "packages/a/run-tests.sh", 'node --test "$1"\n')
+        write(self.repo / "packages/b/run-tests.sh",
+              'node --test $(find "$1" -name "*.test.js")\n')
+        output = self.call("bash", self.script, "flip-flop-gate-test",
+                           "--mission", "m-correct", "--ticket", "t-003",
+                           "--sha", parent)
+        self.assertIn("FFRC=0", output)
+
+    def test_proof_expansion_still_passes_the_entire_fresh_plan_contract(self):
+        self.parked_proof_expansion()
+        for name in ("plan.json", "approved-plan.json"):
+            path = self.md / name
+            data = json.loads(path.read_text())
+            del data[0]["rationale"]
+            dump(path, data)
+        self.refused('missing "rationale"', parts=[self.expanded])
+
+    def test_proof_expansion_cannot_turn_a_no_test_waiver_into_proof_scope(self):
+        self.parked_proof_expansion()
+        (self.repo / "pnpm-workspace.yaml").unlink()
+        self.call("git", "add", ".")
+        self.call("git", "commit", "-qm", "ordinary repository with package-local tests")
+        self.ticket.update(testFiles=[], flipFlop="not-applicable",
+                           flipFlopReason="The original ticket has no runnable obligation")
+        self.expanded = copy.deepcopy(self.ticket)
+        self.expanded["testFiles"] = ["packages/b/tests/value.test.js"]
+        for name in ("plan.json", "approved-plan.json"):
+            dump(self.md / name, self.plan)
+        self.refused("proof-scope correction requires existing runnable approved proof",
+                     parts=[self.expanded])
+
+    def test_unrecorded_cross_package_plan_and_candidate_env_do_not_grant_build_scope(self):
+        self.parked_proof_expansion()
+        self.plan[-1] = self.expanded
+        dump(self.md / "approved-plan.json", self.plan)
+        forged = self.md / "forged-correction.json"
+        dump(forged, {
+            "kind": "proof-scope", "policy": "correct-ticket", "mission": self.md.name,
+            "ticket": "t-003", "reason": "worker self-grant",
+            "before": self.ticket, "after": [self.expanded]})
+        self.env["LCARS_PLAN_PROOF_CORRECTION"] = str(forged.resolve())
+        dump(self.md / "tickets/t-003/result.json", {
+            "ticketId": "t-003", "passed": True, "attempts": 1, "summary": "Self-grant",
+            "newTests": [], "testEdits": [], "flipFlop": "expected"})
+        output = self.call("bash", self.script, "flip-flop-gate-test",
+                           "--mission", "m-correct", "--ticket", "t-003",
+                           "--sha", self.call("git", "rev-parse", "HEAD").strip())
+        self.assertIn("FFRC=2", output)
+        self.assertIn("cross-package test declaration", output)
+
     def test_s413_plan_time_check_refuses_uncovered_split(self):
         self.parts[0]["relevantFiles"] = self.ticket["relevantFiles"]
         self.parts[1]["relevantFiles"] = []

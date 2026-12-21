@@ -218,8 +218,15 @@ JS
 }
 JSON
   cat > "$repo/.git/lcars/missions/m1/approved-plan.json" <<'JSON'
-{ "tickets": [ { "id": "t-001", "title": "add mul", "description": "add a mul export",
-                 "acceptanceCriteria": ["mul(2,3) === 6"], "rationale": "r" } ] }
+[
+  {
+    "id": "t-001",
+    "title": "add mul",
+    "description": "add a mul export",
+    "acceptanceCriteria": ["mul(2,3) === 6"],
+    "rationale": "r"
+  }
+]
 JSON
   cat > "$repo/.git/lcars/missions/m1/waves.json" <<'JSON'
 {

@@ -6,10 +6,14 @@ import math
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import subprocess
 import sys
 import time
+
+
+BOARD = runpy.run_path(str(Path(__file__).with_name("board.py")))
 
 
 def display(text):
@@ -26,17 +30,28 @@ def read_object(path):
 
 def snapshot(root):
     job = read_object(root / "autopilot.json")
-    ids = {row["id"] for row in job.get("missions", {}).values() if row.get("id")}
-    states = {path.parent.name: read_object(path)
-              for path in (root / "missions").glob("*/state.json")}
-    for mid, driver in job.get("drivers", {}).items():
-        if mid == "-":
-            print("watch: ignoring recorded '-' bookkeeping entry: not a Mission.",
-                  file=sys.stderr)
-        elif mid not in states and driver.get("exitedAt") and not driver.get("pid"):
-            print(f"watch: ignoring exited historical driver {mid}: no current Mission state.",
-                  file=sys.stderr)
-        else:
+    broken = {}
+    if "scope" in job:
+        board = BOARD["records"](root, job)
+        states = {}
+        for mid, row in board.items():
+            if row["chunk"] is None or row["kind"] == "retired":
+                continue
+            if row["kind"] == "broken":
+                broken[mid] = row["reason"]
+            else:
+                states[mid] = row["state"]
+        ids = states.keys() | broken.keys()
+    else:
+        # Legacy observer records have no scope grant. This read-only fallback
+        # preserves their measurements; it confers no work-order authority.
+        ids = {row["id"] for row in job.get("missions", {}).values() if row.get("id")}
+        resolved = {path.parent.name: BOARD["resolve"](root / "missions", path.parent.name)
+                    for path in (root / "missions").glob("*/state.json")}
+        states = {mid: row["state"] for mid, row in resolved.items() if row["kind"] == "live"}
+        for mid, driver in job.get("drivers", {}).items():
+            if mid == "-" or (mid not in states and driver.get("exitedAt") and not driver.get("pid")):
+                continue  # Historical findings are shown once by the startup survey.
             ids.add(mid)
     while True:
         children = {mid for mid, state in states.items()
@@ -46,6 +61,14 @@ def snapshot(root):
         ids.update(children)
     records = {}
     for mid in sorted(ids):
+        if mid not in states:
+            row = BOARD["resolve"](root / "missions", mid)
+            if mid not in broken and row["kind"] == "retired":
+                continue
+            records[mid] = {"stage": "UNKNOWN",
+                            "gate": "BROKEN: " + broken.get(mid, row["reason"]),
+                            "tickets": {}, "commits": {}}
+            continue
         state = states[mid]
         mission = root / "missions" / mid
         gate = "none"
@@ -73,15 +96,37 @@ def snapshot(root):
                 commits[ticket.name] = sha.read_text().strip()
         records[mid] = {"stage": state["stage"], "gate": gate,
                         "tickets": tickets, "commits": commits}
+        if state.get("awaitingHuman") is True:
+            pending_path = mission / "pending.json"
+            pending = read_object(pending_path) if pending_path.exists() else {}
+            child_id = pending.get("blockedMission")
+            if not child_id:
+                # Compatibility with gates written before blockedMission existed.
+                target = re.search(r"--mission\s+([a-zA-Z0-9_-]+)\b", gate)
+                child_id = target.group(1) if target else None
+            child = states.get(child_id)
+            if child_id != mid and child:
+                records[mid]["answerMission"] = child_id
+                if child.get("awaitingHuman") is True:
+                    records[mid]["decision"] = str(child.get("pendingQuestion") or
+                                                   "answer required")
+                else:
+                    records[mid]["refreshParent"] = mid
+                    records[mid]["decision"] = (
+                        f"Mission {child_id} is currently at {child['stage']}; "
+                        "refresh the parent's passenger coverage")
     return records
 
 
 def alarm(root, mid, record, reason, deliver=True):
     gate = record["gate"]
     name = os.environ.get("LCARS_SELF_CMD", "lcars-ech")
-    if gate.startswith("awaiting-human"):
+    if record.get("refreshParent"):
+        cure = (f"{name} exec lcars-resolve-logs/resolve-logs.sh refresh "
+                f"--parent {record['refreshParent']}")
+    elif gate.startswith("awaiting-human"):
         target = re.search(r"--mission\s+([a-zA-Z0-9_-]+)\b", gate)
-        answer_mission = target.group(1) if target else mid
+        answer_mission = record.get("answerMission") or (target.group(1) if target else mid)
         cure = (f'{name} exec lcars-respond/respond.sh answer --mission {answer_mission} '
                 '--answer "<decision>"')
     elif gate.startswith("verify"):
@@ -90,11 +135,8 @@ def alarm(root, mid, record, reason, deliver=True):
         cure = f"{name} next --all"
     blocker = gate if gate != "none" else "no recorded stage, gate, ticket or commit change"
     summarised = False
-    if (gate.startswith("awaiting-human: One of the logged bugs on ")
-            and ", and what it needs is: " in gate):
-        # The batch wrapper puts both Mission titles ahead of the child's decision.
-        blocker = "awaiting-human: " + gate.split(", and what it needs is: ", 1)[1]
-        blocker = blocker.split("; answer the child", 1)[0]
+    if record.get("decision"):
+        blocker = "awaiting-human: " + record["decision"]
         summarised = True
     blocker = display(blocker)
     heading = (f"{display(reason)}: Mission {display(mid)}, "

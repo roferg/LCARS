@@ -129,7 +129,9 @@ if ! command -v lcars_mint_mission_id >/dev/null 2>&1; then
   lcars_mint_mission_id() {
     local mdir="$1" date="$2" fp="${3:-}" max=0 d n
     shopt -s nullglob
-    for d in "$mdir"/lcars-"$date"-*; do
+    for d in "$mdir"/lcars-"$date"-* \
+             "$mdir"/../archived-missions/lcars-"$date"-* \
+             "$mdir"/../missions-archived/lcars-"$date"-*; do
       n="${d##*/}"; n="${n#lcars-$date-}"; n="${n%%-*}"
       case "$n" in ''|*[!0-9]*) continue ;; esac
       n=$((10#$n)); [ "$n" -gt "$max" ] && max="$n"
@@ -157,9 +159,7 @@ fi
 die() { printf 'lcars log: %s\n' "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq; same decoding as resolve.sh / status.sh) -----
-json_str() { # file key -> first "key": "value"
-  sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1
-}
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { # file key -> first bare token (number/bool/null)
   sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1
 }
@@ -286,10 +286,10 @@ active_table() { # -> lines: id<TAB>title<TAB>stage<TAB>issue
   local s id title stage issue
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
-    stage="$(json_str "$s" stage)"
+    stage="$(lcars_json_string "$s" stage)"
     [ "$stage" = "done" ] && continue
-    id="$(json_str "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-    title="$(json_str "$s" title)"
+    id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
+    title="$(lcars_json_string "$s" title)"
     issue="$(json_raw "$s" githubIssue)"
     printf '%s\t%s\t%s\t%s\n' "$id" "$title" "$stage" "$issue"
   done
@@ -397,7 +397,7 @@ FILING_LOCK="$lock"
 # --- resolve the model (config.json wins, else env, else default) ----------
 MODEL=""
 if [ -f "$CONFIG" ]; then
-  MODEL="$(json_str "$CONFIG" model)"
+  MODEL="$(lcars_json_string "$CONFIG" model)"
 fi
 [ -n "$MODEL" ] || MODEL="${LCARS_MODEL:-claude-sonnet}"
 
@@ -435,10 +435,10 @@ fi
 if [ -n "$PARENT_ID" ]; then
   pstate_base="$MISSIONS_DIR/$PARENT_ID/state.json"
   if [ "$RIDE_PARENT" -eq 1 ]; then
-    [ -f "$pstate_base" ] && BASE="$(json_str "$pstate_base" branch)"
+    [ -f "$pstate_base" ] && BASE="$(lcars_json_string "$pstate_base" branch)"
     [ -n "$BASE" ] || BASE="lcars/$PARENT_ID"
   else
-    BASE="$(json_str "$pstate_base" base)"
+    BASE="$(lcars_json_string "$pstate_base" base)"
     case "$BASE" in ''|lcars/*) BASE="main" ;; esac
   fi
 fi
@@ -690,7 +690,7 @@ PY
   local parent_branch=""
   if [ -n "$PARENT_ID" ]; then
     local pstate="$MISSIONS_DIR/$PARENT_ID/state.json"
-    [ -f "$pstate" ] && parent_branch="$(json_str "$pstate" branch)"
+    [ -f "$pstate" ] && parent_branch="$(lcars_json_string "$pstate" branch)"
     [ -n "$parent_branch" ] || parent_branch="lcars/$PARENT_ID"
   fi
   if [ "$RIDE_PARENT" -eq 1 ] && [ -n "$parent_branch" ] \
@@ -815,7 +815,7 @@ PY
     bash "$(dirname "${BASH_SOURCE[0]}")/../lcars-resolve-logs/resolve-logs.sh" \
       attach --parent "$PARENT_ID" --bug "$id" >/dev/null \
     || die "filed $id, but could not declare its Verify routing; retry resolve-logs attach."
-  printf 'Verify routing for %s: %s\n' "$id" "$(json_str "$mdir/state.json" rideAlongReason)" >&2
+  printf 'Verify routing for %s: %s\n' "$id" "$(lcars_json_string "$mdir/state.json" rideAlongReason)" >&2
   if [ -n "${LCARS_FILING_RECEIPT:-}" ]; then
     printf '%s\n' "$id" >>"$LCARS_FILING_RECEIPT" || die "cannot write the filing receipt for $id."
   fi

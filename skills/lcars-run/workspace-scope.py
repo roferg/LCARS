@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from importlib.util import module_from_spec, spec_from_file_location
@@ -9,6 +10,12 @@ from importlib.util import module_from_spec, spec_from_file_location
 spec = spec_from_file_location("work_order", Path(__file__).with_name("work-order.py"))
 work_order = module_from_spec(spec)
 spec.loader.exec_module(work_order)
+spec = spec_from_file_location("failure_report", Path(__file__).with_name("failure-report.py"))
+failure_report = module_from_spec(spec)
+spec.loader.exec_module(failure_report)
+spec = spec_from_file_location("data_repair", Path(__file__).with_name("data-repair.py"))
+data_repair = module_from_spec(spec)
+spec.loader.exec_module(data_repair)
 
 
 class Refusal(ValueError):
@@ -148,6 +155,25 @@ def validate(root, paths, graph, rollout=False):
                       + (" Workspace dependency edges: " + ", ".join(edges) if edges else ""))
 
 
+def validate_runners(root, ticket, paths):
+    observed = {}
+    for path in paths:
+        file = root / safe_path(path)
+        if not file.is_file():
+            continue
+        source = file.read_text(errors="replace")
+        runners = {name for name, pattern in failure_report.RUNNER_IMPORTS
+                   if re.search(pattern, source)}
+        if runners:
+            observed[path] = runners
+    if len(set().union(*observed.values())) > 1:
+        detail = "; ".join(f"{path}: {', '.join(sorted(runners))}"
+                           for path, runners in observed.items())
+        raise Refusal("mixed-runner proof cannot run under one testRunner "
+                      f"({ticket.get('testRunner', 'inherited')}): {detail}. "
+                      "Split the proof into runner-local tickets.")
+
+
 def git(root, *args):
     return subprocess.run(
         [os.environ.get("LCARS_GIT_BIN", "git"), "-C", str(root), *args],
@@ -230,17 +256,27 @@ def main():
         paths = [path for path in sys.stdin.read().splitlines() if path]
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
+        corrected = None
+        if args:
+            plan = work_order.load(Path(args[0]) / "approved-plan.json") \
+                if (Path(args[0]) / "approved-plan.json").exists() else []
+            ticket = next((t for t in plan if t["id"] == args[1]), None)
+            if ticket:
+                corrected = work_order.proof_scope_approval(Path(args[0]), ticket)
         graph = membership(root)
         # Edited tests need graph membership, but are not one runnable proof leg.
-        validate(root, paths, graph, bool(rollout) or action == "edits")
+        validate(root, paths, graph, bool(rollout or corrected) or action == "edits")
         if args:
-            work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
+            work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True,
+                                    edits_only=action == "edits")
             # A caller holding the ticket's parent must pass it: without it the
             # fallback diffs HEAD^, which blames an uncommitted ticket for the
             # parent commit's own changes.
             parent = args[2] if len(args) > 2 and args[2] else None
             commit = args[3] if len(args) > 3 and args[3] else None
-            implementation_scope(root, paths, graph, Path(args[0]),
+            proof = (work_order.proof_paths(Path(args[0]), args[1], paths)
+                     if action == "edits" else paths)
+            implementation_scope(root, proof, graph, Path(args[0]),
                                  args[1], rollout, parent, committed=True,
                                  commit=commit)
         return
@@ -252,6 +288,9 @@ def main():
         rollout = work_order.approval(mission, plan) if mission else None
         for ticket in plan:
             paths = ticket.get("testFiles")
+            data_repair.validate(root, ticket)
+            corrected = work_order.proof_scope_approval(
+                mission, ticket, os.environ.get("LCARS_PLAN_PROOF_CORRECTION"))
             reason = ticket.get("flipFlopReason")
             waived = (paths == [] and ticket.get("flipFlop") == "not-applicable"
                       and isinstance(reason, str) and bool(reason.strip()))
@@ -261,7 +300,8 @@ def main():
                 try:
                     if rollout:
                         work_order.ticket_scope(mission, ticket["id"], paths, plan)
-                    validate(root, paths, graph, bool(rollout))
+                    validate(root, paths, graph, bool(rollout or corrected))
+                    validate_runners(root, ticket, paths)
                     planned = ticket.get("relevantFiles")
                     if graph is not None and (
                             not isinstance(planned, list)
@@ -281,8 +321,14 @@ def main():
         paths = [path for path in sys.stdin.read().splitlines() if path]
         rollout = (work_order.approval(Path(args[0]))
                    if args else None)
+        corrected = None
+        if args and (Path(args[0]) / "approved-plan.json").exists():
+            plan = work_order.load(Path(args[0]) / "approved-plan.json")
+            ticket = next((t for t in plan if t["id"] == args[1]), None)
+            if ticket:
+                corrected = work_order.proof_scope_approval(Path(args[0]), ticket)
         graph = membership(root)
-        validate(root, paths, graph, bool(rollout))
+        validate(root, paths, graph, bool(rollout or corrected))
         if args:
             work_order.ticket_scope(Path(args[0]), args[1], paths, tests_only=True)
             source = Path(args[2]).resolve() if len(args) > 2 and args[2] else root

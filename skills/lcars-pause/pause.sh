@@ -62,7 +62,7 @@ DIE_VERB="pause"
 die() { printf 'lcars %s: %s\n' "$DIE_VERB" "$1" >&2; exit 1; }
 
 # --- tiny JSON readers (no jq; same style as run.sh / respond.sh) ----------
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
+. "${LCARS_COMMON_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lcars-init/lcars-common.sh}" || exit 1
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 
 # --- locate a single mission (mirrors run.sh's --git-common-dir resolution) --
@@ -209,7 +209,7 @@ xo_lock_or_die() { # <mission-dir>
 xo_stop_holder() {
   local parent parent_dir
   [ -f "$MISSION_DIR/xo-stop" ] && { printf '%s' "$MISSION_ID"; return 0; }
-  parent="$(json_str "$STATE" parentMission)"
+  parent="$(lcars_json_string "$STATE" parentMission)"
   case "$parent" in ''|null) return 1 ;; esac
   parent_dir="$(dirname "$MISSION_DIR")/$parent"
   [ -f "$parent_dir/xo-stop" ] || return 1
@@ -224,7 +224,7 @@ cmd_pause() {
   # else's mission is a write to their work.
   owner_lock_or_die "$(json_raw "$STATE" githubIssue)"
   xo_lock_or_die "$MISSION_DIR"
-  local stage; stage="$(json_str "$STATE" stage)"; stage="${stage:-unknown}"
+  local stage; stage="$(lcars_json_string "$STATE" stage)"; stage="${stage:-unknown}"
 
   # Idempotent: lcars_state_set "$STATE" replaces (deletes-then-adds) so a double-pause
   # leaves exactly ONE paused=true field. Only emit the event on the transition.
@@ -270,7 +270,7 @@ cmd_resume() {
     fi
     die "Number One is stood down on this Mission's parent $xo_holder, and that stop is still in force — .git/lcars/missions/$xo_holder/xo-stop halts every bug logged under it, this one included. Clearing the paused flag on its own would not move it, so nothing was changed. Lift the stop with \`lcars xo on $xo_holder\` — that un-pauses the children it paused."
   fi
-  local stage; stage="$(json_str "$STATE" stage)"; stage="${stage:-unknown}"
+  local stage; stage="$(lcars_json_string "$STATE" stage)"; stage="${stage:-unknown}"
 
   # Clear the flag (idempotent — lcars_state_unset "$STATE" is a no-op when absent) and drop the
   # label (gh tolerates removing a label that isn't applied).

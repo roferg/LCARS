@@ -137,7 +137,7 @@ LCARS_IB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ===========================================================================
 # Tiny jq-free JSON readers over a state.json file.
-# Deliberately PREFIXED: run.sh and file.sh each carry their own json_str /
+# Deliberately PREFIXED: run.sh and file.sh each carry their own lcars_json_string /
 # _fj_str, and this library must not shadow either of them when sourced in.
 # ===========================================================================
 # lcars_ib_cp2utf8 <decimal-codepoint> → sets $LCARS_IB_CP_OUT to its UTF-8 bytes.

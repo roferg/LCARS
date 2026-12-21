@@ -289,7 +289,6 @@ for fn in selfheal_base_drift_blocks selfheal_merge_base merge_base_in_worktree 
 done
 drive_load_base_lib() { :; }
 pid_alive() { kill -0 "${1:-0}" 2>/dev/null; }
-json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1; }
 GIT_BIN=git
 REPLAY_LOCK_DIR=""
 REPLAY_LOCK_STALE_SECS=300

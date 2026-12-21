@@ -393,7 +393,7 @@ class RideAlong(unittest.TestCase):
             for directory in (self.parent, self.missions / mid):
                 self.assertIn(mid, (directory / "events.jsonl").read_text())
 
-    def test_passenger_requires_its_own_green_proof_and_live_owner(self):
+    def test_passenger_requires_its_own_green_proof_not_a_live_owner(self):
         mid = self.log()
         directory = self.missions / mid
         state = self.read(mid)
@@ -426,11 +426,75 @@ class RideAlong(unittest.TestCase):
                              for e in events), "a passenger emits no independent Verify gate")
         (seat / "OPEN").unlink()
         self.cli("resolve-logs", "refresh", "--parent", "parent")
-        self.assertIn("not verified", self.read()["pendingQuestion"])
-        (seat / "OPEN").touch()
+        self.assertIn("GREEN", self.read()["pendingQuestion"])
+        self.assertIn("owner d1 (provenance)", self.read()["pendingQuestion"])
+        self.cli("resolve-logs", "complete", "--parent", "parent")
         self.cli("approve", "--mission", "parent", "--reapprove")
         self.assertEqual(self.read()["stage"], "done")
         self.assertEqual(self.read(mid)["stage"], "done")
+
+    def verified_fix_with_closed_seat(self, reachable=True):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(self.repo), *args], text=True,
+                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=10).strip()
+
+        git("config", "user.email", "s428@example.invalid")
+        git("config", "user.name", "S428 proof")
+        git("commit", "-qm", "base", "--allow-empty")
+        git("branch", "-M", "main")
+        git("branch", "lcars/parent")
+        mid = self.log()
+        if reachable:
+            git("checkout", "-q", "lcars/parent")
+        else:
+            git("checkout", "-qb", "unlanded-fix")
+        git("commit", "-qm", f"lcars({mid}) t-001: fix the toggle", "--allow-empty")
+        sha = git("rev-parse", "HEAD")
+        directory = self.missions / mid
+        state = self.read(mid)
+        state["stage"] = "verify"
+        self.write(directory / "state.json", state)
+        self.write(directory / "waves.json", [{"wave": 1, "tickets": [{"id": "t-001"}]}])
+        ticket = directory / "tickets/t-001"
+        ticket.mkdir(parents=True)
+        self.write(ticket / "result.json", {"passed": True})
+        (ticket / ".commit-sha").write_text(sha + "\n")
+        seat = self.missions.parent / "delegates/d1"
+        seat.mkdir(parents=True)
+        (seat / "BRIEF.md").write_text("The fix is finished; this seat is closed.\n")
+        self.write(self.missions.parent / "autopilot.json", {
+            "delegates": {"d1": {"mission": mid, "status": "done"}},
+        })
+        self.assertFalse((seat / "OPEN").exists())
+        return mid, sha
+
+    def test_verified_reachable_fix_folds_after_its_seat_is_closed(self):
+        mid, sha = self.verified_fix_with_closed_seat()
+        result = self.cli("resolve-logs", "complete", "--parent", "parent")
+        self.assertIn("GREEN", result.stdout + result.stderr)
+        self.assertEqual(self.read(mid)["stage"], "done")
+        self.assertEqual(self.read(mid)["foldedInto"], "parent")
+        self.assertEqual(self.read(mid)["foldCommit"], sha)
+        self.assertFalse((self.missions.parent / "delegates/d1/OPEN").exists())
+
+    def test_unreachable_fix_still_refuses_in_commit_terms_not_seat_terms(self):
+        mid, _ = self.verified_fix_with_closed_seat(reachable=False)
+        result = self.cli("resolve-logs", "complete", "--parent", "parent", success=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read(mid)["stage"], "verify")
+        self.assertNotIn("foldCommit", self.read(mid))
+        self.assertIn("fix commit is not reachable on the parent branch lcars/parent",
+                      result.stdout + result.stderr)
+        self.assertNotRegex(result.stdout + result.stderr, r"(?i)seat|owner")
+
+    def test_closed_seat_does_not_substitute_for_recorded_passing_proof(self):
+        mid, _ = self.verified_fix_with_closed_seat()
+        self.write(self.missions / mid / "tickets/t-001/result.json", {"passed": False})
+        result = self.cli("resolve-logs", "complete", "--parent", "parent", success=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("t-001 has no passing proof", result.stdout + result.stderr)
+        self.assertEqual(self.read(mid)["stage"], "verify")
 
     def test_existing_scope_question_survives_and_one_bug_can_be_sent_back(self):
         state = self.read()
