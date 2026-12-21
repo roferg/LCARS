@@ -160,12 +160,16 @@ def report(root):
     if not ledger.is_file():
         print("Engine split observed: no recorded spawns")
         return
+    counts = {}
     for line in ledger.read_text().splitlines():
         row = json.loads(line)
         label = "ENGINE CONTRADICTION" if row["mismatch"] else "Engine spawn"
-        print(f"{label}: role={row['role']} declared={row['declared']} "
-              f"observed={row['engine']} source={row['source']} "
-              f"declaration={row['declarationFile']} binary={row['binary']}")
+        summary = (f"{label}: role={row['role']} declared={row['declared']} "
+                   f"observed={row['engine']} source={row['source']} "
+                   f"declaration={row['declarationFile']} binary={row['binary']}")
+        counts[summary] = counts.get(summary, 0) + 1
+    for summary, count in counts.items():
+        print(f"{summary} count={count}")
 
 
 if __name__ == "__main__":

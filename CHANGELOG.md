@@ -9,6 +9,19 @@ counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
 `VERSION` is bumped and this heading is dated when the round lands.
 
+### S437: a report says what it is a report of
+
+- Run reports state their recorded run ID, start time, work-order slice and
+  report number; same-run predecessors are labelled explicitly. A missing goal
+  is explained rather than left blank. Repository-wide totals and scope stay
+  unchanged.
+- Engine observations are aggregated by the displayed facts, with occurrence
+  counts; the full spawn ledger is preserved. Unbound-unit notes appear once
+  and describe a missing binding, not a missing Mission.
+- Next actions, landing queues, pending-input lists and Mission reports name
+  the Mission's title. Status sorts whole records without truncating decoded
+  newlines, including title-ending newlines.
+
 ### S436: bind the work to what already exists
 
 - `file.sh --issue <number>` binds either filing lane to an existing open issue,

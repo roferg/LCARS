@@ -324,13 +324,14 @@ cmd_list() {
     exit 0
   fi
 
-  local found=0 s id stage issue pend
+  local found=0 s id stage issue pend title
   shopt -s nullglob
   for s in "$MISSIONS_DIR"/*/state.json; do
     [ "$(json_raw "$s" awaitingHuman)" = "true" ] || continue
     found=$((found + 1))
     id="$(lcars_json_string "$s" id)"; [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
     stage="$(lcars_json_string "$s" stage)"
+    title="$(lcars_json_string "$s" title)"
     issue="$(json_raw "$s" githubIssue)"
     case "$issue" in ''|null) issue="-" ;; *) issue="#$issue" ;; esac
 
@@ -345,7 +346,7 @@ cmd_list() {
 
     [ "$found" -eq 1 ] && echo "LCARS — Missions awaiting your input"
     echo
-    printf '  %s (%s) — stage: %s\n' "$id" "$issue" "${stage:-unknown}"
+    printf '  %s (%s) — stage: %s%s\n' "$id" "$issue" "${stage:-unknown}" "${title:+ — $title}"
     if [ -f "$pend" ]; then
       while IFS= read -r q; do
         [ -n "$q" ] && echo "    • $q"

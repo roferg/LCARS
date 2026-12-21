@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
+GOAL_NOT_RECORDED = "Goal not recorded in the available work order or Mission PRD."
 
 
 def snapshot_identity(root, mission):
@@ -291,7 +292,7 @@ def work_breakdown(record, root, scope, states):
         mid, source = unit_mission.get(unit, (None, None))
         members = [m for m in scope if placed[m] == ("unit", unit)]
         if mid is None:
-            note = "No Mission recorded for this unit"
+            note = f"No Mission binding recorded for unit {unit}"
         elif mid not in in_scope:
             note = f"Mission {mid} is not among the repository's Mission directories"
         elif owner.get(mid) != unit:
@@ -322,6 +323,16 @@ def collect(root, mission):
     if not run_mode and (root / prd_path).is_file():
         source = record.source(prd_path, kind="text")
         goal.update(text=source["value"], sources=[source])
+    if run_mode and (root / "autopilot.json").is_file():
+        run = record.source("autopilot.json")["value"]
+        order = run.get("workOrder")
+        fields = order.get("fields") if isinstance(order, dict) else None
+        slice_text = fields.get("slice") if isinstance(fields, dict) else None
+        if recorded_string(slice_text):
+            source = record.source("autopilot.json", "/workOrder/fields/slice")
+            goal.update(text=source["value"], sources=[source])
+    if not recorded_string(goal["text"]):
+        goal.update(text=GOAL_NOT_RECORDED, unavailable=True)
     for i, attachment in enumerate(state.get("attachments", [])):
         if not isinstance(attachment, str):
             raise ValueError(f"{state_path}: attachment must be a path string")
@@ -822,8 +833,14 @@ def collect(root, mission):
     feed.sort(key=feed_time, reverse=True)
     return {
         "schemaVersion": 1, "mission": mission,
-        "identity": fact("Repository run", states) if run_mode else
+        "identity": fact(report_scope, [record.source("autopilot.json", "/startedAt")])
+                    if run_mode and report_scope != "unscoped" else
+                    fact("Repository run", states) if run_mode else
                     fact(mission, [record.source(state_path)]),
+        **({"runStartedAt": record.field("autopilot.json", "/startedAt")}
+           if run_mode and report_scope != "unscoped" else {}),
+        **({"missionTitle": record.field(state_path, "/title")}
+           if not run_mode and recorded_string(state.get("title")) else {}),
         "collectedAt": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "scope": run_scope if run_mode else
                  [s["value"].get("id", Path(s["path"]).parent.name) for s in states],
@@ -832,6 +849,8 @@ def collect(root, mission):
         "suites": suites, "decisions": decisions, "answers": answers,
         "questions": questions,
         "previous": previous,
+        **({"reportNumber": prior.get("reportNumber", 1) + 1 if previous else 1}
+           if run_mode else {}),
         "previousStandup": fact(
             f"../{Path(previous).parent.name}/index.html",
             [record.source(previous, "/mission")]) if previous else fact(None, []),
@@ -843,6 +862,8 @@ def collect(root, mission):
 def render(document, output):
     doc = load(document)
     template = (HERE / "template.html").read_text()
+    template = re.sub(r"<title>.*?</title>",
+                      "<title>LCARS | Ship's log — $page_title</title>", template, flags=re.DOTALL)
     pattern = r"<!-- template:(\w+) -->(.*?)<!-- /template:\1 -->"
     fragments = {name: Template(body.strip())
                  for name, body in re.findall(pattern, template, re.DOTALL)}
@@ -982,7 +1003,7 @@ def render(document, output):
     values = {
         "heading": ("Mission " if doc["mission"] is not None else "") +
                    text(doc.get("identity", {"value": doc["mission"]})["value"]),
-        "goal": goal_text(doc["goal"]["text"]),
+        "goal": GOAL_NOT_RECORDED if doc["goal"].get("unavailable") else goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
@@ -1006,6 +1027,14 @@ def render(document, output):
     }
     values.update({key: records(doc[key])
                    for key in ("decisions", "answers")})
+    values["page_title"] = values["heading"]
+    if "missionTitle" in doc:
+        values["mission_title"] = text(doc["missionTitle"]["value"])
+        values["page_title"] += " — " + values["mission_title"]
+        template = template.replace('<main class="col">',
+                                    '<main class="col"><p>Mission title: $mission_title</p>')
+    if doc["mission"] is None and "reportNumber" in doc:
+        values["page_title"] += " · Report " + text(doc["reportNumber"])
     if doc["mission"] is None:
         def section(title, body, anchor=None):
             return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
@@ -1154,7 +1183,7 @@ def render(document, output):
                          ('<p class="tally">' + chips + '</p>' if chips else '') +
                          ('<details><summary>' + plural(len(g["missions"]), "Mission") +
                           '</summary><ul class="members">' + members + '</ul></details>'
-                          if members else '<p class="meter-line">' + text(g["note"]) + '</p>') +
+                          if members else '') +
                          '</section>')
             return section("Work breakdown", body, anchor="breakdown")
 
@@ -1265,7 +1294,14 @@ def render(document, output):
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
         run_now += breakdown()
         values["run_now"] = run_now
-        run_content = "$topline" + section(
+        run_context = ("<p>Run started: " + field_value(doc["runStartedAt"]["value"], "startedAt") +
+                       "</p>" if "runStartedAt" in doc else "")
+        if "reportNumber" in doc:
+            run_context += ("<p>Report " + text(doc["reportNumber"]) + " collected: " +
+                            text(doc["collectedAt"]) + "</p>" +
+                            ("<p>First report of this run</p>" if not doc["previous"] else ""))
+        run_content = "$topline" + run_context + section(
+            "The goal", '<div class="brief"><pre>$goal</pre></div><ul>$links</ul>') + section(
             "Shipped so far", '<ul class="stand">$figures</ul>') + "$run_now"
         original_main = re.search(r'<main class="col">(.*?)</main>', template, re.DOTALL)[1]
         for part in re.split(r"(?=<h2)", original_main):
@@ -1398,6 +1434,9 @@ def render(document, output):
             if offset + page_size < len(feed) else ""
         previous = doc.get("previousStandup", {}).get("value")
         values["previous"] = fragment("previous", href=text(previous)) if previous else ""
+        if doc["mission"] is None:
+            values["previous"] = values["previous"].replace("Previous standup",
+                                                          "Previous report of this run")
         page = output if offset == 0 else output.with_name(f"feed-{offset // page_size + 1}.html")
         page.write_text(Template(re.sub(pattern, "", template, flags=re.DOTALL)).substitute(values))
 

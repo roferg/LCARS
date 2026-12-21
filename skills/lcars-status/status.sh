@@ -122,7 +122,7 @@ json_raw() { # file key
 if [ "$MODE" = "snapshot" ]; then
 # --- build the rows -------------------------------------------------------
 # Each mission becomes one tab-separated record prefixed with a sort key
-# (created\tid) so we can sort newest-first with a plain `sort -r`, breaking
+# (created\tid) so we can sort newest-first, breaking
 # ties on id. Record fields: id, issue, stage, glyph, title.
 # S207 R4 — THE RECORD SEPARATOR IS NOT A TAB, and that is the whole of the
 # "TITLE header skew". These records were tab-separated and read back with
@@ -277,7 +277,10 @@ any_failed=0  # did any row carry the failed glyph? (S218)
 for s in "${states[@]}"; do
   id="$(lcars_json_string "$s" id)"
   [ -n "$id" ] || id="$(basename "$(dirname "$s")")"
-  title="$(lcars_json_string "$s" title)"
+  # The sentinel preserves title-ending newlines across command substitution.
+  title="$(lcars_json_string "$s" title && printf '.')" || exit 1
+  title="${title%.}"
+  title="${title%$'\n'}"
   stage="$(lcars_json_string "$s" stage)"
   state_stage="$stage"
   created="$(lcars_json_string "$s" created)"
@@ -374,9 +377,6 @@ for s in "${states[@]}"; do
   rows+=("$created$RS$id$RS$id$RS$issue_disp$RS$stage$RS$glyph$RS$title")
 done
 
-# Sort newest-first by the created+id prefix, then drop that prefix.
-sorted="$(printf '%s\n' "${rows[@]}" | sort -r -t"$RS" -k1,2)"
-
 # --- render the table -----------------------------------------------------
 RULE="───────────────────────────────────────────────────────────────"
 
@@ -415,10 +415,17 @@ glyph_cell() { # glyph -> the glyph plus its padding, never fewer than one space
   printf '%s%*s' "$g" "$pad" ""
 }
 printf '%-27s%-9s%-19s%s%s\n' "ID" "ISSUE" "STAGE" "$(glyph_cell "")" "TITLE"
-while IFS="$RS" read -r _created _sortid id issue stage glyph title; do
+# NUL-framed records keep decoded title newlines inside their Mission row.
+while IFS="$RS" read -r -d '' _created _sortid id issue stage glyph title; do
   [ -n "$id" ] || continue
   printf '%-27s%-9s%-19s%s%s\n' "$id" "$issue" "$stage" "$(glyph_cell "$glyph")" "$title"
-done <<<"$sorted"
+done < <(printf '%s\0' "${rows[@]}" | python3 -c '
+import sys
+rows = sys.stdin.buffer.read().split(b"\0")
+for row in sorted((row for row in rows if row),
+                  key=lambda row: row.split(b"\x1f", 2)[:2], reverse=True):
+    sys.stdout.buffer.write(row + b"\0")
+')
 echo "$RULE"
 for s in "${states[@]}"; do
   python3 "$(dirname "$0")/../lcars-run/mission-health.py" health \

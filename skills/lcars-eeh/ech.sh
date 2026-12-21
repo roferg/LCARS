@@ -695,6 +695,11 @@ notify() { # <mission> <gate-type> <summary>
 
 # --- mission helpers (read-only over .git/lcars/missions) ------------------
 mstate()  { jfile "$MISSIONS/$1/state.json" "$2"; }
+mission_title() {
+  local mid="$1"
+  [ -f "$MISSIONS/$mid/state.json" ] || mid="$(ap_j "missions.$1.id")"
+  mstate "$mid" title
+}
 mexists() { [ -f "$MISSIONS/$1/state.json" ]; }
 mission_stage() {
   "$PY" "$SKILLS_DIR/lcars-resolve-logs/mission-record.py" "$MISSIONS" "$1" --stage
@@ -4610,6 +4615,8 @@ EOF
   else
     say "NEXT: $action $arg"
   fi
+  local title; title="$(mission_title "$arg")"
+  [ -z "$title" ] || say "MISSION: $arg — $title"
   say "WHY: $why"
   say "PLAYBOOK: $(playbook_heading "$action")"
   if [ "$action" = "verify-gate" ]; then
@@ -4651,6 +4658,8 @@ EOF
         say "ALSO RUNNABLE: $r_action"
       else
         say "ALSO RUNNABLE: $r_action $r_arg"
+        title="$(mission_title "$r_arg")"
+        [ -z "$title" ] || say "  MISSION: $r_arg — $title"
       fi
       say "  ($r_why — a question on one milestone does not park the others.)"
     fi
@@ -4673,7 +4682,8 @@ EOF
       if [ "$arg" = "-" ]; then
         printf '  %s. %s — %s\n' "$n" "$action" "$why"
       else
-        printf '  %s. %s %s — %s\n' "$n" "$action" "$arg" "$why"
+        title="$(mission_title "$arg")"
+        printf '  %s. %s %s%s — %s\n' "$n" "$action" "$arg" "${title:+ — $title}" "$why"
       fi
     done <<EOF
 $(printf '%s\n' "$plan")
@@ -4968,8 +4978,9 @@ landing_rows() {
       continue
     fi
     [ -n "$(hologram_gate "$stage")" ] || continue
-    printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`\n' \
-      "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id"
+    local title; title="$(mstate "$id" title)"
+    printf '  %s chunk=%s stage=%s silent=%s → `%s land %s`%s\n' \
+      "$id" "$ms" "$stage" "$(mission_silence "$id")" "$SELF_CMD" "$id" "${title:+ — $title}"
   done <<EOF
 $rows
 EOF

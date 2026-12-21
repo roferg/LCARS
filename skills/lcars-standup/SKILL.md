@@ -29,6 +29,12 @@ The command collects `standup.json` first, then renders it through
 `.git/lcars/standups/<utc-timestamp>/`; `latest` points at the completed
 snapshot. Nothing is added to the target working tree.
 
+Run reports name the recorded `run:<startedAt>` identity, run start, report
+number and work-order `fields.slice` on the page. A missing goal is stated
+explicitly. Report numbering and predecessor links stay within the same run;
+the totals still cover all repository Mission directories, not only that run's
+owned work. Mission reports show the recorded title alongside the directory ID.
+
 When engine declarations or spawn observations exist, the publication hop adds
 an Engine split panel and saves its source text as `engine-report.txt` beside
 the page. It uses the same recorded observations as `lcars-ech status`, naming

@@ -13,6 +13,29 @@ ADAPTER = REPO / "skills/lcars-run/worker-adapter.sh"
 
 
 class Routing(unittest.TestCase):
+    def test_status_aggregates_repeated_spawns_without_erasing_engine_differences(self):
+        self.assertEqual(self.spawn().returncode, 0)
+        self.assertEqual(self.spawn(LCARS_WORKER_BIN=str(self.shims / "claude")).returncode, 0)
+        ledger = self.lcars / "engine-spawns.jsonl"
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        entries = [dict(rows[i % 2], recordedAt=1000 + i, outdir=f"attempt-{i}")
+                   for i in range(905)]
+        raw = "".join(json.dumps(row) + "\n" for row in entries)
+        ledger.write_text(raw)
+        result = subprocess.run(
+            ["bash", str(REPO / "skills/lcars-eeh/ech.sh"), "status"],
+            cwd=self.root, env={**self.env, "LCARS_ECH_CWD": ".",
+                                "LCARS_VERSION_CHECK": "0"},
+            text=True, capture_output=True, timeout=30)
+        output = result.stdout + result.stderr
+        self.assertIn("parallel slots in use:", output, "status must reach the full board")
+        self.assertLess(len(output.splitlines()), 40)
+        self.assertIn("count=453", output)
+        self.assertIn("count=452", output)
+        self.assertEqual(output.count("ENGINE CONTRADICTION:"), 1)
+        self.assertEqual(output.count("Engine spawn:"), 1)
+        self.assertEqual(ledger.read_text(), raw)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="lcars-engine-routing-")
         self.addCleanup(self.temp.cleanup)
