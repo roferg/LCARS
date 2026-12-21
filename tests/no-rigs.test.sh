@@ -339,7 +339,7 @@ test_temp_dir CTL "${TMPDIR:-/tmp}/lcars-no-rigs-control.XXXXXX"
 # and a kill -9 left an un-ignored `.test.sh` sitting in the product repo
 # that `git add -A` would commit and tests/run.sh would then execute. A gate
 # does not get to write into the thing it is guarding.
-DECOY="$CTL/tests/zz-no-rigs-control-decoy.test.sh"
+DECOY="$CTL/tests/zz-no-rigs-control-decoy-${CTL##*/}.test.sh"
 cleanup() { [ -n "${CTL:-}" ] && test_cleanup "$CTL"; }
 trap cleanup EXIT
 
@@ -702,9 +702,10 @@ else
 fi
 # CONTROL for section 4: the same three checks must FAIL on a path that is
 # not there, or their passes above mean nothing.
-ghost=tests/lib/zz-not-a-real-file
+# A tracked regular file cannot have a child on disk or in the index.
+ghost=tests/lib/MANIFEST/absent
 if [ -f "$REPO_ROOT/$ghost" ] || git -C "$REPO_ROOT" ls-files --error-unmatch "$ghost" >/dev/null 2>&1; then
-  bad "4. CONTROL: the known-absent probe $ghost exists — pick another probe"
+  bad "4. CONTROL: an impossible child of the equipment manifest resolved: $ghost"
 else
   ok "4. CONTROL: the on-disk/tracked checks DO fail for a path that isn't there"
 fi
@@ -764,9 +765,9 @@ else
   bad "4b. the fixtures manifest parsed to only $fx_rows row(s) — the check above proves nothing"
 fi
 # CONTROL: the same three checks must FAIL for a row nothing backs.
-fx_ghost=tests/fixtures/zz-not-a-real-fixture.json
+fx_ghost=tests/fixtures/MANIFEST/absent
 if [ -f "$REPO_ROOT/$fx_ghost" ] || git -C "$REPO_ROOT" ls-files --error-unmatch "$fx_ghost" >/dev/null 2>&1; then
-  bad "4b. CONTROL: the known-absent probe $fx_ghost exists — pick another probe"
+  bad "4b. CONTROL: an impossible child of the fixtures manifest resolved: $fx_ghost"
 else
   ok "4b. CONTROL: the on-disk/tracked checks DO fail for a fixture row that isn't there"
 fi
@@ -899,7 +900,7 @@ else
 fi
 rm -f "$DECOY"
 # …and the decoy was never written into the guarded repo, not even briefly.
-if [ -e "$REPO_ROOT/tests/zz-no-rigs-control-decoy.test.sh" ]; then
+if [ -e "$REPO_ROOT/tests/${DECOY##*/}" ]; then
   bad "5. CONTROL: the decoy is in the PRODUCT repo — this gate must not write into what it guards"
 else
   ok "5. CONTROL: the decoy lives in the throwaway repo; the product repo was never written to"
