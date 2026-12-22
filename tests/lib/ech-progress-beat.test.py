@@ -678,6 +678,74 @@ class ProgressBeat(unittest.TestCase):
                 self.assertNotIn("recorded item", result["body"])
                 self.assertNotIn("None", result["body"])
 
+    def test_26_ruling_rec_is_derived_from_the_record_not_a_number_one_lookup(self):
+        # The defect: with Number One off (no verdict recorded), a RULING
+        # item's REC fell back to "Number One did not evaluate this question
+        # (or is off)" — a non-answer that satisfies "REC is never blank"
+        # while telling the captain nothing. The fix derives a real REC from
+        # the recorded gate class instead. Two driverless missions at the
+        # same stage, with no tickets recorded, must ALSO batch into one
+        # item (requirement 2: same class + same remedy = one card entry).
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {
+                "m-fire-insights": {"stage": "align", "title": "FIRE insights"},
+                "m-scenarios": {"stage": "align", "title": "Scenarios"},
+            },
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-fire-insights", "raisedAt": START,
+                       "what": "Mission m-fire-insights at align has no live driver "
+                               "and no gate (since 2000040870).",
+                       "command": "lcars-ech next --all"},
+                "q2": {"id": "q2", "mission": "m-scenarios", "raisedAt": START,
+                       "what": "Mission m-scenarios at align has no live driver "
+                               "and no gate (since 2000040870).",
+                       "command": "lcars-ech next --all"},
+            },
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("Number One", body, body)
+        self.assertEqual(body.count("· RULING"), 1,
+                         "same class + same remedy must render as ONE item: " + body)
+        self.assertIn("FIRE insights", body)
+        self.assertIn("Scenarios", body)
+        self.assertIn("Re-drive it.", body)
+        self.assertEqual(body.count("RUN    lcars-ech next --all"), 1, body)
+
+    def test_27_ruling_rec_for_a_scope_park_question_uses_ticket_facts(self):
+        # The captain's own worked example of a good REC ("Widen. The cause
+        # is genuinely there, and parking costs a re-implementation") is
+        # derived reasoning, not a Number One lookup. Here the record shows
+        # a ticket already green for the blocked mission, so widening (not
+        # parking) is the recommendation a derived REC can honestly make.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {"m-net-worth": {"stage": "plan", "title": "Net worth screen"}},
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-net-worth", "raisedAt": START,
+                       "what": "Mission m-net-worth awaiting the captain at plan: "
+                               "The fix sits in packages/db, outside the approved "
+                               "plan. Widen its scope, or park it?",
+                       "command": "lcars-ech exec lcars-respond/respond.sh show "
+                                  "--mission m-net-worth"},
+            },
+            "live": [], "tickets": {"m-net-worth": {"green": 1, "total": 1, "wave": "1/1"}},
+            "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("Number One", body, body)
+        self.assertIn("Widen.", body)
+        self.assertIn("1/1", body)
+
     def test_16_answered_gate_does_not_hide_a_persisting_alarm_condition(self):
         for stage, fields, finding in (
                 ("validate", {"awaitingHuman": True}, "awaiting the captain"),

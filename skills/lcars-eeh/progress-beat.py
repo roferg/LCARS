@@ -21,6 +21,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 
@@ -423,10 +424,99 @@ def you_line_tier2(run, current, now):
 # when there genuinely is none, saying so and why) and a RUN (the one
 # recorded command). Nothing here is invented: the command is the one already
 # recorded for the question (write_pending's own `command` field) or the
-# approve path already named by lcars-ech survey for a `wait` merge policy;
-# the recommendation is Number One's own recorded verdict when there is one,
-# and an honest "no recommendation recorded" when there is not.
+# approve path already named by lcars-ech survey for a `wait` merge policy.
+#
+# Number One's own recorded verdict is the best source for REC and is always
+# preferred when one exists. But the captain runs Number One OFF, so its
+# absence is the NORMAL case, not the exceptional one (S444 fix round 1).
+# "Number One did not evaluate this question (or is off)" is a non-answer
+# that happened to satisfy "REC is never blank" while telling him nothing -
+# the fix is to derive a real recommendation from the SAME recorded facts the
+# MERGE item already uses (ticket green/total, live check), classified by the
+# recorded gate's own wording. When no recognised class and no ticket data
+# exist, REC falls back to naming what is MISSING to recommend - never who
+# failed to evaluate.
 # ---------------------------------------------------------------------------
+
+# Recorded `what` texts this module knows how to reason about. Matched by
+# substring against the question's own recorded wording - never a new field,
+# never a lookup into a subsystem the captain can switch off.
+_DRIVERLESS_RE = re.compile(r"no live driver and no gate|workers alive and no gate set")
+_CEILING_RE = re.compile(r"failed its proof gates after (\d+) session", re.IGNORECASE)
+
+
+def _mission_ticket_fraction(current, mid):
+    info = (current.get("tickets") or {}).get(mid) if mid else None
+    if not isinstance(info, dict):
+        return None, None
+    return info.get("green"), info.get("total")
+
+
+def _driverless_rec(current, mid):
+    """A worker is not advancing anything - say how far it got and what
+    re-driving costs, from the SAME ticket counts the MERGE item reads."""
+    stage = current["missions"].get(mid, {}).get("stage") if mid else None
+    green, total = _mission_ticket_fraction(current, mid)
+    if green is not None and total is not None and green > 0:
+        where = f" at {stage}" if stage else ""
+        return (f"Re-drive it. {green}/{total} ticket(s) are already recorded green"
+                f"{where}; restarting the driver resumes the wave — nothing recorded is lost.")
+    if stage:
+        return (f"Re-drive it. Nothing is recorded built yet at {stage}, "
+                "so restarting costs no rework.")
+    return ("Re-drive it. No worker is alive for any mission; `next --all` resumes "
+            "whichever mission is next, at no recorded cost.")
+
+
+def _ceiling_rec(match):
+    """An implement ticket hit its attempt ceiling and ceiling_policy is ask.
+
+    The record here gives an attempt count but not this module's own history
+    of whether the blocking set has shrunk across rounds - so an honest
+    refusal names that gap rather than inventing ask vs. park.
+    """
+    sessions = match.group(1)
+    return (f"I cannot recommend ask vs. park — the record shows {sessions} failed "
+            "attempt(s) on this ticket but not whether the blocking set is shrinking "
+            "across rounds; that trend is what tells ask from park.")
+
+
+def _widen_or_park_rec(current, mid):
+    """The fix sits outside the approved plan: widen scope, or park it.
+
+    The captain's own worked example ("Widen. The cause is genuinely there,
+    and parking costs a re-implementation") is derived reasoning, not a
+    lookup - built here from whether this mission's own tickets are already
+    recorded green (work a park would discard) the same way a MERGE item
+    reads them.
+    """
+    green, total = _mission_ticket_fraction(current, mid)
+    if green is not None and total is not None and green > 0:
+        return (f"Widen. {green}/{total} of this mission's tickets are already "
+                "recorded green — parking now discards that work rather than landing it.")
+    return ("I cannot recommend widen vs. park — the record does not say whether the "
+            "blocked work already passed its own proof gates.")
+
+
+def derived_ruling_rec(current, mid, what):
+    """REC for a RULING item with no Number One verdict recorded.
+
+    Classified by the question's OWN recorded wording, never a new field:
+    the common recorded gate classes get a recommendation mechanically
+    derived from facts already on hand; anything else is an honest refusal
+    naming what is missing, not who failed to evaluate.
+    """
+    lowered = what.lower()
+    ceiling = _CEILING_RE.search(what)
+    if ceiling:
+        return _ceiling_rec(ceiling)
+    if "outside the approved plan" in lowered or ("widen" in lowered and "park" in lowered):
+        return _widen_or_park_rec(current, mid)
+    if _DRIVERLESS_RE.search(lowered):
+        return _driverless_rec(current, mid)
+    return ("No recommendation recorded — the record does not say what this question "
+            "needs beyond the question text itself; the question above is the full picture.")
+
 
 def merge_item(run, current, mid, state):
     info = (current.get("tickets") or {}).get(mid) or {}
@@ -471,11 +561,63 @@ def ruling_item(current, qid, question):
         why = verdict.get("recommendationWhy")
         rec = rec + (" — " + clean(why) if why else "") + "."
     else:
-        rec = ("No recommendation recorded — Number One did not evaluate this "
-               "question (or is off); the question above is the full picture.")
+        rec = derived_ruling_rec(current, mid, what)
     command = clean(question.get("command") or "") or f'lcars-ech answered {qid} "<his answer>"'
     return {"kind": "RULING", "mission": mid,
             "headline": f"{label} — {what}", "rec": rec, "run": command}
+
+
+def batch_items(items):
+    """Same class + same remedy -> ONE card entry (S444 fix round 1).
+
+    Four items where two are the identical ask with the identical fix is
+    noise on a card whose whole job is to be read in four seconds. The key
+    is (kind, run, rec): two items only collapse when BOTH the recorded
+    command and the derived recommendation are byte-identical, which is
+    exactly "the same class with the same remedy" - a distinct ask (a
+    different command, or a different recommendation because the recorded
+    facts differ) always stays its own item.
+    """
+    order, groups = [], {}
+    for item in items:
+        key = (item["kind"], item["run"], item["rec"])
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(item)
+    batched = []
+    for key in order:
+        group = groups[key]
+        if len(group) == 1:
+            batched.append(group[0])
+            continue
+        kind, run, rec = key
+        labels, tails = [], []
+        for item in group:
+            label, sep, tail = item["headline"].partition(" — ")
+            labels.append(label)
+            tails.append(tail if sep else item["headline"])
+        if len(set(tails)) == 1:
+            shared = tails[0]
+        else:
+            # The tails usually differ only by an embedded mission id (e.g.
+            # "Mission m-fire-insights at align has no live driver..." vs
+            # "Mission m-scenarios at align has no live driver..."); their
+            # longest common SUFFIX is the shared finding with the id gone.
+            # A short or empty suffix means the asks are not alike enough to
+            # summarise this way, so the full per-item text is kept instead.
+            suffix = os.path.commonprefix([tail[::-1] for tail in tails])[::-1]
+            # Trim back to the next word boundary: the raw suffix can start
+            # mid-word (e.g. matching a trailing "s" two different ids both
+            # happen to end with), which would otherwise read as a typo.
+            if " " in suffix:
+                suffix = suffix.split(" ", 1)[1]
+            shared = suffix.strip(" ,.;:-") if len(suffix) >= 15 else None
+        headline = (", ".join(labels) + " — " + shared if shared
+                    else "; ".join(item["headline"] for item in group))
+        batched.append({"kind": kind, "mission": [item["mission"] for item in group],
+                        "headline": headline, "rec": rec, "run": run})
+    return batched
 
 
 def needs_you_items(run, current):
@@ -488,7 +630,7 @@ def needs_you_items(run, current):
     for qid, question in sorted(current["questions"].items()):
         if isinstance(question, dict) and not question.get("answeredAt"):
             items.append(ruling_item(current, qid, question))
-    return items
+    return batch_items(items)
 
 
 def needs_you_signature(items):
@@ -589,7 +731,11 @@ def tier3(run, current, now, items):
     lines = [header(run, now, needs_you=True), "", f"  YOU   {you}", ""]
     involved = set()
     for index, item in enumerate(items, 1):
-        involved.add(item["mission"])
+        # A batched item (batch_items, S444 fix round 1) names several
+        # missions as a list; an ordinary item names one. Either way, every
+        # mission it covers is "involved" and drops out of "still working".
+        missions = item["mission"] if isinstance(item["mission"], list) else [item["mission"]]
+        involved.update(missions)
         lines.append(f"  {index} · {item['kind']}  {item['headline']}")
         lines.append(f"      REC    {item['rec']}")
         lines.append(f"      RUN    {item['run']}")
