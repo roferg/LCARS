@@ -23397,6 +23397,17 @@ run_capped() { # jobs on stdin, one shell command per line
 # only its question text; then `save` persists the findings and advances.
 cmd_research() {
   locate_mission "$MISSION_ID"
+  # F48, MEASURED LIVE (2026-12-21): a real run was billed $1.55 for the
+  # question-generator worker and THEN refused at STEP 2's `gate` call for
+  # "missing caller identity for recorded assistant context" — a fact already
+  # on disk (autopilot.json's recorded work order) before this worker, or
+  # the grounding worker below, was ever spawned. `cmd_gate` already runs
+  # this exact check; running it here too, before anything is spawned, costs
+  # nothing when it passes and stops the bill when it would have failed
+  # anyway. Covers both the question-fan-out path below and the grounding
+  # short-circuit (`cmd_research_grounding`), which spawns its own worker.
+  . "${SKILL_DIR%/*}/lcars-eeh/work-order.sh" || die "the ECH authority library is missing."
+  lcars_ech_authorize gate "$MISSION_DIR" || return 1
   refuse_if_parked
   require_stage align
   require_worker

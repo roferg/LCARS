@@ -13,13 +13,27 @@ def prose(text, recorded=False):
                 r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|"
                 r"eighty|ninety|hundred|thousand|million|billion|dozen)\b")
     if recorded:
-        # Recorded measurements are not Mission inventory. Only inventory-bearing
-        # lines need quantity masking; inventory() alone establishes those counts.
-        inventory_terms = r"\b(?:missions?|children|child|tickets?|backlog|rollback entries)\b"
-        return "".join(
-            re.sub(quantity, "undetermined", line, flags=re.IGNORECASE)
-            if re.search(inventory_terms, line, flags=re.IGNORECASE) else line
-            for line in text.splitlines(keepends=True))
+        # Recorded measurements are not Mission inventory; inventory() alone
+        # establishes those counts. F9's first fix decided whether to mask by
+        # whether the LINE MENTIONS an inventory noun — a category error: "one
+        # mission, one stylesheet, one delegate" tripped it on the word
+        # "mission" and destroyed every number on the line, including two that
+        # were never inventory counts at all (F47, measured live on d32's
+        # brief: "undetermined mission, undetermined stylesheet, undetermined
+        # delegate"). Narrowing the noun list preserved that error; it only
+        # shrank the blast radius, which is why F9 came back.
+        #
+        # THE FIX IS ADJACENCY. Mask a quantity only when it is syntactically
+        # BOUND to the inventory noun it counts — immediately before it, with
+        # at most one other word between them ("3 missions", "twelve tickets",
+        # "five child Missions") — never merely because the noun occurs
+        # somewhere else on the same line. The lookahead's gap is [ \t]+, not
+        # \s+, so it cannot cross a newline either.
+        inventory_terms = r"(?:missions?|children|child|tickets?|backlog|rollback entries)"
+        bound_quantity = (
+            r"(?:" + quantity + r")"
+            r"(?=(?:[ \t]+[A-Za-z]+)?[ \t]+" + inventory_terms + r"\b)")
+        return re.sub(bound_quantity, "undetermined", text, flags=re.IGNORECASE)
     return re.sub(quantity, "undetermined", text, flags=re.IGNORECASE)
 
 
