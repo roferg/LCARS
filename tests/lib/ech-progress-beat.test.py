@@ -120,6 +120,19 @@ class ProgressBeat(unittest.TestCase):
             "beats": [{"at": START + 599, "line": "Implementing the next ticket"}]}
         self.persist()
 
+    def test_00_a_legacy_record_with_no_missions_key_does_not_crash_the_tick(self):
+        # A legacy/degraded autopilot.json can predate the `missions` key
+        # entirely (see work-order.py's `bind()`, which already tolerates a
+        # legacy run with no `workOrder`). `scope` being present and empty is
+        # the ordinary "nothing scoped yet" shape, not corruption, and the
+        # `tick` the hourly clock runs (inside `cmd_stalled`) must survive it
+        # instead of hard-erroring on every single heartbeat.
+        del self.ap["missions"]
+        self.persist()
+        result = self.cli("stalled")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("missions must contain an object", result.stdout + result.stderr)
+
     def test_01_inflight_tick_emits_exactly_five_progress_fields(self):
         self.busy()
         text = self.beat(self.tick())

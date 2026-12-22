@@ -298,7 +298,18 @@ def recorded_scope(record):
 
 def scope_roots(record):
     scope = recorded_scope(record)
+    # ABSENT IS NOT CORRUPT. A legacy/degraded record can predate the
+    # `missions` key entirely — `bind()` above already tolerates a legacy run
+    # with no `workOrder` for the same reason, and every other reader of this
+    # key elsewhere in ech.sh treats it the same way (`d.get("missions") or
+    # {}`). No key recorded means no Mission has been bound to a milestone
+    # yet, which is an ordinary, empty state — not a reason for the hourly
+    # clock's tick to hard-error on every single heartbeat (S444). A key that
+    # IS present but is the wrong type (a list, a string, …) is still real
+    # corruption and still raises.
     missions = record.get("missions")
+    if missions is None:
+        missions = {}
     if not isinstance(missions, dict):
         raise ValueError("autopilot.json missions must contain an object; "
                          "restore or repair the scoped Mission records before retrying")

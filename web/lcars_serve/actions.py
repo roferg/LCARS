@@ -3328,6 +3328,37 @@ def _handoff_derive_parse(reply):
                                  _HANDOFF_DERIVE_MAX_CHANGES)
 
 
+# How long a quoted snippet of the pass's own reply may run in `why` below —
+# long enough to recognise what it said, short enough to stay one line in the
+# band.
+_HANDOFF_DERIVE_WHY_SNIPPET = 160
+
+
+def _handoff_derive_unusable_why(reply):
+    """Why `_handoff_derive_parse(reply)` came back `None` — a diagnostic,
+    not a restatement (F49).
+
+    `{"ok": false, "changes": [], "why": "the pass never wrote its change
+    list"}` said only that nothing happened; it did not say what the pass did
+    INSTEAD, so a worker that narrated instead of answering was
+    indistinguishable from one that answered nothing at all, which was
+    indistinguishable from one whose reply got mangled in transit. Twice
+    observed live. This reads the actual reply and says which of those it
+    was, quoting enough of it that the captain does not have to re-run the
+    pass just to see what it said.
+    """
+    text = (reply or "").strip()
+    if not text:
+        return ("the pass replied with nothing at all, so LCARS could not "
+                "read a change list out of it")
+    snippet = " ".join(text.split())
+    if len(snippet) > _HANDOFF_DERIVE_WHY_SNIPPET:
+        snippet = snippet[:_HANDOFF_DERIVE_WHY_SNIPPET - 1].rstrip() + "…"
+    return ("the pass never wrote its " + _HANDOFF_DERIVE_MARKER
+            + " change list, so LCARS could not read one out of it. "
+              "It said: “" + snippet + "”")
+
+
 def _handoff_derive_lines(block, cap):
     """The readable lines of one marked block, bounded.
 
@@ -7679,8 +7710,7 @@ class Actions(LogFacts):
         changes = _handoff_derive_parse(reply)
         if changes is None:
             return {"state": "done", "ok": False, "changes": [],
-                    "why": "the pass never wrote its change list, so LCARS "
-                           "could not read one out of it"}
+                    "why": _handoff_derive_unusable_why(reply)}
         return {"state": "done", "ok": True, "changes": changes,
                 # S172 — the same reply's second block: what it found and
                 # declared it was NOT reporting, because the captain's own
