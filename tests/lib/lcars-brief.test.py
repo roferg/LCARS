@@ -31,11 +31,36 @@ REQUIRED = (
     ("stop and ask", "Stop and ask:"),
     ("cleanup", "Clean up after yourself:"),
     ("job permission", "this work order only"),
+    ("fault triage buckets",
+     "Sort every fault found mid-round into exactly one bucket: BLOCKS, FILES, or NOTES."),
+    ("blocks rule", "Fix it. Three rounds max on the blocking set, then stop and ask."),
+    ("files rule", "File it, name it in the standup, and ship anyway."),
+    ("notes rule", "NOTES: cosmetic or speculative. One line in the log, nothing else."),
+    ("termination signal",
+     "Termination signal is not a round counter: track whether the BLOCKS queue is "
+     "shrinking round over round"),
+    ("mis-specified done-line",
+     "the Done-when line itself was wrong; stop and report what is left and what "
+     "it would take"),
+    ("fixed means observed",
+     "FIXED means observed, never claimed: before a BLOCKS item leaves the bucket, "
+     "state what you would have to SEE to call it fixed, then see it."),
 )
 FORBIDDEN = (
     "branch-per-Mission", "PR-per-chunk", "merge only when CI is green",
     "use LCARS", "file a Mission", "don't hand-write code",
 )
+VAGUE_DONE_WHEN = (
+    "make it good", "no bugs", "bug-free", "looks good", "high quality",
+    "works well", "perfect",
+)
+# "perfect" is narrowed to quality-claim shapes (is/looks/seems/was/were/be
+# perfect; make/made it perfect; perfect it; works/work perfectly) so the
+# bare word stops over-triggering on real technical terms ("perfect forward
+# secrecy", "perfect hash") — see VAGUE_DONE_WHEN_EXAMPLES below.
+VAGUE_DONE_WHEN_EXAMPLES = {
+    "perfect": "Make it perfect, nothing more to say.",
+}
 
 
 def fields():
@@ -395,6 +420,60 @@ class Brief(unittest.TestCase):
             self.assertIn("dependencies", result.stderr)
             self.assertEqual(result.stdout, "")
 
+    def test_mid_round_fault_triage_is_derived_from_done_when(self):
+        result = self.assemble()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## Mid-round fault triage (derived from Done when)", result.stdout)
+        for _, phrase in REQUIRED[-7:]:
+            self.assertIn(phrase, result.stdout)
+        self.assertEqual(self.validate(result.stdout).returncode, 0)
+
+    def test_captains_own_ui_done_when_is_accepted_as_specific(self):
+        data = fields()
+        data["done_when"] = {
+            "text": "the frame and home screen in real headed Chrome at 1440px "
+                    "and 390px, light and dark, looked at.",
+            "source": "captain's UI work order",
+        }
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("looked at.", result.stdout)
+
+    def test_technical_perfect_done_when_is_accepted_not_a_quality_claim(self):
+        # Measured over-trigger (coordinator, 2026-12-21): a bare r"perfect"
+        # also refused this real, specific, technical acceptance criterion.
+        # "perfect" here names a cryptographic property, not a quality bar.
+        data = fields()
+        data["done_when"] = {
+            "text": "perfect forward secrecy handshake completes against the "
+                    "spec's three listed cipher suites.",
+            "source": "product.md#crypto",
+        }
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("perfect forward secrecy", result.stdout)
+
+    def test_vague_done_when_is_refused_by_name_before_any_text_publishes(self):
+        for phrase in VAGUE_DONE_WHEN:
+            with self.subTest(phrase=phrase):
+                text = VAGUE_DONE_WHEN_EXAMPLES.get(
+                    phrase, "Just " + phrase + ", nothing more to say.")
+                data = fields()
+                data["done_when"] = {"text": text, "source": "captain's spec"}
+                result = self.assemble(data)
+                self.assertNotEqual(result.returncode, 0, phrase + " was accepted")
+                self.assertIn("vague done_when", result.stderr)
+                self.assertIn(phrase, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_missing_done_when_still_refuses_with_no_usable_done_line(self):
+        data = fields()
+        del data["done_when"]
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("done_when", result.stderr)
+        self.assertEqual(result.stdout, "")
+
 
 def mutations():
     source = (ROOT / SCRIPT).read_text()
@@ -466,7 +545,11 @@ def mutations():
          "pass", "test_assembly_is_deterministic_and_spec_grounded", {}),
         ("exit test", 'sourced(data.get("done_when"), "done_when")',
          '"Unspecified"', "test_assembly_is_deterministic_and_spec_grounded", {}),
-        ("forbidden normalization", "re.IGNORECASE", "0",
+        ("forbidden normalization",
+         'if re.search(r"\\b(?:" + pattern + r")\\b", normalized, re.IGNORECASE):\n'
+         '            problems.append("forbidden phrase: " + phrase)',
+         'if re.search(r"\\b(?:" + pattern + r")\\b", normalized, 0):\n'
+         '            problems.append("forbidden phrase: " + phrase)',
          "test_forbidden_spelling_variations_and_word_boundaries", {}),
     ])
     scratch = Path(os.environ.get("TMPDIR", ROOT / ".s393/tmp"))

@@ -99,6 +99,36 @@ exit test becomes **Done when**. Give each a source citation. If a necessary
 budget, safeguard or exit criterion is genuinely unspecified, name the gap and
 resolve it with the captain rather than fabricating a spec requirement.
 
+**Done when is load-bearing, not decorative.** A fix loop built against a
+QUALITY bar ("make it good", "no bugs") never terminates — there is no finite
+end state. A fix loop built against a SCOPE statement does, because the
+done-line names what must still pass and what must not regress, both decided
+before work starts. `brief.sh` refuses a done_when that is missing (no
+usable done-line at all) or that matches a closed set of known vague,
+quality-shaped phrasings (`make it good`, `no bugs`, `bug-free`, `looks good`,
+`high quality`, `works well`, `perfect`) — the same exact-phrase technique
+`FORBIDDEN` already uses, never a semantic "is this vague" classifier, which
+this project has watched lose to rewording every time one has been tried.
+Write the done-line the way the captain's own UI example does: *"the frame
+and home screen in real headed Chrome at 1440px and 390px, light and dark,
+looked at."* — concrete, enumerable, specific.
+
+Every assembled work order now carries a **Mid-round fault triage** section,
+mechanically derived from the done-line, that the ECH follows while fixing:
+every fault found mid-round sorts into exactly one bucket — **BLOCKS** (it
+violates the done-line, or regresses a file this round touched: fix it,
+three rounds max on the blocking set, then stop and ask), **FILES** (real
+and reproducible but outside the done-line: file it, name it in the standup,
+ship anyway), or **NOTES** (cosmetic or speculative: one log line, nothing
+else). The termination signal is **not** a round counter: it is whether the
+BLOCKS queue is shrinking round over round, using the same bugs-filed /
+blocking counts `lcars standup` already renders. Three rounds with a blocking
+count that has not shrunk means the done-line itself was wrong — stop and
+report what is left and what it would take, rather than grinding a fourth
+round. And **FIXED means observed, never claimed**: a BLOCKS item does not
+leave the bucket on a written fix; it leaves only once the stated SEE
+criterion has actually been seen.
+
 UI chunks get **holodeck-first** before their implementation; non-UI chunks do
 not. A URL spec gets **save it into the repo first; sub-agents cannot open the
 link**. You still read the URL to derive the slice before assembly.

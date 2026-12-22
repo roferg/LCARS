@@ -44,6 +44,18 @@ REQUIRED = {
     "empty probe": "Zero examined is EMPTY, never PASS",
     "honest rule limit": "No control proves a live model obeys a written rule",
     "measured rule cost": "64-minute",
+    "fault triage buckets": "Sort every fault found mid-round into exactly one "
+                            "bucket: BLOCKS, FILES, or NOTES.",
+    "blocks rule": "Fix it. Three rounds max on the blocking set, then stop and ask.",
+    "files rule": "File it, name it in the standup, and ship anyway.",
+    "notes rule": "NOTES: cosmetic or speculative. One line in the log, nothing else.",
+    "termination signal": "Termination signal is not a round counter: track whether "
+                          "the BLOCKS queue is shrinking round over round",
+    "mis-specified done-line": "the Done-when line itself was wrong; stop and "
+                               "report what is left and what it would take",
+    "fixed means observed": "FIXED means observed, never claimed: before a BLOCKS "
+                            "item leaves the bucket, state what you would have to "
+                            "SEE to call it fixed, then see it.",
 }
 FORBIDDEN = {
     "branch-per-Mission": r"branch[\s-]+per[\s-]+mission",
@@ -52,6 +64,32 @@ FORBIDDEN = {
     "use LCARS": r"use\s+lcars",
     "file a Mission": r"file\s+a\s+mission",
     "don't hand-write code": r"(?:don't|do\s+not)\s+hand[\s-]+write\s+code",
+}
+# S445 leg A — the done_when field already existed but was purely decorative:
+# it printed a heading and nothing else ever read it. A vague, quality-shaped
+# done_when ("make it good", "no bugs") has no finite end state, so a fix loop
+# built against it never terminates (captain, 2026-12-21). This is a closed
+# denylist of the captain's own named failure phrasings, matched the same way
+# FORBIDDEN already is — never a semantic "is this vague" classifier, which
+# this project has watched lose to rewording every time it has been tried
+# (see validate_ceiling_policy's own comment on the same lesson).
+#
+# "perfect" is narrowed to QUALITY-CLAIM shapes only (measured, 2026-12-21):
+# a bare r"perfect" also refused "perfect forward secrecy handshake completes"
+# and "perfect hash" — real, specific, technical acceptance criteria where
+# "perfect" names a thing rather than claiming the work is unimprovable.
+# The other six phrases were checked for the same failure mode and found
+# clear: none of them is also a fixed technical compound term, so they stay
+# bare-phrase matches.
+VAGUE_DONE_WHEN = {
+    "make it good": r"make it good",
+    "no bugs": r"no bugs",
+    "bug-free": r"bug[\s-]free",
+    "looks good": r"looks good",
+    "high quality": r"high[\s-]quality",
+    "works well": r"works well",
+    "perfect": r"(?:is|looks?|seems?|was|were|be)\s+perfect|"
+               r"(?:make|made)\s+it\s+perfect|perfect\s+it|works?\s+perfectly",
 }
 
 
@@ -94,6 +132,12 @@ def validate(prompt):
     for phrase, pattern in FORBIDDEN.items():
         if re.search(r"\b(?:" + pattern + r")\b", normalized, re.IGNORECASE):
             problems.append("forbidden phrase: " + phrase)
+    for phrase, pattern in VAGUE_DONE_WHEN.items():
+        if re.search(r"\b(?:" + pattern + r")\b", normalized, re.IGNORECASE):
+            problems.append(
+                "vague done_when phrase (not enumerable, no finite end state): " +
+                phrase + " — rewrite the done-line as what must still pass and "
+                "what must not regress, not a quality bar.")
     if problems:
         raise ValueError("; ".join(problems))
 
@@ -310,6 +354,25 @@ def assemble(data):
     lines.extend(["", "## Guard rules: prove these fire; do not redesign them."])
     lines.extend("- " + sourced(item, "guards") for item in data["guards"])
     lines.extend(["", "## Done when", sourced(data.get("done_when"), "done_when")])
+    lines.extend([
+        "",
+        "## Mid-round fault triage (derived from Done when)",
+        "Sort every fault found mid-round into exactly one bucket: BLOCKS, FILES, or NOTES.",
+        "BLOCKS: it violates the Done-when line above, or it is a regression in a "
+        "file this round touched. Fix it. Three rounds max on the blocking set, "
+        "then stop and ask.",
+        "FILES: real and reproducible, but outside the Done-when line. File it, "
+        "name it in the standup, and ship anyway.",
+        "NOTES: cosmetic or speculative. One line in the log, nothing else.",
+        "Termination signal is not a round counter: track whether the BLOCKS "
+        "queue is shrinking round over round, using the standup's own bugs-filed "
+        "/ blocking counts (`lcars standup` already renders both). If three "
+        "rounds pass and the blocking count has not shrunk, the Done-when line "
+        "itself was wrong; stop and report what is left and what it would take, "
+        "rather than grinding a fourth round.",
+        "FIXED means observed, never claimed: before a BLOCKS item leaves the "
+        "bucket, state what you would have to SEE to call it fixed, then see it.",
+    ])
     if urlsplit(location).scheme.lower() in ("http", "https"):
         lines.extend(["", "Spec handoff: save it into the repo first; sub-agents cannot "
                       "open the link. Pass the saved local path to helpers "
