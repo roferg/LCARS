@@ -7,16 +7,25 @@ description: >-
 
 # lcars standup
 
-For the captain's run-wide report, use the bundled script:
+For the captain's run-wide report, use the on-PATH command `./install.sh` put
+there (S444 — it is the same `lcars-standup` launcher a headless driver with no
+assistant in the loop calls too, wired at this skill's own bundled script):
 
 ```bash
-bash skills/lcars-standup/standup.sh --run
+lcars-standup --run
 ```
 
 For the existing per-Mission report, select its directory ID:
 
 ```bash
-bash ~/.claude/skills/lcars-standup/standup.sh --mission <id>
+lcars-standup --mission <id>
+```
+
+Without the launcher on `PATH` (or from this repo's own working tree), the
+bundled script still works directly:
+
+```bash
+bash skills/lcars-standup/standup.sh --run
 ```
 
 Report the printed file path and, when present, the published URL verbatim.
@@ -552,7 +561,7 @@ local evidence archive. There is no lightbox or new screenshot capture.
 Re-render a stored snapshot without reading Mission state:
 
 ```bash
-bash ~/.claude/skills/lcars-standup/standup.sh --render <standup.json>
+lcars-standup --render <standup.json>
 ```
 
 This writes `index.html` and any feed archive pages beside that document,

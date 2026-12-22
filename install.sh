@@ -828,6 +828,13 @@ install_launcher "lcars-launch"     "skills/lcars-launch/launch.sh"
 # These two launchers are the CLI-neutral front door the prose now names.
 install_launcher "lcars-eeh"      "skills/lcars-eeh/eeh.sh"
 install_launcher "lcars-ech"  "skills/lcars-eeh/ech.sh"
+# S444: `lcars standup` is a CLI *skill* — it has no shell command at all, so a
+# program with no assistant in the loop (a shell-driven ECH, cron, any script)
+# could never call it, and hand-composed a report instead of emitting the one
+# themed page that already exists (standup.py / publish.py / template.html).
+# This wraps the existing standup.sh shim so that record stays reachable from
+# any shell, byte-identical every round.
+install_launcher "lcars-standup"  "skills/lcars-standup/standup.sh"
 
 reconcile_launchers
 fi

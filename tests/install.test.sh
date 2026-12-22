@@ -132,6 +132,19 @@ check "2d. lcars-ech launcher exists and is executable in the bin dest" \
 check "2d. lcars-ech launcher execs the repo's ech.sh by absolute path" \
   "qgrep -q -- '$REPO_ROOT/skills/lcars-eeh/ech.sh' < '$e1/bin/lcars-ech'"
 
+# S444: `lcars standup` is a CLI *skill* — it only runs with an assistant in the
+# loop. A shell-driven ECH (a cron line, a headless driver, any program with no
+# model in the loop) could not call it at all, so the themed "Ship's log" page
+# — standup.py / publish.py / template.html, which already exist — never got
+# emitted on that path; a human hand-composed a differently-shaped report every
+# round instead. This on-PATH launcher is the same wrapper pattern as the five
+# above, wired at the existing standup.sh shim, so the recorded page is one
+# fixed format the captain can edit once and expect everywhere.
+check "2e. lcars-standup launcher exists and is executable in the bin dest" \
+  "[ -f '$e1/bin/lcars-standup' ] && [ -x '$e1/bin/lcars-standup' ]"
+check "2e. lcars-standup launcher execs the repo's standup.sh by absolute path" \
+  "qgrep -q -- '$REPO_ROOT/skills/lcars-standup/standup.sh' < '$e1/bin/lcars-standup'"
+
 # ==========================================================================
 # Behaviour 3: running the launcher resolves WEB_DIR correctly — it reaches the
 # repo's web/ dir, NOT a broken ../../bin/../web. Prove with a stubbed python

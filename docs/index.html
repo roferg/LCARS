@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- lcars-docs-src: README.md sha256:a04683919f81d06c01fc90c8f0871e2165817f0ede5bb59d7f49d27bd6902567 -->
+<!-- lcars-docs-src: README.md sha256:130ad4af50d2b11e24f87b46af65b694f3859ed2b2253613c773a75cf6714c4c -->
 <!-- lcars-docs-src: vision.md sha256:ee5837dbfea1919833bc5d112cfbf78589bacf1e31433fa479a41f4de6e5c893 -->
 <html lang="en">
 <head>
@@ -219,15 +219,18 @@ cd LCARS
 
       <p><code>./install.sh</code> links the commands into the Claude Code
       skills directory, and registers this clone as a Copilot CLI plugin too when
-      Copilot is installed. It also puts five real programs on your
+      Copilot is installed. It also puts six real programs on your
       <code>PATH</code> at <code>~/.local/bin</code>:
       <strong><code>lcars-viewscreen</code></strong> (alias
       <strong><code>lcars-serve</code></strong>) opens the board,
       <strong><code>lcars-launch</code></strong> runs a Mission's app,
       <strong><code>lcars-eeh</code></strong> is the Emergency Engineering
-      Hologram (EEH) that rides along with you, and
+      Hologram (EEH) that rides along with you,
       <strong><code>lcars-ech</code></strong> is the Emergency Command Hologram
-      (ECH) you hand the loop to. If <code>~/.local/bin</code> is not on your
+      (ECH) you hand the loop to, and
+      <strong><code>lcars-standup</code></strong> renders and publishes the
+      themed standup page straight from the recorded run, with no assistant
+      needed in the loop. If <code>~/.local/bin</code> is not on your
       <code>PATH</code>, the installer says so loudly and prints the exact line
       to add to your shell profile.</p>
 
@@ -252,7 +255,7 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
         <code>lcars file</code>, <code>lcars answer</code>, …) are
         <em>skills</em> — you type them to your AI CLI inside the repo, not into
         a shell. In particular, shell <code>lcars status</code> is not an
-        installed executable: ask Claude Code or Copilot for it. The five
+        installed executable: ask Claude Code or Copilot for it. The six
         hyphenated names above are real programs and run in any plain terminal;
         <code>lcars-launch --help</code> and
         <code>lcars-viewscreen --help</code> (also <code>-h</code>) are safe
@@ -381,7 +384,7 @@ lcars init          # one-time: per-repo state + the GitHub labels</pre>
             <li><code>lcars adopt &lt;issue&gt;</code> — take a Mission over on this machine from its issue alone.</li>
             <li><code>lcars xo</code> — engage or stand down Number One, and read its report.</li>
             <li><code>lcars brief</code> &rarr; <code>lcars-ech</code> &mdash; <strong>the route for long-running work</strong>: one interview turns your spec into a work order, and the ECH runs it. Both are optional &mdash; every command here works by hand too.</li>
-            <li><code>lcars standup</code> &mdash; the run's progress as a page, rendered from its own records; written every 30 minutes on a long run, to a file, a Claude artifact or the viewscreen.</li>
+            <li><code>lcars standup</code> &mdash; the run's progress as a page, rendered from its own records; written every 30 minutes on a long run, to a file, a Claude artifact or the viewscreen. Also <code>lcars-standup</code>, the same page from any plain terminal, cron line, or other driver with no assistant in the loop.</li>
             <li><code>lcars-eeh</code> / <code>lcars-ech</code> — the ride-along, and handing it the loop.</li>
             <li><code>lcars update</code> / <code>lcars version</code> — absorb a <code>git pull</code>, and say where you are.</li>
           </ul>

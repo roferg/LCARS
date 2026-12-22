@@ -66,7 +66,7 @@ check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 make_checkout() {
   local dir="$1" small="${2:-}"
   mkdir -p "$dir/skills/lcars-viewscreen" "$dir/skills/lcars-launch" \
-           "$dir/skills/lcars-eeh" "$dir/.claude-plugin"
+           "$dir/skills/lcars-eeh" "$dir/skills/lcars-standup" "$dir/.claude-plugin"
   cp "$REPO_ROOT/gen-copilot-plugin.sh" "$dir/gen-copilot-plugin.sh"
   if [ -n "$small" ]; then
     grep -v 'install_launcher "lcars-eeh"' "$INSTALL" \
@@ -77,7 +77,8 @@ make_checkout() {
   local tag; tag="$(basename "$dir")"
   local s
   for s in lcars-viewscreen/viewscreen.sh lcars-viewscreen/serve.sh \
-           lcars-launch/launch.sh lcars-eeh/eeh.sh lcars-eeh/ech.sh; do
+           lcars-launch/launch.sh lcars-eeh/eeh.sh lcars-eeh/ech.sh \
+           lcars-standup/standup.sh; do
     printf '#!/usr/bin/env bash\necho "FAKE %s from %s"\n' "$(basename "$s")" "$tag" \
       >"$dir/skills/$s"
     chmod +x "$dir/skills/$s"
@@ -125,7 +126,8 @@ check "1. the manifest lists every launcher name it created" \
    && grep -qx 'lcars-serve'    '$b1/$MANIFEST_NAME' \
    && grep -qx 'lcars-launch'   '$b1/$MANIFEST_NAME' \
    && grep -qx 'lcars-eeh'    '$b1/$MANIFEST_NAME' \
-   && grep -qx 'lcars-ech' '$b1/$MANIFEST_NAME'"
+   && grep -qx 'lcars-ech' '$b1/$MANIFEST_NAME' \
+   && grep -qx 'lcars-standup' '$b1/$MANIFEST_NAME'"
 
 # a foreign project's launcher (the real nine cf-* commands) and a user's own
 # script that happens to share an LCARS name — both UNMARKED.
@@ -141,9 +143,9 @@ check "1. (a) the install SAYS which stale launchers it removed" \
   "grep -q 'lcars-eeh' '$p1/out1b.txt' && grep -qi 'removed' '$p1/out1b.txt'"
 check "1. (a) the launchers still in the set survive and point at the new checkout" \
   "grep -q '$CK_SMALL/skills/lcars-viewscreen/viewscreen.sh' '$b1/lcars-viewscreen' \
-   && [ -x '$b1/lcars-serve' ] && [ -x '$b1/lcars-launch' ]"
-check "1. (a) the manifest now lists exactly the three current names" \
-  "[ \"\$(grep -c . '$b1/$MANIFEST_NAME')\" -eq 3 ] && ! grep -qx 'lcars-eeh' '$b1/$MANIFEST_NAME'"
+   && [ -x '$b1/lcars-serve' ] && [ -x '$b1/lcars-launch' ] && [ -x '$b1/lcars-standup' ]"
+check "1. (a) the manifest now lists exactly the four current names" \
+  "[ \"\$(grep -c . '$b1/$MANIFEST_NAME')\" -eq 4 ] && ! grep -qx 'lcars-eeh' '$b1/$MANIFEST_NAME'"
 check "1. (a) the foreign cf-plan launcher is byte-for-byte untouched" \
   "[ \"\$(shasum -a 256 '$b1/cf-plan' | awk '{print \$1}')\" = '$cf_sha' ]"
 
@@ -291,7 +293,8 @@ check "5. uninstall exits 0" "[ $rc5 -eq 0 ]"
 check "5. uninstall removed every marked launcher and the manifest" \
   "[ ! -e '$b5/lcars-viewscreen' ] && [ ! -e '$b5/lcars-serve' ] \
    && [ ! -e '$b5/lcars-launch' ] && [ ! -e '$b5/lcars-eeh' ] \
-   && [ ! -e '$b5/lcars-ech' ] && [ ! -e '$b5/$MANIFEST_NAME' ]"
+   && [ ! -e '$b5/lcars-ech' ] && [ ! -e '$b5/lcars-standup' ] \
+   && [ ! -e '$b5/$MANIFEST_NAME' ]"
 check "5. uninstall left the UNMARKED foreign launcher byte-identical" \
   "[ \"\$(shasum -a 256 '$b5/cf-review' | awk '{print \$1}')\" = '$cfr_sha' ]"
 check "5. uninstall removed the Claude skill farm's lcars symlinks" \

@@ -75,12 +75,14 @@ cd LCARS
 ```
 
 `./install.sh` links the commands into the Claude Code skills directory, registers
-this clone as a Copilot CLI plugin when Copilot is installed, and drops five programs
+this clone as a Copilot CLI plugin when Copilot is installed, and drops six programs
 on your `PATH` at `~/.local/bin`: **`lcars-viewscreen`** (alias **`lcars-serve`**)
 opens the board, **`lcars-launch`** runs a Mission's app, **`lcars-eeh`** rides along
-as the Emergency Engineering Hologram, and **`lcars-ech`** is the Emergency Command
-Hologram you hand the loop to. If `~/.local/bin` is not on your `PATH`, the installer
-prints the exact line to add.
+as the Emergency Engineering Hologram, **`lcars-ech`** is the Emergency Command
+Hologram you hand the loop to, and **`lcars-standup`** renders and publishes the
+themed standup page straight from the recorded run — no assistant has to be in the
+loop, so a cron line or any other headless driver can emit it too. If
+`~/.local/bin` is not on your `PATH`, the installer prints the exact line to add.
 
 Then, **inside the project you want to ship work in** (not this repo):
 
@@ -92,7 +94,7 @@ lcars init          # one-time — per-repo state + the GitHub labels
 > **Two kinds of command, and where each one runs.** `lcars <verb>`
 > (`lcars init`, `lcars file`, `lcars answer`, …) are *skills* — you type them to
 > your AI CLI inside the repo, not into a shell — shell `lcars status` is not an
-> executable, so ask Claude Code or Copilot for it. The five hyphenated names
+> executable, so ask Claude Code or Copilot for it. The six hyphenated names
 > above are real programs and run in any plain terminal; `lcars-launch --help`
 > and `lcars-viewscreen --help` (also `-h`) are safe reads that start neither an
 > app nor a board, even inside an agent.
@@ -160,7 +162,7 @@ In the order you meet them. `lcars-…` are programs; the rest are skills.
 - `lcars adopt <issue>` — take a Mission over on this machine from its issue alone.
 - `lcars xo` — engage or stand down Number One, and read its report.
 - `lcars brief` → `lcars-ech` — **the route for long-running work**, and optional.
-- `lcars standup` — progress as a page from its own records; every 30 min on a long run.
+- `lcars standup` — progress as a page from its own records; every 30 min on a long run. Also `lcars-standup`, the same page from any plain terminal, cron line, or other driver with no assistant in the loop.
 - `lcars-eeh` / `lcars-ech` — the ride-along, and handing it the loop.
 - `lcars update` / `lcars version` — absorb a `git pull`, and say where you are.
 
