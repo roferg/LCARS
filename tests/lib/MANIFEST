@@ -106,6 +106,7 @@
 100644 tests/lib/standup-run-lifecycle.test.py       exercised  standup-run-lifecycle — run ownership and publication lifecycle
 100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
+100755 tests/lib/suite_watch.py                     exercised  suite-watch — the gated-or-registered coverage predicate
 100644 tests/lib/temp-safety.test.py                exercised  temp-safety — disposable repository survival and shell EXIT probes
 100644 tests/lib/temp.sh                            exercised  shared checked allocation and EXIT cleanup for shell suites
 100644 tests/lib/temp_guard.py                      exercised  temp-safety — fail-closed cleanup and Git-preserving fixture pruning
