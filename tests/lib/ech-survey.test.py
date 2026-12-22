@@ -642,17 +642,29 @@ class Survey(unittest.TestCase):
                 if not expected_owned:
                     self.assertFalse((self.missions / mid / "work-order.json").exists())
 
-    def test_progress_beat_reports_foreign_stranded_work_without_counting_it_as_mine(self):
-        # S444: the old single-tier beat said this in a "WAITING ON" line
-        # inside its FINISHED/RUNNING/LEFT/WAITING ON/NEXT BEAT block. The new
-        # three-tier card has no such block; a foreign (not-this-job, chunk is
-        # None) stranded Mission is now reported in the full (Tier 2) card's
-        # BLOCKED line instead, and the portfolio counts stay scoped to what
-        # is actually owned (2 of 2, not inflated by the foreign Mission). A
-        # second, genuinely live owned Mission keeps this run off the
-        # unrelated "no workers alive" alarm so the card under test is the
-        # ordinary Tier 2 full card, not a NEEDS YOU one (which never shows
-        # BLOCKED - a deliberate, separately-tested S444 property).
+    def test_progress_beat_excludes_foreign_stranded_work_the_captain_does_not_read(self):
+        # S444 (original ruling, now reversed): the old single-tier beat said
+        # this in a "WAITING ON" line inside its FINISHED/RUNNING/LEFT/
+        # WAITING ON/NEXT BEAT block, and the three-tier redesign carried the
+        # same guarantee into the Tier 2 card's BLOCKED line - a foreign
+        # (not-this-job, chunk is None) Mission stranded at verify, named by
+        # id, with a "not this job; no authority" note.
+        #
+        # S452 (2026-12-22): the captain reversed that ruling after this
+        # exact shape measured real on the S449 capstone card - a red
+        # BLOCKED line naming an id he has no authority over and cannot act
+        # on. His standing instruction, given twice: he does not read other
+        # jobs' state. So foreign stranded work now comes OUT of the beat
+        # entirely - the BLOCKED line only ever names HIS OWN broken
+        # records - while `lcars-ech survey` keeps reporting it (that is
+        # survey's job, unchanged; see the SOMEONE ELSE'S assertion below).
+        # The portfolio counts stay exactly as before (2 of 2, never
+        # inflated by the foreign Mission) - that half of the original
+        # guarantee did not change. A second, genuinely live owned Mission
+        # keeps this run off the unrelated "no workers alive" alarm so the
+        # card under test is the ordinary Tier 2 full card, not a NEEDS YOU
+        # one (which never shows BLOCKED - a deliberate, separately-tested
+        # S444 property).
         self.mission("m-mine", "done")
         self.mission("m-active", "implement")
         self.mission("m-foreign", "verify")
@@ -668,10 +680,15 @@ class Survey(unittest.TestCase):
         self.assertIn("1 of 2 missions done", result.stdout)
         self.assertIn("1 running", result.stdout)
         self.assertIn("0 queued", result.stdout)
-        self.assertIn("m-foreign", result.stdout)
-        self.assertIn("not this job", result.stdout)
-        self.assertIn("no authority", result.stdout)
+        self.assertNotIn("m-foreign", result.stdout)
+        self.assertNotIn("not this job", result.stdout)
+        self.assertNotIn("no authority", result.stdout)
+        self.assertIn("  BLOCKED".ljust(12) + "none", result.stdout)
         self.assertEqual(self.fingerprint(), before)
+        # survey's own job is unchanged: it still reports the foreign Mission.
+        survey = self.command("survey")
+        self.assertEqual(survey.returncode, 0, survey.stdout + survey.stderr)
+        self.assertIn("m-foreign", self.section(survey.stdout, "SOMEONE ELSE'S"))
 
     def test_progress_beat_does_not_report_zero_work_when_an_owned_mission_is_broken(self):
         # S444: "LEFT: 1; next: m-mine." is gone with the old single-tier

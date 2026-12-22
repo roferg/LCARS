@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 
@@ -24,7 +25,13 @@ def clock_text(value):
 
 
 def blocked_what(delegate, since, line):
-    return f"Delegate {delegate} BLOCKED at {since}: {line}"
+    # S452 noise fix: `since` used to be a raw unix epoch (e.g. 1797839100)
+    # rendered straight into prose the captain reads - he does not read raw
+    # timestamps. `since` is a FIXED point (see the module docstring on
+    # `clock_text`, which this reuses), so converting it changes nothing
+    # about the (mission, what) dedupe key's stability across ticks.
+    when = clock_text(int(since)) if re.fullmatch(r"-?\d+", str(since)) else "unknown time"
+    return f"Delegate {delegate} BLOCKED at {when}: {line}"
 
 
 def ruled(run, mission, what):

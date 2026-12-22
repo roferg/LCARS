@@ -638,13 +638,29 @@ class ProgressBeat(unittest.TestCase):
         self.assertEqual(result2["tier"], 2)
         self.assertIn("2 merges will", result2["body"])
 
-    def test_24_long_titles_render_in_full_without_truncation(self):
-        # The old design truncated an over-long title to a 180-byte excerpt
-        # with one ellipsis (the SMS-shaped phone-push bound). Tier 2/3 cards
-        # are chat-paste content, not an SMS, and the captain's own design
-        # drops that bound entirely - so the guarantee this test now proves
-        # is the opposite one: nothing is ever silently cut.
-        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+    def test_24_long_titles_are_bounded_with_an_ellipsis_on_the_card(self):
+        # S444 (original ruling, now reversed): the old design truncated an
+        # over-long title to a 180-byte excerpt with one ellipsis (the
+        # SMS-shaped phone-push bound). The captain's S444 redesign dropped
+        # that bound entirely on the theory that a Tier 2/3 card is
+        # chat-paste content, not an SMS, so nothing should ever be
+        # silently cut.
+        #
+        # S452 (2026-12-22): the captain reversed THAT ruling after the
+        # S449 capstone measured this exact title rendering at full length
+        # inside this card's 60-char border, and a comma-joined "still
+        # working" line hitting 284 characters on the same card - seven
+        # wrapped lines on a phone. A title now gets a width budget and an
+        # ellipsis ON THE CARD ONLY (`CARD_TITLE_MAX`/`card_title` in
+        # progress-beat.py): this module never writes a Mission's own
+        # record (state.json), and the themed standup report reads
+        # `title` straight off state.json, never through this module - so
+        # the full name the captain typed is never lost, only ever
+        # shortened on the one surface that has to be read in four seconds
+        # on a phone. The fixture `current` below stands in for that
+        # record, and is asserted untouched.
+        module = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))
+        compose, card_title = module["compose"], module["card_title"]
         title = "Restore café Research pickup" + " préserver" * 200
         run = dict(self.ap, workOrder={"merge_policy": "merge"})
         current = {
@@ -656,11 +672,27 @@ class ProgressBeat(unittest.TestCase):
         }
         result = compose(run, current, {}, START + 600)
         self.assertEqual(result["tier"], 2)
-        self.assertIn(title, result["body"])
-        self.assertNotIn("…", result["body"])
+        self.assertNotIn(title, result["body"])
+        bounded = card_title(title)
+        self.assertLessEqual(len(bounded), 60, bounded)
+        self.assertTrue(bounded.endswith("…"), bounded)
+        self.assertIn(bounded, result["body"])
+        # THE RECORD IS UNTOUCHED - this module has no write path to a
+        # Mission's title; the fixture it read the title from still holds
+        # it in full, the same guarantee state.json and the themed report
+        # (which read title independently of this module) keep.
+        self.assertEqual(current["missions"]["m-long"]["title"], title)
 
-    def test_25_unusable_titles_fall_back_to_the_mission_id(self):
-        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+    def test_25_unusable_titles_fall_back_and_oversized_ones_are_bounded(self):
+        # S452 (2026-12-22): a blank/whitespace-only title still falls back
+        # to the mission id exactly as before (that half of the original
+        # ruling did not change). A title that is merely VERY LONG
+        # ("x" * 1200) used to render in full under the now-reversed S444
+        # rule; it is now bounded by the same card-only width budget as
+        # test_24, never crashing and never literally rendering "None" or
+        # the old "recorded item" boilerplate.
+        module = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))
+        compose, card_title = module["compose"], module["card_title"]
         run = dict(self.ap, workOrder={"merge_policy": "merge"})
         for title in (None, "", " \n ", "x" * 1200):
             with self.subTest(title=repr(title)[:40]):
@@ -675,6 +707,10 @@ class ProgressBeat(unittest.TestCase):
                 self.assertEqual(result["tier"], 2)
                 if title is None or not str(title).strip():
                     self.assertIn("m-untitled", result["body"])
+                else:
+                    bounded = card_title(title)
+                    self.assertLessEqual(len(bounded), 60, bounded)
+                    self.assertIn(bounded, result["body"])
                 self.assertNotIn("recorded item", result["body"])
                 self.assertNotIn("None", result["body"])
 

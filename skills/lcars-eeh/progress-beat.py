@@ -89,9 +89,29 @@ def clean(text):
     return " ".join(str(text).split())
 
 
+# S452 (2026-12-22): the captain reversed test_24/25's own original ruling
+# ("a title is NEVER truncated" - S444) after a 109-char title rendered at
+# full length inside this card's 60-char border, and a comma-joined "still
+# working" line (separately bounded by STILL_WORKING_MAX below) hit 284
+# characters - seven wrapped lines on a phone. This budget is a CARD
+# rendering choice ONLY: this module never writes a Mission's own record
+# (state.json), and the themed HTML/chat standup (lcars-standup/standup.py)
+# reads `title` straight off state.json, never through this module - so the
+# full name the captain typed is never lost, only ever shortened on the one
+# surface that has to be read in four seconds on a phone.
+CARD_TITLE_MAX = 60
+
+
+def card_title(text):
+    text = clean(text)
+    if len(text) <= CARD_TITLE_MAX:
+        return text
+    return text[:CARD_TITLE_MAX - 1].rstrip() + "…"
+
+
 def name(mid, state):
     title = clean(state.get("title") or "") if isinstance(state, dict) else ""
-    return title or mid
+    return card_title(title) if title else mid
 
 
 # ---------------------------------------------------------------------------
@@ -249,11 +269,22 @@ def snapshot(root, run, live):
              if row["chunk"] is not None and row["kind"] == "live"}
     broken = {mid: row["reason"] for mid, row in board.items()
               if row["chunk"] is not None and row["kind"] == "broken"}
-    foreign = {mid: ("BROKEN: " + row["reason"] if row["kind"] == "broken"
-                     else row["state"].get("title") or mid) for mid, row in board.items()
-               if row["chunk"] is None and (row["kind"] == "broken"
-                  or row["kind"] == "live" and (row["state"].get("stage") == "verify"
-                                              or row["state"].get("awaitingHuman")))}
+    # S452 (2026-12-22): the captain reversed this module's own prior
+    # inclusion of a foreign LIVE-stranded Mission (verify/awaitingHuman,
+    # chunk is None) in the beat's BLOCKED line. His standing instruction,
+    # given twice: he does not read other jobs' state - and a red BLOCKED
+    # line naming an id he has no authority over and cannot act on is
+    # exactly that. `lcars-ech survey` still reports foreign stranded work
+    # in its own SOMEONE ELSE'S section (board.py, untouched) - that is
+    # survey's job, unchanged. A foreign BROKEN record stays here: it is
+    # not "someone else's live work in progress", it is a structurally
+    # broken record (unreadable state, missing retirement.json) found while
+    # walking every Mission directory this repo has, the same BROKEN
+    # finding `survey` itself reports - see
+    # test_broken_unscoped_reference_is_a_finding_without_granting_ownership,
+    # which locks exactly this half and is unchanged by this fix.
+    foreign = {mid: "BROKEN: " + row["reason"] for mid, row in board.items()
+               if row["chunk"] is None and row["kind"] == "broken"}
     # S444 fix round 2 (D12, count half): a mission's own ticket history
     # (waves.json/events.jsonl) is a file SEPARATE from its state.json, so a
     # broken state.json (unreadable or an invalid `stage`) does not make its
@@ -381,8 +412,12 @@ def portfolio_counts(run, current):
 
 
 def blocked_entries(current):
-    """Mine-broken and foreign-stranded records - read-only findings, no authority
-    over the foreign ones (lcars-ech survey's own rule, restated here for the beat).
+    """Mine-broken records, plus foreign records that are BROKEN (not merely
+    someone else's live work) - read-only findings, no authority over the
+    foreign ones. S452 (2026-12-22): a Mission merely STRANDED at verify or
+    awaitingHuman in someone else's job no longer appears here - see the
+    `foreign` comment in `snapshot` for why; `foreignStranded` below now only
+    ever holds foreign BROKEN entries, already prefixed "BROKEN: ".
     """
     entries = [f"{mid}: BROKEN: {clean(reason)}"
                for mid, reason in (current.get("brokenOwned") or {}).items()]
@@ -727,7 +762,15 @@ def ruling_item(current, qid, question):
         rec = rec + (" — " + clean(verdict_why) if verdict_why else "") + "."
     else:
         rec = derived_ruling_rec(current, mid, what)
-    command = clean(question.get("command") or "") or f'lcars-ech answered {qid} "<his answer>"'
+    # S452 real defect: a RUN line of bare "-" is not a command the captain
+    # can run. "-" is `ech.sh ask`'s own placeholder for "no command given"
+    # (the same convention `why` already treats specially, two lines below) -
+    # previously only `why` got this treatment, so a question raised by
+    # `ask` with no `--command` (e.g. a pure widen-vs-park ruling) rendered
+    # an unusable "RUN    -" on the one card a terminal-only reader sees.
+    raw_command = clean(question.get("command") or "")
+    command = (raw_command if raw_command and raw_command != "-"
+               else f'lcars-ech answered {qid} "<his answer>"')
     # S444 fix round 3 (D3): render the recorded `--why` text, when there is
     # one, instead of never showing it at all (the boilerplate REC used to
     # claim "the question above is the full picture" while this was true).
@@ -881,6 +924,14 @@ def footer(width=60):
     return "━" * width
 
 
+def engine_footer(run, gates_open):
+    # S452 noise fix: "1 gates open" is wrong plural agreement - a small
+    # thing, but it is exactly the kind of line the captain reads in the
+    # two seconds he spends deciding "do I need to do anything?"
+    noun = "gate" if gates_open == 1 else "gates"
+    return f"  {run.get('engine') or 'engine not recorded'} · {gates_open} {noun} open"
+
+
 def tier1(run, current, now, *, pending=0):
     counts = portfolio_counts(run, current)
     # S444 fix round 2 (D1): a standing, deduped Tier 3 ask must not make
@@ -952,7 +1003,7 @@ def tier2(run, current, previous, now, *, meaningful=True, pending=0):
     # second scan is exactly how this footer once said "1 gates open" right
     # under a YOU line that said "Nothing needed."
     gates_open = len(_verify_gate_missions(run, current))
-    lines.append(f"  {run.get('engine') or 'engine not recorded'} · {gates_open} gates open")
+    lines.append(engine_footer(run, gates_open))
     lines.append(footer())
     return "\n".join(lines)
 
@@ -986,7 +1037,9 @@ def tier3(run, current, now, items):
     noun = "thing" if len(items) == 1 else "things"
     you = f"{len(items)} {noun}"
     if cost is not None:
-        you += f", about {max(1, round(cost / 60))} min each"
+        # S452 noise fix: "about 38 min each" of a single thing is not
+        # English - "each" only makes sense once there is more than one.
+        you += f", about {max(1, round(cost / 60))} min" + (" each" if len(items) != 1 else "")
     lines = [header(run, now, needs_you=True), "", f"  YOU   {you}", ""]
     display_items = batch_items(items)
     involved = set()
@@ -1021,7 +1074,7 @@ def tier3(run, current, now, items):
     # and no gates-open, even with an engine recorded. Tier 2 already reads
     # the same `_verify_gate_missions` single truth; Tier 3 now does too.
     gates_open = len(_verify_gate_missions(run, current))
-    lines.append(f"  {run.get('engine') or 'engine not recorded'} · {gates_open} gates open")
+    lines.append(engine_footer(run, gates_open))
     lines.append(footer())
     return "\n".join(lines)
 

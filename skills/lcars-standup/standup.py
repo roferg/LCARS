@@ -1341,6 +1341,19 @@ def render(document, output):
             if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
         run_now += fragment("scope", count=text(len(doc["scope"])),
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
+        # S452 noise fix: "Captain, no Missions recorded for this watch."
+        # used to be written into every report's HTML unconditionally, with
+        # only a CSS `:has()` rule hiding it next to a non-empty scope list.
+        # A real browser applies that rule correctly (this is what
+        # test_theme_empty_watch_reports_absence_to_the_captain already
+        # proves), but the capstone rig measured the raw markup, where the
+        # sentence sits directly beneath a list of five in-flight Missions -
+        # anything that reads this report as text rather than rendering it
+        # (a markdown export, a stripped-CSS view) would show both. Emitting
+        # it only when the scope truly is empty makes the markup correct by
+        # construction, not just correct once a browser's CSS runs.
+        if not doc["scope"]:
+            run_now += fragment("scope_empty")
         run_now += breakdown()
         values["run_now"] = run_now
         run_context = ("<p>Run started: " + field_value(doc["runStartedAt"]["value"], "startedAt") +

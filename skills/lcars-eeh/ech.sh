@@ -6004,6 +6004,16 @@ n = 1
 while ("q%d" % n) in qs:
     n += 1
 qid = "q%d" % n
+# S452 REAL DEFECT: the stalled-alarms.py alarm classes (the delegate-
+# blocked lane, the generic pending fallback) compose their command text
+# BEFORE this function assigns the real id - they cannot know it yet, so
+# they write the literal placeholder "<question-id>" instead. Left
+# unsubstituted, that placeholder was stored as the permanent recorded
+# command and rendered verbatim on the RUN line of every later card - a
+# line with angle brackets the captain cannot run, while the real id (e.g.
+# q3) sat printed four lines above in a different block. Now that the
+# real id is known, swap it in before the record is ever written.
+cmd = cmd.replace("<question-id>", qid)
 qs[qid] = {"id": qid, "mission": mission, "what": what, "why": why,
            "command": cmd, "rollback": rollback, "raisedAt": int(ts)}
 if rec:
@@ -6038,11 +6048,20 @@ PY
   esac
   [ -n "$qid" ] || qid="?"
   notify "$1" "awaiting-human" "$2 — run: bash $(printf '%q' "$SELF") answered $qid \"<what he said>\""
+  # S452 noise fix: the absolute filesystem path used to be the FIRST line
+  # of this block - internal bookkeeping the captain never needs to judge
+  # "do I need to do anything?" He is told where this lives if he asks
+  # (`lcars-ech survey`), not on every single question.
   say ""
-  say "QUESTION FOR THE CAPTAIN [$qid] (recorded in $APJSON .questions, mirrored in .pending):"
+  say "QUESTION FOR THE CAPTAIN [$qid]:"
   say "  what:     $2"
   say "  why:      $3"
-  say "  command:  $4"
+  # S452 REAL DEFECT: the command text was composed by the caller (e.g. a
+  # stalled-alarms.py lane) BEFORE this question's real id existed, so it
+  # can carry the literal placeholder "<question-id>" - substitute the now-
+  # known id for display too, matching the same substitution just made on
+  # the stored record above.
+  say "  command:  ${4//<question-id>/$qid}"
   say "  rollback: $5"
   [ -n "$rec" ] && say "  rec:      $rec"
   say "  record his answer with: $SELF_CMD answered $qid \"<what he said>\""
