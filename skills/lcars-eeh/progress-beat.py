@@ -243,7 +243,13 @@ def snapshot(root, run, live):
                if row["chunk"] is None and (row["kind"] == "broken"
                   or row["kind"] == "live" and (row["state"].get("stage") == "verify"
                                               or row["state"].get("awaitingHuman")))}
-    tickets = {mid: info for mid in owned
+    # S444 fix round 2 (D12, count half): a mission's own ticket history
+    # (waves.json/events.jsonl) is a file SEPARATE from its state.json, so a
+    # broken state.json (unreadable or an invalid `stage`) does not make its
+    # recorded ticket progress unreadable too - read it for `broken` mids as
+    # well as `owned` ones, so a broken record's tickets never silently
+    # vanish from the portfolio's "N of M tickets green" count.
+    tickets = {mid: info for mid in (set(owned) | set(broken))
                if (info := mission_tickets(root, mid)) is not None}
     verdicts = {mid: verdict for mid in owned
                 if (verdict := mission_verdict(root, mid)) is not None}
@@ -325,6 +331,14 @@ def portfolio_counts(run, current):
     total = len(scope) if scope else len(states)
     done = sum(1 for state in states.values() if state.get("stage") == "done")
     running = sum(1 for mid in current["live"] if states.get(mid, {}).get("stage") != "done")
+    # A BROKEN mission still occupies a scope slot and is neither done nor
+    # running, so it counts as "queued" here by arithmetic default - this
+    # is deliberate (an earlier round's own fix: a broken record must never
+    # silently zero out the run's outstanding work). What the earlier round
+    # left unfixed is `tier2`'s NEXT UP line flatly contradicting this
+    # count with "nothing queued" when the gap is entirely broken records -
+    # that reconciliation (D12) happens at render time, below, reading the
+    # SAME `brokenOwned`, never by changing this count.
     queued = max(0, total - done - running)
     tickets = current.get("tickets") or {}
     tickets_green = sum(info["green"] for info in tickets.values())
@@ -383,25 +397,30 @@ def queued_names(run, current):
     return names
 
 
-def next_merge_eta(run, current, now):
-    """The soonest 'will need you' moment this beat can honestly guess, or None.
+def _pending_merge_missions(run, current):
+    """RUNNING missions whose next stage transition is INTO verify, under a
+    `wait` merge policy - the ONE set of future MERGE needs this module
+    knows about. Anything else either needs no captain action (merge_policy
+    merge) or is already a needs-you item (needs_you_items' own verify-stage
+    check) and so is a CURRENT need, not a future one.
 
-    Only a RUNNING mission whose next stage transition is INTO verify, under a
-    `wait` merge policy, will raise a captain MERGE gate - anything else either
-    needs no captain action (merge_policy merge) or is already a needs-you item
-    (and so would never reach this function in the first place).
+    `next_merge_eta` and `you_line_tier2`'s no-ETA fallback both read this
+    SAME set (S444 fix round 2, D5) rather than each re-deriving it, so they
+    can never name a different number of pending merges on one card.
     """
     policy = (run.get("workOrder") or {}).get("merge_policy")
     if policy != "wait":
-        return None
+        return []
     states = current["missions"]
+    return [mid for mid in current["live"] if states.get(mid, {}).get("stage") == "implement"]
+
+
+def next_merge_eta(run, current, now):
+    """The soonest 'will need you' moment this beat can honestly guess, or None."""
     durations = current.get("stageDurations") or {}
     etas = []
-    for mid in current["live"]:
-        state = states.get(mid)
-        if not state or state.get("stage") != "implement":
-            continue
-        elapsed = stage_elapsed(state, now)
+    for mid in _pending_merge_missions(run, current):
+        elapsed = stage_elapsed(current["missions"][mid], now)
         remaining = eta_seconds(durations, "implement", elapsed)
         if remaining is not None:
             etas.append(remaining)
@@ -411,12 +430,29 @@ def next_merge_eta(run, current, now):
 
 
 def you_line_tier2(run, current, now):
+    """S444 fix round 2 (D5): a negative YOU must never be the bare constant
+    "Nothing needed." when there is a knowable next thing - it names the
+    next thing and, when the ETA machinery has enough history to guess,
+    roughly when. Falling through this chain is a chain of HONEST
+    refusals, never an invented time: a pending merge with no recorded
+    history says so plainly rather than a fabricated ETA, and a broken
+    record (D12, the YOU half) is named rather than silently passed over.
+    """
     found = next_merge_eta(run, current, now)
-    if found is None:
-        return "Nothing needed."
-    count, seconds = found
-    noun = "merge" if count == 1 else "merges"
-    return f"Nothing needed. Next: {count} {noun} will, in {eta_text(seconds)}"
+    if found is not None:
+        count, seconds = found
+        noun = "merge" if count == 1 else "merges"
+        return f"Nothing needed. Next: {count} {noun} will, in {eta_text(seconds)}"
+    pending = len(_pending_merge_missions(run, current))
+    if pending:
+        noun = "merge" if pending == 1 else "merges"
+        return (f"Nothing needed. Next: {pending} {noun} pending, no ETA yet "
+                "(not enough recorded history this run).")
+    broken = len(current.get("brokenOwned") or {})
+    if broken:
+        noun, verb = ("record", "needs") if broken == 1 else ("records", "need")
+        return f"Nothing needed. {broken} broken {noun} {verb} a look (see BLOCKED)."
+    return "Nothing needed."
 
 
 # ---------------------------------------------------------------------------
@@ -620,17 +656,41 @@ def batch_items(items):
     return batched
 
 
-def needs_you_items(run, current):
-    items = []
+def _verify_gate_missions(run, current):
+    """Missions sitting at `verify` under a `wait` merge policy - the ONLY
+    stage/policy combination that raises a captain MERGE ask right now.
+
+    S444 fix round 2 (D1/D2/D4): this is THE single computed truth about
+    what needs the captain from a merge gate. Tier selection, the open
+    item count, and the footer's "N gates open" all read this SAME set -
+    never a second, independent `stage == verify` scan (that mismatch,
+    "Nothing needed" above a footer that still said a gate was open, was
+    D4; its real cause was never asking the one question twice the same
+    way).
+    """
     policy = (run.get("workOrder") or {}).get("merge_policy")
-    if policy == "wait":
-        for mid, state in sorted(current["missions"].items()):
-            if state.get("stage") == "verify":
-                items.append(merge_item(run, current, mid, state))
+    if policy != "wait":
+        return []
+    return [mid for mid, state in sorted(current["missions"].items())
+            if state.get("stage") == "verify"]
+
+
+def needs_you_items(run, current):
+    """RAW, unbatched items - one entry per distinct thing needing the
+    captain. S444 fix round 2 (D1/D2): this list, not its batched display
+    form, is the single truth tier selection and the YOU headline count
+    both read. `batch_items` (called only when RENDERING a Tier 3 card)
+    may fold several of these into one display line when they share a
+    class and remedy, but that is a presentation choice - it must never
+    change how many things the captain is told need him.
+    """
+    items = []
+    for mid in _verify_gate_missions(run, current):
+        items.append(merge_item(run, current, mid, current["missions"][mid]))
     for qid, question in sorted(current["questions"].items()):
         if isinstance(question, dict) and not question.get("answeredAt"):
             items.append(ruling_item(current, qid, question))
-    return batch_items(items)
+    return items
 
 
 def needs_you_signature(items):
@@ -679,22 +739,36 @@ def footer(width=60):
     return "━" * width
 
 
-def tier1(run, current, now):
+def tier1(run, current, now, *, pending=0):
     counts = portfolio_counts(run, current)
+    # S444 fix round 2 (D1): a standing, deduped Tier 3 ask must not make
+    # this liveness tick lie by omission. `pending` is the SAME raw
+    # needs_you_items count the (suppressed) Tier 3 card was built from -
+    # never a second guess at whether something is open.
+    status = ("nothing needed" if not pending else
+               f"{pending} {'thing' if pending == 1 else 'things'} pending your answer")
     return (f"LCARS · {elapsed_text(now - timestamp(run['startedAt']))} · "
             f"{counts['done']}/{counts['total']} missions · "
-            f"{counts['ticketsGreen']}/{counts['ticketsTotal']} tickets · nothing needed")
+            f"{counts['ticketsGreen']}/{counts['ticketsTotal']} tickets · {status}")
 
 
-def tier2(run, current, previous, now, *, meaningful=True):
+def tier2(run, current, previous, now, *, meaningful=True, pending=0):
     counts = portfolio_counts(run, current)
-    you = you_line_tier2(run, current, now)
-    if not meaningful:
-        # An honest, explicit signal that this card is the ~2h check-in, not
-        # news - the same fact the old single-tier design said as "no change
-        # since <time>", restated for a card that otherwise reads identically
-        # whether or not anything happened.
-        you += " Nothing changed since the last update."
+    if pending:
+        # S444 fix round 2 (D1): the ~2h Tier 2 fallback must keep firing
+        # even while a Tier 3 ask sits open and deduped - and when it does,
+        # it must say so rather than claim "Nothing needed" next to a
+        # footer that (now, D4) reads the very same open-gate count.
+        you = (f"{pending} {'thing' if pending == 1 else 'things'} already asked — "
+               "see the last NEEDS YOU card above.")
+    else:
+        you = you_line_tier2(run, current, now)
+        if not meaningful:
+            # An honest, explicit signal that this card is the ~2h check-in, not
+            # news - the same fact the old single-tier design said as "no change
+            # since <time>", restated for a card that otherwise reads identically
+            # whether or not anything happened.
+            you += " Nothing changed since the last update."
     lines = [header(run, now), "", f"  YOU    {you}", ""]
     lines.append(f"  {counts['done']} of {counts['total']} missions done · "
                  f"{counts['running']} running · {counts['queued']} queued")
@@ -711,17 +785,42 @@ def tier2(run, current, previous, now, *, meaningful=True):
     else:
         lines.append("  RUNNING".ljust(2 + LABEL_WIDTH) + "nothing")
     queued = queued_names(run, current)
-    lines.append("  NEXT UP".ljust(2 + LABEL_WIDTH) + (", ".join(queued) if queued else "nothing queued"))
+    if queued:
+        next_up = ", ".join(queued)
+    else:
+        # S444 fix round 2 (D12, count half): the "queued" count above can
+        # be positive purely because a broken owned mission occupies a
+        # scope slot (deliberate - see portfolio_counts) while `queued`
+        # (this function) correctly never names a broken record as
+        # something to pick up next. A bare "nothing queued" would then
+        # flatly contradict the count two lines up; name the gap instead,
+        # reading the SAME brokenOwned record BLOCKED already names.
+        broken_count = len(current.get("brokenOwned") or {})
+        if counts["queued"] and broken_count:
+            noun = "record" if broken_count == 1 else "records"
+            next_up = f"nothing - {broken_count} broken {noun} occupy the count (see BLOCKED)"
+        else:
+            next_up = "nothing queued"
+    lines.append("  NEXT UP".ljust(2 + LABEL_WIDTH) + next_up)
     blocked = blocked_entries(current)
     lines.append("  BLOCKED".ljust(2 + LABEL_WIDTH) + ("; ".join(blocked) if blocked else "none"))
     lines.append("")
-    gates_open = sum(1 for state in current["missions"].values() if state.get("stage") == "verify")
+    # S444 fix round 2 (D4): read the SAME set needs_you_items uses for a
+    # merge ask, never a second `stage == verify` scan of our own - that
+    # second scan is exactly how this footer once said "1 gates open" right
+    # under a YOU line that said "Nothing needed."
+    gates_open = len(_verify_gate_missions(run, current))
     lines.append(f"  {run.get('engine') or 'engine not recorded'} · {gates_open} gates open")
     lines.append(footer())
     return "\n".join(lines)
 
 
 def tier3(run, current, now, items):
+    """`items` is the RAW, unbatched needs_you_items() list - the single
+    truth of how many things need the captain (S444 fix round 2, D2). It is
+    batched here, for DISPLAY ONLY, into `display_items`; the YOU headline
+    counts `items` itself, never the display-group count.
+    """
     counts = portfolio_counts(run, current)
     cost = answer_latency_seconds(run)
     noun = "thing" if len(items) == 1 else "things"
@@ -729,8 +828,9 @@ def tier3(run, current, now, items):
     if cost is not None:
         you += f", about {max(1, round(cost / 60))} min each"
     lines = [header(run, now, needs_you=True), "", f"  YOU   {you}", ""]
+    display_items = batch_items(items)
     involved = set()
-    for index, item in enumerate(items, 1):
+    for index, item in enumerate(display_items, 1):
         # A batched item (batch_items, S444 fix round 1) names several
         # missions as a list; an ordinary item names one. Either way, every
         # mission it covers is "involved" and drops out of "still working".
@@ -746,22 +846,33 @@ def tier3(run, current, now, items):
               if mid not in involved and current["missions"].get(mid, {}).get("stage") != "done"]
     if others:
         lines.append("  Still working while you decide: " + ", ".join(others))
+    # S444 fix round 2 (D9): "ENGINE on the footer always" is a binding
+    # rule - Tier 3 ended at the counts/still-working line with no engine
+    # and no gates-open, even with an engine recorded. Tier 2 already reads
+    # the same `_verify_gate_missions` single truth; Tier 3 now does too.
+    gates_open = len(_verify_gate_missions(run, current))
+    lines.append(f"  {run.get('engine') or 'engine not recorded'} · {gates_open} gates open")
     lines.append(footer())
     return "\n".join(lines)
 
 
 def compose(run, current, previous, now, *, force_full=False, first=False):
-    """Decide and render the tier. Returns {tier, body, meaningful, needsYou, signature}."""
+    """Decide and render the tier. Returns {tier, body, meaningful, needsYou,
+    signature, pendingCount}. `pendingCount` is the raw needs_you_items()
+    count (0 when there is none) - the single truth `tick` reuses to keep
+    Tier 1/2 honest while a Tier 3 ask is open but deduped (D1).
+    """
     items = needs_you_items(run, current)
     if items:
         return {"tier": 3, "body": tier3(run, current, now, items), "meaningful": True,
-                "needsYou": True, "signature": needs_you_signature(items)}
+                "needsYou": True, "signature": needs_you_signature(items),
+                "pendingCount": len(items)}
     changed = meaningful_change(current, previous)
     if first or changed or force_full:
         return {"tier": 2, "body": tier2(run, current, previous, now, meaningful=changed or first),
-                "meaningful": changed, "needsYou": False, "signature": None}
+                "meaningful": changed, "needsYou": False, "signature": None, "pendingCount": 0}
     return {"tier": 1, "body": tier1(run, current, now), "meaningful": False,
-            "needsYou": False, "signature": None}
+            "needsYou": False, "signature": None, "pendingCount": 0}
 
 
 def tick(root, now, live):
@@ -806,6 +917,23 @@ def tick(root, now, live):
                                 and beat.get("needsYouSignature") == result["signature"]), None)
             if outstanding is None:
                 beat_body, extra = result["body"], {"needsYouSignature": result["signature"]}
+            else:
+                # D1 - THE BLOCKER. De-duping an UNCHANGED ask-set is correct
+                # (nobody wants the same card re-pasted every cadence tick),
+                # but that de-dupe must never silence liveness: the captain
+                # must be able to tell the run is alive even while a gate he
+                # has not yet answered sits open overnight. The Tier 1 clock
+                # and the ~2h Tier 2 fallback both keep ticking here, each
+                # naming the SAME pending count the suppressed Tier 3 card
+                # was built from - never "nothing needed".
+                incomplete = next((beat for beat in saved.get("beats", [])
+                                   if beat["scope"] == scope and not beat.get("body")), None)
+                if force_full:
+                    beat_body = tier2(run, current, previous, now, meaningful=True,
+                                      pending=result["pendingCount"])
+                    saved["lastTier2At"] = now
+                elif due_tier1 or incomplete is not None:
+                    beat_body = tier1(run, current, now, pending=result["pendingCount"])
         elif result["tier"] == 2:
             beat_body = result["body"]
             saved["lastTier2At"] = now

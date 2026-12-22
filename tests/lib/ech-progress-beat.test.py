@@ -767,6 +767,204 @@ class ProgressBeat(unittest.TestCase):
                 self.assertIn(finding, reopened[0]["what"])
                 self.assertNotEqual(self.calls.read_bytes(), before)
 
+    # -----------------------------------------------------------------
+    # S444 fix round 2. D1/D2/D4/D5/D12(half) are one defect in five
+    # costumes: there was no single computed truth about what needs the
+    # captain. tier selection, the YOU count, the YOU text and the
+    # footer each read a different thing. These tests pin each costume
+    # down, plus D9 (Tier 3's missing engine footer).
+    # -----------------------------------------------------------------
+
+    def test_28_standing_needs_you_does_not_silence_tier1_liveness(self):
+        # D1 - THE BLOCKER. A pending gate correctly stops REPEATING its
+        # own Tier 3 card (de-dupe is correct) but must never silence the
+        # Tier 1 liveness clock or the ~2h Tier 2 fallback. Ten hours, one
+        # open question, sixty cadence boundaries: before the fix this
+        # produced zero beats (the captain's own original complaint,
+        # arrived at from the other side).
+        self.mission("m-pending", "research")
+        self.ap["pending"] = {
+            "mission": "m-pending", "what": 'May we add "the extra field"?',
+            "why": "A product decision is needed.", "command": "review",
+            "rollback": "No work changed.", "raisedAt": START + 10}
+        self.persist()
+        first = self.beat(self.tick())
+        self.assertEqual(self.tier(first), 3, first)
+        beats_seen = []
+        for tenminutes in range(1, 61):  # 60 cadence boundaries = 10h
+            at = START + 600 + tenminutes * 600
+            result = self.tick(at)
+            text = result.stdout.strip()
+            if text:
+                beats_seen.append(text)
+        self.assertGreater(
+            len(beats_seen), 0,
+            "60 liveness ticks over 10h with an open question produced zero "
+            "beats - the run looks dead while it is alive (D1)")
+        for text in beats_seen:
+            self.assertNotIn("NEEDS YOU", text.splitlines()[0], text)
+            self.assertNotIn("Nothing needed.\n", text + "\n", text)
+            self.assertIn("pending", text, text)
+
+    def test_29_you_headline_counts_things_not_batched_display_groups(self):
+        # D2 - two distinct driverless missions batch into ONE display
+        # card (same class + same remedy; test_26 covers that display
+        # behaviour and must keep passing), but the YOU headline must
+        # still say TWO things need him, never the display-group count.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {
+                "m-fire-insights": {"stage": "align", "title": "FIRE insights"},
+                "m-scenarios": {"stage": "align", "title": "Scenarios"},
+            },
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-fire-insights", "raisedAt": START,
+                       "what": "Mission m-fire-insights at align has no live driver "
+                               "and no gate (since 2000040870).",
+                       "command": "lcars-ech next --all"},
+                "q2": {"id": "q2", "mission": "m-scenarios", "raisedAt": START,
+                       "what": "Mission m-scenarios at align has no live driver "
+                               "and no gate (since 2000040870).",
+                       "command": "lcars-ech next --all"},
+            },
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertEqual(body.count("· RULING"), 1, "still one display card: " + body)
+        self.assertIn("YOU   2 things", body, body)
+        self.assertNotIn("YOU   1 thing", body, body)
+
+    def test_30_footer_gate_count_never_a_separate_scan_from_you(self):
+        # D4 - the footer's "gates open" count and the YOU line's merge
+        # detection must read the SAME computed set. Under a policy where
+        # a verify-stage mission raises no captain ask at all (no `wait`
+        # merge policy), the footer must not claim a gate is open either -
+        # the old code scanned `stage == verify` on its own, independent
+        # of the policy gate the YOU line (and tier selection) actually
+        # use, so the two could - and did - disagree on one card.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "merge"})
+        current = {
+            "missions": {"m-autoverify": {"stage": "verify", "title": "Auto-merge mission"}},
+            "questions": {}, "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600, first=True)
+        self.assertEqual(result["tier"], 2)
+        body = result["body"]
+        self.assertIn("YOU    Nothing needed.", body, body)
+        self.assertIn("0 gates open", body, body)
+        self.assertNotIn("1 gates open", body, body)
+
+    def test_31_you_names_the_next_thing_instead_of_a_bare_constant(self):
+        # D5 - "Nothing needed." must never be the WHOLE story when there
+        # is a knowable next thing. Here: merge_policy wait, a mission
+        # already at implement (a future merge), but with no recorded
+        # stage-duration history yet - the ETA machinery honestly has
+        # nothing to guess with, but the fix still NAMES the pending merge
+        # rather than going silent about it.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "wait"})
+        current = {
+            "missions": {"m-building": {"stage": "implement", "stageStartedAt": iso(START)}},
+            "questions": {}, "live": ["m-building"], "tickets": {}, "verdicts": {},
+            "liveChecks": {}, "brokenOwned": {}, "foreignStranded": {},
+            "stageDurations": {},  # no history yet - honest "no ETA" case
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 2)
+        body = result["body"]
+        self.assertIn("1 merge pending", body, body)
+        self.assertNotIn("Nothing needed.\n", body, body)
+
+    def test_32_broken_record_does_not_let_you_claim_nothing_needed(self):
+        # D12 (the YOU half) - a mission whose state.json is unreadable is
+        # correctly classified BROKEN (board.py's own call, not this
+        # module's to second-guess), but that must not let this card's
+        # YOU line claim nothing needs the captain while BLOCKED, two
+        # lines down, names a broken record by id.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {}, "questions": {}, "live": [], "tickets": {},
+            "verdicts": {}, "liveChecks": {}, "stageDurations": {},
+            "brokenOwned": {"m-corrupt": "unreadable or incomplete state.json"},
+            "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600, first=True)
+        self.assertEqual(result["tier"], 2)
+        body = result["body"]
+        self.assertIn("BROKEN", body, body)
+        self.assertIn("1 broken record needs a look", body, body)
+        self.assertNotIn("Nothing needed.\n", body, body)
+
+    def test_33_broken_mission_does_not_contradict_next_up_on_the_same_card(self):
+        # D12 (the count half) - a BROKEN mission still occupies a work
+        # order scope slot, which keeps "queued" at 1 rather than silently
+        # dropping to zero outstanding work (an earlier round's own fix,
+        # locked in by ech-survey.test.py's
+        # test_progress_beat_does_not_report_zero_work_when_an_owned_
+        # mission_is_broken - "1 queued" must stay "1 queued"). What must
+        # not happen is NEXT UP flatly contradicting that same count with
+        # a bare "nothing queued" - it must explain the gap using the SAME
+        # brokenOwned record BLOCKED already names.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, scope=["m-corrupt"], missions={"m-corrupt": {"id": "m-corrupt"}})
+        current = {
+            "missions": {}, "questions": {}, "live": [], "tickets": {},
+            "verdicts": {}, "liveChecks": {}, "stageDurations": {},
+            "brokenOwned": {"m-corrupt": "unreadable or incomplete state.json"},
+            "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600, first=True)
+        body = result["body"]
+        self.assertIn("1 queued", body, body)
+        self.assertNotIn("  NEXT UP".ljust(2 + 10) + "nothing queued", body, body)
+        self.assertIn("see BLOCKED", body, body)
+
+    def test_34_tier3_always_ends_with_an_engine_footer(self):
+        # D9 - "ENGINE on the footer always" is a binding rule. Tier 3
+        # cards ended at the still-working line with no engine, no
+        # gates-open, even with an engine recorded.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, engine="copilot")
+        current = {
+            "missions": {}, "questions": {
+                "q1": {"id": "q1", "mission": "-", "raisedAt": START, "what": "May we proceed?"}},
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertIn("copilot", body, body)
+        self.assertIn("gates open", body, body)
+
+    def test_35_broken_mission_tickets_still_count_in_the_portfolio(self):
+        # D12 (the count half, continued) - the real end-to-end path: a
+        # corrupt state.json makes board.py classify a mission BROKEN, but
+        # its ticket history (waves.json/events.jsonl) is a separate file,
+        # untouched by the corruption, and recorded 4/4 green. That must
+        # not silently vanish from the portfolio's ticket counts.
+        self.mission("m-corrupt", "implement")
+        self.save("missions/m-corrupt/state.json", {"id": "m-corrupt", "stage": "frobnicate"})
+        self.save("missions/m-corrupt/waves.json",
+                  [{"tickets": [{"id": "t1"}, {"id": "t2"}, {"id": "t3"}, {"id": "t4"}]}])
+        events = "\n".join(json.dumps({"type": "ticket_green", "ticket": t})
+                           for t in ("t1", "t2", "t3", "t4"))
+        (self.data / "missions/m-corrupt/events.jsonl").write_text(events + "\n")
+        self.mission("m-running", "implement", stageStartedAt=iso(START + 300))
+        self.ap["drivers"]["m-running"] = {"pid": os.getpid(), "startedAt": START + 300}
+        self.persist()
+        text = self.beat(self.tick())
+        self.assertEqual(self.tier(text), 2, text)
+        self.assertIn("BROKEN", text)
+        self.assertIn("4 of 4 tickets green", text, text)
+
 
 if __name__ == "__main__":
     unittest.main()
