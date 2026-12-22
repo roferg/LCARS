@@ -57,6 +57,7 @@
 100644 tests/lib/engine-routing.test.py           exercised  engine-routing — which CLI a role is hired on
 100644 tests/lib/evaluate_prompt_guard.py           exercised  lcars-xo-drives, lcars-xo-eyes
 100644 tests/lib/front-door-findings.test.py        exercised  front-door-findings
+100644 tests/lib/front-door-scope.test.py           exercised  S445 F38 — init defaults scope from declared chunks
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
 100644 tests/lib/home_marks_guard.py                exercised  lcars-xo-selfrun
 100644 tests/lib/initialization-plan.py             exercised  initialization-plan — public Plan admission and opt-in broken variants

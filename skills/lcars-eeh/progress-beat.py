@@ -686,7 +686,12 @@ def merge_item(run, current, mid, state):
         rec = "No recommendation — " + "; ".join(gaps) + "."
     return {"kind": "MERGE", "mission": mid,
             "headline": f"{name(mid, state)} — {ticket_text}, {check_text}",
-            "rec": rec, "run": f"lcars approve {mid}"}
+            # S445 F41: `lcars approve` is not a shell command anywhere this
+            # driver's RUN line can be typed from — `lcars` is a Claude Code
+            # SKILL, and install.sh puts no `lcars-approve` launcher on PATH
+            # either. `lcars-ech land <mission>` is the real shell-driven
+            # merge path (approve.sh + hygiene; see ech.sh's own `usage`).
+            "rec": rec, "run": f"lcars-ech land {mid}"}
 
 
 def ruling_item(current, qid, question):

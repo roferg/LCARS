@@ -117,8 +117,15 @@ def survey(root, cwd, details=False):
         print("     " + text(step))
     print("     Use existing delegation and LCARS gates; surface this job's unreadable records before driving them.")
     policy = order.get("merge_policy")
+    # S445 F41: `lcars approve` is a Claude Code SKILL, never a shell verb —
+    # install.sh puts no `lcars` or `lcars-approve` binary on PATH, so a
+    # shell-driven ECH (this board's own reader) could print this RUN line
+    # and then have nowhere to type it. `lcars-ech land <mission>` is the
+    # real command (approve.sh + hygiene) for that caller; the skill path
+    # is still exactly right for a captain or model driving interactively.
     print("  3. Verify this job's work, then "
-          + ("use lcars approve as the only merge path."
+          + ("merge with `lcars-ech land <mission>` (a shell-driven caller) "
+             "or the `lcars approve` skill (an interactive one) — the only merge paths."
              if policy == "merge" else "leave PRs open for the captain; no merge authority is assumed."))
     print("  4. Deliberately leaving alone: someone else's Missions and questions (no authority),")
     print("     retired archives (already settled), and orphan drivers and branches (history is not permission to repair or delete).")

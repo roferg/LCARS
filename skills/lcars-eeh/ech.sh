@@ -356,6 +356,21 @@ if [ "${1:-}" = usage ]; then
   exec bash "$USAGE_SCRIPT" "$@"
 fi
 
+# S445 F31: `--version`/`version` name the build this driver is, so any report
+# it writes can be attributed to one. No repo is required (mirrors `usage`
+# above): a build is a fact about this driver, never about a cwd. Reuses the
+# one running-version reader every other LCARS version surface already shares
+# (version-lib.sh) rather than re-parsing VERSION a second way.
+if [ "${1:-}" = --version ] || [ "${1:-}" = version ]; then
+  VERSION_LIB="$SKILLS_DIR/lcars-version/version-lib.sh"
+  [ -r "$VERSION_LIB" ] || die "the version reader is missing or unreadable at $VERSION_LIB — re-run ./install.sh from a complete LCARS clone." 64
+  . "$VERSION_LIB"
+  RUNNING="${LCARS_VERSION:-$(lcars_version_read_running "$SKILLS_DIR/../VERSION")}"
+  version_valid "$RUNNING" || die "running VERSION is missing or malformed (expected $SKILLS_DIR/../VERSION with one YYYY.M.N line)."
+  printf '%s %s\n' "${SELF_CMD:-lcars-ech}" "$RUNNING"
+  exit 0
+fi
+
 # --- where we are ---------------------------------------------------------
 CWD="${LCARS_ECH_CWD:-$PWD}"
 [ -d "$CWD" ] || die "no such directory: $CWD"
@@ -3905,7 +3920,20 @@ cmd_preflight() {
   trap - TTIN TTOU 2>/dev/null || true
   say ""
   if [ "$PF_STOPS" -gt 0 ]; then
-    say "preflight: asked $PF_ASKED question(s); STOPPING — $PF_STOPS prerequisite(s) nobody can default."
+    # S445 F35: this used to read "asked 0 question(s); STOPPING — N
+    # prerequisite(s)" in the one case that matters most — NO terminal,
+    # which is also the case where a question was printed in full forty
+    # lines above as "QUESTION FOR THE CAPTAIN". "asked 0" directly beneath
+    # that reads as nothing needing him; the tail of an unattended run is
+    # exactly what he opens first. $PF_ASKED counts a LIVE tty prompt, which
+    # is a different fact from $PF_STOPS (a question actually recorded for
+    # him) — the line now states the one that is true here, never "0", and
+    # says which case this is instead of leaving him to infer it.
+    if [ "$PF_ASKED" -gt 0 ]; then
+      say "preflight: asked $PF_ASKED question(s) live; STOPPING — $PF_STOPS of them still need your answer, which nobody can default."
+    else
+      say "preflight: STOPPING — $PF_STOPS question(s) above are recorded for you (there was no terminal to ask live, so none were answered on the spot)."
+    fi
     say "  Use each stop's answer or correction command printed above — or fix the"
     say "  cause and re-run \`$SELF_CMD preflight\`, which retires the question itself."
     return 10
@@ -4151,6 +4179,26 @@ d = {
 }
 if sys.argv[9]:
     d["workOrder"] = json.loads(sys.argv[9])
+    # S445 F38: an operator who passes --work-order but no explicit --scope
+    # used to get `"scope": []` written silently — the work order's own
+    # declared `chunks` (lcars-brief's milestone list) were echoed back in
+    # `workOrder.fields.chunks` a few lines above this and then NEVER READ
+    # for scope. Every later verb then refuses every one of those chunks'
+    # Missions as "outside this work order's scope []", `preflight` still
+    # exits 0 once the captain gives his one yes to the (empty, and so
+    # looking harmless) board assessment, and the run sits at "align" all
+    # night reporting ready. An EXPLICIT --scope still always wins (it is
+    # the operator overriding the work order on purpose); this only fills
+    # the gap when he left it out and the work order names real chunks.
+    if not d["scope"]:
+        chunks = (d["workOrder"].get("fields") or {}).get("chunks")
+        if isinstance(chunks, list):
+            seen = set()
+            for chunk in chunks:
+                cid = chunk.get("id") if isinstance(chunk, dict) else None
+                if isinstance(cid, str) and cid and cid not in seen:
+                    seen.add(cid)
+                    d["scope"].append(cid)
 d.update(json.loads(sys.argv[10]))
 try:
     archived, archive_path = archive_previous_runs(Path(f).parent, "run:" + str(started))
@@ -4174,7 +4222,22 @@ PY
   if [ -n "$order_record" ]; then
     say "Permission is for this work order only; a run can last days. It ends with this job, never the next run."
   fi
-  cat "$APJSON"
+  # S445 F37: this used to `cat` the WHOLE record here — 366 lines, 18,758
+  # bytes on a repo with any real history: ~90 of them a bare list of
+  # every mission id this repo has EVER chunked (chunkingBaseline), and
+  # ~150 more the operator's OWN work order echoed straight back at him —
+  # the file he just handed it. Unreadable on a phone, which is where the
+  # captain is. The fix is not to drop any of that detail; it is all still
+  # on disk, in full, at $APJSON. It is to put the DECISION on the
+  # terminal and leave the detail in the file this line names.
+  say "  spec:         $(ap_j spec)"
+  say "  scope:        $(ap_keys scope | tr '\n' ' ')"
+  say "  engine:       $(ap_j engine)"
+  if [ -n "$order_record" ]; then
+    say "  merge_policy: $(ap_j workOrder.merge_policy)   ceiling_policy: $(ap_j workOrder.ceiling_policy)"
+  fi
+  say "  Full record (every byte above, plus the work order and the defaults it granted): $APJSON"
+  say "  Read it any time with \`cat $APJSON\` or the model-free \`$SELF_CMD survey --details\`."
   say ""
   say "Next: answer the alignment round, then record the answers with"
   say "  $SELF_CMD record liveTargets.host <host>"
@@ -4603,6 +4666,36 @@ EOF
   if [ "$action" = done ] && [ -n "$(ap_j workOrder.id)" ] \
      && [ -z "$(ap_j workOrder.endedAt)" ]; then
     ap_set workOrder.endedAt "$(now)" || die "next: could not end the completed job's permission."
+    # S445 F34/F42: ending the job's permission used to leave its heartbeat
+    # clock (LaunchAgent or crontab line) running for ever — nothing EVER
+    # called `heartbeat remove` on a normal completion, so every finished
+    # job left one more orphan behind, each still firing on schedule
+    # against a run that will never advance again (the orchestrator
+    # measured 11 loaded in launchd against 1 plist on disk). The moment
+    # this job's permission ends is the one moment this driver KNOWS it is
+    # done, so teardown happens right here, the same way `heartbeat remove`
+    # already does it by hand (unload the registration, then delete the
+    # record) — best-effort: a captain who removed it already, or whose
+    # machine refuses the unload, still gets the fact reported, never a
+    # failed `next`.
+    # GUARDED ON A LOCAL RECORD, never an external probe first. `cmd_heartbeat
+    # remove` unconditionally reads/writes the real crontab when no
+    # LaunchAgent plist exists — exactly right for an operator-run `remove`,
+    # but it would make this job's EVERY future `next` after done touch
+    # crontab/launchctl even when no clock was ever installed for it (any
+    # repo this driver operates on directly, with no `init`, is exactly that
+    # shape, and several test suites explicitly forbid `next` from touching
+    # either tool). `$APDIR/heartbeat-clock.json` is the one local fact that
+    # a clock backend was actually recorded for THIS job; absent it (and no
+    # LaunchAgent plist), there is nothing to tear down and nothing is
+    # touched.
+    if [ -f "$APDIR/heartbeat-clock.json" ] || hb_has_launch; then
+      if cmd_heartbeat remove >/dev/null 2>&1; then
+        say "heartbeat: this job's clock was removed (the run ended; nothing left to check)."
+      else
+        say "heartbeat: could not remove this job's clock automatically; run \`$SELF_CMD heartbeat remove\` by hand."
+      fi
+    fi
   fi
   if [ "$action" = "file" ]; then
     say "IF $arg has screens (judge its own spec/brief):"

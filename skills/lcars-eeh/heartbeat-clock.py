@@ -203,7 +203,19 @@ def launch(command, repo, *args):
             path.unlink()
             return 1
         record(repo, "launchagent", directory, clock, path.read_bytes())
+        # S445 F34: this used to be the line's WHOLE content — no word on
+        # WHAT it is, WHY `init` just did it, or how to undo it. It is
+        # required machinery (the clock must exist before `init` can open a
+        # run, so this is not asked as a yes/no), but a required side effect
+        # is still a side effect, and a captain reading this for the first
+        # time deserves the other two facts in the same breath.
+        selfcmd = os.environ.get("LCARS_SELF_CMD") or "lcars-ech"
         print(f"heartbeat installed (per-user LaunchAgent): {path}")
+        print(f"  WHY: this run's clock — it calls `{selfcmd} stalled` on a schedule "
+              "so standups publish and stalls get caught while you are away. "
+              "Required before a run can open; not something `init` asked about.")
+        print(f"  UNDO: `{selfcmd} heartbeat remove` (unloads it and deletes this file; "
+              "a job's own clock is also removed automatically once it reaches done).")
         return 0
     if command == "remove":
         permit_agent_write(path)
