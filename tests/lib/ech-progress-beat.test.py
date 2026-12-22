@@ -1162,6 +1162,28 @@ class ProgressBeat(unittest.TestCase):
         self.assertLessEqual(len(still), 120, still)
         self.assertIn("more", still, still)
 
+    def test_45_portfolio_total_never_reads_smaller_than_the_actual_roster(self):
+        # S450 (captain-visible number #1, from the capstone): a bug
+        # Mission filed mid-run is never added to the work order's
+        # declared `scope` list (nothing in this codebase does that), so a
+        # bare `len(scope)` denominator can read SMALLER than the roster
+        # `done` is counting over - this exact card measured "6 of 5
+        # missions done" while the HTML standup, whose own scope is every
+        # mission DIRECTORY on disk, correctly said "6 of 7" at the same
+        # instant. The denominator must never undercount the numerator's
+        # own roster.
+        counts = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["portfolio_counts"]
+        run = dict(self.ap, scope=["m-a", "m-b", "m-c", "m-d", "m-e"])
+        missions = {f"m-{c}": {"stage": "done"} for c in "abcde"}
+        missions["m-core-bug-x"] = {"stage": "done", "type": "bug"}
+        missions["m-core-bug-y"] = {"stage": "implement", "type": "bug"}
+        current = {"missions": missions, "live": ["m-core-bug-y"], "tickets": {}}
+        result = counts(run, current)
+        self.assertEqual(result["done"], 6)
+        self.assertEqual(result["total"], 7, "declared scope (5) undercounts the real roster (7)")
+        self.assertLessEqual(result["done"], result["total"],
+                             "a portfolio card must never say more done than total")
+
 
 if __name__ == "__main__":
     unittest.main()

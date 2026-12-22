@@ -12,6 +12,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 from string import Template
 import subprocess
@@ -24,6 +25,35 @@ from publish import (destination as standup_destination, publish, queue_entries,
 
 
 HERE = Path(__file__).resolve().parent
+# S450: the ONE computation of "does a merge gate need the captain" already
+# lives in progress-beat.py's `_verify_gate_missions` (S444 fix round 2) -
+# a mission sitting at `verify` under the work order's `merge_policy: wait`.
+# The standup must READ that same function, never re-derive its own second
+# rule for the same question from awaitingHuman/prdPending alone - that
+# duplication is exactly how the chat beat and this page disagreed about
+# whether the captain was needed (S450's root cause).
+#
+# Loaded lazily, once, and tolerant of the sibling file being absent: a real
+# install (install.sh symlinks every skills/* directory as a sibling under
+# the same destination, and `.resolve()` here follows that symlink back to
+# this same checkout) always has it; some of this module's own unit suites
+# deliberately copy ONLY skills/lcars-standup into an isolated sandbox to
+# exercise it standalone, and must keep doing that without this optional
+# read crashing the whole collector.
+_VERIFY_GATE_MISSIONS = None
+_VERIFY_GATE_MISSIONS_LOAD_TRIED = False
+
+
+def verify_gate_missions(run, current):
+    global _VERIFY_GATE_MISSIONS, _VERIFY_GATE_MISSIONS_LOAD_TRIED
+    if not _VERIFY_GATE_MISSIONS_LOAD_TRIED:
+        _VERIFY_GATE_MISSIONS_LOAD_TRIED = True
+        path = HERE.parent / "lcars-eeh" / "progress-beat.py"
+        if path.is_file():
+            _VERIFY_GATE_MISSIONS = runpy.run_path(str(path))["_verify_gate_missions"]
+    if _VERIFY_GATE_MISSIONS is None:
+        return []
+    return _VERIFY_GATE_MISSIONS(run, current)
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
@@ -674,6 +704,7 @@ def collect(root, mission):
         "openQuestions": {"label": "Open questions", **fact(
             len(questions) if question_sources else None, question_sources)},
     }
+    autopilot = {}
     if run_mode:
         right_now["scope"] = {
             "label": "Scope (all repository Mission directories)", **fact(run_scope, states)}
@@ -722,13 +753,26 @@ def collect(root, mission):
                         "label": "Chunks merged (scoped recorded landings since run start)",
                         **fact(len(chunks), [
                             record.source("autopilot.json", "/startedAt"), source])}
+    # S450: the ONE place that decides a merge gate needs the captain -
+    # read, never re-derived (see PROGRESS_BEAT above). A mission sitting
+    # at `verify` under the work order's `merge_policy: wait` sets no
+    # awaitingHuman/prdPending flag of its own (nothing in `lcars-ech`
+    # writes one for this case), so without this the loop below falls
+    # through to "waitingOn: ECH" for exactly the mission the chat beat's
+    # NEEDS YOU card already told the captain was his - the fault this
+    # round measured end to end.
+    merge_gate_mids = set(verify_gate_missions(
+        autopilot, {"missions": {Path(s["path"]).parent.name: s["value"] for s in states}})) \
+        if run_mode else set()
     waits = []
     for source in states:
         value = source["value"]
         if value.get("stage") == "done":
             continue
+        mid = Path(source["path"]).parent.name
         decision = value.get("awaitingHuman") is True or value.get("prdPending") is True
-        if not decision and value.get("stage") != "verify":
+        merge_gate = mid in merge_gate_mids
+        if not decision and not merge_gate and value.get("stage") != "verify":
             continue
         started = value.get("humanWaitStartedAt")
         # A parked pre-PRD Mission starts waiting in its creation write.
@@ -744,14 +788,19 @@ def collect(root, mission):
         status = ("unknown" if not known else
                   "overdue" if elapsed >= HUMAN_WAIT_THRESHOLD_SECONDS else "normal")
         # Who acts is what the state records: an explicit human gate
-        # (awaitingHuman / prdPending) is the captain's; a bare Verify landing
-        # is the ECH's landing verb.
+        # (awaitingHuman / prdPending) is the captain's; so, S450, is a
+        # verify-stage landing the work order's merge_policy marks `wait` -
+        # that is a MERGE the captain must approve, not the ECH's landing
+        # verb. Only a bare Verify landing under any OTHER merge policy
+        # stays the ECH's own job.
         gate = ("awaitingHuman" if value.get("awaitingHuman") is True else
                 "prdPending" if value.get("prdPending") is True else "stage")
         waits.append({
-            "mission": Path(source["path"]).parent.name, "owner": "ECH / captain",
-            **({"waitingOn": "captain" if decision else "ECH",
-                "waitingOnEvidence": record.source(source["path"], f"/{gate}")}
+            "mission": mid, "owner": "ECH / captain",
+            **({"waitingOn": "captain" if (decision or merge_gate) else "ECH",
+                "waitingOnEvidence": record.source(source["path"], f"/{gate}")
+                                     if (decision or not merge_gate) else
+                                     record.source("autopilot.json", "/workOrder/merge_policy")}
                if run_mode else {}),
             "reason": "decision" if decision else "landing",
             "startedAt": started, "elapsedSeconds": elapsed,

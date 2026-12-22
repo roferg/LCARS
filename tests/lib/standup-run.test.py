@@ -392,6 +392,54 @@ class RunStandup(unittest.TestCase):
         self.cli("--render", ".git/lcars/standups/latest/standup.json")
         self.assertEqual((self.data / "standups/latest/index.html").read_text(), page)
 
+    def test_merge_gate_under_wait_policy_counts_as_waiting_on_you(self):
+        # S450: a mission sitting at `verify` under a work order's
+        # `merge_policy: wait` needs the CAPTAIN to approve the landing -
+        # the exact same fact progress-beat.py's `_verify_gate_missions`
+        # already computes for the chat beat (S444 fix round 2). This
+        # mission never sets awaitingHuman/prdPending, so the standup must
+        # read that SAME single computation rather than deciding "waiting
+        # on you" from those two flags alone - otherwise the phone page
+        # says "No Mission waiting on you" while the beat says NEEDS YOU,
+        # for the identical mission, at the identical moment.
+        #
+        # This suite's own `.cli()` runs standup.py from an ISOLATED copy
+        # of just skills/lcars-standup (test_theme_* etc. rely on that
+        # isolation), so the sibling lcars-eeh this fix reads is copied
+        # in here, matching what a real install's symlinked skills/
+        # directory already provides every run.
+        shutil.copytree("skills", self.data, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run["workOrder"] = {"merge_policy": "wait"}
+        self.save("autopilot.json", run)
+        self.save("missions/gate/state.json", {
+            "id": "gate", "title": "Ready to land", "stage": "verify"})
+        doc, _, page = self.snapshot("--run")
+        waits = doc["rightNow"]["humanWaits"]["value"]
+        row = next(r for r in waits["missions"] if r["mission"] == "gate")
+        self.assertEqual(row["waitingOn"], "captain",
+                         "a merge gate under merge_policy wait is the captain's, not the ECH's")
+        self.assertGreaterEqual(waits["captainMissions"], 1)
+        self.assertIn("Mission waiting on you", page)
+        self.assertNotIn("No Mission waiting on you", page)
+        self.assertRegex(page, r'<section class="topline"[^>]*\bdata-needs="yes"')
+
+    def test_merge_gate_under_merge_policy_stays_the_ech_landing(self):
+        # The control for the above: with the default auto-merge policy
+        # (no `wait`), a bare verify-stage landing is still the ECH's own
+        # job, not a captain ask - unchanged from before this round. Same
+        # lcars-eeh sibling present as the test above, different policy.
+        shutil.copytree("skills", self.data, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+        self.save("missions/gate/state.json", {
+            "id": "gate", "title": "Ready to land", "stage": "verify"})
+        doc, _, page = self.snapshot("--run")
+        waits = doc["rightNow"]["humanWaits"]["value"]
+        row = next(r for r in waits["missions"] if r["mission"] == "gate")
+        self.assertEqual(row["waitingOn"], "ECH")
+        self.assertIn("No Mission waiting on you", page)
+
     def test_scope_is_a_count_with_all_ids_in_a_closed_disclosure(self):
         for i in range(39):
             self.save(f"missions/extra-{i:02}/state.json", {"id": f"extra-{i:02}", "stage": "done"})

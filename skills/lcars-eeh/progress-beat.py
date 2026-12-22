@@ -339,7 +339,18 @@ def delivered(root, bid):
 def portfolio_counts(run, current):
     states = current["missions"]
     scope = run.get("scope") if isinstance(run.get("scope"), list) else None
-    total = len(scope) if scope else len(states)
+    # S450 (captain-visible number #1): the declared work order `scope` can
+    # be SMALLER than the actual mission roster once a bug is filed against
+    # it mid-run (a bug Mission is never added to that declared list) - a
+    # bare `len(scope)` then undercounts the denominator while `done` below
+    # still counts every actually-done mission, bugs included, producing
+    # the self-contradicting "6 of 5 missions done" this round measured
+    # (the HTML standup's own scope is every mission DIRECTORY, so it never
+    # has this gap - see work_breakdown in standup.py). The denominator
+    # must never read smaller than the roster whose done-ness it is
+    # dividing, so it is the larger of the two counts, never a silent clamp
+    # down to the declared plan.
+    total = max(len(scope), len(states)) if scope else len(states)
     done = sum(1 for state in states.values() if state.get("stage") == "done")
     # S444 fix round 3 (D8): a mission with `paused: true` (what lcars-pause
     # writes) is not advancing - it is deliberately stopped at a safe
