@@ -145,6 +145,7 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILLS_DIR/lcars-respond/respond.sh}"
 LOG_SCRIPT="${LCARS_LOG_SCRIPT:-$SKILLS_DIR/lcars-log/log.sh}"
 NOTIFY_BIN="${LCARS_NOTIFY:-$SKILLS_DIR/lcars-run/notify.sh}"
 USAGE_SCRIPT="$SKILLS_DIR/lcars-usage/usage.sh"
+VIEWSCREEN_SCRIPT="${LCARS_VIEWSCREEN_SCRIPT:-$SKILLS_DIR/lcars-viewscreen/viewscreen.sh}"
 
 die()  { printf 'lcars ech: %s\n' "$1" >&2; exit "${2:-1}"; }
 say()  { printf '%s\n' "$1"; }
@@ -184,6 +185,11 @@ usage() {
   init --repair-work-order --work-order <fields.work-order.json>
                        repair missing/malformed workOrder only; preserve all other bytes
                        refuses an existing valid grant; no --spec or preflight needed
+  holodeck-start -- [lcars-viewscreen args, e.g. --port <port>]
+                       start the holodeck daemon for a ui:true round. Refuses unless
+                       this job's recorded work order declares viewscreen_permit: true
+                       (lcars brief field); sets LCARS_VIEWSCREEN_ALLOW_AI for that one
+                       process only — never your shell, never a second bypass.
   preflight            setup defaults, then ONE whole-board assessment and explicit yes
                        With NO terminal it never waits or assumes consent:
                        unresolved prerequisites or the unaccepted plan stop at exit 10
@@ -4251,6 +4257,59 @@ PY
   # point naming the next step of a run that cannot finish.
   cmd_preflight || return $?
   cmd_next_chunking
+}
+
+# ==========================================================================
+# holodeck-start — S448 F40/F44: THE DAEMON IS THE ONLY DOOR, AND THE PERMIT
+# IS A DECLARED WORK-ORDER FIELD, NOT SOMETHING TYPED AT A TERMINAL.
+#
+# `lcars-viewscreen` refuses to start inside an AI session unless
+# LCARS_VIEWSCREEN_ALLOW_AI=1 is set (skills/lcars-viewscreen/viewscreen.sh) —
+# a guard that exists on purpose and is NOT touched here. A round whose every
+# chunk is `ui: true` still needs the daemon, and the captain's own words were
+# that no human should have to clear that permit by hand at the worst moment.
+#
+# So the permit lives where he ALREADY reviews and approves a round: the work
+# order `lcars brief` assembles (`viewscreen_permit` / `viewscreen_permit_source`,
+# both OPTIONAL — see skills/lcars-brief/brief.sh). His approval of that
+# document IS the consent. This verb reads the RECORDED grant off THIS job's
+# own work order (`workOrder.fields.viewscreen_permit`, written once at
+# `init` and never re-derived from the caller's shell) and, only when it is
+# explicitly `true`, sets LCARS_VIEWSCREEN_ALLOW_AI=1 for the ONE child
+# process it launches — never exporting it, never touching the gate itself,
+# never adding a second bypass. Absent or `false`, this REFUSES (nonzero
+# exit, nothing started) and names the exact remedy: declare the permit in
+# the work order and re-run init/repair-work-order with it.
+cmd_holodeck_start() {
+  require_state
+  local order_id; order_id="$(ap_j workOrder.id)"
+  [ -n "$order_id" ] || die "holodeck-start: no work order is recorded for this job; a round with ui chunks needs one. Run \`$SELF_CMD init --work-order <fields.work-order.json>\` first — the captain's own \`lcars brief\` answers, with viewscreen_permit declared if this round needs the holodeck."
+  local permit; permit="$(ap_j workOrder.fields.viewscreen_permit)"
+  local source; source="$(ap_j workOrder.fields.viewscreen_permit_source)"
+  if [ "$permit" != "true" ]; then
+    die "holodeck-start: REFUSED — work order $order_id does not grant viewscreen_permit (found: ${permit:-<absent>}). Nothing was started; LCARS_VIEWSCREEN_ALLOW_AI was not set for anything.
+  Permission is minted ONCE, at \`init\`, and is never re-minted onto a job that already has valid permission (ask a sub-ECH's own authority check why, if unclear) — so there is no in-place way to add this grant to an ALREADY-INITIALIZED job, by design.
+  Remedy, for a round that has not started yet: have the captain add \"viewscreen_permit\": true and \"viewscreen_permit_source\": \"<citation>\" to the lcars-brief fields he reviews and approves BEFORE \`init\`, re-assemble with \`lcars brief\`, then \`$SELF_CMD init --spec <spec> --work-order <the updated fields.work-order.json>\`.
+  For a job already past init with no grant: STOP AND ASK the captain directly — do not guess his consent, and do not re-mint or force this job's existing permission to manufacture it."
+  fi
+  [ -f "$VIEWSCREEN_SCRIPT" ] || die "holodeck-start: no viewscreen launcher at $VIEWSCREEN_SCRIPT"
+  local args=("$@")
+  if [ "${1:-}" = "--" ]; then args=("${@:2}"); fi
+  local log="$LCARS_DIR/tmp/holodeck-start.$(now).log"
+  mkdir -p "$(dirname "$log")" || die "holodeck-start: could not make $(dirname "$log")"
+  say "viewscreen permit: GRANTED by work order $order_id [source: ${source:-<none>}]"
+  say "starting the holodeck daemon under that grant; LCARS_VIEWSCREEN_ALLOW_AI is set for this ONE process only, never for your shell."
+  ledger_append decisions "$("$PY" - "$order_id" "$source" "${args[*]:-}" <<'PY'
+import json, sys
+order_id, source, argv = sys.argv[1:4]
+print(json.dumps({"kind": "viewscreen-permit-start", "workOrder": order_id,
+                  "source": source, "args": argv}))
+PY
+)" || die "holodeck-start: the ledger refused the grant-use record; nothing was started"
+  LCARS_VIEWSCREEN_ALLOW_AI=1 bash "$VIEWSCREEN_SCRIPT" "${args[@]}" >"$log" 2>&1 &
+  local pid=$!
+  say "HOLODECK: pid=$pid log=$log"
+  say "  it is never torn down automatically: stop it yourself with \`kill $pid\` when done."
 }
 
 # ==========================================================================
@@ -12422,6 +12481,7 @@ case "$SUB" in
 esac
 case "$SUB" in
   init)        cmd_init "$@" ;;
+  holodeck-start) cmd_holodeck_start "$@" ;;
   migrate-bindings) "$PY" "$SELF_DIR/work-order.py" migrate-bindings "$APJSON" "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;

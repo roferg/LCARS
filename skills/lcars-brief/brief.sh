@@ -321,6 +321,25 @@ def assemble(data):
     workers = ("a mix (" + text(engines.get("routing"), "engines.routing") + ")"
                if workers == "mix" else workers.capitalize())
     number_one = choice(data.get("number_one"), ("on", "off"), "number_one")
+    # S448 F40/F44 — OPTIONAL. Absent entirely (every existing work order,
+    # including the captain's own live ones) assembles and validates exactly
+    # as before: no permission is defaulted, and `holodeck-start` (lcars-eeh/
+    # ech.sh) refuses to touch LCARS_VIEWSCREEN_ALLOW_AI without this field
+    # present and true. When the captain reviews and approves THIS document —
+    # the one place he already reviews and approves a round, before it starts
+    # — a declared `viewscreen_permit: true` is his advance consent for the
+    # daemon the round's own "ui: true" chunks need; it is recorded in
+    # `workOrder.fields` (never inherited by another run) and is never typed
+    # at a terminal mid-round. The guard in viewscreen.sh is NOT touched: this
+    # only lets trusted, tested code (not a human, not a second bypass env
+    # var) compute the SAME existing bypass from a grant he already signed.
+    viewscreen_permit = data.get("viewscreen_permit")
+    viewscreen_permit_source = None
+    if viewscreen_permit is not None:
+        if not isinstance(viewscreen_permit, bool):
+            raise ValueError("viewscreen_permit must be true or false")
+        viewscreen_permit_source = text(data.get("viewscreen_permit_source"),
+                                        "viewscreen_permit_source")
     lines = [
         "# ECH work order: " + text(data.get("slice"), "slice"),
         "Spec: {} [source: {}]".format(location, origin),
@@ -383,6 +402,21 @@ def assemble(data):
                       "[sources: UI citations above]."])
     else:
         lines.extend(["", "No UI chunks in this slice [sources: UI citations above]."])
+    if viewscreen_permit is not None:
+        if viewscreen_permit:
+            lines.append(
+                "Viewscreen permit: GRANTED for this work order only [source: {}]. "
+                "`lcars-ech holodeck-start` may read this recorded grant and start "
+                "the holodeck daemon for this round's ui chunks itself, with no "
+                "permit variable in anyone's shell and no second ask at the "
+                "terminal; the viewscreen's own headless gate is untouched and "
+                "still the only door.".format(viewscreen_permit_source))
+        else:
+            lines.append(
+                "Viewscreen permit: WITHHELD for this work order [source: {}]. "
+                "`lcars-ech holodeck-start` will refuse to start the holodeck "
+                "daemon; stop and ask the captain before any ui chunk needs "
+                "it.".format(viewscreen_permit_source))
     lines.extend([
         "",
         "## Operating instructions",

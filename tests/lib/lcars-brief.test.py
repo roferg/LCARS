@@ -474,6 +474,61 @@ class Brief(unittest.TestCase):
         self.assertIn("done_when", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    # S448 F40/F44 — the captain's existing live work orders carry no
+    # `viewscreen_permit` key at all, so the baseline `fields()` fixture
+    # (unmodified, still carrying its own ui:true "editor" chunk) MUST keep
+    # assembling and validating exactly as every other test above proves,
+    # and it must say nothing about a permit it was never asked about.
+    def test_existing_shape_work_order_with_no_viewscreen_permit_key_is_unaffected(self):
+        data = fields()
+        self.assertNotIn("viewscreen_permit", data)
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("viewscreen_permit", result.stdout.lower())
+        self.assertNotIn("Viewscreen permit", result.stdout)
+
+    def test_viewscreen_permit_granted_is_recorded_and_visible_in_the_work_order(self):
+        data = fields()
+        data["viewscreen_permit"] = True
+        data["viewscreen_permit_source"] = "captain, 2026-12-22 standup"
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Viewscreen permit: GRANTED for this work order only "
+                      "[source: captain, 2026-12-22 standup]", result.stdout)
+        self.assertIn("holodeck-start", result.stdout)
+        saved = json.loads((self.directory / "fields.work-order.json").read_text())
+        self.assertIs(saved["viewscreen_permit"], True)
+        self.assertEqual(saved["viewscreen_permit_source"], "captain, 2026-12-22 standup")
+
+    def test_viewscreen_permit_withheld_is_recorded_and_visible_too(self):
+        data = fields()
+        data["viewscreen_permit"] = False
+        data["viewscreen_permit_source"] = "captain declined at brief time"
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Viewscreen permit: WITHHELD for this work order "
+                      "[source: captain declined at brief time]", result.stdout)
+        self.assertNotIn("GRANTED", result.stdout)
+
+    def test_viewscreen_permit_must_be_a_bool(self):
+        data = fields()
+        data["viewscreen_permit"] = "yes"
+        data["viewscreen_permit_source"] = "captain"
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("viewscreen_permit must be true or false", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_viewscreen_permit_requires_a_source(self):
+        for value in (True, False):
+            with self.subTest(viewscreen_permit=value):
+                data = fields()
+                data["viewscreen_permit"] = value
+                result = self.assemble(data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("viewscreen_permit_source", result.stderr)
+                self.assertEqual(result.stdout, "")
+
 
 def mutations():
     source = (ROOT / SCRIPT).read_text()
