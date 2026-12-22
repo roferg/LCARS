@@ -965,6 +965,203 @@ class ProgressBeat(unittest.TestCase):
         self.assertIn("BROKEN", text)
         self.assertIn("4 of 4 tickets green", text, text)
 
+    # -- S444 fix round 3 (D3): REC is derived for the gate classes the -----
+    # product actually files through write_pending, not just the one
+    # (driverless) class round 1/2 happened to cover. Each test below uses
+    # the EXACT recorded wording a real write_pending call site produces
+    # (ech.sh lines 5324, 6158, 6125), confirmed by a real-CLI run pasted in
+    # the session report.
+
+    def test_36_drive_failure_cap_rec_names_the_fix_before_a_blind_retry(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {"m-108": {"stage": "implement", "title": "Rate limiting on the public API"}},
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-108", "raisedAt": START,
+                       "what": "m-108 has failed 3 drives in a row (last exit 1) and "
+                               "the ECH has stopped retrying it.",
+                       "command": "LCARS_GATE_TIMEOUT=600 bash run.sh drive --mission m-108"}},
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("No recommendation recorded", body, body)
+        self.assertNotIn("Number One", body, body)
+        self.assertIn("last exit 1", body, body)
+        self.assertIn("foreground", body, body)
+
+    def test_37_merge_refused_rec_echoes_the_recorded_refusal_reason(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {"m-107": {"stage": "verify", "title": "Single sign-on"}},
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-107", "raisedAt": START,
+                       "what": 'LCARS refused to merge m-107 (approve exit 1): required '
+                               'status check "e2e" is failing',
+                       "command": "bash approve.sh --mission m-107"}},
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("No recommendation recorded", body, body)
+        self.assertIn('required status check "e2e" is failing', body, body)
+        self.assertIn("re-run approve", body, body)
+
+    def test_38_logged_bug_blocks_land_rec_names_the_blocking_bugs(self):
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {"m-109": {"stage": "verify", "title": "Nightly digest email"}},
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-109", "raisedAt": START,
+                       "what": "m-109 cannot be landed: its logged bug Mission(s) m-120 "
+                               "are still open.",
+                       "command": "bash resolve-logs.sh --parent m-109"}},
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("No recommendation recorded", body, body)
+        self.assertIn("m-120", body, body)
+        self.assertIn("re-verify and land again", body, body)
+
+    def test_39_merge_rec_carries_a_cost_not_just_a_reason(self):
+        # D3: "Merge it. All tickets are green and the live check passed;
+        # nothing recorded blocks it." is a REASON with no COST. The binding
+        # rule (restated by the derived RULING recs already in this module)
+        # is reason AND cost.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "wait"})
+        current = {
+            "missions": {"m-ready": {"stage": "verify", "title": "Ready to ship"}},
+            "questions": {}, "live": ["m-ready"],
+            "tickets": {"m-ready": {"green": 3, "total": 3, "wave": "1/1"}},
+            "verdicts": {}, "liveChecks": {"m-ready": True},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertIn("Merge it.", body, body)
+        reason_and_cost = body[body.index("Merge it."):]
+        self.assertIn("costs", reason_and_cost.split("\n", 1)[0], reason_and_cost)
+
+    def test_40_recorded_why_is_rendered_so_the_full_picture_claim_is_true(self):
+        # D3: the no-rec boilerplate claimed "the question above is the full
+        # picture" while the recorded --why text was never rendered anywhere
+        # on the card - making the claim false whenever a why was recorded.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap)
+        current = {
+            "missions": {"m-odd": {"stage": "plan", "title": "An odd one"}},
+            "questions": {
+                "q1": {"id": "q1", "mission": "m-odd", "raisedAt": START,
+                       "what": "Something unclassifiable needs a ruling.",
+                       "why": "This specific recorded reason must reach the card.",
+                       "command": "lcars-ech answered q1 \"<his answer>\""}},
+            "live": [], "tickets": {}, "verdicts": {}, "liveChecks": {},
+            "stageDurations": {}, "brokenOwned": {}, "foreignStranded": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertIn("This specific recorded reason must reach the card.", body, body)
+        self.assertNotIn("the question above is the full picture", body, body)
+
+    def test_41_ask_rec_flag_is_recorded_and_preferred_over_a_derived_guess(self):
+        # D3b: `ask` had no `--rec`, so a natural question with an obvious
+        # answer was structurally guaranteed to render the non-REC
+        # boilerplate even when the hologram DID have a view.
+        self.mission("m-ship", "verify")
+        asked = self.cli("ask", "Should we ship m-ship without the audit trail?",
+                          "--mission", "m-ship",
+                          "--why", "The audit trail job is still running.",
+                          "--rec", "No. Wait for the audit trail; shipping without it "
+                                   "is irreversible once live.")
+        self.assertEqual(asked.returncode, 0, asked.stdout + asked.stderr)
+        question = next(iter(self.read("autopilot.json")["questions"].values()))
+        self.assertEqual(question["rec"],
+                          "No. Wait for the audit trail; shipping without it is "
+                          "irreversible once live.")
+        text = self.beat(self.tick())
+        self.assertEqual(self.tier(text), 3, text)
+        self.assertIn("REC    No. Wait for the audit trail", text, text)
+        self.assertNotIn("No recommendation recorded", text, text)
+
+    def test_42_eta_says_overdue_instead_of_inventing_a_reassuring_near_zero_guess(self):
+        # D7: 10h elapsed against a measured 2h median stage used to clamp to
+        # 0 and render "~1m" - reading as "about to finish" when the stage is
+        # actually 8h overdue.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "merge"})
+        current = {
+            "missions": {"m-late": {"stage": "implement", "title": "Late stage",
+                                    "stageStartedAt": iso(START - 36000)}},
+            "questions": {}, "live": ["m-late"], "tickets": {}, "verdicts": {},
+            "liveChecks": {}, "brokenOwned": {}, "foreignStranded": {},
+            "stageDurations": {"implement": [7200, 7200]},
+        }
+        result = compose(run, current, {}, START)
+        self.assertEqual(result["tier"], 2)
+        body = result["body"]
+        self.assertIn("OVERDUE", body, body)
+        self.assertNotIn("~1m", body, body)
+
+    def test_43_paused_mission_is_not_still_working_and_not_counted_running(self):
+        # D8: a mission with paused: true (what lcars-pause writes) was named
+        # "Still working while you decide" and counted in "N running". A
+        # paused mission is not working.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "wait"})
+        current = {
+            "missions": {
+                "m-paused": {"stage": "implement", "title": "Paused one", "paused": True},
+                "m-verify": {"stage": "verify", "title": "Needs a merge"},
+            },
+            "questions": {}, "live": ["m-paused", "m-verify"], "tickets": {}, "verdicts": {},
+            "liveChecks": {}, "brokenOwned": {}, "foreignStranded": {},
+            "stageDurations": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        self.assertNotIn("Paused one", body, body)
+        self.assertIn("1 running", body, body)
+        self.assertNotIn("2 running", body, body)
+
+    def test_44_still_working_line_caps_the_list_instead_of_an_unreadable_run_on(self):
+        # D8: "Still working while you decide" comma-joined six full titles
+        # (one of them 109 characters) into a 284-character line - seven
+        # wrapped lines on a phone. The list itself must have a width budget
+        # even though individual titles (test_24/25, locked) never truncate.
+        compose = runpy.run_path(str(SOURCE / "skills/lcars-eeh/progress-beat.py"))["compose"]
+        run = dict(self.ap, workOrder={"merge_policy": "wait"})
+        missions = {"m-gate": {"stage": "verify", "title": "Needs a merge"}}
+        live = ["m-gate"]
+        for i in range(6):
+            mid = f"m-busy-{i}"
+            missions[mid] = {"stage": "implement", "title": f"Busy mission number {i}"}
+            live.append(mid)
+        current = {
+            "missions": missions, "questions": {}, "live": live, "tickets": {},
+            "verdicts": {}, "liveChecks": {}, "brokenOwned": {}, "foreignStranded": {},
+            "stageDurations": {},
+        }
+        result = compose(run, current, {}, START + 600)
+        self.assertEqual(result["tier"], 3)
+        body = result["body"]
+        still = next(line for line in body.splitlines() if line.startswith("  Still working"))
+        self.assertLessEqual(len(still), 120, still)
+        self.assertIn("more", still, still)
+
 
 if __name__ == "__main__":
     unittest.main()

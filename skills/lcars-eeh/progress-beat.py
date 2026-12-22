@@ -63,10 +63,17 @@ def elapsed_text(seconds):
 
 
 def eta_text(seconds):
-    """'~25m' / '~1h' - always a GUESS, so always tilde-prefixed. None in, None out."""
+    """'~25m' / '~1h' - always a GUESS, so always tilde-prefixed. None in, None
+    out. S444 fix round 3 (D7): a NEGATIVE value means the stage has already
+    run longer than its own measured median - that is OVERDUE, not "about to
+    finish", so it is never clamped to a reassuring near-zero guess (10h
+    elapsed against a 2h median used to read "~1m", the same text a
+    healthy, nearly-finished stage gets)."""
     if seconds is None:
         return None
-    seconds = max(0, int(seconds))
+    seconds = int(seconds)
+    if seconds < 0:
+        return f"OVERDUE by {elapsed_text(-seconds)}"
     if seconds < 90:
         return "~1m"
     minutes = round(seconds / 60)
@@ -198,12 +205,16 @@ def stage_durations(root, mids):
 
 
 def eta_seconds(stage_durs, stage, elapsed):
+    """The remaining guess, or - S444 fix round 3 (D7) - a NEGATIVE amount
+    when `elapsed` already exceeds the measured median: that is the stage
+    running overdue, a fact `eta_text` must be able to see and say rather
+    than one clamped away here before it ever reaches rendering."""
     samples = sorted(stage_durs.get(stage) or [])
     if len(samples) < 2 or elapsed is None:
         return None
     n = len(samples)
     median = samples[n // 2] if n % 2 else (samples[n // 2 - 1] + samples[n // 2]) / 2
-    return max(0, median - elapsed)
+    return median - elapsed
 
 
 def stage_elapsed(state, now):
@@ -330,7 +341,15 @@ def portfolio_counts(run, current):
     scope = run.get("scope") if isinstance(run.get("scope"), list) else None
     total = len(scope) if scope else len(states)
     done = sum(1 for state in states.values() if state.get("stage") == "done")
-    running = sum(1 for mid in current["live"] if states.get(mid, {}).get("stage") != "done")
+    # S444 fix round 3 (D8): a mission with `paused: true` (what lcars-pause
+    # writes) is not advancing - it is deliberately stopped at a safe
+    # boundary until the captain resumes it - so it must not be counted
+    # "running" just because its driver is still a live process. It still
+    # occupies its scope slot, so excluding it here correctly falls through
+    # to `queued` below by the same arithmetic-default reasoning a BROKEN
+    # record already relies on.
+    running = sum(1 for mid in current["live"] if states.get(mid, {}).get("stage") != "done"
+                  and not states.get(mid, {}).get("paused"))
     # A BROKEN mission still occupies a scope slot and is neither done nor
     # running, so it counts as "queued" here by arithmetic default - this
     # is deliberate (an earlier round's own fix: a broken record must never
@@ -442,6 +461,13 @@ def you_line_tier2(run, current, now):
     if found is not None:
         count, seconds = found
         noun = "merge" if count == 1 else "merges"
+        if seconds < 0:
+            # D7 - the same overdue fact, said as a sentence rather than
+            # "will, in OVERDUE by 8h" (which eta_text's own phrasing would
+            # read as backwards grammar glued onto "will, in").
+            verb = "is" if count == 1 else "are"
+            return (f"Nothing needed. Next: {count} {noun} {verb} running longer than "
+                    f"its own measured median — OVERDUE by {elapsed_text(-seconds)}.")
         return f"Nothing needed. Next: {count} {noun} will, in {eta_text(seconds)}"
     pending = len(_pending_merge_missions(run, current))
     if pending:
@@ -480,6 +506,16 @@ def you_line_tier2(run, current, now):
 _DRIVERLESS_RE = re.compile(r"no live driver and no gate|workers alive and no gate set")
 _CEILING_RE = re.compile(r"failed its proof gates after (\d+) session", re.IGNORECASE)
 
+# S444 fix round 3 (D3): the three wordings a fresh tester actually filed
+# using the factory's OWN exact recorded text from real write_pending call
+# sites (ech.sh `land`'s refused-merge and logged-bug-blocks-land paths, and
+# `cmd_waiter`'s drive-failure cap) - all three fell through to the generic
+# "No recommendation recorded" boilerplate before this round, because only
+# the driverless class above was ever classified.
+_DRIVE_FAILS_RE = re.compile(r"has failed (\d+) drives? in a row \(last exit (-?\d+)\)")
+_MERGE_REFUSED_RE = re.compile(r"^LCARS refused to merge \S+ \(approve exit (-?\d+)\): (.+)$")
+_LOGGED_BUG_RE = re.compile(r"cannot be landed: its logged bug Mission\(s\) (.+) are still open\.")
+
 
 def _mission_ticket_fraction(current, mid):
     info = (current.get("tickets") or {}).get(mid) if mid else None
@@ -517,6 +553,53 @@ def _ceiling_rec(match):
             "across rounds; that trend is what tells ask from park.")
 
 
+def _drive_failures_rec(match):
+    """The drive-failure cap (ech.sh `cmd_waiter`, MAX_DRIVE_FAILURES).
+
+    Reason: an unattended retry of an identical failure most likely fails
+    the same way again - that is exactly WHY the ECH stopped retrying.
+    Cost: looking at it once in the foreground costs nothing recorded that
+    a fourth silent retry would not also have cost.
+    """
+    fails, exit_code = match.group(1), match.group(2)
+    return (f"Look at it by hand before retrying — {fails} drives in a row have "
+            f"ended the same way (last exit {exit_code}), so an unattended retry "
+            "would most likely fail the same way again; running it once in the "
+            "foreground costs nothing recorded that a silent retry would not "
+            "also cost.")
+
+
+def _merge_refused_rec(match):
+    """A real `approve` refusal, with its own recorded reason already on
+    the record (the SAME text LCARS itself printed) - echo it back rather
+    than inventing a second guess at what broke.
+
+    Reason: the recorded refusal names its own cause. Cost: nothing was
+    merged, so clearing the cause and retrying is the only cost, not a
+    second route or a hand merge (both are on the never-list).
+    """
+    reason = clean(match.group(2))
+    return (f"Clear the refusal — {reason} — then re-run approve; nothing was "
+            "merged, so there is nothing to undo, only the one cause left to "
+            "fix.")
+
+
+def _logged_bug_land_rec(match):
+    """A parent blocked at `land` by its own open, unowned logged bug(s)
+    (ech.sh's bug-ownership gate - see the comment above its write_pending
+    call site for why an UNOWNED bug blocks and an owned-and-driven one
+    does not).
+
+    Reason: the named bug Mission(s) are still open and nobody is driving
+    them. Cost: nothing was merged yet, so resolving them first costs only
+    the wait, never a re-implementation.
+    """
+    blocking = clean(match.group(1))
+    return (f"Resolve the open bug(s) first — {blocking} — then re-verify and "
+            "land again; nothing was merged yet, so landing later costs "
+            "nothing beyond the wait.")
+
+
 def _widen_or_park_rec(current, mid):
     """The fix sits outside the approved plan: widen scope, or park it.
 
@@ -546,12 +629,27 @@ def derived_ruling_rec(current, mid, what):
     ceiling = _CEILING_RE.search(what)
     if ceiling:
         return _ceiling_rec(ceiling)
+    merge_refused = _MERGE_REFUSED_RE.search(what)
+    if merge_refused:
+        return _merge_refused_rec(merge_refused)
+    logged_bug = _LOGGED_BUG_RE.search(what)
+    if logged_bug:
+        return _logged_bug_land_rec(logged_bug)
+    drive_fails = _DRIVE_FAILS_RE.search(what)
+    if drive_fails:
+        return _drive_failures_rec(drive_fails)
     if "outside the approved plan" in lowered or ("widen" in lowered and "park" in lowered):
         return _widen_or_park_rec(current, mid)
     if _DRIVERLESS_RE.search(lowered):
         return _driverless_rec(current, mid)
+    # S444 fix round 3 (D3): this used to also claim "the question above is
+    # the full picture" - FALSE whenever a `why` was recorded, because the
+    # card never rendered it. `ruling_item` now renders a recorded `why` as
+    # its own WHY line (when there is one), so "what is already shown above"
+    # is accurate whether or not a `why` exists, rather than a claim that
+    # was only ever true by omission.
     return ("No recommendation recorded — the record does not say what this question "
-            "needs beyond the question text itself; the question above is the full picture.")
+            "needs beyond what is already shown above.")
 
 
 def merge_item(run, current, mid, state):
@@ -570,8 +668,13 @@ def merge_item(run, current, mid, state):
         why = verdict.get("recommendationWhy")
         rec = rec + (" — " + clean(why) if why else "") + "."
     elif green is not None and total is not None and green == total and total > 0 and check is True:
+        # S444 fix round 3 (D3): this REASON used to carry no COST - "nothing
+        # recorded blocks it" says why merging is safe, not what delaying
+        # costs. The binding rule the derived RULING recs above already
+        # follow is reason AND cost.
         rec = ("Merge it. All tickets are green and the live check passed; "
-               "nothing recorded blocks it.")
+               "nothing recorded blocks it, and delaying costs only a branch "
+               "drifting further from main for no recorded reason.")
     else:
         gaps = []
         if green is None or total is None:
@@ -592,14 +695,31 @@ def ruling_item(current, qid, question):
     label = name(mid, state) if state else ("run-wide" if not mid or mid == "-" else mid)
     verdict = (current.get("verdicts") or {}).get(mid) if mid else None
     what = clean(question.get("what") or "a decision is needed")
-    if verdict:
+    # S444 fix round 3 (D3b): `ech.sh ask --rec` lets the hologram record its
+    # OWN view on this exact question - preferred over everything else,
+    # because it is the most specific recorded fact this module has (a
+    # mission-level Number One verdict and a derived guess are both reasoning
+    # ABOUT the question; a recorded `rec` IS the answer).
+    recorded_rec = question.get("rec")
+    if isinstance(recorded_rec, str) and clean(recorded_rec):
+        rec = clean(recorded_rec)
+        if not rec.endswith((".", "!", "?")):
+            rec += "."
+    elif verdict:
         rec = clean(verdict["recommendation"]).capitalize()
-        why = verdict.get("recommendationWhy")
-        rec = rec + (" — " + clean(why) if why else "") + "."
+        verdict_why = verdict.get("recommendationWhy")
+        rec = rec + (" — " + clean(verdict_why) if verdict_why else "") + "."
     else:
         rec = derived_ruling_rec(current, mid, what)
     command = clean(question.get("command") or "") or f'lcars-ech answered {qid} "<his answer>"'
-    return {"kind": "RULING", "mission": mid,
+    # S444 fix round 3 (D3): render the recorded `--why` text, when there is
+    # one, instead of never showing it at all (the boilerplate REC used to
+    # claim "the question above is the full picture" while this was true).
+    # "-" is write_pending's own placeholder for "no why given" (`ask`'s
+    # default), not a real recorded reason, so it renders as absent too.
+    raw_why = clean(question.get("why") or "")
+    why = "" if raw_why in ("", "-") else raw_why
+    return {"kind": "RULING", "mission": mid, "why": why,
             "headline": f"{label} — {what}", "rec": rec, "run": command}
 
 
@@ -651,8 +771,14 @@ def batch_items(items):
             shared = suffix.strip(" ,.;:-") if len(suffix) >= 15 else None
         headline = (", ".join(labels) + " — " + shared if shared
                     else "; ".join(item["headline"] for item in group))
+        # S444 fix round 3 (D3): carry a WHY through a batch only when every
+        # item in it recorded the SAME one - a batched display line is one
+        # card entry, so it can show one WHY, never a guess at which of
+        # several differing recorded reasons applies to the whole group.
+        whys = {item.get("why") or "" for item in group}
+        why = next(iter(whys)) if len(whys) == 1 else ""
         batched.append({"kind": kind, "mission": [item["mission"] for item in group],
-                        "headline": headline, "rec": rec, "run": run})
+                        "headline": headline, "why": why, "rec": rec, "run": run})
     return batched
 
 
@@ -815,6 +941,24 @@ def tier2(run, current, previous, now, *, meaningful=True, pending=0):
     return "\n".join(lines)
 
 
+# S444 fix round 3 (D8/D10): "Still working while you decide" used to
+# comma-join every uninvolved live mission's FULL title with no limit - a
+# 109-char title, five more titles and a bare id measured at 284 characters,
+# seven wrapped lines on a phone. Individual titles never truncate
+# (test_24/25, locked - the captain's own prior ruling against cutting a
+# title), so the fix bounds the COUNT of titles shown instead, naming the
+# rest rather than silently dropping them.
+STILL_WORKING_MAX = 3
+
+
+def still_working_text(names):
+    if len(names) <= STILL_WORKING_MAX:
+        return ", ".join(names)
+    shown = names[:STILL_WORKING_MAX]
+    rest = len(names) - STILL_WORKING_MAX
+    return ", ".join(shown) + f", and {rest} more"
+
+
 def tier3(run, current, now, items):
     """`items` is the RAW, unbatched needs_you_items() list - the single
     truth of how many things need the captain (S444 fix round 2, D2). It is
@@ -837,15 +981,25 @@ def tier3(run, current, now, items):
         missions = item["mission"] if isinstance(item["mission"], list) else [item["mission"]]
         involved.update(missions)
         lines.append(f"  {index} · {item['kind']}  {item['headline']}")
+        # S444 fix round 3 (D3): render the recorded WHY, when there is one,
+        # instead of never showing it (see derived_ruling_rec's own note).
+        why_text = item.get("why")
+        if why_text:
+            lines.append(f"      WHY    {why_text}")
         lines.append(f"      REC    {item['rec']}")
         lines.append(f"      RUN    {item['run']}")
         lines.append("")
     lines.append(f"  {counts['done']} of {counts['total']} missions done · "
                  f"{counts['running']} running · {counts['queued']} queued")
+    # S444 fix round 3 (D8): a paused mission (lcars-pause's own `paused:
+    # true`) is not working - it is deliberately stopped until the captain
+    # resumes it, the same fact `portfolio_counts`' "running" count above
+    # now also respects.
     others = [name(mid, current["missions"][mid]) for mid in current["live"]
-              if mid not in involved and current["missions"].get(mid, {}).get("stage") != "done"]
+              if mid not in involved and current["missions"].get(mid, {}).get("stage") != "done"
+              and not current["missions"].get(mid, {}).get("paused")]
     if others:
-        lines.append("  Still working while you decide: " + ", ".join(others))
+        lines.append("  Still working while you decide: " + still_working_text(others))
     # S444 fix round 2 (D9): "ENGINE on the footer always" is a binding
     # rule - Tier 3 ended at the counts/still-working line with no engine
     # and no gates-open, even with an engine recorded. Tier 2 already reads

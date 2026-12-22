@@ -5784,11 +5784,12 @@ TIER_CONTRADICTIONS_EOF
 # the same (mission, what) pair is now a no-op here, so EVERY caller inherits
 # it (the drive-failure cap as much as `land`) and the ping fires only when a
 # question is genuinely appended.
-write_pending() { # <mission> <what> <why> <command> <rollback>
-  local qid
+write_pending() { # <mission> <what> <why> <command> <rollback> [rec]
+  local qid rec="${6:-}"
   . "${LCARS_COMMON_LIB:-$SKILLS_DIR/lcars-init/lcars-common.sh}" || exit 1
   if [ -d "$MISSIONS/$1" ] && [ ! -f "$MISSIONS/$1/state.json" ]; then
     set -- "$1" "Mission $1: state.json is missing." "-" "-" "-"
+    rec=""
   fi
   lcars_question_guard "$@" || exit 1
   "$PY" "$SELF_DIR/work-order.py" escalate "$APJSON" "$1" || exit 1
@@ -5799,9 +5800,9 @@ write_pending() { # <mission> <what> <why> <command> <rollback>
   # without going through `require_state` at all.
   ap_adopt_pending
   ap_lock
-  qid="$("$PY" - "$APJSON" "$1" "$2" "$3" "$4" "$5" "$(now)" <<'PY'
+  qid="$("$PY" - "$APJSON" "$1" "$2" "$3" "$4" "$5" "$(now)" "$rec" <<'PY'
 import json, os, sys
-f, mission, what, why, cmd, rollback, ts = sys.argv[1:8]
+f, mission, what, why, cmd, rollback, ts, rec = sys.argv[1:9]
 try:
     d = json.load(open(f))
 except Exception:
@@ -5844,6 +5845,12 @@ while ("q%d" % n) in qs:
 qid = "q%d" % n
 qs[qid] = {"id": qid, "mission": mission, "what": what, "why": why,
            "command": cmd, "rollback": rollback, "raisedAt": int(ts)}
+if rec:
+    # S444 fix round 3 (D3b): `ech.sh ask --rec` is the only caller that
+    # passes this today - a recorded recommendation from whoever is close
+    # enough to the question to have one, preferred by progress-beat.py
+    # over anything it would otherwise derive or guess.
+    qs[qid]["rec"] = rec
 d["questions"] = qs
 openq = [q for q in qs.values() if isinstance(q, dict) and not q.get("answeredAt")]
 openq.sort(key=lambda q: (q.get("raisedAt") or 0, q.get("id") or ""))
@@ -5876,6 +5883,7 @@ PY
   say "  why:      $3"
   say "  command:  $4"
   say "  rollback: $5"
+  [ -n "$rec" ] && say "  rec:      $rec"
   say "  record his answer with: $SELF_CMD answered $qid \"<what he said>\""
 }
 
@@ -5905,7 +5913,7 @@ cmd_ask() {
   # allow-list, so the BOUNDARY in the dispatcher refuses it before this
   # function is entered — and it carries this verb's own reason. A second copy
   # here would be unreachable code and a second place for the rule to drift.
-  local what="" mission="" why="" cmdline="" rollback=""
+  local what="" mission="" why="" cmdline="" rollback="" rec=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --mission)    mission="${2:-}"; shift 2 ;;
@@ -5916,13 +5924,15 @@ cmd_ask() {
       --command=*)  cmdline="${1#--command=}"; shift ;;
       --rollback)   rollback="${2:-}"; shift 2 ;;
       --rollback=*) rollback="${1#--rollback=}"; shift ;;
+      --rec)        rec="${2:-}"; shift 2 ;;
+      --rec=*)      rec="${1#--rec=}"; shift ;;
       -*)           die "ask: unknown argument: $1" ;;
       *)            [ -z "$what" ] || die "ask: one question per call — quote the whole question as a single argument."
                     what="$1"; shift ;;
     esac
   done
   [ -n "$what" ] || die "ask: the question is required.
-  $SELF_CMD ask \"<what you need from him>\" --mission <id> [--why <why it is safe/needed>] [--command <the ONE command that would run>] [--rollback <how to undo it>]"
+  $SELF_CMD ask \"<what you need from him>\" --mission <id> [--why <why it is safe/needed>] [--command <the ONE command that would run>] [--rollback <how to undo it>] [--rec <your recommendation, if you have one>]"
   # A QUESTION MUST NAME ITS MILESTONE, because `next` blocks only the milestone
   # a question is filed against (§ 9). An unattributed question would either
   # park nothing or park everything; `--mission -` says "no milestone" on
@@ -5932,7 +5942,7 @@ cmd_ask() {
   [ -n "$why" ] || why="-"
   [ -n "$cmdline" ] || cmdline="-"
   [ -n "$rollback" ] || rollback="nothing to undo — nothing was attempted."
-  write_pending "$mission" "$what" "$why" "$cmdline" "$rollback"
+  write_pending "$mission" "$what" "$why" "$cmdline" "$rollback" "$rec"
 }
 
 # ==========================================================================

@@ -1,4 +1,5 @@
 """Select recorded blockers; ech.sh raises them through write_pending."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,19 @@ import sys
 
 
 CLOCK = runpy.run_path(str(Path(__file__).with_name("standup-clock.py")))
+
+
+def clock_text(value):
+    """'14:03 UTC' - a human clock reading, never a raw unix epoch in a
+    headline a phone has to read (S444 fix round 3, D10/D11). This is a
+    FIXED point in time (the mission's own recorded stage-start, or a
+    driver's own recorded start/exit), not an elapsed duration that would
+    grow on every tick - that distinction matters because `what` is the
+    (mission, what) dedupe key write_pending holds over the OPEN set; a
+    text that changed every tick here would re-raise the same condition as
+    a new question forever instead of recognising it as the same one.
+    """
+    return datetime.fromtimestamp(value, timezone.utc).strftime("%H:%M UTC")
 
 
 def blocked_what(delegate, since, line):
@@ -84,7 +98,7 @@ def alarms(root, now, live, columns, rows):
         if since is not None and now - since < grace:
             warming = True
             continue
-        clock = str(int(since)) if since is not None else "unknown"
+        clock = clock_text(since) if since is not None else "unknown"
         what = f"Mission {mid} at {stage} has no live driver and no gate (since {clock})."
         elapsed = f"{int(now - since)}s" if since is not None else "unknown"
         result.append((mid, what,
@@ -107,7 +121,7 @@ def alarms(root, now, live, columns, rows):
         for driver in (run.get("drivers") or {}).values():
             witnesses.extend(CLOCK["timestamp"](driver[key])
                              for key in ("startedAt", "exitedAt") if driver.get(key) is not None)
-        what = f"No workers alive and no gate set (since {int(max(witnesses))})."
+        what = f"No workers alive and no gate set (since {clock_text(max(witnesses))})."
         result.append(("-", what, "The active run has no live Mission worker or driver "
                        "and no captain gate; this is not a busy run.",
                        f"{selfcmd} next --all",
