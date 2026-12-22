@@ -5106,6 +5106,15 @@ cmd_landing() {
 
 cmd_status() {
   require_state
+  # S447 F4: `preflight`/`next`/`watch` all share `withdraw_obsolete` (a
+  # Mission that reached done or was retired has its question withdrawn with
+  # a reason — see board.py's obsolete-questions), but `status` read
+  # `open_questions` directly and never called it. A run the captain only
+  # ever checks with `status` — a very normal thing to do — kept a dead
+  # question as his top item for ever, even after the Mission it named had
+  # already shipped. Same shared sweep, same idempotent write; a healthy
+  # repo with nothing stale gains no extra output here.
+  withdraw_obsolete
   local authority_status=0 next_status=0
   # Render the whole board before returning an authority refusal.
   "$PY" "$SELF_DIR/work-order.py" status "$APJSON" 2>&1 || authority_status=$?
