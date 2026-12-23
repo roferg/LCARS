@@ -585,6 +585,11 @@
       "reason_code": "green-not-yet-gated",
       "wall_s": 65.4
     },
+    "lcars-xo-rail-pictures": {
+      "reason_code": "cannot-start",
+      "detail": "Exits 77 in 0.2s on any machine without the preserved live look at lcars-dev/tests/drives/s247/target/.git/lcars/missions/lcars-20261005-s247-relay/xo -- a capture that exists only on the captain's box. Gated by S454 off the S453 survey (which measured locally, where the fixture is present) and failed the first CI run of PR #128, 2026-12-22; ungated and registered the same day.",
+      "wall_s": 0.2
+    },
     "lcars-xo-reach": {
       "detail": "137 passed / 8 failed at wall_s=10.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",

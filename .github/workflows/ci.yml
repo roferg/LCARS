@@ -17,7 +17,9 @@ jobs:
     # The original 10-suite kept list took ~72s locally; S454 added 37 more
     # (each wall_s<=2.5s measured by the S453 survey, none needing a toolchain
     # beyond python3.12/node20) plus tests/suite-watch.test.sh itself, for
-    # roughly +45s more. 10 minutes gives a cold runner ample head-room and
+    # roughly +45s more. PR #128 then removed one of the 37
+    # (lcars-xo-rail-pictures, machine-dependent -- see below) and added
+    # S455's tests/stalled-bound.test.sh at 5.4s. 10 minutes gives a cold runner ample head-room and
     # remains a HARD stop.
     timeout-minutes: 10
     # Exclude python3 -m unittest discover web/tests: ~1191s (19.9 min) BY
@@ -135,8 +137,15 @@ jobs:
         run: python3 tests/lib/cage.py 300 bash tests/preflight-selfheal.test.sh < /dev/null
       - name: tests/host-adapter.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/host-adapter.test.sh < /dev/null
-      - name: tests/lcars-xo-rail-pictures.test.sh
-        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-rail-pictures.test.sh < /dev/null
+      # Exclude tests/lcars-xo-rail-pictures.test.sh: it asserts against a
+      # PRESERVED LIVE LOOK captured on the captain's own machine
+      # (lcars-dev/tests/drives/s247/...), which no runner has, so it exits 77
+      # ("the preserved live look is not on this machine") in 0.2s. S454 gated
+      # it on the S453 survey, which measured every suite LOCALLY, where that
+      # fixture is present and the suite passes -- the one suite in the 37
+      # added whose green was machine-dependent. Registered as cannot-start in
+      # tests/fixtures/suite-watch-register.json; still runnable by hand where
+      # the fixture lives.
       - name: tests/captain-gates.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/captain-gates.test.sh < /dev/null
       - name: tests/lcars-xo-picture.test.sh
@@ -156,5 +165,10 @@ jobs:
       # --- S454: the coverage guard itself -- every suite above this line is
       # gated, every suite NOT above it must be in the register, or this
       # step fails. ----------------------------------------------------------
+      # S455's bound on `ech stalled`. 5.4s locally -- above the <=2.5s cutoff
+      # S454 used for BULK addition, gated anyway because it is the proof of
+      # this round's headline fix. No macOS-only constructs.
+      - name: tests/stalled-bound.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/stalled-bound.test.sh < /dev/null
       - name: tests/suite-watch.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/suite-watch.test.sh < /dev/null
