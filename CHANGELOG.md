@@ -4,6 +4,124 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.11 — the factory tells you where it is, and green means something
+
+Filed from the ECH's own fault log across two unattended rounds on a live repo
+— 53 faults, every one measured on the box. The round divides cleanly: the
+first half stops the factory talking to you like a log file, the second half
+makes "all green" mean something. Nineteen of the 53 turned out to be already
+fixed by the two rounds before this one, and are recorded as measured-closed
+rather than re-fixed.
+
+### S443: the faults that were already gone
+
+- Re-measured on the current build rather than the log's build. Nine faults in
+  the record-integrity group were already repaired by the previous two rounds;
+  they are closed with their evidence and no code was written for them.
+
+### S444: nothing happens in silence
+
+- The progress beat crashed on a work order whose `missions` key was absent or
+  not an object — the one message that exists to say "I am still working" was
+  the message that died. It now refuses with a diagnostic that names the file.
+- The beat reports at three tiers, sized for a portfolio rather than a single
+  ticket: a quiet line while work is moving, a fuller one on a state change,
+  and the captain's chat only when something needs him.
+- Anything needing the captain carries **a recommendation** — what to do, not
+  just what happened — and multiple pending items batch into one message
+  instead of arriving twenty at a time.
+- One function decides what "needs you" means, and the beat and the standup
+  both read it, so they cannot disagree.
+
+### S445: the front door, and what "fixed" means
+
+- The done-line is load-bearing: a round states its stop condition up front, so
+  finding a defect late does not turn into an unbounded fix loop.
+- `lcars-ech` says what it is doing as it opens, instead of going quiet through
+  its longest step.
+
+### S446: the delegate gets the numbers the ECH recorded
+
+- Brief counts were derived by matching inventory nouns anywhere on a line,
+  which miscounted prose that merely mentioned them. Counting is now adjacency
+  based, so the delegate receives the figures the ECH actually recorded.
+
+### S447: a finished Mission stops being the captain's top item
+
+- `status` withdraws obsolete questions. A Mission that finished while a
+  question was open no longer sits at the top of the board asking for an answer
+  that cannot matter.
+
+### S448: a screens round starts on a permit he already granted
+
+- A UI round opens on the holodeck permit already on file instead of demanding
+  a fresh one, and the exported environment variable it used to require is gone.
+
+### S449: CAPSTONE — what actually reached the captain
+
+- A recorded 20-hour run, kept as a control. Every beat and standup the factory
+  produced over that run is stored with its ground truth, and the two sessions
+  after this one are measured against it rather than against a fresh opinion.
+
+### S450: the two surfaces give the same answer
+
+- The dashboard reported "Steady — nothing waiting on you" through a
+  seventeen-hour freeze, because it derived its own verdict from two fields
+  instead of asking the live check. Both surfaces now read the same function.
+- Proven against the S449 recording: the frozen window reports frozen.
+
+### S451: the look stops reporting a loading screen as a dead product
+
+- The browser check screenshotted too early, caught the loading screen, and
+  reported "never rendered" — every time, on any machine. It now waits for the
+  real page.
+- The browser's own complaints were being captured and sent nowhere
+  (`stdio: "ignore"`). They are now surfaced, which is how this was found.
+- The sandbox was ruled out by control, not by argument: same browser, same
+  page, only the sandbox changed, byte-identical screenshots.
+
+### S452: the card is written for the captain
+
+- No file paths, no raw timestamps, no other people's jobs — and the "run this"
+  lines are executable as printed.
+
+### S453: measure every suite, then repair the one cause that was proven
+
+- All 261 top-level suites measured: 17,902 checks, 15,896 passing. The 10
+  suites the CI gate watched were all clean; of the 251 nobody watched, 112
+  were not. Watched code stays green, unwatched code rots — now a measurement,
+  not a suspicion.
+- One stale assumption, proven rather than guessed, fixed 287 failing checks in
+  a single file. A second stale layer in that file (343 failures) is recorded
+  unfixed rather than guessed at.
+- Three suites had stopped testing anything at all: they select work by name,
+  something was renamed, and they now exit clean having run nothing.
+- The survey checks itself — a suite with a written-down result reproduced it
+  exactly.
+
+### S454: a suite is gated, or it states why not
+
+- The CI gate goes from 10 suites to 48. Every ungated suite now has a row
+  giving a checkable reason, and `tests/suite-watch.test.sh` refuses a suite
+  that is neither gated nor registered.
+- The guard was proven able to fail before it was trusted.
+
+### S455: the clock can never hang silently
+
+- `ech stalled` — the heartbeat itself — could wedge indefinitely. Six wedged
+  processes were sampled live: parents blocked in `__wait4`, children in
+  `fork_prepare`, a fork-safety deadlock.
+- It is now bounded by `LCARS_ECH_STALLED_TIMEOUT` (default 300s) with a
+  process-group kill, covering both the LaunchAgent and crontab backends. On
+  timeout it prints a diagnostic, states nothing was corrupted, and **returns
+  0 — the heartbeat must never fail.**
+- Corruption safety was traced, not assumed: every write is
+  temp-file-then-replace, and the one lock self-heals after 5s of a dead holder.
+- **What this is blind to:** the fork deadlock itself could not be reproduced.
+  The bound is the fix; the root cause stays open. A second, deterministic
+  finding — `stalled`'s runtime grows with mission count (76s at 500 missions,
+  189s at 1000) — is recorded and not fixed.
+
 ## Unreleased
 
 Round `fix/runway-phase1` — the ECH stops needing the captain to notice it is stuck.
