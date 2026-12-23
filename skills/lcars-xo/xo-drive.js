@@ -86,6 +86,23 @@ const ACTIONS_FILE = arg("actions", "");
 const PLACES_FILE = arg("place-names", "");
 const CHROME = arg("chrome", process.env.LCARS_BROWSER_CHROME || "");
 const TIMEOUT = parseInt(arg("timeout", "30000"), 10) || 30000;
+/* ── THE FIRST PAINT CAN BE LATE WITHOUT BEING WRONG (S451) ─────────────────
+ * `settle()` below returns the moment the DOM has ANY text (or the gate below
+ * has already called the page a canvas build) — it has never asked whether
+ * that text is the page's REAL content or a loading placeholder still on its
+ * way to being replaced. Measured here (S451), reproducibly, with no HOME
+ * dependence at all: a page that swaps a "Loading…" node for its real content
+ * a couple of seconds later gets its round-0 picture taken of the "Loading…"
+ * node, scores FLAT, and the look is told the PRODUCT never rendered — when
+ * the same build, given a little more time, paints perfectly well. So the
+ * round-0 picture gets a SECOND CHANCE, bounded and env-overridable (a test
+ * can shrink both to make this fast and deterministic rather than timing-
+ * dependent): retry up to this many times, this far apart, before the
+ * harness is willing to call a round-0 shot that came back FLAT a product
+ * failure. Zero cost on the common path — a page that already painted is
+ * never retried at all. */
+const PAINT_SETTLE_RETRIES = parseInt(process.env.LCARS_XO_PAINT_RETRIES || "4", 10) || 0;
+const PAINT_SETTLE_INTERVAL_MS = parseInt(process.env.LCARS_XO_PAINT_RETRY_MS || "400", 10) || 0;
 const MAX_ACTIONS = parseInt(arg("max-actions", "12"), 10) || 12;
 const ATTACH_PORT = arg("devtools-port", "");
 const PREFIX = arg("prefix", "shot");
@@ -411,13 +428,29 @@ if (has("print-chrome-argv")) {                 // the focus test's read surface
 }
 
 let CHROME_PROC = null, CHROME_UDD = "";
+/* CHROME'S OWN COMPLAINTS, KEPT (S451). `stdio: "ignore"` discarded Chrome's
+ * stderr for the entire life of this harness — crashpad's own diagnostics,
+ * GPU/compositor warnings, the devtools banner, all of it, for every look
+ * this driver has ever taken. A visual harness that cannot hear the browser
+ * it is driving cannot diagnose itself: the only reason anyone ever saw the
+ * "Teardown watchdog expired" / `in_range_cast` lines that triggered this
+ * session was a human running Chrome by hand outside this file. So stderr is
+ * now PIPED and appended to a file beside the shots — `chrome-stderr.log` in
+ * `--out` — never printed to this process's own console (a healthy run says
+ * plenty of harmless noise and that must not become narration), and never
+ * read or acted on by this file itself. It is evidence, filed for whoever
+ * reads the look afterwards. */
+const CHROME_STDERR_PATH = path.join(OUT, "chrome-stderr.log");
 async function launchChrome() {
   const bin = findChrome();
   if (!bin) throw new Infra("no Chrome — set $LCARS_BROWSER_CHROME or --chrome");
   CHROME_UDD = fs.mkdtempSync(path.join(os.tmpdir(), "lcars-xo-chrome."));
   const port = 9000 + Math.floor(Math.random() * 1000);
-  CHROME_PROC = spawn(bin, chromeArgv(port, CHROME_UDD), { stdio: "ignore", detached: false });
+  CHROME_PROC = spawn(bin, chromeArgv(port, CHROME_UDD), { stdio: ["ignore", "ignore", "pipe"], detached: false });
   CHROME_PROC.on("error", () => { CHROME_PROC = null; });
+  try {
+    CHROME_PROC.stderr.on("data", (d) => { try { fs.appendFileSync(CHROME_STDERR_PATH, d); } catch (_) {} });
+  } catch (_) {}
   return String(port);
 }
 /* A SYNCHRONOUS sleep, because teardown has to work from an `exit` handler,
@@ -2514,6 +2547,56 @@ const FOCUS = (sel) => `(function () {
     return pixels;
   }
 
+  /* ── THE ROUND-0 PICTURE GETS A SECOND CHANCE (S451) ─────────────────────
+   * `shoot()` above is the ONLY place a page is ever actually judged painted,
+   * and round 0's first shot is the one whose FLAT verdict exits the whole
+   * look at EXIT_PRODUCT — "the app never laid out" — on the strength of a
+   * single sample taken the instant `settle()` first saw any text at all.
+   * Measured (S451): a page that swaps a loading placeholder for its real
+   * content a little later gets exactly that single sample, scores FLAT, and
+   * the look blames the product for something that was never broken — it
+   * just had not finished yet.
+   *
+   * So THIS shot, and only this one, is retried: if it comes back FLAT, wait
+   * `PAINT_SETTLE_INTERVAL_MS`, re-read the live DOM (the page may have
+   * changed under it) and take it again, up to `PAINT_SETTLE_RETRIES` times.
+   * Each retry OVERWRITES the same name's files — one shot still means one
+   * set of evidence on disk — and only the FINAL attempt's entry survives in
+   * `shots[]`. Whatever happens is said OUT LOUD in `notes`, because a verdict
+   * that quietly recovered is still a verdict a human should be able to
+   * doubt, and a verdict that never recovered deserves more than the bare
+   * FLAT sentence it used to get.
+   *
+   * THE FLOOR DOES NOT MOVE. A page that is genuinely blank is still blank on
+   * the Nth look — `distinctColours > 8` cannot be talked into existing — so
+   * this never turns a real product failure into a pass; it only gives a
+   * page that is still rendering the time it was always going to need. */
+  async function shootSettled(name, selector) {
+    let pixels = await shoot(name, selector);
+    if (pixels && pixels.painted) return pixels;
+    const before = pixels;
+    let tries = 0;
+    while (tries < PAINT_SETTLE_RETRIES && (!pixels || !pixels.painted)) {
+      tries++;
+      await sleep(PAINT_SETTLE_INTERVAL_MS);
+      try { await readout(); } catch (_) {}      // let the live DOM move before we look again
+      shots.pop();                                // this attempt's record is about to be replaced
+      pixels = await shoot(name, selector);
+    }
+    if (pixels && pixels.painted && !(before && before.painted)) {
+      notes.push("round 0's first paint check needed " + tries + " more look" + (tries === 1 ? "" : "s") +
+        " (" + (tries * PAINT_SETTLE_INTERVAL_MS) + "ms) before it painted — first look: " +
+        (before ? before.distinctColours : 0) + " distinct colours, FLAT; it then reached " +
+        pixels.distinctColours + " and PAINTED. The page was still rendering, not broken.");
+    } else if (!(pixels && pixels.painted) && tries > 0) {
+      notes.push("round 0's first paint check retried " + tries + " time" + (tries === 1 ? "" : "s") +
+        " over " + (tries * PAINT_SETTLE_INTERVAL_MS) + "ms and the picture never painted (stayed at " +
+        (pixels ? pixels.distinctColours : 0) + " distinct colours). This may be a genuinely blank " +
+        "build, or one still rendering past this budget — the evidence is the picture, not this line.");
+    }
+    return pixels;
+  }
+
   await navigate(URL_);
   const first = await readout();
   if (first.elementsNote) notes.push(first.elementsNote);
@@ -2560,8 +2643,10 @@ const FOCUS = (sel) => `(function () {
   if (!first.textExcerpt) {
     // The picture is needed either way — as the evidence of the nothing, or as
     // round 0's full-page shot — so it is taken once, under the name round 0
-    // would have given it, and `n` carries on from there.
-    const px = await shoot(nextName(), null);
+    // would have given it, and `n` carries on from there. `shootSettled`
+    // (S451) gives it the chance a page still rendering deserves before this
+    // reads as the PRODUCT's answer.
+    const px = await shootSettled(nextName(), null);
     if (!px || !px.painted) {
       // The app did not lay out. That is the PRODUCT's answer, exit 1 — but the
       // evidence is written anyway, because "it rendered nothing" is a finding
@@ -2595,7 +2680,10 @@ const FOCUS = (sel) => `(function () {
      * have gets no shot and an explicit note, which is exactly the shape of a
      * "the drawing says X, the app has no X" finding. */
     // …unless the gate above already took it (a canvas app's only shot).
-    if (!canvasOnly) await shoot(nextName(), null);
+    // `shootSettled` (S451): this is the shot whose FLAT verdict decides
+    // `allPainted` for the whole look when no actions ran, so it is the one
+    // given the second chance.
+    if (!canvasOnly) await shootSettled(nextName(), null);
     for (const id of places) {
       const key = id.replace(/^#/, "");
       const pl = first.places[key];

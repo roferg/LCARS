@@ -2,6 +2,7 @@
 #
 # WHY A MANIFEST AND NOT A RULE ABOUT NAMES. The rigs ruling (captain,
 # 2026-09-25) has to hold against a path nobody has thought of yet. A gate
+100644 tests/lib/stalled-bound.test.py            exercised  S455 — the clock is bounded: a hang is cut and reported, a healthy run never is
 # that tries to recognise "this looks like a rig" from a name is a classifier,
 # and classifiers in this project have been beaten by rewording every time
 # they have been tried. So tests/no-rigs.test.sh does the opposite: it knows
@@ -57,6 +58,7 @@
 100644 tests/lib/engine-routing.test.py           exercised  engine-routing — which CLI a role is hired on
 100644 tests/lib/evaluate_prompt_guard.py           exercised  lcars-xo-drives, lcars-xo-eyes
 100644 tests/lib/front-door-findings.test.py        exercised  front-door-findings
+100644 tests/lib/front-door-scope.test.py           exercised  S445 F38 — init defaults scope from declared chunks
 100644 tests/lib/hcm-preservation.py                exercised  chunk-authority, delegation — HCM section preservation
 100644 tests/lib/home_marks_guard.py                exercised  lcars-xo-selfrun
 100644 tests/lib/initialization-plan.py             exercised  initialization-plan — public Plan admission and opt-in broken variants
@@ -105,6 +107,7 @@
 100644 tests/lib/standup-run-lifecycle.test.py       exercised  standup-run-lifecycle — run ownership and publication lifecycle
 100644 tests/lib/standup.test.py                   exercised  lcars-standup — ledger trace and default mutation controls
 100755 tests/lib/stdin_guard.py                     exercised  harness (as "$DIR/lib/stdin_guard.py")
+100755 tests/lib/suite_watch.py                     exercised  suite-watch — the gated-or-registered coverage predicate
 100644 tests/lib/temp-safety.test.py                exercised  temp-safety — disposable repository survival and shell EXIT probes
 100644 tests/lib/temp.sh                            exercised  shared checked allocation and EXIT cleanup for shell suites
 100644 tests/lib/temp_guard.py                      exercised  temp-safety — fail-closed cleanup and Git-preserving fixture pruning

@@ -14,8 +14,13 @@ jobs:
     # to date was proven on, including 2026-10-30. Move it deliberately, with a
     # run that proves the new image, never by letting the label drift.
     runs-on: ubuntu-24.04
-    # The kept list took ~72s locally; the slowest single suite took 50s.
-    # 10 minutes gives a cold runner ample head-room and remains a HARD stop.
+    # The original 10-suite kept list took ~72s locally; S454 added 37 more
+    # (each wall_s<=2.5s measured by the S453 survey, none needing a toolchain
+    # beyond python3.12/node20) plus tests/suite-watch.test.sh itself, for
+    # roughly +45s more. PR #128 then removed one of the 37
+    # (lcars-xo-rail-pictures, machine-dependent -- see below) and added
+    # S455's tests/stalled-bound.test.sh at 5.4s. 10 minutes gives a cold runner ample head-room and
+    # remains a HARD stop.
     timeout-minutes: 10
     # Exclude python3 -m unittest discover web/tests: ~1191s (19.9 min) BY
     # DESIGN, with two sequential internal 900s cages and 30 inherited problems
@@ -24,6 +29,17 @@ jobs:
     # Exclude tests/harness.test.sh: 45 passed 3 failed, IDENTICAL BY NAME at
     # the pristine parent (4a unguarded-cat, 5a qgrep canonical-body drift,
     # 5c vacuity guard) -- inherited, not this round's, and out of scope here.
+    #
+    # S454 ("nothing ships unwatched"): the S453 survey measured all 261
+    # top-level tests/*.test.sh suites and found only 10 of them gated here.
+    # Every suite NOT listed below as a `run:` step now has a row in
+    # tests/fixtures/suite-watch-register.json stating a checkable reason it
+    # is not (failing, timed out, cannot start, crashed, needs a toolchain
+    # this job does not provision, or simply not yet gated) --
+    # tests/suite-watch.test.sh (itself gated below) refuses a suite that is
+    # neither gated nor registered, and refuses a register row for a suite
+    # this job already gates. See SURVEY.md in lcars-dev's
+    # s453-suite-survey/ for the full measurement this list is built from.
     steps:
       - name: Assert neither AI CLI is on PATH
         shell: bash
@@ -63,3 +79,96 @@ jobs:
         run: python3 tests/lib/cage.py 300 bash tests/install.test.sh < /dev/null
       - name: tests/install-copilot.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/install-copilot.test.sh < /dev/null
+      # --- S454: 37 more suites, each green and wall_s<=2.5s in the S453
+      # survey, none needing a toolchain beyond python3.12/node20 ----------
+      - name: tests/stage-prompt-hygiene.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/stage-prompt-hygiene.test.sh < /dev/null
+      - name: tests/brief-counts.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/brief-counts.test.sh < /dev/null
+      - name: tests/lcars-decisions-named.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-decisions-named.test.sh < /dev/null
+      - name: tests/optional-runner.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/optional-runner.test.sh < /dev/null
+      - name: tests/preflight-spans-packages.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/preflight-spans-packages.test.sh < /dev/null
+      - name: tests/real-worker-resolution.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/real-worker-resolution.test.sh < /dev/null
+      - name: tests/red-gate-hint.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/red-gate-hint.test.sh < /dev/null
+      - name: tests/run-runner.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/run-runner.test.sh < /dev/null
+      - name: tests/multi-stack-classify.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/multi-stack-classify.test.sh < /dev/null
+      - name: tests/xo-attach-widening.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/xo-attach-widening.test.sh < /dev/null
+      - name: tests/lcars-xo-appearance-rail.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-appearance-rail.test.sh < /dev/null
+      - name: tests/lcars-xo-attach.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-attach.test.sh < /dev/null
+      - name: tests/lcars-xo-measurement-fallback.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-measurement-fallback.test.sh < /dev/null
+      - name: tests/shell-compat.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/shell-compat.test.sh < /dev/null
+      - name: tests/slice-pressure.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/slice-pressure.test.sh < /dev/null
+      - name: tests/rerun-reporter.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/rerun-reporter.test.sh < /dev/null
+      - name: tests/worktree-provision-lockfile.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worktree-provision-lockfile.test.sh < /dev/null
+      - name: tests/helper-deps.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/helper-deps.test.sh < /dev/null
+      - name: tests/lcars-xo-why-wire.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-why-wire.test.sh < /dev/null
+      - name: tests/worker-empty-output.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worker-empty-output.test.sh < /dev/null
+      - name: tests/standup-money.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/standup-money.test.sh < /dev/null
+      - name: tests/ech-runway-rules.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/ech-runway-rules.test.sh < /dev/null
+      - name: tests/ruleset.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/ruleset.test.sh < /dev/null
+      - name: tests/lcars-xo-serves.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-serves.test.sh < /dev/null
+      - name: tests/chunk-own.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/chunk-own.test.sh < /dev/null
+      - name: tests/json-reader.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/json-reader.test.sh < /dev/null
+      - name: tests/preflight-selfheal.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/preflight-selfheal.test.sh < /dev/null
+      - name: tests/host-adapter.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/host-adapter.test.sh < /dev/null
+      # Exclude tests/lcars-xo-rail-pictures.test.sh: it asserts against a
+      # PRESERVED LIVE LOOK captured on the captain's own machine
+      # (lcars-dev/tests/drives/s247/...), which no runner has, so it exits 77
+      # ("the preserved live look is not on this machine") in 0.2s. S454 gated
+      # it on the S453 survey, which measured every suite LOCALLY, where that
+      # fixture is present and the suite passes -- the one suite in the 37
+      # added whose green was machine-dependent. Registered as cannot-start in
+      # tests/fixtures/suite-watch-register.json; still runnable by hand where
+      # the fixture lives.
+      - name: tests/captain-gates.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/captain-gates.test.sh < /dev/null
+      - name: tests/lcars-xo-picture.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/lcars-xo-picture.test.sh < /dev/null
+      - name: tests/stalled-notify.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/stalled-notify.test.sh < /dev/null
+      - name: tests/ghe-host-resolution.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/ghe-host-resolution.test.sh < /dev/null
+      - name: tests/retired-passenger.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/retired-passenger.test.sh < /dev/null
+      - name: tests/standup-readable.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/standup-readable.test.sh < /dev/null
+      - name: tests/ownership-viewscreen.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/ownership-viewscreen.test.sh < /dev/null
+      - name: tests/verify-summary-usage.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/verify-summary-usage.test.sh < /dev/null
+      # --- S454: the coverage guard itself -- every suite above this line is
+      # gated, every suite NOT above it must be in the register, or this
+      # step fails. ----------------------------------------------------------
+      # S455's bound on `ech stalled`. 5.4s locally -- above the <=2.5s cutoff
+      # S454 used for BULK addition, gated anyway because it is the proof of
+      # this round's headline fix. No macOS-only constructs.
+      - name: tests/stalled-bound.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/stalled-bound.test.sh < /dev/null
+      - name: tests/suite-watch.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/suite-watch.test.sh < /dev/null

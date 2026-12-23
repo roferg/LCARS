@@ -8044,7 +8044,21 @@ class S170DeriveFailsSafeTest(S170DeriveBase):
         sid = self._room()
         self._set_turns({"stdout": "I read the mockup. Lots has changed!"})
         why = self._expect_unusable(sid)["why"]
-        self.assertIn("never wrote its change list", why)
+        self.assertIn("never wrote its", why)
+        # F49 — a restatement that nothing happened is not a diagnostic. The
+        # captain needs to see what the pass said INSTEAD of the change list,
+        # so he can tell "it narrated" from "it said nothing" from "it timed
+        # out" without re-running it.
+        self.assertIn("I read the mockup. Lots has changed!", why)
+
+    def test_a_worker_that_answers_with_nothing_at_all(self):
+        """The empty case is a DIFFERENT diagnostic from the narrating one:
+        nothing came back at all, as against something that was not the
+        change list."""
+        sid = self._room()
+        self._set_turns({"stdout": ""})
+        why = self._expect_unusable(sid)["why"]
+        self.assertIn("nothing at all", why)
 
     def test_a_worker_that_DIES(self):
         sid = self._room()

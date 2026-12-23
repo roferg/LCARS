@@ -642,34 +642,77 @@ class Survey(unittest.TestCase):
                 if not expected_owned:
                     self.assertFalse((self.missions / mid / "work-order.json").exists())
 
-    def test_progress_beat_reports_foreign_stranded_work_without_counting_it_as_mine(self):
+    def test_progress_beat_excludes_foreign_stranded_work_the_captain_does_not_read(self):
+        # S444 (original ruling, now reversed): the old single-tier beat said
+        # this in a "WAITING ON" line inside its FINISHED/RUNNING/LEFT/
+        # WAITING ON/NEXT BEAT block, and the three-tier redesign carried the
+        # same guarantee into the Tier 2 card's BLOCKED line - a foreign
+        # (not-this-job, chunk is None) Mission stranded at verify, named by
+        # id, with a "not this job; no authority" note.
+        #
+        # S452 (2026-12-22): the captain reversed that ruling after this
+        # exact shape measured real on the S449 capstone card - a red
+        # BLOCKED line naming an id he has no authority over and cannot act
+        # on. His standing instruction, given twice: he does not read other
+        # jobs' state. So foreign stranded work now comes OUT of the beat
+        # entirely - the BLOCKED line only ever names HIS OWN broken
+        # records - while `lcars-ech survey` keeps reporting it (that is
+        # survey's job, unchanged; see the SOMEONE ELSE'S assertion below).
+        # The portfolio counts stay exactly as before (2 of 2, never
+        # inflated by the foreign Mission) - that half of the original
+        # guarantee did not change. A second, genuinely live owned Mission
+        # keeps this run off the unrelated "no workers alive" alarm so the
+        # card under test is the ordinary Tier 2 full card, not a NEEDS YOU
+        # one (which never shows BLOCKED - a deliberate, separately-tested
+        # S444 property).
         self.mission("m-mine", "done")
+        self.mission("m-active", "implement")
         self.mission("m-foreign", "verify")
+        self.job["scope"].append("active")
+        self.job["missions"]["active"] = {"id": "m-active"}
+        self.job["drivers"]["m-active"] = {"pid": os.getpid()}
         self.job["cadence"] = "10 minutes"
         self.job["report"] = {"destination": "off", "required": False}
         self.save()
         before = self.fingerprint()
         result = self.command("stalled", LCARS_NOW="1800000600")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        lines = result.stdout.splitlines()
-        start = next(index for index, line in enumerate(lines) if line.startswith("FINISHED:"))
-        beat = lines[start:start + 5]
-        self.assertIn("LEFT: 0; next: nothing.", beat[2])
-        self.assertIn("m-foreign", beat[3])
-        self.assertIn("not this job", beat[3])
-        self.assertIn("no authority", beat[3])
+        self.assertIn("1 of 2 missions done", result.stdout)
+        self.assertIn("1 running", result.stdout)
+        self.assertIn("0 queued", result.stdout)
+        self.assertNotIn("m-foreign", result.stdout)
+        self.assertNotIn("not this job", result.stdout)
+        self.assertNotIn("no authority", result.stdout)
+        self.assertIn("  BLOCKED".ljust(12) + "none", result.stdout)
         self.assertEqual(self.fingerprint(), before)
+        # survey's own job is unchanged: it still reports the foreign Mission.
+        survey = self.command("survey")
+        self.assertEqual(survey.returncode, 0, survey.stdout + survey.stderr)
+        self.assertIn("m-foreign", self.section(survey.stdout, "SOMEONE ELSE'S"))
 
     def test_progress_beat_does_not_report_zero_work_when_an_owned_mission_is_broken(self):
+        # S444: "LEFT: 1; next: m-mine." is gone with the old single-tier
+        # format. The surviving guarantee - a broken OWNED Mission is never
+        # silently dropped to zero outstanding work - is now the portfolio
+        # "queued" count (still 1, not 0) plus the Tier 2 full card's BLOCKED
+        # line naming the broken record and its reason. A second, genuinely
+        # live owned Mission keeps this off the unrelated "no workers alive"
+        # alarm for the same reason as above.
         (self.missions / "m-mine/state.json").write_text("{}")
+        self.mission("m-active", "implement")
+        self.job["scope"].append("active")
+        self.job["missions"]["active"] = {"id": "m-active"}
+        self.job["drivers"]["m-active"] = {"pid": os.getpid()}
         self.job["cadence"] = "10 minutes"
         self.job["report"] = {"destination": "off", "required": False}
         self.save()
         result = self.command("stalled", LCARS_NOW="1800000600")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("LEFT: 1; next: m-mine.", result.stdout)
-        self.assertRegex(result.stdout, r"WAITING ON:.*m-mine.*unreadable")
-        self.assertNotIn("LEFT: 0", result.stdout)
+        self.assertIn("0 of 2 missions done", result.stdout)
+        self.assertIn("1 running", result.stdout)
+        self.assertIn("1 queued", result.stdout)
+        self.assertRegex(result.stdout, r"BLOCKED.*m-mine.*unreadable")
+        self.assertNotIn("0 of 2 missions done · 1 running · 0 queued", result.stdout)
 
     def test_preflight_accepts_affirmative_with_reasoning(self):
         first = self.command("preflight")

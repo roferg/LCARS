@@ -1,0 +1,1092 @@
+{
+  "entries": {
+    "approve-lands": {
+      "detail": "46 passed / 3 failed at wall_s=29.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 29.2
+    },
+    "approve-side-effects": {
+      "detail": "Green (122 passed / 0 failed) at wall_s=70.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 70.4
+    },
+    "base-freshness": {
+      "detail": "451 passed / 3 failed at wall_s=111.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 111.6
+    },
+    "base-freshness-surface": {
+      "detail": "Green (163 passed / 0 failed) at wall_s=32.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 32.2
+    },
+    "bind-existing-work": {
+      "detail": "Green (6 passed / 0 failed) at wall_s=11.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 11.2
+    },
+    "captain-readout": {
+      "detail": "Green (3 passed / 0 failed) at wall_s=3.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 3.3
+    },
+    "chunk-authority": {
+      "detail": "136 passed / 88 failed at wall_s=62.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 62.2
+    },
+    "chunk-handoff": {
+      "detail": "1 passed / 6 failed at wall_s=13.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 13.1
+    },
+    "chunking-decision": {
+      "detail": "13 passed / 4 failed at wall_s=25.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 25.9
+    },
+    "claim-check": {
+      "detail": "86 passed / 2 failed at wall_s=21.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 21.9
+    },
+    "clock-harness": {
+      "detail": "6 passed / 1 failed at wall_s=2.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 2.7
+    },
+    "copilot-usage": {
+      "detail": "Green (37 passed / 0 failed) at wall_s=9.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 9.6
+    },
+    "cost": {
+      "detail": "Green (28 passed / 0 failed) at wall_s=3.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 3.5
+    },
+    "decision-inputs": {
+      "detail": "4 passed / 7 failed at wall_s=36.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 36.6
+    },
+    "declared-inputs": {
+      "detail": "Green (15 passed / 0 failed) at wall_s=50.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 50.7
+    },
+    "defer-ticket": {
+      "detail": "Green (19 passed / 0 failed) at wall_s=8.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 8.2
+    },
+    "defer-ticket-mutations": {
+      "detail": "Dies on an uncaught exception with no PASS/FAIL summary line -- see logs/defer-ticket-mutations.log in the S453 survey.",
+      "reason_code": "crashed",
+      "wall_s": 8.4
+    },
+    "delegate-circles": {
+      "detail": "48 passed / 46 failed at wall_s=70.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 70.6
+    },
+    "delegation": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "delivered-work": {
+      "detail": "Green (20 passed / 0 failed) at wall_s=75.8 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 75.8
+    },
+    "deploy-main": {
+      "detail": "Green (59 passed / 0 failed) at wall_s=35.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 35.2
+    },
+    "design-preconditions": {
+      "detail": "Green (181 passed / 0 failed) at wall_s=12.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 12.2
+    },
+    "doc-claims": {
+      "detail": "12 passed / 6 failed at wall_s=3.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 3.4
+    },
+    "docs-links-control": {
+      "detail": "Green (58 passed / 0 failed) at wall_s=48.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 48.0
+    },
+    "drive-base-recheck": {
+      "detail": "Green (193 passed / 0 failed) at wall_s=74.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 74.0
+    },
+    "drive-reanchor": {
+      "detail": "15 passed / 3 failed at wall_s=53.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 53.7
+    },
+    "ech-clock-launch": {
+      "detail": "31 passed / 1 failed at wall_s=38.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 38.4
+    },
+    "ech-landing-queue": {
+      "detail": "Green (65 passed / 0 failed) at wall_s=27.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 27.1
+    },
+    "ech-obligations": {
+      "detail": "Green (21 passed / 0 failed) at wall_s=48.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 48.1
+    },
+    "ech-progress-beat": {
+      "detail": "Green (48 passed / 0 failed) at wall_s=124.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 124.1
+    },
+    "ech-reconcile-boundary": {
+      "detail": "Green (7 passed / 0 failed) at wall_s=51.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 51.0
+    },
+    "ech-supervisor": {
+      "detail": "Green (27 passed / 0 failed) at wall_s=47.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 47.4
+    },
+    "ech-survey": {
+      "detail": "Green (39 passed / 0 failed) at wall_s=63.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 63.3
+    },
+    "ech-work-order": {
+      "detail": "66 passed / 19 failed at wall_s=87.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 87.6
+    },
+    "engine-routing": {
+      "detail": "Green (21 passed / 0 failed) at wall_s=9.8 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 9.8
+    },
+    "escalation-bar": {
+      "detail": "13 passed / 18 failed at wall_s=0.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 0.7
+    },
+    "establish-vision": {
+      "detail": "Green (106 passed / 0 failed) at wall_s=58.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 58.7
+    },
+    "estimate": {
+      "detail": "32 passed / 38 failed at wall_s=47.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 47.0
+    },
+    "foundation-gate": {
+      "detail": "Green (83 passed / 0 failed) at wall_s=19.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 19.7
+    },
+    "front-door-findings": {
+      "detail": "12 passed / 3 failed at wall_s=55.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 55.5
+    },
+    "front-door-scope": {
+      "detail": "Green (3 passed / 0 failed) at wall_s=7.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 7.6
+    },
+    "front-half-worktree": {
+      "detail": "112 passed / 3 failed at wall_s=92.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 92.9
+    },
+    "gate-execution": {
+      "detail": "0 passed / 1 failed at wall_s=92.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 92.4
+    },
+    "gate-execution-findings": {
+      "detail": "0 passed / 1 failed at wall_s=56.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 56.6
+    },
+    "gate-scope": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "gate-stale-env-classify": {
+      "detail": "16 passed / 3 failed at wall_s=0.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 0.6
+    },
+    "gate-timeout-multiline": {
+      "detail": "5 passed / 3 failed at wall_s=135.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 135.6
+    },
+    "handoff-payload": {
+      "detail": "Green (179 passed / 0 failed) at wall_s=159.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 159.6
+    },
+    "harness": {
+      "detail": "45 passed / 3 failed, IDENTICAL BY NAME at the pristine parent 4a95d0 (4a unguarded-cat, 5a qgrep canonical-body drift, 5c vacuity guard) -- inherited, not any current round's regression. Documented in .github/workflows/ci.yml's own exclusion comment and reproduced independently in the S453 survey (results.final.jsonl).",
+      "reason_code": "inherited-documented",
+      "wall_s": 53.7
+    },
+    "harness-orphans": {
+      "detail": "Green (44 passed / 0 failed) at wall_s=21.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 21.1
+    },
+    "holodeck-handoff": {
+      "detail": "Green (23 passed / 0 failed) at wall_s=7.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 7.9
+    },
+    "ignored-output": {
+      "detail": "Dies on an uncaught exception with no PASS/FAIL summary line -- see logs/ignored-output.log in the S453 survey.",
+      "reason_code": "crashed",
+      "wall_s": 0.4
+    },
+    "impl-failure-classify": {
+      "detail": "Green (107 passed / 0 failed) at wall_s=94.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 94.0
+    },
+    "inert-test-config": {
+      "detail": "Green (127 passed / 0 failed) at wall_s=14.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 14.9
+    },
+    "init-mission": {
+      "detail": "97 passed / 1 failed at wall_s=49.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 49.8
+    },
+    "init-test-probe": {
+      "detail": "Green (30 passed / 0 failed) at wall_s=19.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 19.7
+    },
+    "initialization-plan": {
+      "detail": "Green (10 passed / 0 failed) at wall_s=3.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 3.5
+    },
+    "install-reconcile": {
+      "detail": "Green (178 passed / 0 failed) at wall_s=32.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 32.7
+    },
+    "lcars": {
+      "detail": "31 passed / 2 failed at wall_s=5.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 5.1
+    },
+    "lcars-adopt": {
+      "detail": "357 passed / 8 failed at wall_s=56.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 56.3
+    },
+    "lcars-answer": {
+      "detail": "Green (35 passed / 0 failed) at wall_s=7.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 7.1
+    },
+    "lcars-approve": {
+      "detail": "151 passed / 2 failed at wall_s=105.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 105.9
+    },
+    "lcars-brief": {
+      "detail": "Green (26 passed / 0 failed) at wall_s=16.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 16.4
+    },
+    "lcars-cli": {
+      "detail": "-1 passed / 1 failed at wall_s=0.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 0.7
+    },
+    "lcars-comment": {
+      "detail": "Green (112 passed / 0 failed) at wall_s=15.8 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 15.8
+    },
+    "lcars-context": {
+      "detail": "24 passed / 8 failed at wall_s=6.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 6.7
+    },
+    "lcars-drive-xo": {
+      "detail": "66 passed / 29 failed at wall_s=20.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 20.5
+    },
+    "lcars-ech": {
+      "detail": "620 passed / 629 failed at wall_s=273.0 per S453 survey. The leading theory (cmd_init now requires --work-order and this suite never passes it) is UNPROVEN per SURVEY.md: the refusal string 'a usable work order is required' appears zero times in the captured log. Contains flaky sub-checks tagged S304/S315/S316 (flake under load) that must not be rewritten to pass; the suite is excluded here for its failure count, not for the flake.",
+      "reason_code": "failing",
+      "wall_s": 273.0
+    },
+    "lcars-eeh": {
+      "detail": "308 passed / 9 failed at wall_s=13.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 13.8
+    },
+    "lcars-feedback": {
+      "detail": "Green (36 passed / 0 failed) at wall_s=3.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 3.4
+    },
+    "lcars-file": {
+      "detail": "Green (236 passed / 0 failed) at wall_s=80.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 80.5
+    },
+    "lcars-holodeck-start": {
+      "detail": "Green (27 passed / 0 failed) at wall_s=23.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 23.3
+    },
+    "lcars-launch": {
+      "detail": "221 passed / 1 failed at wall_s=149.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 149.5
+    },
+    "lcars-log": {
+      "detail": "231 passed / 1 failed at wall_s=135.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 135.2
+    },
+    "lcars-pause": {
+      "detail": "38 passed / 1 failed at wall_s=6.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 6.0
+    },
+    "lcars-reconcile": {
+      "detail": "131 passed / 56 failed at wall_s=134.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 134.3
+    },
+    "lcars-research-failure": {
+      "detail": "52 passed / 6 failed at wall_s=23.0 per S453 survey. Known date-boundary flaky (fails near local-date rollover); not a repair target -- rewriting a flaky suite to pass silences it.",
+      "reason_code": "failing",
+      "wall_s": 23.0
+    },
+    "lcars-resolve-logs": {
+      "detail": "Green (213 passed / 0 failed) at wall_s=83.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 83.2
+    },
+    "lcars-respond": {
+      "detail": "Green (109 passed / 0 failed) at wall_s=28.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 28.6
+    },
+    "lcars-run": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "lcars-run-attachments": {
+      "detail": "33 passed / 1 failed at wall_s=1.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 1.7
+    },
+    "lcars-standup": {
+      "detail": "44 passed / 3 failed at wall_s=201.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 201.3
+    },
+    "lcars-standup-clock": {
+      "detail": "11 passed / 5 failed at wall_s=25.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 25.3
+    },
+    "lcars-standup-publish": {
+      "detail": "Green (23 passed / 0 failed) at wall_s=65.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 65.4
+    },
+    "lcars-standup-run": {
+      "detail": "46 passed / 1 failed at wall_s=28.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 28.6
+    },
+    "lcars-state-writer": {
+      "detail": "Green (65 passed / 0 failed) at wall_s=7.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 7.0
+    },
+    "lcars-status": {
+      "detail": "Green (125 passed / 0 failed) at wall_s=29.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 29.9
+    },
+    "lcars-update": {
+      "detail": "91 passed / 5 failed at wall_s=28.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 28.6
+    },
+    "lcars-update-testcommand-migration": {
+      "detail": "59 passed / 1 failed at wall_s=33.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 33.3
+    },
+    "lcars-update-worktree-guard": {
+      "detail": "Green (9 passed / 0 failed) at wall_s=6.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 6.3
+    },
+    "lcars-usage": {
+      "detail": "Green (202 passed / 0 failed) at wall_s=16.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 16.7
+    },
+    "lcars-verify-pr": {
+      "detail": "100 passed / 3 failed at wall_s=50.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 50.7
+    },
+    "lcars-version": {
+      "detail": "Green (26 passed / 0 failed) at wall_s=5.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 5.2
+    },
+    "lcars-viewscreen": {
+      "detail": "Green (ALL passed / 0 failed) at wall_s=8.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 8.9
+    },
+    "lcars-watchdog": {
+      "detail": "The suite's own harness extracts a function from product source BY NAME and can no longer find it, so the suite never runs (not a pass, not a failure) -- see logs/lcars-watchdog.log line 2 in the S453 survey.",
+      "reason_code": "cannot-start",
+      "wall_s": 0.2
+    },
+    "lcars-worker-guard": {
+      "detail": "149 passed / 1 failed at wall_s=10.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 10.3
+    },
+    "lcars-worker-hang": {
+      "detail": "The suite's own harness extracts a function from product source BY NAME and can no longer find it, so the suite never runs (not a pass, not a failure) -- see logs/lcars-worker-hang.log line 2 in the S453 survey.",
+      "reason_code": "cannot-start",
+      "wall_s": 0.2
+    },
+    "lcars-xo": {
+      "detail": "398 passed / 121 failed at wall_s=174.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 174.0
+    },
+    "lcars-xo-board-toggle": {
+      "detail": "Green (14 passed / 0 failed) at wall_s=20.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 20.9
+    },
+    "lcars-xo-drives": {
+      "detail": "Green (77 passed / 0 failed) at wall_s=42.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 42.1
+    },
+    "lcars-xo-effect": {
+      "detail": "77 passed / 1 failed at wall_s=1.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 1.9
+    },
+    "lcars-xo-evidence": {
+      "detail": "Green (413 passed / 0 failed) at wall_s=25.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 25.3
+    },
+    "lcars-xo-eyes": {
+      "detail": "42 passed / 23 failed at wall_s=7.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 7.5
+    },
+    "lcars-xo-fence": {
+      "detail": "Green (35 passed / 0 failed) at wall_s=4.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.0
+    },
+    "lcars-xo-flagvalue": {
+      "detail": "139 passed / 1 failed at wall_s=18.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 18.5
+    },
+    "lcars-xo-handover": {
+      "detail": "230 passed / 1 failed at wall_s=10.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 10.7
+    },
+    "lcars-xo-impact": {
+      "detail": "181 passed / 8 failed at wall_s=15.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 15.1
+    },
+    "lcars-xo-journey": {
+      "detail": "Green (83 passed / 0 failed) at wall_s=58.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 58.0
+    },
+    "lcars-xo-landing": {
+      "detail": "Green (83 passed / 0 failed) at wall_s=14.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 14.3
+    },
+    "lcars-xo-live-consent": {
+      "detail": "160 passed / 1 failed at wall_s=15.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 15.3
+    },
+    "lcars-xo-near-miss": {
+      "detail": "102 passed / 1 failed at wall_s=19.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 19.6
+    },
+    "lcars-xo-observe": {
+      "detail": "Green (182 passed / 0 failed) at wall_s=280.8 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 280.8
+    },
+    "lcars-xo-one-fault-once": {
+      "detail": "Green (108 passed / 0 failed) at wall_s=9.8 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 9.8
+    },
+    "lcars-xo-paint-settle": {
+      "detail": "Green (14 passed / 0 failed) at wall_s=48.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 48.6
+    },
+    "lcars-xo-parts": {
+      "detail": "Green (98 passed / 0 failed) at wall_s=15.2 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 15.2
+    },
+    "lcars-xo-phone": {
+      "detail": "14 passed / 4 failed at wall_s=30.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 30.0
+    },
+    "lcars-xo-press": {
+      "detail": "Green (27 passed / 0 failed) at wall_s=65.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 65.4
+    },
+    "lcars-xo-rail-pictures": {
+      "reason_code": "cannot-start",
+      "detail": "Exits 77 in 0.2s on any machine without the preserved live look at lcars-dev/tests/drives/s247/target/.git/lcars/missions/lcars-20261005-s247-relay/xo -- a capture that exists only on the captain's box. Gated by S454 off the S453 survey (which measured locally, where the fixture is present) and failed the first CI run of PR #128, 2026-12-22; ungated and registered the same day.",
+      "wall_s": 0.2
+    },
+    "lcars-xo-reach": {
+      "detail": "137 passed / 8 failed at wall_s=10.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 10.4
+    },
+    "lcars-xo-recheck": {
+      "detail": "26 passed / 9 failed at wall_s=76.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 76.3
+    },
+    "lcars-xo-refusal": {
+      "detail": "65 passed / 1 failed at wall_s=3.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 3.4
+    },
+    "lcars-xo-render-gate": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) per S453 survey. Also carries known load-sensitive checks C8e/C8f that flake under load and must not be rewritten to pass; excluded here for timeout, not for the flake.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "lcars-xo-seed-then-look": {
+      "detail": "35 passed / 9 failed at wall_s=111.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 111.2
+    },
+    "lcars-xo-selfrun": {
+      "detail": "33 passed / 17 failed at wall_s=12.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 12.0
+    },
+    "lcars-xo-state-json": {
+      "detail": "47 passed / 8 failed at wall_s=9.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 9.5
+    },
+    "lcars-xo-switches": {
+      "detail": "Green (48 passed / 0 failed) at wall_s=4.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.4
+    },
+    "lcars-xo-told": {
+      "detail": "130 passed / 27 failed at wall_s=31.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 31.5
+    },
+    "lcars-xo-uncontracted": {
+      "detail": "Green (51 passed / 0 failed) at wall_s=4.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.6
+    },
+    "lcars-xo-verdict-channel": {
+      "detail": "Green (82 passed / 0 failed) at wall_s=21.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 21.3
+    },
+    "lcars-xo-viewport": {
+      "detail": "Green (83 passed / 0 failed) at wall_s=27.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 27.5
+    },
+    "lcars-xo-volunteered": {
+      "detail": "155 passed / 6 failed at wall_s=21.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 21.1
+    },
+    "live-check": {
+      "detail": "47 passed / 1 failed at wall_s=0.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 0.8
+    },
+    "log-ridealong": {
+      "detail": "13 passed / 6 failed at wall_s=67.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 67.8
+    },
+    "loose-ends": {
+      "detail": "2 passed / 6 failed at wall_s=13.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 13.1
+    },
+    "merge-door": {
+      "detail": "Green (9 passed / 0 failed) at wall_s=8.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 8.5
+    },
+    "merge-instructions": {
+      "detail": "-4 passed / 6 failed at wall_s=5.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 5.1
+    },
+    "mission-boundaries": {
+      "detail": "Green (15 passed / 0 failed) at wall_s=15.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 15.9
+    },
+    "mission-boundaries-mutations": {
+      "detail": "Dies on an uncaught exception with no PASS/FAIL summary line -- see logs/mission-boundaries-mutations.log in the S453 survey.",
+      "reason_code": "crashed",
+      "wall_s": 1.1
+    },
+    "mission-branch-cas": {
+      "detail": "Green (68 passed / 0 failed) at wall_s=4.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.7
+    },
+    "mission-id": {
+      "detail": "Green (58 passed / 0 failed) at wall_s=13.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 13.5
+    },
+    "mission-log-grounding": {
+      "detail": "12 passed / 35 failed at wall_s=6.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 6.0
+    },
+    "mission-selector": {
+      "detail": "18 passed / 11 failed at wall_s=42.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 42.0
+    },
+    "narrowing-proof": {
+      "detail": "Green (59 passed / 0 failed) at wall_s=99.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 99.7
+    },
+    "one-layer-validation": {
+      "detail": "145 passed / 200 failed at wall_s=98.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 98.8
+    },
+    "ownership": {
+      "detail": "Green (152 passed / 0 failed) at wall_s=24.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 24.3
+    },
+    "parallel-chunks": {
+      "detail": "2 passed / 1 failed at wall_s=20.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 20.4
+    },
+    "park-file": {
+      "detail": "Green (95 passed / 0 failed) at wall_s=27.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 27.3
+    },
+    "plan-anchors": {
+      "detail": "91 passed / 2 failed at wall_s=55.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 55.6
+    },
+    "plan-seams": {
+      "detail": "149 passed / 4 failed at wall_s=34.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 34.7
+    },
+    "plan-validator": {
+      "detail": "204 passed / 8 failed at wall_s=53.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 53.3
+    },
+    "post-commit-false-red": {
+      "detail": "15 passed / 1 failed at wall_s=3.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 3.4
+    },
+    "post-commit-scope": {
+      "detail": "0 passed / 2 failed at wall_s=21.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 21.3
+    },
+    "proof-gates": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "proof-obligations": {
+      "detail": "Green (32 passed / 0 failed) at wall_s=109.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 109.0
+    },
+    "public-project": {
+      "detail": "27 passed / 1 failed at wall_s=0.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 0.2
+    },
+    "python-environment-selection": {
+      "detail": "1 passed / 1 failed at wall_s=16.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 16.8
+    },
+    "reconcile-env-routing": {
+      "detail": "26 passed / 5 failed at wall_s=8.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 8.9
+    },
+    "reconcile-preserve-local": {
+      "detail": "Green (20 passed / 0 failed) at wall_s=2.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 2.7
+    },
+    "red-gate-preflight": {
+      "detail": "30 passed / 20 failed at wall_s=11.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 11.3
+    },
+    "refusal-cure": {
+      "detail": "60 passed / 5 failed at wall_s=19.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 19.8
+    },
+    "regression-lock": {
+      "detail": "Green (53 passed / 0 failed) at wall_s=32.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 32.1
+    },
+    "render-estimate": {
+      "detail": "Green (43 passed / 0 failed) at wall_s=20.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 20.5
+    },
+    "replan-overcorrection": {
+      "detail": "162 passed / 4 failed at wall_s=47.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 47.2
+    },
+    "replay-multisession": {
+      "detail": "5 passed / 25 failed at wall_s=2.4 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 2.4
+    },
+    "research-identity-order": {
+      "detail": "Green (4 passed / 0 failed) at wall_s=2.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 2.9
+    },
+    "research-inflight-label": {
+      "detail": "16 passed / 15 failed at wall_s=3.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 3.8
+    },
+    "resolve-logs-fold-verify": {
+      "detail": "Green (19 passed / 0 failed) at wall_s=3.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 3.0
+    },
+    "reviewer-lifecycle": {
+      "detail": "23 passed / 11 failed at wall_s=6.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 6.6
+    },
+    "ruling-input": {
+      "detail": "Green (11 passed / 0 failed) at wall_s=16.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 16.4
+    },
+    "runway-behaviour": {
+      "detail": "Green (8 passed / 0 failed) at wall_s=135.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 135.9
+    },
+    "runway-hygiene": {
+      "detail": "8 passed / 6 failed at wall_s=21.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 21.8
+    },
+    "runway-lsc": {
+      "detail": "9 passed / 4 failed at wall_s=42.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 42.9
+    },
+    "runway-measure": {
+      "detail": "20 passed / 1 failed at wall_s=98.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 98.2
+    },
+    "runway-postmortem": {
+      "detail": "Dies on an uncaught exception with no PASS/FAIL summary line -- see logs/runway-postmortem.log in the S453 survey.",
+      "reason_code": "crashed",
+      "wall_s": 137.5
+    },
+    "runway-scope": {
+      "detail": "Green (47 passed / 0 failed) at wall_s=171.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 171.5
+    },
+    "runway-wait": {
+      "detail": "9 passed / 5 failed at wall_s=7.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 7.6
+    },
+    "selfheal-reanchor": {
+      "detail": "Green (62 passed / 0 failed) at wall_s=8.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 8.5
+    },
+    "selfheal-rounds": {
+      "detail": "67 passed / 120 failed at wall_s=20.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 20.6
+    },
+    "settings-findings": {
+      "detail": "Green (9 passed / 0 failed) at wall_s=16.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 16.4
+    },
+    "settled-decisions": {
+      "detail": "89 passed / 2 failed at wall_s=20.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 20.8
+    },
+    "stack-arms": {
+      "detail": "Green (150 passed / 0 failed) at wall_s=37.7 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 37.7
+    },
+    "stack-dotnet": {
+      "detail": "Drives a REAL `dotnet new xunit` + `dotnet test` (suite's own header: 'REAL SDK drives'). The CI fast-suites job provisions only python3.12 and node20 (.github/workflows/ci.yml actions/setup-python, actions/setup-node) -- no dotnet SDK. Green locally (wall_s=1.9) only because dotnet is installed on this machine; gating would turn CI red on a missing toolchain, not a regression.",
+      "reason_code": "unprovisioned-toolchain",
+      "wall_s": 1.9
+    },
+    "stack-ruby": {
+      "detail": "Drives REAL rspec 3.x and minitest runners (suite's own header: 'REAL runner drives'). The CI fast-suites job provisions only python3.12 and node20 -- no ruby/gem/rspec. Green locally (wall_s=0.7) only because ruby+rspec are installed on this machine; gating would turn CI red on a missing toolchain, not a regression.",
+      "reason_code": "unprovisioned-toolchain",
+      "wall_s": 0.7
+    },
+    "stage-failed-state": {
+      "detail": "51 passed / 6 failed at wall_s=45.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 45.8
+    },
+    "stage-failure-name": {
+      "detail": "Green (11 passed / 0 failed) at wall_s=4.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.6
+    },
+    "stage-model": {
+      "detail": "105 passed / 15 failed at wall_s=21.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 21.8
+    },
+    "stale-implement-gate": {
+      "detail": "17 passed / 6 failed at wall_s=34.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 34.9
+    },
+    "stall-recovery": {
+      "detail": "16 passed / 2 failed at wall_s=68.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 68.3
+    },
+    "standup-publish-queue": {
+      "detail": "-2 passed / 15 failed at wall_s=40.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 40.3
+    },
+    "standup-run-lifecycle": {
+      "detail": "5 passed / 12 failed at wall_s=37.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 37.5
+    },
+    "status-obsolete-questions": {
+      "detail": "Green (4 passed / 0 failed) at wall_s=4.1 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 4.1
+    },
+    "temp-safety": {
+      "detail": "Green (5 passed / 0 failed) at wall_s=8.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 8.0
+    },
+    "test-readiness": {
+      "detail": "151 passed / 2 failed at wall_s=35.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 35.0
+    },
+    "test-runner-declaration": {
+      "detail": "Green (13 passed / 0 failed) at wall_s=46.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 46.6
+    },
+    "test-setup-declare": {
+      "detail": "4 passed / 16 failed at wall_s=7.9 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 7.9
+    },
+    "ticket-correction": {
+      "detail": "12 passed / 11 failed at wall_s=236.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 236.3
+    },
+    "ticket-park": {
+      "detail": "6 passed / 5 failed at wall_s=29.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 29.7
+    },
+    "undrawn-combination": {
+      "detail": "63 passed / 2 failed at wall_s=5.0 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 5.0
+    },
+    "unified-implementer": {
+      "detail": "63 passed / 18 failed at wall_s=133.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 133.5
+    },
+    "usage-capture": {
+      "detail": "5 passed / 43 failed at wall_s=3.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 3.1
+    },
+    "verify-summary-contract": {
+      "detail": "Green (39 passed / 0 failed) at wall_s=6.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 6.0
+    },
+    "version-check": {
+      "detail": "Green (99 passed / 0 failed) at wall_s=32.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 32.5
+    },
+    "watch-progress": {
+      "detail": "Green (19 passed / 0 failed) at wall_s=10.0 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 10.0
+    },
+    "wave-isolation": {
+      "detail": "Green (131 passed / 0 failed) at wall_s=24.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 24.4
+    },
+    "wave-serialization": {
+      "detail": "171 passed / 2 failed at wall_s=62.7 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 62.7
+    },
+    "web-python": {
+      "detail": "Wraps `python3 -m unittest discover web/tests` under two internal 900s cages; the outer survey's 300s cage.py bound is hit before either internal cage would time out. CI already excludes the underlying discover run by design (~1191s/19.9min, 30 inherited problems at pristine parent 3ae95d0, see bugs.md S293 L1) -- this wrapper suite inherits the same cost.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "web-python-counts": {
+      "detail": "0 passed / 3 failed at wall_s=0.3 per S453 survey (results.final.jsonl, 2026-12-22). Verifies web-python.test.sh's own pass/fail counting contract against synthetic control fixtures; not yet root-caused.",
+      "reason_code": "failing",
+      "wall_s": 0.3
+    },
+    "webserver-isolation": {
+      "detail": "5 passed / 1 failed at wall_s=50.2 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 50.2
+    },
+    "worker-fence": {
+      "detail": "87 passed / 15 failed at wall_s=25.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 25.1
+    },
+    "worker-liveness": {
+      "detail": "The suite's own harness extracts a function from product source BY NAME and can no longer find it, so the suite never runs (not a pass, not a failure) -- see logs/worker-liveness.log line 2 in the S453 survey.",
+      "reason_code": "cannot-start",
+      "wall_s": 0.3
+    },
+    "xo-concurrency": {
+      "detail": "Green (52 passed / 0 failed) at wall_s=11.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 11.5
+    },
+    "xo-off-scope": {
+      "detail": "Green (22 passed / 0 failed) at wall_s=7.9 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 7.9
+    },
+    "xo-stop-quiesce": {
+      "detail": "99 passed / 31 failed at wall_s=107.5 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 107.5
+    },
+    "xo-stop-real-tree": {
+      "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
+      "reason_code": "timeout-300s",
+      "wall_s": 300.0
+    },
+    "xo-stop-tree": {
+      "detail": "4 passed / 11 failed at wall_s=23.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
+      "reason_code": "failing",
+      "wall_s": 23.3
+    }
+  },
+  "meta": {
+    "purpose": "S454 exclusion register -- every tests/*.test.sh suite NOT gated in .github/workflows/ci.yml must have a row here with a checkable reason. tests/suite-watch.test.sh enforces that every suite is one or the other.",
+    "reason_codes": {
+      "cannot-start": "The suite's own harness cannot extract the product function it probes; it never runs.",
+      "crashed": "Dies on an uncaught exception with no pass/fail summary.",
+      "failing": "Has failing checks per the survey; counts are the checkable fact.",
+      "green-not-yet-gated": "Currently green and not known-flaky, but not yet added to CI; a capacity/scheduling gap, not a defect.",
+      "inherited-documented": "Pre-existing, by-design exclusion identical to a documented pristine-parent value.",
+      "timeout-300s": "Exceeded the 300s cage.py bound in the survey; wall_s is the checkable fact.",
+      "unprovisioned-toolchain": "Requires a real SDK/runner the CI fast-suites job does not install."
+    },
+    "source_survey": "lcars-dev/s453-suite-survey/results.final.jsonl + SURVEY.md, run 2026-12-22 on fix/reaches-the-captain"
+  }
+}

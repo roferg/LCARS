@@ -276,6 +276,27 @@ print("" if v is None else (v if isinstance(v,str) else json.dumps(v)))
 PY
 }
 
+# S453 FIX (2026-12-22, cause proven by direct reproduction — see the S453
+# survey report): `cmd_init` has refused to create a job without --work-order
+# since commit 6c677473 ("init refuses rather than creating a job that cannot
+# run", 2026-12-11) — a deliberate product fix for a job that was "born
+# frozen" (created with exit 0 and then refused by every later command for
+# want of a workOrder key). This suite predates that migration and never
+# supplies the flag anywhere (grep for work-order/work_order/workOrder across
+# this whole file returns zero hits before this fix), so every `ap ... init`
+# call below died on that one refusal and every check downstream of it failed
+# only because its fixture repo was never born — not because the behaviour
+# each check actually exercises is wrong. WORK_ORDER is the minimal valid
+# record cmd_init's own validation accepts (explicit merge_policy/
+# ceiling_policy, nothing inferred); every `ap ... init` call now passes
+# `--work-order "$WORK_ORDER"` so each test clears the gate and goes back to
+# exercising exactly what it exercised before the migration. THE GUARANTEE
+# EACH EDITED CALL STILL MAKES IS UNCHANGED — this record is incidental setup
+# plumbing, not what any of these checks measure; the one check that measures
+# the gate itself (schema key: workOrder, nearby) is new, not a relaxation.
+WORK_ORDER="$TMPROOT/work-order.json"
+printf '{"merge_policy": "wait", "ceiling_policy": "ask"}\n' >"$WORK_ORDER"
+
 echo
 echo "=== lcars ech: the driver ==================================="
 echo
@@ -287,7 +308,7 @@ echo "-- 1. init --"
 R1="$(new_repo)"
 printf 'M0 the CLI\nM1 the page\n' >"$TMPROOT/spec.md"
 out1="$(ap "$R1" init --spec "$TMPROOT/spec.md" --scope M0,M1 --engine copilot \
-          --deadline 2026-10-01T07:00:00-07:00 2>&1)"; rc1=$?
+          --deadline 2026-10-01T07:00:00-07:00 --work-order "$WORK_ORDER" 2>&1)"; rc1=$?
 AP1="$R1/.git/lcars/autopilot.json"
 
 check "init exits 0"                       "[ $rc1 -eq 0 ]"
@@ -302,7 +323,7 @@ check "autopilot.json is valid JSON"       "python3 -c 'import json,sys;json.loa
 # of it. `questions` is the durable question ledger that `pending` only mirrors.
 for k in spec scope engine latitude liveTargets stopRules report deadline \
          captainOnlySteps preauthorised testCommand missions pending \
-         questions deploy startedAt lastForecast; do
+         questions deploy startedAt lastForecast workOrder; do
   check "schema key: $k" "python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));sys.exit(0 if sys.argv[2] in d else 1)' '$AP1' '$k'"
 done
 check "latitude has allowed/never/stopAndAsk" \
@@ -320,11 +341,11 @@ check "deploy has somewhere to record WHERE it deploys and what live means" \
 check "questions starts as an empty LEDGER (an object, not one slot)" \
   "[ \"\$(jget '$AP1' 'd[\"questions\"]')\" = '{}' ]"
 
-out1b="$(ap "$R1" init --spec "$TMPROOT/spec.md" --scope M9 2>&1)"; rc1b=$?
+out1b="$(ap "$R1" init --spec "$TMPROOT/spec.md" --scope M9 --work-order "$WORK_ORDER" 2>&1)"; rc1b=$?
 check "a second init REFUSES without --force" "[ $rc1b -ne 0 ]"
 check "the refusal names --force"          "printf '%s' \"\$out1b\" | qgrep -q -- '--force'"
 check "the refused init did NOT clobber scope" "[ \"\$(jget '$AP1' 'd[\"scope\"]')\" = '[\"M0\", \"M1\"]' ]"
-out1c="$(ap "$R1" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 --force 2>&1)"; rc1c=$?
+out1c="$(ap "$R1" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 --force --work-order "$WORK_ORDER" 2>&1)"; rc1c=$?
 check "--force overwrites"                 "[ $rc1c -eq 0 ] && [ \"\$(jget '$AP1' 'd[\"scope\"]')\" = '[\"M0\", \"M1\", \"M2\"]' ]"
 
 # ==========================================================================
@@ -334,7 +355,7 @@ echo "-- 2. status / next --"
 # S260: foundation readiness comes from the repo on EVERY next, not a flag.
 RF="$(new_repo)"
 printf '{}\n' >"$RF/.git/lcars/config.json"
-nxfinit="$(ap "$RF" init --spec "$TMPROOT/spec.md" --scope M1 2>&1)"
+nxfinit="$(ap "$RF" init --spec "$TMPROOT/spec.md" --scope M1 --work-order "$WORK_ORDER" 2>&1)"
 check "S260 foundation: init immediately names the world's foundation step" \
   "printf '%s' \"\$nxfinit\" | qgrep -q '^NEXT: foundation$'"
 nxf="$(ap "$RF" next --all 2>&1)"
@@ -359,7 +380,7 @@ check "S260 foundation: removing the test system is noticed despite a stale done
 
 # S260: a scope of nothing is setup to finish, not a completed product.
 RE="$(new_repo)"
-ap "$RE" init --spec "$TMPROOT/spec.md" >/dev/null 2>&1
+ap "$RE" init --spec "$TMPROOT/spec.md" --work-order "$WORK_ORDER" >/dev/null 2>&1
 nxempty="$(ap "$RE" next --all 2>&1)"
 check "S260 scope: empty next names alignment and how to set scope, never done" \
   "printf '%s' \"\$nxempty\" | qgrep -q '^NEXT: align$' && printf '%s' \"\$nxempty\" | qgrep -q 'no scope is set.*--scope.*init.*record' && ! printf '%s' \"\$nxempty\" | qgrep -q 'done'"
@@ -370,7 +391,7 @@ check "S260 scope: status gives the same empty-scope instruction, never done" \
 # S260: the existing initialization Mission owns the slot until it lands.
 RI="$(new_repo)"
 printf '{}\n' >"$RI/.git/lcars/config.json"
-ap "$RI" init --spec "$TMPROOT/spec.md" --scope M1 >/dev/null 2>&1
+ap "$RI" init --spec "$TMPROOT/spec.md" --scope M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RI" lcars-foundation align
 python3 - "$RI/.git/lcars/missions/lcars-foundation/state.json" <<'PY'
 import json, sys
@@ -411,7 +432,7 @@ check "S260 initialization: only after it lands is the product offered" \
 
 # S260: neither a stale verified flag nor Number One can skip our own check.
 RV="$(new_repo)"
-ap "$RV" init --spec "$TMPROOT/spec.md" --scope M1 >/dev/null 2>&1
+ap "$RV" init --spec "$TMPROOT/spec.md" --scope M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RV" lcars-own-check verify
 ap "$RV" record missions.M1.id lcars-own-check >/dev/null 2>&1
 ap "$RV" record missions.M1.verified true >/dev/null 2>&1
@@ -441,7 +462,7 @@ check "S260 usage: backticked examples are printed literally, not executed" \
 # S260: screen intent is judged from the milestone's brief, not another flag.
 RH="$(new_repo)"
 printf 'M0: CLI export, no screens.\nM1: Dashboard with screens.\n' >"$TMPROOT/screens-spec.md"
-ap "$RH" init --spec "$TMPROOT/screens-spec.md" --scope M1 >/dev/null 2>&1
+ap "$RH" init --spec "$TMPROOT/screens-spec.md" --scope M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 nxscreen="$(ap "$RH" next --all 2>&1)"
 check "S260 holodeck: the screens branch reaches the surface before filing" \
   "printf '%s' \"\$nxscreen\" | qgrep -qF 'IF M1 has screens (judge its own spec/brief):' && printf '%s' \"\$nxscreen\" | qgrep -q '^NEXT: holodeck M1$' && [ \"\$(printf '%s\n' \"\$nxscreen\" | grep -n '^NEXT: holodeck' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$nxscreen\" | grep -n '^NEXT: file' | cut -d: -f1)\" ]"
@@ -455,7 +476,7 @@ check "S260 holodeck: repo prose distinguishes the real surface from an attachme
   "qgrep -qF 'holodeck_start' '$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md' && qgrep -qF 'holodeck_say' '$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md' && qgrep -qF 'holodeck_end' '$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md' && qgrep -qF 'mockup.html' '$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md' && qgrep -qF 'State which path you took.' '$REPO_ROOT/skills/lcars-eeh/HOLOGRAM-COMMAND-MODE.md'"
 
 R2="$(new_repo)"
-ap "$R2" init --spec "$TMPROOT/spec.md" --scope M0,M1 >/dev/null 2>&1
+ap "$R2" init --spec "$TMPROOT/spec.md" --scope M0,M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP2="$R2/.git/lcars/autopilot.json"
 new_mission "$R2" lcars-20260930-001 verify
 ap "$R2" record 'missions.M0.id' lcars-20260930-001 >/dev/null 2>&1
@@ -490,7 +511,7 @@ sleep_pid_a=$!; BG_PIDS="$BG_PIDS $sleep_pid_a"
 ( exec -a lcars-fake-driver sh -c 'while :; do :; done' ) </dev/null >/dev/null 2>&1 &
 sleep_pid_b=$!; BG_PIDS="$BG_PIDS $sleep_pid_b"
 R2b="$(new_repo)"
-ap "$R2b" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 >/dev/null 2>&1
+ap "$R2b" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R2b" lcars-a plan
 new_mission "$R2b" lcars-b plan
 ap "$R2b" record 'missions.M0.id' lcars-a >/dev/null 2>&1
@@ -511,7 +532,7 @@ kill -9 "$sleep_pid_a" "$sleep_pid_b" 2>/dev/null || true
 # just declined. The only escapes were `done: true` (a lie in the ledger) or
 # deleting the steps (losing that they were ever asked). He deleted them.
 R2d="$(new_repo)"
-ap "$R2d" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R2d" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP2d="$R2d/.git/lcars/autopilot.json"
 new_mission "$R2d" lcars-decl-1 plan
 ap "$R2d" record 'missions.M0.id' lcars-decl-1 >/dev/null 2>&1
@@ -542,7 +563,7 @@ check "status still SHOWS the declined step (it is not lost)" \
 # ==========================================================================
 echo "-- 3. drive + the waiter --"
 R3="$(new_repo)"
-ap "$R3" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R3" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP3="$R3/.git/lcars/autopilot.json"
 new_mission "$R3" lcars-drive-1 implement
 # A long-running run.sh stand-in: it writes its log, then blocks until killed.
@@ -607,7 +628,7 @@ check "the exit is RECORDED (exitedAt), not inferred from the log" \
 # ==========================================================================
 echo "-- 4. stalled (what the heartbeat calls) --"
 R4="$(new_repo)"
-ap "$R4" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP4="$R4/.git/lcars/autopilot.json"
 new_mission "$R4" lcars-stall-1 implement
 ap "$R4" record 'missions.M0.id' lcars-stall-1 >/dev/null 2>&1
@@ -634,7 +655,7 @@ check "a picked-up mission stops being reported" \
   "! printf '%s' \"\$s4c\" | qgrep -q 'lcars-stall-1'"
 # A done mission is never stalled.
 R4b="$(new_repo)"
-ap "$R4b" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4b" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R4b" lcars-done-1 done
 ap "$R4b" record 'missions.M0.id' lcars-done-1 >/dev/null 2>&1
 ap "$R4b" record "drivers.lcars-done-1.exitedAt" 1 >/dev/null 2>&1
@@ -666,7 +687,7 @@ check "a done mission is never reported stalled" \
 # on one cannot tell a working check from a broken one.
 echo "-- 4b. stalled vs a LIVE worker, and failed-and-idle (S312) --"
 R4c="$(new_repo)"
-ap "$R4c" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4c" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 M4C="$R4c/.git/lcars/missions"
 
 # --- B5: the mission's OWN drive lock is held by a LIVE process, while the
@@ -727,7 +748,7 @@ check "B6. once that REAL worker exits, the same mission IS reported" \
 #         stage stop, so there is nothing in the drivers ledger to notice. The
 #         mission's own state.json is the witness.
 R4d="$(new_repo)"
-ap "$R4d" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4d" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 M4D="$R4d/.git/lcars/missions"
 new_mission "$R4d" lcars-failed-1 implement
 ap "$R4d" record 'missions.M0.id' lcars-failed-1 >/dev/null 2>&1
@@ -782,7 +803,7 @@ check "B4. a DONE mission is never reported, failed record or not" \
 #     what stops the liveness fix making the whole check useless — and it is
 #     asserted against a mission with NO lock dir and NO worker anywhere.
 R4e="$(new_repo)"
-ap "$R4e" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4e" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R4e" lcars-abandoned-1 implement
 ap "$R4e" record 'missions.M0.id' lcars-abandoned-1 >/dev/null 2>&1
 ( exec -a lcars-abandoned-driver sh -c 'exit 0' ) </dev/null >/dev/null 2>&1 &
@@ -839,7 +860,7 @@ check "B8 REGRESSION. a GARBAGE driver.lock pid does not buy silence either" \
 # witness it has; and every line carries the cure that actually silences IT.
 echo "-- 4c. stalled: one lane, best message, once (S312 fix round 1) --"
 R4f="$(new_repo)"
-ap "$R4f" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R4f" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 M4F="$R4f/.git/lcars/missions"
 
 # mkfailed <missions-dir> <id> [stage] — S312's recorded failure, the three fields.
@@ -1002,7 +1023,7 @@ check "D6. …and the extra witness is not lost: the dead lock is mentioned too"
 echo "-- 5. land --"
 # 5a. An OPEN CHILD: exit 10, a pending question written, approve NEVER called.
 R5="$(new_repo)"
-ap "$R5" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R5" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP5="$R5/.git/lcars/autopilot.json"
 new_mission "$R5" lcars-parent-1 verify
 new_mission "$R5" lcars-bug-1 implement bug lcars-parent-1
@@ -1025,7 +1046,7 @@ check "land fired the walk-away notification" "qgrep -q 'notify.sh lcars-parent-
 # 5b. CLEAN: approve called, testCommand re-asserted, children released,
 #     the stale reconcile worktree removed.
 R6="$(new_repo)"
-ap "$R6" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R6" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP6="$R6/.git/lcars/autopilot.json"
 new_mission "$R6" lcars-parent-2 verify
 new_mission "$R6" lcars-bug-2 done bug lcars-parent-2
@@ -1061,7 +1082,7 @@ stub "$STUBS/approve.sh" 0
 
 # 5c. A REFUSED merge: exit 10, one pre-staged question, no hand-merge.
 R7="$(new_repo)"
-ap "$R7" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R7" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP7="$R7/.git/lcars/autopilot.json"
 new_mission "$R7" lcars-parent-3 verify
 stub "$STUBS/approve.sh" 1 'echo "lcars approve: test-drift gate REFUSED the merge" >&2'
@@ -1078,7 +1099,7 @@ stub "$STUBS/approve.sh" 0
 
 # 5d. A LIVE driver on the same mission: land refuses before touching approve.
 R8="$(new_repo)"
-ap "$R8" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R8" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R8" lcars-parent-4 verify
 ( exec -a lcars-fake-driver sh -c 'while :; do :; done' ) </dev/null >/dev/null 2>&1 &
 lp=$!; BG_PIDS="$BG_PIDS $lp"
@@ -1105,7 +1126,7 @@ kill -9 "$lp" 2>/dev/null || true
 # stage is actually `done`. Without a grant the mode must not pass --reapprove;
 # S315's grant cases below prove the explicitly authorised path separately.
 R5E="$(new_repo)"
-ap "$R5E" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R5E" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP5E="$R5E/.git/lcars/autopilot.json"
 new_mission "$R5E" lcars-reapp-1 verify
 new_mission "$R5E" lcars-reappbug-1 done bug lcars-reapp-1
@@ -1147,7 +1168,7 @@ check "a repeat land does not re-ping (interrupt budget)" \
 # The regression most at risk from 5e. approve exits 0 AND moves the mission to
 # `done`, exactly as a real merge does: everything 5b asserts must still happen.
 R5F="$(new_repo)"
-ap "$R5F" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R5F" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP5F="$R5F/.git/lcars/autopilot.json"
 new_mission "$R5F" lcars-realmerge-1 verify
 new_mission "$R5F" lcars-realbug-1 done bug lcars-realmerge-1
@@ -1174,7 +1195,7 @@ stub "$STUBS/approve.sh" 0
 # ==========================================================================
 echo "-- 6. push-gated --"
 R9="$(new_repo)"
-ap "$R9" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R9" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 # The exact weekend bug: a suite that PRINTS "FAILED" and exits 1. A gate that
 # grepped for a success word matched it and pushed a red main.
 cat >"$R9/failing-suite.sh" <<'SH'
@@ -1214,7 +1235,7 @@ check "push-gated gates on the EXIT CODE, not a grep for a word" \
 # ==========================================================================
 echo "-- 7. worktree --"
 R10="$(new_repo)"
-ap "$R10" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R10" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R10" lcars-wt-1 verify
 w10="$(ap "$R10" worktree lcars-wt-1 2>&1)"; rc10=$?
 WT="$(printf '%s\n' "$w10" | sed -n 's/^WORKTREE: //p' | head -1)"
@@ -1235,7 +1256,7 @@ check "no cd-then-delete anywhere in the driver" \
 # ==========================================================================
 echo "-- 8. ledger + heartbeat --"
 R11="$(new_repo)"
-ap "$R11" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R11" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$R11" ledger feedback '{"kind":"lcars-bug","detail":"fold drift blocked a merge"}' >/dev/null 2>&1
 ap "$R11" ledger overrides '{"mission":"lcars-x","verdict":"low","reason":"infra only"}' >/dev/null 2>&1
 ap "$R11" ledger decisions '{"what":"added M6","who":"captain"}' >/dev/null 2>&1
@@ -1360,7 +1381,7 @@ ap_drive_sync() {
 # PRINTED — `next` never branched on it, and it was overwritten on each attempt
 # so even the failure count was lost. Unattended, that spins until morning.
 R12="$(new_repo)"
-ap "$R12" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R12" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP12="$R12/.git/lcars/autopilot.json"
 new_mission "$R12" lcars-fail-1 research
 ap "$R12" record 'missions.M0.id' lcars-fail-1 >/dev/null 2>&1
@@ -1400,7 +1421,7 @@ check "that refusal never spawned run.sh again" \
   "! qgrep -q 'run-fail.sh drive --mission lcars-fail-1' '$STUB_LOG'"
 # A drive that succeeds clears the count, so a flake does not poison a mission.
 R12b="$(new_repo)"
-ap "$R12b" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R12b" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R12b" lcars-flake-1 research
 ap "$R12b" record 'missions.M0.id' lcars-flake-1 >/dev/null 2>&1
 ap_drive_sync "$R12b" "$STUBS/run-fail.sh" lcars-flake-1
@@ -1424,7 +1445,7 @@ check "the ONLY notify the driver can fire is the one that writes a question" \
 # the one he can see and never learns the other existed. This is exactly the
 # "record, don't infer" failure the round was built to prevent.
 R13="$(new_repo)"
-ap "$R13" init --spec "$TMPROOT/spec.md" --scope M0,M1 >/dev/null 2>&1
+ap "$R13" init --spec "$TMPROOT/spec.md" --scope M0,M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP13="$R13/.git/lcars/autopilot.json"
 new_mission "$R13" lcars-q-a verify
 new_mission "$R13" lcars-bug-a implement bug lcars-q-a
@@ -1482,7 +1503,7 @@ check "answered refuses an id it does not know (it never invents one)" \
 # oldest, so he answers the identical sentence over and over.
 # The key is the PAIR (mission, what), never the mission alone.
 R15="$(new_repo)"
-ap "$R15" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R15" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP15="$R15/.git/lcars/autopilot.json"
 new_mission "$R15" lcars-dupe-1 verify
 new_mission "$R15" lcars-dupebug-1 implement bug lcars-dupe-1
@@ -1538,7 +1559,7 @@ check "answered still refuses to answer the SAME question twice" \
 # drive-failure cap (D1) and the land refusal into one, which is a worse bug
 # than the duplicates: the captain would never learn one of them exists.
 R16="$(new_repo)"
-ap "$R16" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R16" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP16="$R16/.git/lcars/autopilot.json"
 new_mission "$R16" lcars-both-1 verify
 new_mission "$R16" lcars-bothbug-1 implement bug lcars-both-1
@@ -1571,7 +1592,7 @@ check "status reports BOTH of that mission's open questions" \
 # Seeded directly, because the land text embeds the mission id: this is the
 # only way to put a BYTE-IDENTICAL `what` on another mission.
 R17="$(new_repo)"
-ap "$R17" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R17" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP17="$R17/.git/lcars/autopilot.json"
 new_mission "$R17" lcars-same-1 verify
 new_mission "$R17" lcars-samebug-1 implement bug lcars-same-1
@@ -1593,7 +1614,7 @@ check "a different mission's identical question still pings" \
 # A HAND-WRITTEN `.pending` is still adopted as a real question (D2), and the
 # dedupe must not swallow it.
 R18="$(new_repo)"
-ap "$R18" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R18" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP18="$R18/.git/lcars/autopilot.json"
 new_mission "$R18" lcars-hand-1 verify
 new_mission "$R18" lcars-handbug-1 implement bug lcars-hand-1
@@ -1617,7 +1638,7 @@ check "and the land question is recorded beside it" \
 # entry, while `.pending` still literally holds the sentence until the mirror
 # overwrites it. A question nobody will ever see.
 R19="$(new_repo)"
-ap "$R19" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R19" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP19="$R19/.git/lcars/autopilot.json"
 new_mission "$R19" lcars-adopt-1 verify
 new_mission "$R19" lcars-adoptbug-1 implement bug lcars-adopt-1
@@ -1667,7 +1688,7 @@ check "the same text on a DIFFERENT mission is adopted as its own question" \
 # A hand-written `.pending` with NO mission field must still behave sensibly:
 # adopted once, and not duplicated on the next raise.
 R19B="$(new_repo)"
-ap "$R19B" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R19B" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP19B="$R19B/.git/lcars/autopilot.json"
 new_mission "$R19B" lcars-nomiss-1 verify
 new_mission "$R19B" lcars-nomissbug-1 implement bug lcars-nomiss-1
@@ -1693,7 +1714,7 @@ check "and it is NOT adopted twice" \
 # it then regressed silently under 311 green checks. These are the checks that
 # would have caught it.
 R19C="$(new_repo)"
-ap "$R19C" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R19C" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP19C="$R19C/.git/lcars/autopilot.json"
 new_mission "$R19C" lcars-mask-1 verify
 new_mission "$R19C" lcars-maskbug-1 implement bug lcars-mask-1
@@ -1758,7 +1779,7 @@ check "the count still equals the rows after adoption" \
 # would be a new defect, so pin it: the adopted row must close by the id on
 # screen and leave the ledger question open.
 R19F="$(new_repo)"
-ap "$R19F" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R19F" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP19F="$R19F/.git/lcars/autopilot.json"
 new_mission "$R19F" lcars-seam-1 verify
 new_mission "$R19F" lcars-seambug-1 implement bug lcars-seam-1
@@ -1787,7 +1808,7 @@ check "while the count drops back to 1" \
 # with NOTHING else open is still the one question shown — now under the real
 # id adoption gave it — and `next` still points at it.
 R19E="$(new_repo)"
-ap "$R19E" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R19E" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R19E" lcars-solo-1 verify
 ap "$R19E" record 'missions.M0.id' lcars-solo-1 >/dev/null 2>&1
 ap "$R19E" record pending \
@@ -1834,7 +1855,7 @@ echo "-- S233. ask: one home for a question --"
 
 # --- S233a: `ask` creates a durable question with an id ---------------------
 R20="$(new_repo)"
-ap "$R20" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R20" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP20="$R20/.git/lcars/autopilot.json"
 new_mission "$R20" lcars-ask-1 implement
 ap "$R20" record 'missions.M0.id' lcars-ask-1 >/dev/null 2>&1
@@ -1906,7 +1927,7 @@ check "and the recurrence pings him again (a real new event)" \
 # defect only showed in one of them.
 for order in raised-first asked-first; do
   RD="$(new_repo)"
-  ap "$RD" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+  ap "$RD" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
   APD="$RD/.git/lcars/autopilot.json"
   new_mission "$RD" lcars-two-1 verify
   new_mission "$RD" lcars-twobug-1 implement bug lcars-two-1
@@ -1953,7 +1974,7 @@ done
 # still be HONOURED — but as a one-way repair at the moment it is seen, not as
 # a question that lives there and waits for something else to be raised.
 R23="$(new_repo)"
-ap "$R23" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R23" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP23="$R23/.git/lcars/autopilot.json"
 new_mission "$R23" lcars-legacy-1 verify
 ap "$R23" record 'missions.M0.id' lcars-legacy-1 >/dev/null 2>&1
@@ -1997,7 +2018,7 @@ check "the captain's answer survived the whole thing" \
 # `answered pending` keeps working as the POINTER the mirror is — it closes the
 # question the mirror names (the OLDEST open one), never a copy living there.
 R23B="$(new_repo)"
-ap "$R23B" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R23B" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP23B="$R23B/.git/lcars/autopilot.json"
 new_mission "$R23B" lcars-ptr-1 implement
 ap "$R23B" ask "the oldest open one" --mission lcars-ptr-1 >/dev/null 2>&1
@@ -2013,7 +2034,7 @@ check "and it created no extra question doing it" \
 # long-standing `answered <mission>` semantics — and SAYS SO, naming what is
 # still open on that same mission. It may never silently destroy one.
 R24="$(new_repo)"
-ap "$R24" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R24" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP24="$R24/.git/lcars/autopilot.json"
 new_mission "$R24" lcars-share-1 verify
 new_mission "$R24" lcars-sharebug-1 implement bug lcars-share-1
@@ -2043,7 +2064,7 @@ check "a second answer-by-mission closes the survivor too" \
 # --- S233f: status's count ALWAYS equals the rows it prints -----------------
 # Three questions over two missions, raised both ways.
 R25="$(new_repo)"
-ap "$R25" init --spec "$TMPROOT/spec.md" --scope M0,M1 >/dev/null 2>&1
+ap "$R25" init --spec "$TMPROOT/spec.md" --scope M0,M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$R25" lcars-cnt-1 verify
 new_mission "$R25" lcars-cntbug-1 implement bug lcars-cnt-1
 ap "$R25" record 'missions.M0.id' lcars-cnt-1 >/dev/null 2>&1
@@ -2091,7 +2112,7 @@ check "every .pending holding a question MIRRORS a live ledger entry" \
 # `next --all`'s "PLAN (in order)" was a ONE-ITEM list. One midnight question
 # parked the whole run — and with the two-slot rule that is wrong by design.
 R14="$(new_repo)"
-ap "$R14" init --spec "$TMPROOT/spec.md" --scope M0,M1 >/dev/null 2>&1
+ap "$R14" init --spec "$TMPROOT/spec.md" --scope M0,M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 AP14="$R14/.git/lcars/autopilot.json"
 new_mission "$R14" lcars-blocked-1 verify
 new_mission "$R14" lcars-bug-c implement bug lcars-blocked-1
@@ -2126,7 +2147,7 @@ echo "-- 12. corrupt autopilot.json --"
 # no backup, while `status` printed an empty shell and never complained. The
 # house precedent (S232's unreadable-record refusal) is to fail closed.
 R20="$(new_repo)"
-ap "$R20" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R20" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$R20" record 'liveTargets.host' 'example.com' >/dev/null 2>&1
 AP20="$R20/.git/lcars/autopilot.json"
 head -c 40 "$AP20" >"$AP20.cut" && mv "$AP20.cut" "$AP20"
@@ -2146,7 +2167,7 @@ R21="$(new_repo)"
 r21a="$(ap "$R21" status 2>&1)"; rc21a=$?
 check "an ABSENT autopilot.json is still 'run init first', not a parse error" \
   "[ $rc21a -ne 0 ] && printf '%s' \"\$r21a\" | qgrep -q 'init'"
-r21b="$(ap "$R21" init --spec "$TMPROOT/spec.md" --scope M0 2>&1)"; rc21b=$?
+r21b="$(ap "$R21" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" 2>&1)"; rc21b=$?
 check "init on an absent file still initialises normally" \
   "[ $rc21b -eq 0 ] && [ -f '$R21/.git/lcars/autopilot.json' ]"
 check "the fresh record is valid JSON" \
@@ -2275,7 +2296,7 @@ check "HOLOGRAM-COMMAND-MODE.md does not fork ORCHESTRATION.md's loop" \
 # records the verdict. The looking stays with the model.
 echo "-- S234.1 live-check --"
 RLC="$(new_repo)"
-ap "$RLC" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RLC" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RLC" lcars-20261001-001 verify
 ap "$RLC" record missions.M0.id lcars-20261001-001 >/dev/null 2>&1
 LCOUT="$(ap "$RLC" live-check lcars-20261001-001 --type cli 2>&1)"; lcrc=$?
@@ -2395,7 +2416,7 @@ lc_reaches_source() {
 }
 
 RLS="$(new_repo)"
-ap "$RLS" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RLS" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RLS" lcars-20261001-003 verify
 
 # A STALE COPY FROM "AN OLDER LCARS", planted before the run.
@@ -2486,7 +2507,7 @@ LCOVR="$TMPROOT/lc-override"
 mkdir -p "$LCOVR"
 printf '# OVERRIDE CHECKLIST\n\nOVERRIDE-MARKER-9f3\n' >"$LCOVR/cli.md"
 RLS2="$(new_repo)"
-ap "$RLS2" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RLS2" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RLS2" lcars-20261001-004 verify
 export LCARS_LIVE_CHECK_DIR="$LCOVR"
 LSOVR="$(ap "$RLS2" live-check lcars-20261001-004 --type cli 2>&1)"; lsovrc=$?
@@ -2652,7 +2673,7 @@ done
 # "helpfully" rewrites the command into the form that works is BROKEN.
 echo "-- S234.2 workflow-run --"
 RWF="$(new_repo)"
-ap "$RWF" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RWF" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RWF" lcars-20261001-002 verify
 mkdir -p "$RWF/.github/workflows" "$RWF/pkg" "$RWF/sub"
 cat >"$RWF/pkg/__init__.py" <<'PY'
@@ -2765,7 +2786,7 @@ check "a missing workflow file is refused"    "[ $wfnrc -ne 0 ]"
 # what produced the re-filings.
 echo "-- S234.3 file-bug --"
 RFB="$(new_repo)"
-ap "$RFB" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RFB" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RFB" lcars-20261001-010 verify
 # A log.sh stub that files for REAL the way log.sh does: a bug mission linked to
 # its parent. file-bug must verify the linkage it claims, not assume exit 0.
@@ -2862,7 +2883,7 @@ check "the filing lands in the decisions ledger with the parent" \
 # reported as a filing. "approve exited 0" was reported as a merge once already.
 stub "$STUBS/log-lies.sh" 0
 RFB2="$(new_repo)"
-ap "$RFB2" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RFB2" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RFB2" lcars-20261001-010 verify
 FBLIE="$( LOG_STUB="$STUBS/log-lies.sh" ap "$RFB2" file-bug --parent lcars-20261001-010 --prd "$PRD_GOOD" 2>&1 )"; fblrc=$?
 check "a log.sh that exits 0 but links NOTHING is NOT reported as a filing" \
@@ -2894,7 +2915,7 @@ check "the refusal names a missing section" \
 # whatever Number One said.
 echo "-- S234.4 policy --"
 RPO="$(new_repo)"
-ap "$RPO" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RPO" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RPO" lcars-20261001-020 verify
 # A real evidence file, because an override whose evidence path does not
 # exist is the `deploy succeeded` of overrides.
@@ -2957,7 +2978,7 @@ check "that refusal names both reasons" \
 # A FRESH repo for the ledger half: the table row above already recorded one
 # override, and "no override was recorded" must mean exactly that.
 RPO2="$(new_repo)"
-ap "$RPO2" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RPO2" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RPO2" lcars-20261001-020 verify
 OVL="$RPO2/.git/lcars/autopilot-overrides.jsonl"
 # …and the same precondition for the ledger fixture: POLOV below names the
@@ -3029,7 +3050,7 @@ check "no unescaped backtick inside any double-quoted \`say\` in the driver" \
 echo "-- S234.5 report --"
 RRP="$(new_repo)"
 printf 'M0 the CLI\nM1 the page\n' >"$TMPROOT/spec-rpt.md"
-ap "$RRP" init --spec "$TMPROOT/spec-rpt.md" --scope M0,M1 >/dev/null 2>&1
+ap "$RRP" init --spec "$TMPROOT/spec-rpt.md" --scope M0,M1 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$RRP" record startedAt 2026-10-01T09:00:00-07:00 >/dev/null 2>&1
 new_mission "$RRP" lcars-20261001-001 done
 new_mission "$RRP" lcars-20261001-002 verify
@@ -3150,7 +3171,7 @@ ap "$RRP" report --out "$TMPROOT/report-elsewhere/deeper/report.html" >/dev/null
 check "--out to another directory writes links that RESOLVE THERE (not relative to the default dir)" \
   "links_resolve '$TMPROOT/report-elsewhere/deeper/report.html'"
 REMPTY="$(new_repo)"
-ap "$REMPTY" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$REMPTY" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 check "a report with nothing recorded yet still renders (no crash, no fake data)" \
   "ap '$REMPTY' report >/dev/null 2>&1 && qgrep -qF 'none yet' '$REMPTY/.git/lcars/autopilot/report.html'"
 check "an epoch startedAt (what \`init\` records) renders readably, not as a raw integer" \
@@ -3210,7 +3231,7 @@ PY
 check "bug-prd.md's worked example is extractable as a PRD of its own" \
   "[ -s '$EXAMPLE_PRD' ]"
 RWE="$(new_repo)"
-ap "$RWE" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RWE" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RWE" lcars-20261001-030 verify
 FBEX="$( LOG_STUB="$STUBS/log-files.sh" ap "$RWE" file-bug --parent lcars-20261001-030 --prd "$EXAMPLE_PRD" 2>&1 )"; fbexrc=$?
 if [ "$fbexrc" -ne 0 ]; then printf '%s\n' "$FBEX" | sed 's/^/    /' | head -12; fi
@@ -4465,7 +4486,7 @@ fi
 # rename is not allowed to add. A tty test needs no state at all.
 echo "-- S301. the ECH banner --"
 R301="$(new_repo)"
-ap "$R301" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$R301" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 
 # stdout, not a tty: pure data, no banner.
 pb301="$(ap "$R301" playbook 2>/dev/null)"
@@ -4543,7 +4564,7 @@ s305w1=$!; BG_PIDS="$BG_PIDS $s305w1"
 sleep 600 </dev/null >/dev/null 2>&1 &
 s305w2=$!; BG_PIDS="$BG_PIDS $s305w2"
 RW5="$(new_repo)"
-ap "$RW5" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 >/dev/null 2>&1
+ap "$RW5" init --spec "$TMPROOT/spec.md" --scope M0,M1,M2 --work-order "$WORK_ORDER" >/dev/null 2>&1
 new_mission "$RW5" lcars-w1 plan
 new_mission "$RW5" lcars-w2 plan
 ap "$RW5" record 'missions.M0.id' lcars-w1 >/dev/null 2>&1
@@ -4635,7 +4656,7 @@ exec sleep 600
 SH
 chmod +x "$HANGCRON"
 RHB5="$(new_repo)"
-ap "$RHB5" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RHB5" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 : >"$CRONFILE"
 hb5start="$(date +%s)"
 hb5="$(TMPDIR="$TMPROOT/tmp" LCARS_ECH_CWD="$RHB5" STUB_LOG="$STUB_LOG" LCARS_ECH_CRONTAB_TIMEOUT=3 \
@@ -4712,7 +4733,7 @@ echo "-- S305-4. \`next\` withdraws a stale question, exactly as preflight does 
 # normally meets a stop that no longer applies.
 Q305_DEAD='the engine has no unattended permission: COPILOT_ALLOW_ALL is not exactly `true`, so an unattended copilot run is refused on every command.'
 RN5="$(new_repo)"
-ap "$RN5" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RN5" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 APN5="$RN5/.git/lcars/autopilot.json"
 python3 - "$APN5" "$Q305_DEAD" <<'PY'
 import json, sys
@@ -4744,7 +4765,7 @@ check "S305-4. preflight finds nothing left to withdraw (one shared path)" \
 # CONTROL: a question that is STILL TRUE must still park the run. Without this
 # the cure above is indistinguishable from `next` ignoring questions.
 RN5b="$(new_repo)"
-ap "$RN5b" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RN5b" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$RN5b" ask "ship M0 as the CLI only?" --mission - \
   --why "a product call only you can make" --command "-" --rollback "nothing" >/dev/null 2>&1
 nn5b="$(ap "$RN5b" next 2>&1)"
@@ -4759,7 +4780,7 @@ echo "-- S305-5. no preflight error path reports a problem and exits 0 --"
 # stop). This is the GUARD that keeps it that way — the class is real even
 # though this instance was not.
 RP5="$(new_repo)"
-ap "$RP5" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RP5" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 git -C "$RP5" remote remove origin >/dev/null 2>&1 || true
 pp5="$(ap "$RP5" preflight 2>&1)"; rcpp5=$?
 check "S305-5. a preflight that prints STOPPING does NOT exit 0" \
@@ -4768,7 +4789,7 @@ check "S305-5. and it exits 10, the recorded-question code" "[ $rcpp5 -eq 10 ]"
 # CONTROL: a preflight with nothing to report really does exit 0, so the guard
 # above is not passing because preflight never succeeds.
 RP5b="$(new_repo)"
-ap "$RP5b" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RP5b" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$RP5b" record launchDir "$TMPROOT/tmp" >/dev/null 2>&1
 ap "$RP5b" record push.mode local-only >/dev/null 2>&1
 pp5b="$(ap "$RP5b" preflight 2>&1)"; rcpp5b=$?
@@ -5207,7 +5228,7 @@ echo "-- S305-R1-D5. a park on a PROBE-DEPENDENT question cannot read as a halt 
 # halt.
 Q_R1_PROBE='there is nowhere to push: this repo has no origin remote, so nothing can be pushed and no pull request can be opened.'
 RR1="$(new_repo)"      # new_repo already carries a working local bare origin
-ap "$RR1" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RR1" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 APR1="$RR1/.git/lcars/autopilot.json"
 python3 - "$APR1" "$Q_R1_PROBE" <<'PYR1'
 import json, sys
@@ -5258,7 +5279,7 @@ check "S305-R1-D5. and the next \`next\` has moved on to real work" \
 # maybe-dead block printed under every park it would be noise, and the captain's
 # own product call would read as something a probe could clear.
 RR1b="$(new_repo)"
-ap "$RR1b" init --spec "$TMPROOT/spec.md" --scope M0 >/dev/null 2>&1
+ap "$RR1b" init --spec "$TMPROOT/spec.md" --scope M0 --work-order "$WORK_ORDER" >/dev/null 2>&1
 ap "$RR1b" ask "ship M0 as the CLI only?" --mission - \
   --why "a product call only you can make" --command "-" --rollback "nothing" >/dev/null 2>&1
 nr1c="$(ap "$RR1b" next 2>&1)"

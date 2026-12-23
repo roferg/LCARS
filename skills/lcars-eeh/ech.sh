@@ -145,6 +145,7 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILLS_DIR/lcars-respond/respond.sh}"
 LOG_SCRIPT="${LCARS_LOG_SCRIPT:-$SKILLS_DIR/lcars-log/log.sh}"
 NOTIFY_BIN="${LCARS_NOTIFY:-$SKILLS_DIR/lcars-run/notify.sh}"
 USAGE_SCRIPT="$SKILLS_DIR/lcars-usage/usage.sh"
+VIEWSCREEN_SCRIPT="${LCARS_VIEWSCREEN_SCRIPT:-$SKILLS_DIR/lcars-viewscreen/viewscreen.sh}"
 
 die()  { printf 'lcars ech: %s\n' "$1" >&2; exit "${2:-1}"; }
 say()  { printf '%s\n' "$1"; }
@@ -184,6 +185,11 @@ usage() {
   init --repair-work-order --work-order <fields.work-order.json>
                        repair missing/malformed workOrder only; preserve all other bytes
                        refuses an existing valid grant; no --spec or preflight needed
+  holodeck-start -- [lcars-viewscreen args, e.g. --port <port>]
+                       start the holodeck daemon for a ui:true round. Refuses unless
+                       this job's recorded work order declares viewscreen_permit: true
+                       (lcars brief field); sets LCARS_VIEWSCREEN_ALLOW_AI for that one
+                       process only — never your shell, never a second bypass.
   preflight            setup defaults, then ONE whole-board assessment and explicit yes
                        With NO terminal it never waits or assumes consent:
                        unresolved prerequisites or the unaccepted plan stop at exit 10
@@ -354,6 +360,21 @@ if [ "${1:-}" = usage ]; then
   shift
   [ -r "$USAGE_SCRIPT" ] || die "usage reader is missing or unreadable at $USAGE_SCRIPT — re-run ./install.sh from a complete LCARS clone." 64
   exec bash "$USAGE_SCRIPT" "$@"
+fi
+
+# S445 F31: `--version`/`version` name the build this driver is, so any report
+# it writes can be attributed to one. No repo is required (mirrors `usage`
+# above): a build is a fact about this driver, never about a cwd. Reuses the
+# one running-version reader every other LCARS version surface already shares
+# (version-lib.sh) rather than re-parsing VERSION a second way.
+if [ "${1:-}" = --version ] || [ "${1:-}" = version ]; then
+  VERSION_LIB="$SKILLS_DIR/lcars-version/version-lib.sh"
+  [ -r "$VERSION_LIB" ] || die "the version reader is missing or unreadable at $VERSION_LIB — re-run ./install.sh from a complete LCARS clone." 64
+  . "$VERSION_LIB"
+  RUNNING="${LCARS_VERSION:-$(lcars_version_read_running "$SKILLS_DIR/../VERSION")}"
+  version_valid "$RUNNING" || die "running VERSION is missing or malformed (expected $SKILLS_DIR/../VERSION with one YYYY.M.N line)."
+  printf '%s %s\n' "${SELF_CMD:-lcars-ech}" "$RUNNING"
+  exit 0
 fi
 
 # --- where we are ---------------------------------------------------------
@@ -1912,6 +1933,26 @@ PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 # Both reads and writes are BOUNDED and SAY SO. They must work or come back with
 # something actionable: unattended, a verb that never returns is the whole night.
 CRONTAB_TIMEOUT="${LCARS_ECH_CRONTAB_TIMEOUT:-10}"
+
+# THE BOUND ON `stalled` ITSELF (S455). It is the one verb a clock calls with
+# nobody watching — the crontab line and the LaunchAgent's ProgramArguments
+# both run exactly `bash ech.sh stalled`, so whatever bounds it here bounds
+# BOTH backends at once, and a manual run gets the same bound for free. Six
+# live specimens were sampled stuck for as long as 1 day 18 hours: every
+# "pair" was a parent blocked in `wait4` on its OWN forked child, and the
+# child was stuck in `fork` — a command substitution (`mission_work_live`'s
+# `cat`/`ps` probes, run per mission, every heartbeat tick) that forked but
+# never reached its own `execve`, which is exactly why `ps` still showed the
+# child wearing the PARENT's unchanged command line ("ech.sh stalled" twice)
+# and looked, from outside, like deliberate self-re-entrance. The trigger is
+# the documented macOS fork-safety race (night-watch's "could no longer
+# fork") made likelier by how many times `stalled` forks in one pass — a
+# 500-mission repro measured HERE took 76s of fork/exec overhead alone.
+# MEASURED, not guessed: that same repro is the floor this default clears
+# with wide margin, and the recorded clock cadence (`standup-clock.py
+# clock`) is never tighter than minutes, never seconds — a few minutes of
+# bound cannot collide with the next beat.
+STALLED_TIMEOUT="${LCARS_ECH_STALLED_TIMEOUT:-300}"
 
 # THE BOUND ON A WAIT (S305). THE BIGGEST MEASURED DEFECT IN THIS MODE: § 8
 # told the seat to wait and never said for how long, how to re-check, or what to
@@ -3905,7 +3946,20 @@ cmd_preflight() {
   trap - TTIN TTOU 2>/dev/null || true
   say ""
   if [ "$PF_STOPS" -gt 0 ]; then
-    say "preflight: asked $PF_ASKED question(s); STOPPING — $PF_STOPS prerequisite(s) nobody can default."
+    # S445 F35: this used to read "asked 0 question(s); STOPPING — N
+    # prerequisite(s)" in the one case that matters most — NO terminal,
+    # which is also the case where a question was printed in full forty
+    # lines above as "QUESTION FOR THE CAPTAIN". "asked 0" directly beneath
+    # that reads as nothing needing him; the tail of an unattended run is
+    # exactly what he opens first. $PF_ASKED counts a LIVE tty prompt, which
+    # is a different fact from $PF_STOPS (a question actually recorded for
+    # him) — the line now states the one that is true here, never "0", and
+    # says which case this is instead of leaving him to infer it.
+    if [ "$PF_ASKED" -gt 0 ]; then
+      say "preflight: asked $PF_ASKED question(s) live; STOPPING — $PF_STOPS of them still need your answer, which nobody can default."
+    else
+      say "preflight: STOPPING — $PF_STOPS question(s) above are recorded for you (there was no terminal to ask live, so none were answered on the spot)."
+    fi
     say "  Use each stop's answer or correction command printed above — or fix the"
     say "  cause and re-run \`$SELF_CMD preflight\`, which retires the question itself."
     return 10
@@ -4151,6 +4205,26 @@ d = {
 }
 if sys.argv[9]:
     d["workOrder"] = json.loads(sys.argv[9])
+    # S445 F38: an operator who passes --work-order but no explicit --scope
+    # used to get `"scope": []` written silently — the work order's own
+    # declared `chunks` (lcars-brief's milestone list) were echoed back in
+    # `workOrder.fields.chunks` a few lines above this and then NEVER READ
+    # for scope. Every later verb then refuses every one of those chunks'
+    # Missions as "outside this work order's scope []", `preflight` still
+    # exits 0 once the captain gives his one yes to the (empty, and so
+    # looking harmless) board assessment, and the run sits at "align" all
+    # night reporting ready. An EXPLICIT --scope still always wins (it is
+    # the operator overriding the work order on purpose); this only fills
+    # the gap when he left it out and the work order names real chunks.
+    if not d["scope"]:
+        chunks = (d["workOrder"].get("fields") or {}).get("chunks")
+        if isinstance(chunks, list):
+            seen = set()
+            for chunk in chunks:
+                cid = chunk.get("id") if isinstance(chunk, dict) else None
+                if isinstance(cid, str) and cid and cid not in seen:
+                    seen.add(cid)
+                    d["scope"].append(cid)
 d.update(json.loads(sys.argv[10]))
 try:
     archived, archive_path = archive_previous_runs(Path(f).parent, "run:" + str(started))
@@ -4174,7 +4248,22 @@ PY
   if [ -n "$order_record" ]; then
     say "Permission is for this work order only; a run can last days. It ends with this job, never the next run."
   fi
-  cat "$APJSON"
+  # S445 F37: this used to `cat` the WHOLE record here — 366 lines, 18,758
+  # bytes on a repo with any real history: ~90 of them a bare list of
+  # every mission id this repo has EVER chunked (chunkingBaseline), and
+  # ~150 more the operator's OWN work order echoed straight back at him —
+  # the file he just handed it. Unreadable on a phone, which is where the
+  # captain is. The fix is not to drop any of that detail; it is all still
+  # on disk, in full, at $APJSON. It is to put the DECISION on the
+  # terminal and leave the detail in the file this line names.
+  say "  spec:         $(ap_j spec)"
+  say "  scope:        $(ap_keys scope | tr '\n' ' ')"
+  say "  engine:       $(ap_j engine)"
+  if [ -n "$order_record" ]; then
+    say "  merge_policy: $(ap_j workOrder.merge_policy)   ceiling_policy: $(ap_j workOrder.ceiling_policy)"
+  fi
+  say "  Full record (every byte above, plus the work order and the defaults it granted): $APJSON"
+  say "  Read it any time with \`cat $APJSON\` or the model-free \`$SELF_CMD survey --details\`."
   say ""
   say "Next: answer the alignment round, then record the answers with"
   say "  $SELF_CMD record liveTargets.host <host>"
@@ -4188,6 +4277,59 @@ PY
   # point naming the next step of a run that cannot finish.
   cmd_preflight || return $?
   cmd_next_chunking
+}
+
+# ==========================================================================
+# holodeck-start — S448 F40/F44: THE DAEMON IS THE ONLY DOOR, AND THE PERMIT
+# IS A DECLARED WORK-ORDER FIELD, NOT SOMETHING TYPED AT A TERMINAL.
+#
+# `lcars-viewscreen` refuses to start inside an AI session unless
+# LCARS_VIEWSCREEN_ALLOW_AI=1 is set (skills/lcars-viewscreen/viewscreen.sh) —
+# a guard that exists on purpose and is NOT touched here. A round whose every
+# chunk is `ui: true` still needs the daemon, and the captain's own words were
+# that no human should have to clear that permit by hand at the worst moment.
+#
+# So the permit lives where he ALREADY reviews and approves a round: the work
+# order `lcars brief` assembles (`viewscreen_permit` / `viewscreen_permit_source`,
+# both OPTIONAL — see skills/lcars-brief/brief.sh). His approval of that
+# document IS the consent. This verb reads the RECORDED grant off THIS job's
+# own work order (`workOrder.fields.viewscreen_permit`, written once at
+# `init` and never re-derived from the caller's shell) and, only when it is
+# explicitly `true`, sets LCARS_VIEWSCREEN_ALLOW_AI=1 for the ONE child
+# process it launches — never exporting it, never touching the gate itself,
+# never adding a second bypass. Absent or `false`, this REFUSES (nonzero
+# exit, nothing started) and names the exact remedy: declare the permit in
+# the work order and re-run init/repair-work-order with it.
+cmd_holodeck_start() {
+  require_state
+  local order_id; order_id="$(ap_j workOrder.id)"
+  [ -n "$order_id" ] || die "holodeck-start: no work order is recorded for this job; a round with ui chunks needs one. Run \`$SELF_CMD init --work-order <fields.work-order.json>\` first — the captain's own \`lcars brief\` answers, with viewscreen_permit declared if this round needs the holodeck."
+  local permit; permit="$(ap_j workOrder.fields.viewscreen_permit)"
+  local source; source="$(ap_j workOrder.fields.viewscreen_permit_source)"
+  if [ "$permit" != "true" ]; then
+    die "holodeck-start: REFUSED — work order $order_id does not grant viewscreen_permit (found: ${permit:-<absent>}). Nothing was started; LCARS_VIEWSCREEN_ALLOW_AI was not set for anything.
+  Permission is minted ONCE, at \`init\`, and is never re-minted onto a job that already has valid permission (ask a sub-ECH's own authority check why, if unclear) — so there is no in-place way to add this grant to an ALREADY-INITIALIZED job, by design.
+  Remedy, for a round that has not started yet: have the captain add \"viewscreen_permit\": true and \"viewscreen_permit_source\": \"<citation>\" to the lcars-brief fields he reviews and approves BEFORE \`init\`, re-assemble with \`lcars brief\`, then \`$SELF_CMD init --spec <spec> --work-order <the updated fields.work-order.json>\`.
+  For a job already past init with no grant: STOP AND ASK the captain directly — do not guess his consent, and do not re-mint or force this job's existing permission to manufacture it."
+  fi
+  [ -f "$VIEWSCREEN_SCRIPT" ] || die "holodeck-start: no viewscreen launcher at $VIEWSCREEN_SCRIPT"
+  local args=("$@")
+  if [ "${1:-}" = "--" ]; then args=("${@:2}"); fi
+  local log="$LCARS_DIR/tmp/holodeck-start.$(now).log"
+  mkdir -p "$(dirname "$log")" || die "holodeck-start: could not make $(dirname "$log")"
+  say "viewscreen permit: GRANTED by work order $order_id [source: ${source:-<none>}]"
+  say "starting the holodeck daemon under that grant; LCARS_VIEWSCREEN_ALLOW_AI is set for this ONE process only, never for your shell."
+  ledger_append decisions "$("$PY" - "$order_id" "$source" "${args[*]:-}" <<'PY'
+import json, sys
+order_id, source, argv = sys.argv[1:4]
+print(json.dumps({"kind": "viewscreen-permit-start", "workOrder": order_id,
+                  "source": source, "args": argv}))
+PY
+)" || die "holodeck-start: the ledger refused the grant-use record; nothing was started"
+  LCARS_VIEWSCREEN_ALLOW_AI=1 bash "$VIEWSCREEN_SCRIPT" "${args[@]}" >"$log" 2>&1 &
+  local pid=$!
+  say "HOLODECK: pid=$pid log=$log"
+  say "  it is never torn down automatically: stop it yourself with \`kill $pid\` when done."
 }
 
 # ==========================================================================
@@ -4603,6 +4745,36 @@ EOF
   if [ "$action" = done ] && [ -n "$(ap_j workOrder.id)" ] \
      && [ -z "$(ap_j workOrder.endedAt)" ]; then
     ap_set workOrder.endedAt "$(now)" || die "next: could not end the completed job's permission."
+    # S445 F34/F42: ending the job's permission used to leave its heartbeat
+    # clock (LaunchAgent or crontab line) running for ever — nothing EVER
+    # called `heartbeat remove` on a normal completion, so every finished
+    # job left one more orphan behind, each still firing on schedule
+    # against a run that will never advance again (the orchestrator
+    # measured 11 loaded in launchd against 1 plist on disk). The moment
+    # this job's permission ends is the one moment this driver KNOWS it is
+    # done, so teardown happens right here, the same way `heartbeat remove`
+    # already does it by hand (unload the registration, then delete the
+    # record) — best-effort: a captain who removed it already, or whose
+    # machine refuses the unload, still gets the fact reported, never a
+    # failed `next`.
+    # GUARDED ON A LOCAL RECORD, never an external probe first. `cmd_heartbeat
+    # remove` unconditionally reads/writes the real crontab when no
+    # LaunchAgent plist exists — exactly right for an operator-run `remove`,
+    # but it would make this job's EVERY future `next` after done touch
+    # crontab/launchctl even when no clock was ever installed for it (any
+    # repo this driver operates on directly, with no `init`, is exactly that
+    # shape, and several test suites explicitly forbid `next` from touching
+    # either tool). `$APDIR/heartbeat-clock.json` is the one local fact that
+    # a clock backend was actually recorded for THIS job; absent it (and no
+    # LaunchAgent plist), there is nothing to tear down and nothing is
+    # touched.
+    if [ -f "$APDIR/heartbeat-clock.json" ] || hb_has_launch; then
+      if cmd_heartbeat remove >/dev/null 2>&1; then
+        say "heartbeat: this job's clock was removed (the run ended; nothing left to check)."
+      else
+        say "heartbeat: could not remove this job's clock automatically; run \`$SELF_CMD heartbeat remove\` by hand."
+      fi
+    fi
   fi
   if [ "$action" = "file" ]; then
     say "IF $arg has screens (judge its own spec/brief):"
@@ -5013,6 +5185,15 @@ cmd_landing() {
 
 cmd_status() {
   require_state
+  # S447 F4: `preflight`/`next`/`watch` all share `withdraw_obsolete` (a
+  # Mission that reached done or was retired has its question withdrawn with
+  # a reason — see board.py's obsolete-questions), but `status` read
+  # `open_questions` directly and never called it. A run the captain only
+  # ever checks with `status` — a very normal thing to do — kept a dead
+  # question as his top item for ever, even after the Mission it named had
+  # already shipped. Same shared sweep, same idempotent write; a healthy
+  # repo with nothing stale gains no extra output here.
+  withdraw_obsolete
   local authority_status=0 next_status=0
   # Render the whole board before returning an authority refusal.
   "$PY" "$SELF_DIR/work-order.py" status "$APJSON" 2>&1 || authority_status=$?
@@ -5765,6 +5946,100 @@ TIER_CONTRADICTIONS_EOF
   return "$alarm_rc"
 }
 
+# cmd_stalled_bounded — THE CLOCK CAN NEVER HANG SILENTLY (S455). `stalled` is
+# what both heartbeat backends call on a schedule with nobody watching
+# (heartbeat-clock.py's LaunchAgent ProgramArguments and hb_line's crontab
+# entry are both exactly `bash ech.sh stalled`), so this is the one place a
+# bound protects every caller at once — clock-triggered or typed by hand.
+#
+# WHY A WHOLE-GROUP KILL, NOT A PLAIN TIMEOUT. Six live specimens (sampled
+# before any cleanup — see lcars-dev/s455-clock-hang/FINDINGS.md) showed every
+# wedged `stalled` as a PARENT blocked in `wait4` on its OWN forked child,
+# itself stuck inside `fork` — a `mission_work_live` probe (`cat`/`ps`, run
+# once per mission on every tick) whose command substitution forked but never
+# reached its own `execve`, so `ps` still showed it wearing the PARENT's
+# unchanged argv. Killing only the top pid would leave exactly that child
+# behind, forking for ever under init — `pf_bounded` kills the recorded
+# process GROUP, which is the only thing that reaches it.
+#
+# WHY THIS CANNOT LOSE A BEAT OR CORRUPT A RECORD. Every write `stalled`
+# reaches (`ap_set`, `write_pending`'s question, the standup/progress-beat
+# receipts) lands by writing a temp file and `os.replace`-ing it over the
+# real one — there is no window where a kill leaves a half-written record,
+# only ever "the last write that FINISHED" or "the write before it". The one
+# lock in this path (`ap_lock`, a plain `mkdir`) self-heals after 5s of a dead
+# holder, so a killed `stalled` cannot wedge the NEXT one either. And the next
+# scheduled beat needs nothing from this one: it is a fresh
+# `StartCalendarInterval`/crontab fire, not a retry of this process.
+#
+# WHY IT MUST NOT FIRE ON A HEALTHY RUN (the other direction, and the one
+# that matters just as much): the default clears, with wide margin, a
+# measured worst case (500 synthetic idle missions cost 76s of pure fork/exec
+# overhead — see the S455 repro), and the recorded clock cadence is never
+# tighter than whole minutes, so a bound of a few minutes cannot collide with
+# the next beat. The wrapper below forwards the wrapped command's own exit
+# code AND its real stdout/stderr, untouched, when it finishes inside the
+# bound — a normal run is observably IDENTICAL to calling `cmd_stalled`
+# directly, byte for byte, streams and rc included.
+#
+# NOT `pf_bounded` ITSELF. `pf_bounded` merges the wrapped command's stdout
+# and stderr into one `$PF_BOUNDED_OUT` file (default /dev/null) — exactly
+# right for a probe whose own text nobody reads live, wrong for `stalled`,
+# whose STDOUT *is* the heartbeat log and whose tests read stdout and stderr
+# apart. A FIRST DRAFT OF THIS used `pf_bounded` directly and it measurably
+# broke two tests (`standup-clock.test.py`'s overdue-cure and
+# failed-publication checks) by swallowing `stalled`'s own printed report —
+# the exact "result that looks too good" trap: it passed every test it did
+# not silently gut the assertions of. `pf_bounded_live` below keeps the same
+# proven process-GROUP-kill mechanics (job control, a watchdog `sleep` that
+# SIGKILLs `-$p` then `$p`, the watchdog reaped in turn) but lets the real
+# command's own stdout/stderr flow straight through on fd 1/2, and routes
+# bash's OWN job-control "Killed" notice (printed by whichever shell reaps a
+# signalled job) to a saved copy of the real stderr on fd 3 instead of
+# leaking a raw "ech.sh: line N: … Killed: 9" into the heartbeat log.
+pf_bounded_live() {
+  local secs="$1"; shift
+  local mark; mark="$(mktemp "${TMPDIR:-/tmp}/lcars-pf-bound-live.XXXXXX")"
+  rm -f "$mark"
+  local rc=0
+  exec 3>&2
+  (
+    set -m
+    "$@" 2>&3 &
+    local p=$!
+    ( sleep "$secs"; : >"$mark"
+      kill -9 -"$p" >/dev/null 2>&1
+      kill -9 "$p" >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+    local w=$!
+    local crc=0
+    wait "$p" || crc=$?
+    kill -9 -"$w" >/dev/null 2>&1 || true
+    kill -9 "$w" >/dev/null 2>&1 || true
+    wait "$w" 2>/dev/null || true
+    exit $crc
+  ) 2>/dev/null
+  rc=$?
+  exec 3>&-
+  if [ -f "$mark" ]; then
+    rm -f "$mark"
+    return 124
+  fi
+  rm -f "$mark"
+  return $rc
+}
+
+cmd_stalled_bounded() {
+  local rc=0
+  pf_bounded_live "$STALLED_TIMEOUT" cmd_stalled "$@" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    printf 'stalled: DID NOT COMPLETE inside %ss and was KILLED — its whole process group, not one pid, so nothing it forked survived either. This is the CLOCK'"'"'S OWN BOUND, not a mission verdict: no mission was reported stalled or clear this tick. Nothing was corrupted (autopilot.json is only ever replaced by a finished atomic write) and nothing needs undoing. The next scheduled beat is unaffected. If this recurs, something in the mission loop (or a python helper it shells out to) is unusually slow or wedged on this box — inspect how many missions are on record (`%s survey`) and consider raising LCARS_ECH_STALLED_TIMEOUT.\n' \
+      "$STALLED_TIMEOUT" "$SELF_CMD" >&2
+    rc=0  # THE HEARTBEAT MUST NEVER FAIL on this path either — a cut-and-
+          # reported beat is a reported beat, not a crashed one.
+  fi
+  return "$rc"
+}
+
 # ==========================================================================
 # land — approve, then the hygiene that always follows
 # ==========================================================================
@@ -5784,11 +6059,12 @@ TIER_CONTRADICTIONS_EOF
 # the same (mission, what) pair is now a no-op here, so EVERY caller inherits
 # it (the drive-failure cap as much as `land`) and the ping fires only when a
 # question is genuinely appended.
-write_pending() { # <mission> <what> <why> <command> <rollback>
-  local qid
+write_pending() { # <mission> <what> <why> <command> <rollback> [rec]
+  local qid rec="${6:-}"
   . "${LCARS_COMMON_LIB:-$SKILLS_DIR/lcars-init/lcars-common.sh}" || exit 1
   if [ -d "$MISSIONS/$1" ] && [ ! -f "$MISSIONS/$1/state.json" ]; then
     set -- "$1" "Mission $1: state.json is missing." "-" "-" "-"
+    rec=""
   fi
   lcars_question_guard "$@" || exit 1
   "$PY" "$SELF_DIR/work-order.py" escalate "$APJSON" "$1" || exit 1
@@ -5799,9 +6075,9 @@ write_pending() { # <mission> <what> <why> <command> <rollback>
   # without going through `require_state` at all.
   ap_adopt_pending
   ap_lock
-  qid="$("$PY" - "$APJSON" "$1" "$2" "$3" "$4" "$5" "$(now)" <<'PY'
+  qid="$("$PY" - "$APJSON" "$1" "$2" "$3" "$4" "$5" "$(now)" "$rec" <<'PY'
 import json, os, sys
-f, mission, what, why, cmd, rollback, ts = sys.argv[1:8]
+f, mission, what, why, cmd, rollback, ts, rec = sys.argv[1:9]
 try:
     d = json.load(open(f))
 except Exception:
@@ -5842,8 +6118,24 @@ n = 1
 while ("q%d" % n) in qs:
     n += 1
 qid = "q%d" % n
+# S452 REAL DEFECT: the stalled-alarms.py alarm classes (the delegate-
+# blocked lane, the generic pending fallback) compose their command text
+# BEFORE this function assigns the real id - they cannot know it yet, so
+# they write the literal placeholder "<question-id>" instead. Left
+# unsubstituted, that placeholder was stored as the permanent recorded
+# command and rendered verbatim on the RUN line of every later card - a
+# line with angle brackets the captain cannot run, while the real id (e.g.
+# q3) sat printed four lines above in a different block. Now that the
+# real id is known, swap it in before the record is ever written.
+cmd = cmd.replace("<question-id>", qid)
 qs[qid] = {"id": qid, "mission": mission, "what": what, "why": why,
            "command": cmd, "rollback": rollback, "raisedAt": int(ts)}
+if rec:
+    # S444 fix round 3 (D3b): `ech.sh ask --rec` is the only caller that
+    # passes this today - a recorded recommendation from whoever is close
+    # enough to the question to have one, preferred by progress-beat.py
+    # over anything it would otherwise derive or guess.
+    qs[qid]["rec"] = rec
 d["questions"] = qs
 openq = [q for q in qs.values() if isinstance(q, dict) and not q.get("answeredAt")]
 openq.sort(key=lambda q: (q.get("raisedAt") or 0, q.get("id") or ""))
@@ -5870,12 +6162,22 @@ PY
   esac
   [ -n "$qid" ] || qid="?"
   notify "$1" "awaiting-human" "$2 — run: bash $(printf '%q' "$SELF") answered $qid \"<what he said>\""
+  # S452 noise fix: the absolute filesystem path used to be the FIRST line
+  # of this block - internal bookkeeping the captain never needs to judge
+  # "do I need to do anything?" He is told where this lives if he asks
+  # (`lcars-ech survey`), not on every single question.
   say ""
-  say "QUESTION FOR THE CAPTAIN [$qid] (recorded in $APJSON .questions, mirrored in .pending):"
+  say "QUESTION FOR THE CAPTAIN [$qid]:"
   say "  what:     $2"
   say "  why:      $3"
-  say "  command:  $4"
+  # S452 REAL DEFECT: the command text was composed by the caller (e.g. a
+  # stalled-alarms.py lane) BEFORE this question's real id existed, so it
+  # can carry the literal placeholder "<question-id>" - substitute the now-
+  # known id for display too, matching the same substitution just made on
+  # the stored record above.
+  say "  command:  ${4//<question-id>/$qid}"
   say "  rollback: $5"
+  [ -n "$rec" ] && say "  rec:      $rec"
   say "  record his answer with: $SELF_CMD answered $qid \"<what he said>\""
 }
 
@@ -5905,7 +6207,7 @@ cmd_ask() {
   # allow-list, so the BOUNDARY in the dispatcher refuses it before this
   # function is entered — and it carries this verb's own reason. A second copy
   # here would be unreachable code and a second place for the rule to drift.
-  local what="" mission="" why="" cmdline="" rollback=""
+  local what="" mission="" why="" cmdline="" rollback="" rec=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --mission)    mission="${2:-}"; shift 2 ;;
@@ -5916,13 +6218,15 @@ cmd_ask() {
       --command=*)  cmdline="${1#--command=}"; shift ;;
       --rollback)   rollback="${2:-}"; shift 2 ;;
       --rollback=*) rollback="${1#--rollback=}"; shift ;;
+      --rec)        rec="${2:-}"; shift 2 ;;
+      --rec=*)      rec="${1#--rec=}"; shift ;;
       -*)           die "ask: unknown argument: $1" ;;
       *)            [ -z "$what" ] || die "ask: one question per call — quote the whole question as a single argument."
                     what="$1"; shift ;;
     esac
   done
   [ -n "$what" ] || die "ask: the question is required.
-  $SELF_CMD ask \"<what you need from him>\" --mission <id> [--why <why it is safe/needed>] [--command <the ONE command that would run>] [--rollback <how to undo it>]"
+  $SELF_CMD ask \"<what you need from him>\" --mission <id> [--why <why it is safe/needed>] [--command <the ONE command that would run>] [--rollback <how to undo it>] [--rec <your recommendation, if you have one>]"
   # A QUESTION MUST NAME ITS MILESTONE, because `next` blocks only the milestone
   # a question is filed against (§ 9). An unattributed question would either
   # park nothing or park everything; `--mission -` says "no milestone" on
@@ -5932,7 +6236,7 @@ cmd_ask() {
   [ -n "$why" ] || why="-"
   [ -n "$cmdline" ] || cmdline="-"
   [ -n "$rollback" ] || rollback="nothing to undo — nothing was attempted."
-  write_pending "$mission" "$what" "$why" "$cmdline" "$rollback"
+  write_pending "$mission" "$what" "$why" "$cmdline" "$rollback" "$rec"
 }
 
 # ==========================================================================
@@ -12310,6 +12614,7 @@ case "$SUB" in
 esac
 case "$SUB" in
   init)        cmd_init "$@" ;;
+  holodeck-start) cmd_holodeck_start "$@" ;;
   migrate-bindings) "$PY" "$SELF_DIR/work-order.py" migrate-bindings "$APJSON" "$@" ;;
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
@@ -12339,7 +12644,7 @@ case "$SUB" in
   ask)         cmd_ask "$@" ;;
   drive)       cmd_drive "$@" ;;
   _waiter)     cmd_waiter "$@" ;;
-  stalled)     cmd_stalled "$@" ;;
+  stalled)     cmd_stalled_bounded "$@" ;;
   progress-beat) cmd_progress_beat "$@" ;;
   publish-queue) cmd_publish_queue "$@" ;;
   land)        cmd_land "$@" ;;

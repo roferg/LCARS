@@ -1442,14 +1442,29 @@ It calls `lcars-ech stalled`, which reports a mission whose driver ended with
 nobody picking it up — decided from the **recorded pid**, not by grepping a log.
 Act on it, then `lcars-ech record drivers.<id>.pickedUpAt <ts>`.
 
-### Paste the cadence beat into chat, even when nothing changed
+### Paste the cadence beat into chat - three tiers, led by YOU
 
-On every recorded cadence, the main ECH **must paste the exact five-field
-progress block into the captain's chat**: FINISHED, RUNNING, LEFT, WAITING ON,
-NEXT BEAT. `stalled` composes it without a model, within 1024 UTF-8 bytes.
-An unchanged tick explicitly says "no change since <time>"; silence is not a
-healthy beat. This is cadence text, not a phone push, a state-change feed or a
-report link. The existing gate push remains unchanged.
+On every recorded cadence, the main ECH **must paste whichever of the three
+tiers `stalled` composed into the captain's chat**, without a model:
+
+- **Tier 1 - a one-line liveness tick** (`LCARS · <elapsed> · <done>/<total>
+  missions · <green>/<total> tickets · nothing needed`), on the clock, ONLY
+  when nothing changed. Silence is not a healthy beat; this is what replaces
+  it.
+- **Tier 2 - a full card**, boxed in `━━━ LCARS … ━━━`, on a meaningful change
+  (a mission finishes or starts, a bug is filed, a wave completes) or every
+  ~2h of silence. Leads with `YOU`, then portfolio-wide counts (never one
+  mission's wave numbers as the headline), the RUNNING list, NEXT UP, BLOCKED,
+  and the engine footer.
+- **Tier 3 - a `⚑ NEEDS YOU` card**, IMMEDIATE and never suppressed or
+  collapsed into a tick. Every open ask batches into ONE card, each with a
+  mandatory REC (a recommendation and its reason, or an honest "no
+  recommendation recorded" when none exists) and the one recorded RUN command.
+
+Every tier leads with `YOU` - "do I need to do anything?" - and that line is
+usually the only one the captain reads. This is cadence text, not a phone
+push, a state-change feed or a report link. The existing gate push remains
+unchanged.
 
 Run `lcars-ech progress-beat` to retrieve every due block. Paste each block,
 then `lcars-ech progress-beat delivered <id>` **after that paste**. Tool output

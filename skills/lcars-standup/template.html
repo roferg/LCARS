@@ -244,8 +244,11 @@ details[data-scope]:has(.scope-list:empty)+.empty-watch{display:block}
 <tr data-mission="$id" data-action="$token"><td><strong>$title</strong><br><small>$id</small></td><td>$reason</td><td>$age</td><td><span class="action-label">WHAT TO DO</span><strong class="alarm">$token</strong>$action</td></tr>
 <!-- /template:wait_row -->
 <!-- template:scope -->
-<details data-scope><summary>Scope (all repository Mission directories): $count missions</summary><ul class="scope-list">$ids</ul></details><p class="empty-watch">Captain, no Missions recorded for this watch.</p>
+<details data-scope><summary>Scope (all repository Mission directories): $count missions</summary><ul class="scope-list">$ids</ul></details>
 <!-- /template:scope -->
+<!-- template:scope_empty -->
+<p class="empty-watch">Captain, no Missions recorded for this watch.</p>
+<!-- /template:scope_empty -->
 <!-- template:run_figure -->
 <li data-figure="$key"><span class="figure-line">$line</span> <a href="standup.json">Provenance</a></li>
 <!-- /template:run_figure -->
