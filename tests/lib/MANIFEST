@@ -2,6 +2,7 @@
 #
 # WHY A MANIFEST AND NOT A RULE ABOUT NAMES. The rigs ruling (captain,
 # 2026-09-25) has to hold against a path nobody has thought of yet. A gate
+100644 tests/lib/stalled-bound.test.py            exercised  S455 — the clock is bounded: a hang is cut and reported, a healthy run never is
 # that tries to recognise "this looks like a rig" from a name is a classifier,
 # and classifiers in this project have been beaten by rewording every time
 # they have been tried. So tests/no-rigs.test.sh does the opposite: it knows

@@ -1934,6 +1934,26 @@ PROBE_TIMEOUT="${LCARS_ECH_PROBE_TIMEOUT:-15}"
 # something actionable: unattended, a verb that never returns is the whole night.
 CRONTAB_TIMEOUT="${LCARS_ECH_CRONTAB_TIMEOUT:-10}"
 
+# THE BOUND ON `stalled` ITSELF (S455). It is the one verb a clock calls with
+# nobody watching — the crontab line and the LaunchAgent's ProgramArguments
+# both run exactly `bash ech.sh stalled`, so whatever bounds it here bounds
+# BOTH backends at once, and a manual run gets the same bound for free. Six
+# live specimens were sampled stuck for as long as 1 day 18 hours: every
+# "pair" was a parent blocked in `wait4` on its OWN forked child, and the
+# child was stuck in `fork` — a command substitution (`mission_work_live`'s
+# `cat`/`ps` probes, run per mission, every heartbeat tick) that forked but
+# never reached its own `execve`, which is exactly why `ps` still showed the
+# child wearing the PARENT's unchanged command line ("ech.sh stalled" twice)
+# and looked, from outside, like deliberate self-re-entrance. The trigger is
+# the documented macOS fork-safety race (night-watch's "could no longer
+# fork") made likelier by how many times `stalled` forks in one pass — a
+# 500-mission repro measured HERE took 76s of fork/exec overhead alone.
+# MEASURED, not guessed: that same repro is the floor this default clears
+# with wide margin, and the recorded clock cadence (`standup-clock.py
+# clock`) is never tighter than minutes, never seconds — a few minutes of
+# bound cannot collide with the next beat.
+STALLED_TIMEOUT="${LCARS_ECH_STALLED_TIMEOUT:-300}"
+
 # THE BOUND ON A WAIT (S305). THE BIGGEST MEASURED DEFECT IN THIS MODE: § 8
 # told the seat to wait and never said for how long, how to re-check, or what to
 # do when the wait did not end. Four of four seat models, across three model
@@ -5924,6 +5944,100 @@ TIER_CONTRADICTIONS_EOF
     || return $?
   [ "$standup_rc" -eq 0 ] || return "$standup_rc"
   return "$alarm_rc"
+}
+
+# cmd_stalled_bounded — THE CLOCK CAN NEVER HANG SILENTLY (S455). `stalled` is
+# what both heartbeat backends call on a schedule with nobody watching
+# (heartbeat-clock.py's LaunchAgent ProgramArguments and hb_line's crontab
+# entry are both exactly `bash ech.sh stalled`), so this is the one place a
+# bound protects every caller at once — clock-triggered or typed by hand.
+#
+# WHY A WHOLE-GROUP KILL, NOT A PLAIN TIMEOUT. Six live specimens (sampled
+# before any cleanup — see lcars-dev/s455-clock-hang/FINDINGS.md) showed every
+# wedged `stalled` as a PARENT blocked in `wait4` on its OWN forked child,
+# itself stuck inside `fork` — a `mission_work_live` probe (`cat`/`ps`, run
+# once per mission on every tick) whose command substitution forked but never
+# reached its own `execve`, so `ps` still showed it wearing the PARENT's
+# unchanged argv. Killing only the top pid would leave exactly that child
+# behind, forking for ever under init — `pf_bounded` kills the recorded
+# process GROUP, which is the only thing that reaches it.
+#
+# WHY THIS CANNOT LOSE A BEAT OR CORRUPT A RECORD. Every write `stalled`
+# reaches (`ap_set`, `write_pending`'s question, the standup/progress-beat
+# receipts) lands by writing a temp file and `os.replace`-ing it over the
+# real one — there is no window where a kill leaves a half-written record,
+# only ever "the last write that FINISHED" or "the write before it". The one
+# lock in this path (`ap_lock`, a plain `mkdir`) self-heals after 5s of a dead
+# holder, so a killed `stalled` cannot wedge the NEXT one either. And the next
+# scheduled beat needs nothing from this one: it is a fresh
+# `StartCalendarInterval`/crontab fire, not a retry of this process.
+#
+# WHY IT MUST NOT FIRE ON A HEALTHY RUN (the other direction, and the one
+# that matters just as much): the default clears, with wide margin, a
+# measured worst case (500 synthetic idle missions cost 76s of pure fork/exec
+# overhead — see the S455 repro), and the recorded clock cadence is never
+# tighter than whole minutes, so a bound of a few minutes cannot collide with
+# the next beat. The wrapper below forwards the wrapped command's own exit
+# code AND its real stdout/stderr, untouched, when it finishes inside the
+# bound — a normal run is observably IDENTICAL to calling `cmd_stalled`
+# directly, byte for byte, streams and rc included.
+#
+# NOT `pf_bounded` ITSELF. `pf_bounded` merges the wrapped command's stdout
+# and stderr into one `$PF_BOUNDED_OUT` file (default /dev/null) — exactly
+# right for a probe whose own text nobody reads live, wrong for `stalled`,
+# whose STDOUT *is* the heartbeat log and whose tests read stdout and stderr
+# apart. A FIRST DRAFT OF THIS used `pf_bounded` directly and it measurably
+# broke two tests (`standup-clock.test.py`'s overdue-cure and
+# failed-publication checks) by swallowing `stalled`'s own printed report —
+# the exact "result that looks too good" trap: it passed every test it did
+# not silently gut the assertions of. `pf_bounded_live` below keeps the same
+# proven process-GROUP-kill mechanics (job control, a watchdog `sleep` that
+# SIGKILLs `-$p` then `$p`, the watchdog reaped in turn) but lets the real
+# command's own stdout/stderr flow straight through on fd 1/2, and routes
+# bash's OWN job-control "Killed" notice (printed by whichever shell reaps a
+# signalled job) to a saved copy of the real stderr on fd 3 instead of
+# leaking a raw "ech.sh: line N: … Killed: 9" into the heartbeat log.
+pf_bounded_live() {
+  local secs="$1"; shift
+  local mark; mark="$(mktemp "${TMPDIR:-/tmp}/lcars-pf-bound-live.XXXXXX")"
+  rm -f "$mark"
+  local rc=0
+  exec 3>&2
+  (
+    set -m
+    "$@" 2>&3 &
+    local p=$!
+    ( sleep "$secs"; : >"$mark"
+      kill -9 -"$p" >/dev/null 2>&1
+      kill -9 "$p" >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+    local w=$!
+    local crc=0
+    wait "$p" || crc=$?
+    kill -9 -"$w" >/dev/null 2>&1 || true
+    kill -9 "$w" >/dev/null 2>&1 || true
+    wait "$w" 2>/dev/null || true
+    exit $crc
+  ) 2>/dev/null
+  rc=$?
+  exec 3>&-
+  if [ -f "$mark" ]; then
+    rm -f "$mark"
+    return 124
+  fi
+  rm -f "$mark"
+  return $rc
+}
+
+cmd_stalled_bounded() {
+  local rc=0
+  pf_bounded_live "$STALLED_TIMEOUT" cmd_stalled "$@" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    printf 'stalled: DID NOT COMPLETE inside %ss and was KILLED — its whole process group, not one pid, so nothing it forked survived either. This is the CLOCK'"'"'S OWN BOUND, not a mission verdict: no mission was reported stalled or clear this tick. Nothing was corrupted (autopilot.json is only ever replaced by a finished atomic write) and nothing needs undoing. The next scheduled beat is unaffected. If this recurs, something in the mission loop (or a python helper it shells out to) is unusually slow or wedged on this box — inspect how many missions are on record (`%s survey`) and consider raising LCARS_ECH_STALLED_TIMEOUT.\n' \
+      "$STALLED_TIMEOUT" "$SELF_CMD" >&2
+    rc=0  # THE HEARTBEAT MUST NEVER FAIL on this path either — a cut-and-
+          # reported beat is a reported beat, not a crashed one.
+  fi
+  return "$rc"
 }
 
 # ==========================================================================
@@ -12530,7 +12644,7 @@ case "$SUB" in
   ask)         cmd_ask "$@" ;;
   drive)       cmd_drive "$@" ;;
   _waiter)     cmd_waiter "$@" ;;
-  stalled)     cmd_stalled "$@" ;;
+  stalled)     cmd_stalled_bounded "$@" ;;
   progress-beat) cmd_progress_beat "$@" ;;
   publish-queue) cmd_publish_queue "$@" ;;
   land)        cmd_land "$@" ;;
