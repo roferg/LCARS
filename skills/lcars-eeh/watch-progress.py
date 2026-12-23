@@ -14,6 +14,13 @@ import time
 
 
 BOARD = runpy.run_path(str(Path(__file__).with_name("board.py")))
+# S456 fix round 1, D4/D7: the one place a gate's cure text lives. Guarded for
+# the same reason work-order.py guards it — a watcher must not die on a partial
+# install, and the alarm below degrades to a plain statement instead.
+try:
+    GATE_DOOR = runpy.run_path(str(Path(__file__).with_name("gate-door.py")))
+except (OSError, ValueError, SyntaxError):
+    GATE_DOOR = {}
 
 
 def display(text):
@@ -72,8 +79,18 @@ def snapshot(root):
         state = states[mid]
         mission = root / "missions" / mid
         gate = "none"
+        escalation = ""
         if state.get("awaitingHuman") is True:
             gate = "awaiting-human: " + str(state.get("pendingQuestion") or "answer required")
+            # S456 fix round 1, D4: remember WHICH KIND of gate this is, so the
+            # alarm below does not tell the captain to run the answer verb on a
+            # `scope` gate that refuses it.
+            try:
+                pending = read_object(mission / "pending.json")
+                escalation = str(pending.get("escalationType") or "")
+                escalation_stage = str(pending.get("stage") or "unknown")
+            except (OSError, ValueError):
+                escalation, escalation_stage = "", "unknown"
         elif state.get("prdPending") is True:
             gate = "PRD required"
         elif state.get("paused") is True or (mission / "xo-stop").exists():
@@ -95,7 +112,9 @@ def snapshot(root):
             if sha.exists():
                 commits[ticket.name] = sha.read_text().strip()
         records[mid] = {"stage": state["stage"], "gate": gate,
-                        "tickets": tickets, "commits": commits}
+                        "tickets": tickets, "commits": commits,
+                        "escalation": escalation,
+                        "escalationStage": escalation_stage if escalation else ""}
         if state.get("awaitingHuman") is True:
             pending_path = mission / "pending.json"
             pending = read_object(pending_path) if pending_path.exists() else {}
@@ -127,8 +146,22 @@ def alarm(root, mid, record, reason, deliver=True):
     elif gate.startswith("awaiting-human"):
         target = re.search(r"--mission\s+([a-zA-Z0-9_-]+)\b", gate)
         answer_mission = record.get("answerMission") or (target.group(1) if target else mid)
-        cure = (f'{name} exec lcars-respond/respond.sh answer --mission {answer_mission} '
-                '--answer "<decision>"')
+        # S456 fix round 1, D4 — A `scope` GATE DOES NOT GET THE ANSWER VERB.
+        # This alarm is one of the surfaces that pushed the captain at the one
+        # command the escalation check refuses. The text comes from
+        # `gate-door.py`, the same single source every other surface uses; a
+        # missing gate-door.py degrades to a plain statement that the answer verb
+        # is refused, never to printing it.
+        if record.get("escalation") == "scope":
+            try:
+                cure = GATE_DOOR["line"](answer_mission, "scope",
+                                         record.get("escalationStage") or "unknown")
+            except Exception:
+                cure = ("NO RUNNABLE CURE — scope gate; the answer verb is "
+                        "refused for it. Read its technicalDetail and ask the captain.")
+        else:
+            cure = (f'{name} exec lcars-respond/respond.sh answer --mission {answer_mission} '
+                    '--answer "<decision>"')
     elif gate.startswith("verify"):
         cure = f"{name} land {mid}"
     else:

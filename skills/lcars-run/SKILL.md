@@ -445,7 +445,7 @@ after one Stage — run it blocking and report what it printed.
 
 | Halt | Why | What the driver does |
 |---|---|---|
-| `awaitingHuman === true` | a Stage escalated (Research >20 Qs, Validate scope change, Plan Review round-3, Implement 3-worker-session cap) | prints the pending question(s) + the runnable `respond.sh answer --mission <id>` hint, **fires the notification** |
+| `awaitingHuman === true` | a Stage escalated (Research >20 Qs, Validate scope change, Plan Review round-3, Implement 3-worker-session cap) | prints the pending question(s) + the runnable hint for **that kind** of gate, **fires the notification** — see the scope-gate note below |
 | `stage === "verify"` | the human review gate — never auto-passed | prints the ship-or-send-back next moves, **fires the notification** |
 | `stage === "align"` **with** `feedback.md` | a legacy send-back remains parked for an interactive Align re-grill | stops and tells you to re-grill (see below) — **no notification** |
 | `stage === "done"` | terminal — the PR is open | reports it is shipped |
@@ -480,9 +480,28 @@ If the mission dir or `state.json` is missing, tell the captain the id is wrong
 Stage lands on a gate). The per-Stage sections below document what each composed
 step does and remain the reference for `--step` and for debugging; the driver
 simply runs them in sequence. **A paused Stage never re-runs on its own:** when
-`awaitingHuman` is `true`, the underlying Stage driver refuses until
-`respond.sh answer --mission <id> --answer "…"` clears the gate — auto mode and
-`--step` both inherit that.
+`awaitingHuman` is `true`, the underlying Stage driver refuses until the gate is
+cleared — auto mode and `--step` both inherit that.
+
+**WHICH COMMAND CLEARS IT DEPENDS ON `pending.json`'s `escalationType` (S456).**
+For `cap`, `regression`, `environment` and a verify-stage send-back it is
+`respond.sh answer --mission <id> --answer "…"`. **For `escalationType: scope` it
+is NOT** — the escalation check in `lcars-eeh/work-order.py` refuses that type for
+every ECH and every seat, and naming the answer verb anyway is what parked seven
+chunks for nine hours on 2026-12-22. A `scope` gate at **`validate`** is cleared
+by delivering the synthesis:
+
+```bash
+lcars-ech exec lcars-run/run.sh validate-advance --mission <id> --plan <plan.md>
+```
+
+with all four headings, literally: `# Validated Plan`, `## Synthesis`,
+`## Decisions`, `## Rationale`. A `scope` gate at **any other stage** (the
+full-suite proof-scope refusal writes one at `implement`) has **no
+agent-runnable cure at all** — read its `technicalDetail`, make the correction it
+names, and ask the captain. Never substitute the answer verb for it. The one
+source of this text is `skills/lcars-eeh/gate-door.py`; every surface reads it
+from there.
 
 ## The Research stage
 

@@ -384,6 +384,34 @@ cmd_show() {
   done < <(read_questions "$PENDING")
   [ "$any" -eq 1 ] || die "pending.json for '$MISSION_ID' lists no questions — its gate is malformed."
   echo
+  # S456 — A SCOPE GATE IS SHOWN ITS OWN DOOR, not this script's. `answer` is
+  # correct for every gate a work order may clear; for `escalationType=scope`
+  # the escalation check refuses it to the main ECH, every seat and the captain,
+  # so printing it here is the surface that cost nine hours on 2026-12-22. The
+  # text comes from `lcars-eeh/gate-door.py`, the same source the refusal and
+  # `validate-pause` use.
+  local kind; kind="$(lcars_json_string "$PENDING" escalationType)"
+  if [ "$kind" = scope ]; then
+    # S456 fix round 1, D8 — COMPOSE FIRST, PRINT SECOND, AND NEVER EXIT 0 ON A
+    # BROKEN PROMISE. The first draft printed the heading "it is cleared by
+    # delivering the synthesis:" and THEN piped python's output, so with
+    # gate-door.py unavailable the captain read a promise followed by a
+    # can't-open-file error — and the command still exited 0, which is the
+    # shape of a surface that says everything is fine while telling him nothing.
+    local cure cure_rc=0
+    cure="$("${LCARS_PYTHON_BIN:-python3}" "$SELF_DIR/../lcars-eeh/gate-door.py" \
+      cure "$MISSION_ID" scope "${stage:-unknown}" 2>&1)" || cure_rc=$?
+    if [ "$cure_rc" -ne 0 ] || [ -z "$cure" ]; then
+      printf 'lcars respond: this is a `scope` gate (stage: %s) and `respond.sh answer`\n' "${stage:-unknown}"
+      printf '  is refused for it, but its remedy could not be composed:\n'
+      printf '    %s\n' "${cure:-gate-door.py could not be run}"
+      printf '  Restore skills/lcars-eeh/gate-door.py (reinstall LCARS), then run this again.\n'
+      printf '  NOTHING about the gate changed; it is still in force.\n'
+      exit 1
+    fi
+    printf '%s\n' "$cure" | sed 's/^/  /'
+    exit 0
+  fi
   echo "Answer with:"
   echo "  bash $SELF_DIR/respond.sh answer --mission $MISSION_ID --answer \"<your answer>\""
   exit 0

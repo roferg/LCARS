@@ -1631,6 +1631,36 @@ a run stopped dead and waited on the captain for a documented one-line transfer
 the refusal itself had spelled out. Ask only when the cure is NOT named, or when
 running it would cross a `never`.
 
+**A VALIDATE SCOPE GATE IS THE WORKED EXAMPLE (S456, 2026-12-22).** A gate whose
+`escalationType` is `scope` is refused to you and to every seat you mint. **Do not
+try `respond.sh answer` on one** — it cannot work for any ECH or any seat, and
+three seats spent a run each discovering that while seven chunks sat parked for
+about nine hours. (It does work for the captain himself, but only at a real
+terminal with no ECH identity in the environment and only against a
+`merge_policy: wait` order — which is not a route you have, and not one to send
+him down instead of clearing the gate properly.) Its refusal now names the cure,
+and the cure is to deliver the synthesis:
+
+```bash
+lcars-ech exec lcars-run/run.sh validate-advance --mission <id> --plan <plan.md>
+```
+
+`<plan.md>` carries all four headings, literally: `# Validated Plan`,
+`## Synthesis`, `## Decisions`, `## Rationale`. That ONE command clears **both**
+records of the gate — the Mission's `pending.json` and the run-level question
+raised for that same gate — so an answer recorded at the run level no longer
+leaves the Mission gated. It retires only THAT gate's question: a money,
+permission or spend stop on the same Mission is left open, deliberately.
+The scope *question* is still the captain's; folding his answer into the
+synthesis and advancing is yours.
+
+**AND A `scope` GATE OUTSIDE `validate` HAS NO CURE YOU CAN RUN.** The full-suite
+proof-scope refusal writes one at `implement`. `validate-advance` is not its door
+(it requires stage `validate`), and `correct-ticket` repairs the proof scope but
+leaves `awaitingHuman` set. Read its `technicalDetail`, make the correction it
+names, and **stop and ask** — do not reach for the answer verb because it is the
+nearest command.
+
 **AND IF A MISSION CANNOT BE PROOF-GATED BECAUSE OF ITS OWN EARLIER ATTEMPTS,
 RETIRE AND RE-FILE IT — you already have that latitude.** A mission proves work
 by its tests failing on the parent and passing on the tip; once a failed attempt

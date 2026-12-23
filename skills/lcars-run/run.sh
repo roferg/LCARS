@@ -214,6 +214,16 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILL_DIR/../lcars-respond/respond.sh}"
 respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
                    "$RESPOND_SCRIPT" "$MISSION_ID"; }
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
+# S456 — THE SCOPE GATE'S REMEDY IS NOT `respond_hint`. `respond.sh answer` is
+# the right hint for the gates a work order may clear (cap, regression, a
+# verify-stage send-back). It is the WRONG hint for a `scope` gate, which the
+# escalation check refuses for every caller — the refusal that cost nine hours
+# on 2026-12-22. The text comes from `lcars-eeh/gate-door.py`, which is also
+# what the refusal itself prints, so the two cannot disagree.
+validate_door() { # [mission-id]
+  "${LCARS_PYTHON_BIN:-python3}" "${SKILL_DIR%/*}/lcars-eeh/gate-door.py" \
+    remedy "${1:-$MISSION_ID}"
+}
 ticket_park_exits() { # ticket
   local t="$1" rc=0 diagnostic
   if [ "${2:-0}" -ge 3 ]; then
@@ -595,6 +605,11 @@ ticket_hire_count() { # ticket-id
 # resolution. Dies if the mission or its state.json is absent.
 locate_mission() {
   local id="$1" gitdir
+  # S456/F58: record what the caller typed, so an identity refusal can print
+  # the runnable re-entry rather than describe it. Every subcommand reaches
+  # here, and `SUB` is already resolved by the time it does. Set, never
+  # exported beyond this process tree's own authority calls.
+  export LCARS_ECH_REENTRY="lcars-run/run.sh ${SUB:-<subcommand>} --mission $id"
   # --git-common-dir (NOT --git-dir): from inside a `git worktree` the plain
   # --git-dir is the per-worktree `.git/worktrees/<wt>` dir, but the Mission's
   # artifacts (state, tickets, events) live in the SHARED `.git/lcars`. The
@@ -3640,7 +3655,17 @@ cmd_validate_pause() {
   local n; n="$(grep -cve '^[[:space:]]*$' "$QFILE")"
   [ "$n" -gt 0 ] || die "no scope questions in $QFILE — use validate-advance when there are none."
 
-  LCARS_PENDING_ESCALATION_TYPE=scope write_pending "$QFILE" "validate"
+  # S456: THE RECORD CARRIES THE WORKING DOOR, not just the console line.
+  # `technicalDetail` is the field the viewscreen, `lcars answer` and the
+  # captain's phone read back off pending.json — on 2026-12-22 the gate record
+  # said nothing, every surface fell back to `respond.sh answer`, and three
+  # seats burned a run each on it. It is written here, where the gate is
+  # created, so a gate and its remedy are one write.
+  local door; door="$(validate_door)" \
+    || die "cannot compose this gate's remedy — refusing to write a gate that names no way out."
+  LCARS_PENDING_ESCALATION_TYPE=scope \
+    LCARS_PENDING_TECHNICAL_DETAIL="$door" \
+    write_pending "$QFILE" "validate"
 
   # Mark the awaiting-human gate. pendingQuestion is what `lcars status` (the
   # board) prints, so surface the first question there; the full set lives in
@@ -3661,7 +3686,10 @@ cmd_validate_pause() {
     [ -n "$q" ] && echo "    • $q"
   done < <(grep -ve '^[[:space:]]*$' "$QFILE")
   echo "  Stage:  validate (awaiting-human)"
-  echo "  Answer with:  $(respond_hint)"
+  # NOT `respond_hint` (S456). A scope gate is refused to every caller by the
+  # escalation check, so printing the answer verb here is what sent three seats
+  # at the one command that cannot work.
+  printf '%s\n' "$door" | sed 's/^/  /'
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
   exit 0
 }
@@ -3709,9 +3737,54 @@ cmd_validate_advance() {
   # stale sentence it would treat as the captain's merge decision. Widening the
   # ledger's lifetime is therefore its own round, with its own gate on that
   # fallback — not a side effect of this one.
+  # S456/F64 — CAPTURE THE GATE'S OWN WORDING BEFORE DELETING IT. The retirement
+  # below keys on this text as well as on the Mission (fix round 1, D2), so it
+  # has to be read while pending.json still exists.
+  local -a gate_texts=()
+  local gq
+  if [ -f "$MISSION_DIR/pending.json" ]; then
+    while IFS= read -r gq; do
+      [ -n "$gq" ] && gate_texts+=("$gq")
+    done < <("${LCARS_PYTHON_BIN:-python3}" - "$MISSION_DIR/pending.json" <<'PY' 2>/dev/null || :
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(0)
+for q in (data.get("questions") or []):
+    if isinstance(q, str) and q.strip():
+        print(q.replace("\n", " "))
+PY
+    )
+  fi
+  gq="$(lcars_json_string "$STATE" pendingQuestion 2>/dev/null)" || gq=""
+  [ -z "$gq" ] || gate_texts+=("$gq")
+
   lcars_state_unset "$STATE" awaitingHuman
   lcars_state_unset "$STATE" pendingQuestion
   rm -f "$MISSION_DIR/pending.json" "$MISSION_DIR/answers.json"
+
+  # S456/F64 — AND THE SECOND RECORD OF THE SAME GATE. The three lines above
+  # clear the Mission's mirror; the run also holds a question the ECH raised
+  # for this very gate, and until now clearing one left the other open. On
+  # 2026-12-22 the captain answered q3/q5/q6 from his phone, every answer
+  # recorded at the run level, every Mission stayed gated, and the board was
+  # still frozen when he looked again. This is the other half of the same
+  # answer, so the gate is cleared by ONE act.
+  #
+  # IT IS A WITHDRAWAL, NOT A DECISION (the ledger records `withdrawnAt`), and
+  # it is deliberately BEST-EFFORT: the advance has already happened on disk, so
+  # an unreadable or absent autopilot.json — the normal shape of a plain
+  # `lcars run` with no ECH at all — must not fail it or print an alarm.
+  local retired="" retire_err="" retire_rc=0
+  retire_err="$("${LCARS_PYTHON_BIN:-python3}" \
+    "${SKILL_DIR%/*}/lcars-eeh/gate-mirror.py" retire \
+    "$(dirname "$MISSION_DIR")/.." "$MISSION_ID" \
+    "withdrawn: the Validate gate was cleared by validate-advance, which delivered the synthesis; this question is no longer live." \
+    ${gate_texts[@]+"${gate_texts[@]}"} \
+    2>&1 >"$MISSION_DIR/.gate-retired.$$")" || retire_rc=$?
+  retired="$(cat "$MISSION_DIR/.gate-retired.$$" 2>/dev/null)" || retired=""
+  rm -f "$MISSION_DIR/.gate-retired.$$"
 
   set_stage "plan"
   gh_relabel "lcars:plan" "lcars:validate lcars:awaiting-human"
@@ -3719,6 +3792,22 @@ cmd_validate_advance() {
   echo "VALIDATE: advanced"
   echo "  Wrote validated-plan.md."
   echo "  Stage:  plan"
+  # S456 fix round 1, D9 — BEST-EFFORT IS RIGHT; SILENT IS NOT. The first draft
+  # swallowed every failure with `2>/dev/null || retired=""`, so a missing or
+  # broken gate-mirror.py meant validate-advance exited 0, printed nothing, and
+  # left the run-level record open — the F64 fault returning completely
+  # invisibly, which is worse than it never having been fixed. The advance itself
+  # still stands (it has already happened on disk); what changes is that the half
+  # that did NOT happen is named, with the command to finish it by hand.
+  if [ "$retire_rc" -ne 0 ]; then
+    echo "  ⚠ RUN-LEVEL RECORD NOT CLEARED — this Mission's gate is cleared, but the"
+    echo "    ECH's own question for it may still be open, so the board can still read"
+    echo "    as blocked. Nothing else about this advance is affected."
+    echo "    Reason: ${retire_err:-gate-mirror.py could not be run}"
+    echo "    Finish it with:  lcars-ech answered <id> \"cleared by validate-advance\""
+  elif [ -n "$retired" ]; then
+    echo "  Cleared the run-level question(s) for this gate: $retired"
+  fi
   [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
   exit 0
 }
