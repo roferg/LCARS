@@ -4,6 +4,16 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.12 — 2026-12-22
+
+Drift repair for one commit that landed on `main` after 2026.12.11 was cut.
+The first CI run of PR #128 failed on a suite that asserts against a
+screenshot kept only on the captain's machine; it is now ungated and
+registered with that reason. That failure also hid a second one — the job
+stops at its first failing step, so the coverage guard never ran, and S455
+had added its own test suite without gating or registering it. Both repaired.
+Every one of the 261 suites is now either gated or accounted for.
+
 ## 2026.12.11 — the factory tells you where it is, and green means something
 
 Filed from the ECH's own fault log across two unattended rounds on a live repo
