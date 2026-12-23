@@ -5577,17 +5577,23 @@ cmd_progress_beat() {
 stalled_alarms() {
   [ -n "$(ap_j startedAt)" ] || return 0
   [ -z "$(ap_j workOrder.endedAt)" ] || return 0
-  local file mission what why command rollback rc=0
+  local file mission what why command rollback rec rc=0
   file="$(mktemp "$APDIR/stalled-alarms.XXXXXX")" || return 1
   if ! delegate_beat_rows | "$PY" "$SELF_DIR/stalled-alarms.py" \
       "$LCARS_DIR" "$(now)" "$1" "$DELEGATE_ROW_COLS" >"$file"; then
     rm -f "$file"
     return 1
   fi
+  # S457: a SIXTH field, the recommendation. `write_pending` has always taken
+  # `rec` as an optional sixth argument (it is what `ech.sh ask --rec` feeds,
+  # and what `progress-beat.py`'s `ruling_item` prefers over everything else),
+  # so a mirrored Mission gate can now arrive on the Tier 3 card WITH its
+  # recommendation instead of a derived guess. Empty for every other alarm,
+  # which is byte-identical to the previous behaviour.
   while IFS= read -r -d '' mission && IFS= read -r -d '' what \
       && IFS= read -r -d '' why && IFS= read -r -d '' command \
-      && IFS= read -r -d '' rollback; do
-    (write_pending "$mission" "$what" "$why" "$command" "$rollback") || rc=$?
+      && IFS= read -r -d '' rollback && IFS= read -r -d '' rec; do
+    (write_pending "$mission" "$what" "$why" "$command" "$rollback" "$rec") || rc=$?
   done <"$file"
   rm -f "$file"
   return "$rc"
@@ -6131,10 +6137,14 @@ cmd = cmd.replace("<question-id>", qid)
 qs[qid] = {"id": qid, "mission": mission, "what": what, "why": why,
            "command": cmd, "rollback": rollback, "raisedAt": int(ts)}
 if rec:
-    # S444 fix round 3 (D3b): `ech.sh ask --rec` is the only caller that
-    # passes this today - a recorded recommendation from whoever is close
-    # enough to the question to have one, preferred by progress-beat.py
-    # over anything it would otherwise derive or guess.
+    # S444 fix round 3 (D3b): a recorded recommendation from whoever is close
+    # enough to the question to have one, preferred by progress-beat.py over
+    # anything it would otherwise derive or guess.
+    # S457: `ech.sh ask --rec` is NO LONGER the only caller - `stalled_alarms`
+    # now passes one too, for a mirrored Mission gate, built by
+    # `stalled-alarms.py`'s `gate_recommendation` from that Mission's own
+    # answers.json. (The previous wording here said "the only caller that
+    # passes this today"; it stops being true at this line.)
     qs[qid]["rec"] = rec
 d["questions"] = qs
 openq = [q for q in qs.values() if isinstance(q, dict) and not q.get("answeredAt")]

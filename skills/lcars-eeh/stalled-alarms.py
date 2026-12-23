@@ -9,6 +9,9 @@ import sys
 
 
 CLOCK = runpy.run_path(str(Path(__file__).with_name("standup-clock.py")))
+# The ONE place the captain-facing message and its recommendation are composed
+# (S457 fix round 2, DEFECT 6). Loaded the same way CLOCK is.
+TRIAGE = runpy.run_path(str(Path(__file__).with_name("question-triage.py")))
 
 
 def clock_text(value):
@@ -47,6 +50,15 @@ def mission_clock(state):
     return None
 
 
+def ech_answered(record_path):
+    """How many findings the ECH answered itself, from the Mission's own
+    `triage.json`. 0 when there is no record — never a guess."""
+    try:
+        return len(json.loads(record_path.read_text()).get("answeredByEch") or [])
+    except (OSError, ValueError):
+        return 0
+
+
 def alarms(root, now, live, columns, rows):
     run = json.loads((root / "autopilot.json").read_text())
     if "startedAt" not in run or run.get("workOrder", {}).get("endedAt"):
@@ -57,12 +69,17 @@ def alarms(root, now, live, columns, rows):
     if not grace.isascii() or not grace.isdecimal():
         raise ValueError("LCARS_ECH_DRIVER_GRACE must be a non-negative number of seconds")
     grace = int(grace)
-    pending = run.get("pending") or {}
-    if pending.get("what"):
-        result.append((pending.get("mission") or "-", pending["what"],
-                       pending.get("why") or "A recorded question awaits the captain.",
-                       pending.get("command") or f"{selfcmd} answered <question-id> \"<answer>\"",
-                       pending.get("rollback") or "No work changed."))
+    # NAMED `run_pending`, NOT `pending` (S457 fix round 2, DEFECT 11). The
+    # Mission loop below rebinds a DIFFERENT `pending` — that Mission's own
+    # pending.json. The two never collided only because this one is consumed
+    # before the loop starts, which is luck, not design, and it is the identical
+    # class of bug as the `questions` shadow fixed in this same function.
+    run_pending = run.get("pending") or {}
+    if run_pending.get("what"):
+        result.append((run_pending.get("mission") or "-", run_pending["what"],
+                       run_pending.get("why") or "A recorded question awaits the captain.",
+                       run_pending.get("command") or f"{selfcmd} answered <question-id> \"<answer>\"",
+                       run_pending.get("rollback") or "No work changed."))
     for line in rows.splitlines():
         if not line:
             continue
@@ -89,11 +106,37 @@ def alarms(root, now, live, columns, rows):
         if state.get("awaitingHuman"):
             pending_path = path.with_name("pending.json")
             pending = json.loads(pending_path.read_text()) if pending_path.exists() else {}
-            question = state.get("pendingQuestion") or pending.get("question") or "recorded human gate"
-            what = f"Mission {mid} awaiting the captain at {stage}: {question}"
+            # S457 — THE SURVIVORS ARRIVE AS ONE MESSAGE, NOT AS N GATES.
+            # This mirror used to take `pendingQuestion` ALONE, which is the
+            # FIRST question of the bundle, so a gate carrying ten findings
+            # reached the beat as one line about finding #1 and the other nine
+            # were invisible.
+            #
+            # THE COMPOSITION LIVES IN `question-triage.py` AND ONLY THERE
+            # (fix round 2, DEFECT 6). Round 1 shipped TWO copies: that
+            # module's `message()`/`recommendation()` were dead code while this
+            # function re-implemented both inline — and the suite tested the
+            # copy nothing called. That is exactly the fault S456 fixed one
+            # commit earlier, where three copies of a command line let the wrong
+            # remedy survive in three places.
+            #
+            # IT IS DELIBERATELY STILL *ONE* LEDGER QUESTION PER GATED MISSION.
+            # The research names per-item approval as the wrong fix: approval
+            # rates drift towards 100% with seconds spent per item. What changed
+            # is that the one question now carries all of the gate instead of a
+            # twelfth of it.
+            gate_questions = [q for q in (pending.get("questions") or [])
+                              if isinstance(q, str) and q.strip()]
+            if not gate_questions:
+                single = state.get("pendingQuestion") or pending.get("question")
+                gate_questions = [single] if single else ["recorded human gate"]
+            what = TRIAGE["message"](mid, stage, gate_questions)
+            rec = TRIAGE["recommendation"](
+                ech_answered(path.with_name("triage.json")), len(gate_questions))
             result.append((mid, what, "The Mission records awaitingHuman: true.",
                            f"{selfcmd} exec lcars-respond/respond.sh show --mission {mid}",
-                           "No work changed; the Mission's human gate remains in force."))
+                           "No work changed; the Mission's human gate remains in force.",
+                           rec))
         if stage not in ("align", "research", "validate", "plan", "plan-review",
                          "schedule", "implement") or mid in live:
             continue
@@ -133,7 +176,12 @@ def alarms(root, now, live, columns, rows):
                        "and no captain gate; this is not a busy run.",
                        f"{selfcmd} next --all",
                        "No work changed; arrange a driving delegate or record a ruling."))
-    return result
+    # S457: every record carries a SIXTH field, the recommendation, so
+    # `write_pending`'s existing optional `rec` argument can be fed from here.
+    # Only the Mission-gate branch sets one today; the rest pass "" and behave
+    # exactly as before, which is why this is a widening of the existing
+    # channel rather than a second one.
+    return [record if len(record) == 6 else tuple(record) + ("",) for record in result]
 
 
 if __name__ == "__main__":

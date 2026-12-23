@@ -3655,6 +3655,122 @@ cmd_validate_pause() {
   local n; n="$(grep -cve '^[[:space:]]*$' "$QFILE")"
   [ "$n" -gt 0 ] || die "no scope questions in $QFILE — use validate-advance when there are none."
 
+  # === S457 — ONE QUESTION, ONE VERDICT (F63) ==============================
+  # THE FAULT THIS CLOSES, MEASURED ON THE LIVE RUN (2026-12-23): every finding
+  # of a Mission went into ONE pending.json under ONE escalationType, and
+  # `work-order.py` refuses the WHOLE bundle when that type is `scope`. FAM-05
+  # raised 3, FAM-07 raised 7, FAM-08 raised 10; roughly three of the twenty
+  # were genuine product calls, the rest were mechanical premise-corrections
+  # ("use the table that already exists"). All seven chunks stopped behind them.
+  #
+  # So the bundle is classified PER QUESTION before any gate is written. The
+  # mechanical ones are answered here, each WITH ITS REASON, in the ECH's OWN
+  # record `triage.json` — NEVER `answers.json`, which is the captain's (see the
+  # DEFECT 2 note below; round 1 wrote over it and destroyed his answers). Only
+  # what genuinely needs him goes on to become a gate, and WITH NOTHING LEFT
+  # THERE IS NO GATE AT ALL: no pending.json, no awaitingHuman, no
+  # awaiting-human label.
+  #
+  # THE RULE IS IN `question-triage.py`'s DOCSTRING, not here, and it is keyed
+  # on checkable evidence rather than a vibe: a question is answered only when
+  # it cites repo evidence, contradicts a stated premise, cites the correction,
+  # and asks nothing beyond acting on it. Everything else parks — ambiguity
+  # parks by construction, because those are necessary conditions.
+  # ⚠ `triage.json`, **NEVER** `answers.json`. FIX ROUND 2, DEFECT 2 — SEVERE.
+  # Round 1 wrote this record to `$MISSION_DIR/answers.json` with a truncating
+  # write, and THAT FILE IS THE CAPTAIN'S APPEND-ONLY ANSWER LEDGER: written by
+  # `respond.sh`'s `answers_append`, read by `precond_absorb_answers` (this
+  # file, ~:1914), `cmd_reconcile` (~:20021) and `standup.py`, and handed to the
+  # Validator as "EVERY answer the captain has given on this Mission ... treat
+  # them as DECIDED ... do not re-raise any of them". Line ~1875 states the rule
+  # in capitals: THE CAPTAIN'S ANSWER IS DURABLE — answered once means answered
+  # forever. Round 1 destroyed it: reproduced end-to-end, after a validate-pause
+  # the keys were ['answeredByEch','parked','rule'] and his answer text was gone
+  # from disk.
+  #
+  # AND THE SEPARATION IS NOT MERELY A FILENAME FIX — IT IS CORRECT. The ECH's
+  # answers are not the captain's answers, and laundering them into his ledger
+  # would make an agent that typed a verb indistinguishable from the captain
+  # having decided, which is precisely what `gate-mirror.py` refuses to do in
+  # the other direction.
+  local triage_record="$MISSION_DIR/triage.json"
+  # Mission-scoped, not /tmp, and removed on both exits — the same shape
+  # `validate-advance` uses for `.gate-retired.$$`. A survivors file left in
+  # /tmp on every parked gate is litter the Mission cannot even see.
+  local triage_survivors="$MISSION_DIR/.triage-survivors.$$"
+  local triage_out="" survived=0 unanchored=0 triage_rc=0
+  triage_out="$("${LCARS_PYTHON_BIN:-python3}" \
+    "${SKILL_DIR%/*}/lcars-eeh/question-triage.py" triage \
+    "$QFILE" "$triage_record" "$triage_survivors" --root "$REPO_ROOT")" || triage_rc=$?
+  if [ "$triage_rc" -ne 0 ]; then
+    rm -f "$triage_survivors"
+    die "cannot classify this Mission's findings — refusing to write a bundled gate that escalates premise-corrections as scope questions."
+  fi
+  survived="${triage_out%% *}"
+  unanchored="${triage_out##* }"
+  local answered=$(( n - survived ))
+
+  # DEFECT 8 — AN OVER-PARK MUST NOT BE THE SILENT DEFAULT. Rule 1b parks a
+  # finding whose cited paths resolve nowhere under $REPO_ROOT. That is right
+  # when a citation is fabricated and WRONG when the root is simply not the tree
+  # the Validator read (a package subdir, a worktree, a fresh clone) — and in
+  # round 1 the two were indistinguishable: the real FAM-07 bundle silently
+  # became `paused — 6 scope question(s)` instead of one. So when rule 1b is
+  # what parked them, the gate SAYS SO, loudly, with the root it used.
+  if [ "$unanchored" -gt 0 ]; then
+    echo "  ⚠ $unanchored finding(s) parked ONLY because none of their cited paths exist"
+    echo "    under $REPO_ROOT. If the Validator read a different tree than this one,"
+    echo "    that is a ROOT MISMATCH and not a real scope question — check the root"
+    echo "    before answering them as though they were."
+  fi
+
+  if [ "$survived" -eq 0 ]; then
+    # NOTHING NEEDS HIM. Every finding was settled from the repo, so the one
+    # thing this branch must not do is write a gate. The Mission is left exactly
+    # as `validate-advance` expects to find it.
+    rm -f "$triage_survivors"
+    echo "VALIDATE: $answered finding(s) answered by the ECH, 0 parked — no gate written"
+    echo "  Each answer and its reason is recorded in triage.json (NOT answers.json,"
+    echo "  which is the captain's own ledger and is never written by the ECH)."
+    "${LCARS_PYTHON_BIN:-python3}" - "$triage_record" <<'PY'
+import json, sys
+for row in json.load(open(sys.argv[1]))["answeredByEch"]:
+    print("    • " + row["question"])
+    print("      -> " + row["answer"])
+    print("      why: " + row["reason"])
+PY
+    # A STALE GATE IS NAMED, NEVER SILENTLY CLEARED. Re-running this command
+    # after an earlier park (the captain answered, the Validator re-ran, and
+    # everything now settles from the repo) leaves the OLD pending.json and
+    # `awaitingHuman` in place. Deleting them here would be a second route
+    # around the escalation refusal — exactly what S456 is forbidden to widen,
+    # and indistinguishable from an agent clearing the captain's own gate. So
+    # this path reports the stale record and names the one act that clears it.
+    if [ -f "$MISSION_DIR/pending.json" ]; then
+      echo "  ⚠ AN EARLIER GATE IS STILL ON FILE — pending.json and awaitingHuman"
+      echo "    were NOT touched by this run, because clearing a gate is"
+      echo "    validate-advance's act, not this one. Until it runs, the board"
+      echo "    still reads as blocked."
+    fi
+    echo "  Stage:  validate (no human gate written by this run)"
+    # NOT the full gate-door prose. That text explains how to clear a gate once
+    # the captain has answered, and on this path there is no new gate and
+    # nothing of his to wait for — printing it would describe a wait that is
+    # not happening.
+    echo "  Nothing new is waiting on the captain. Fold these answers into the"
+    echo "  synthesis and advance:"
+    echo "    lcars-ech exec lcars-run/run.sh validate-advance --mission $MISSION_ID --plan <plan.md>"
+    [ -n "$RELABEL_NOTE" ] && echo "$RELABEL_NOTE"
+    exit 0
+  fi
+
+  # SURVIVORS ONLY from here on. The gate that is written carries exactly the
+  # questions the repo could not settle — never the premise-corrections that
+  # dragged seven chunks down with them.
+  QFILE="$triage_survivors"
+  n="$survived"
+  trap 'rm -f "$triage_survivors"' EXIT
+
   # S456: THE RECORD CARRIES THE WORKING DOOR, not just the console line.
   # `technicalDetail` is the field the viewscreen, `lcars answer` and the
   # captain's phone read back off pending.json — on 2026-12-22 the gate record
