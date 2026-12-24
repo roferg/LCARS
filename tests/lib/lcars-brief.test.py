@@ -1,9 +1,12 @@
 """Public script controls; fixtures and mutants stay under .s380-f1/."""
+import http.server
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
+import threading
 import unittest
 import sys
 
@@ -73,6 +76,14 @@ def fields():
         "merge_policy": "wait",
         "ceiling_policy": "ask",
         "cadence": "30 minutes",
+        # S459 F54/F56 — a brief is only assemblable now if it answered both
+        # of the questions the captain had to ask for: a report destination the
+        # unattended run can actually deliver (stated here, though `file` is
+        # also the default since D2), and the Holodeck permit that a slice with
+        # ui chunks can only be granted at `init`.
+        "report": {"destination": "file"},
+        "viewscreen_permit": True,
+        "viewscreen_permit_source": "captain, approved in this work order",
         "engines": {"orchestrator": "claude", "workers": "copilot"},
         "number_one": "off",
         "chunks": [
@@ -104,16 +115,60 @@ class Brief(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True,
                        stdin=subprocess.DEVNULL)
 
-    def run_script(self, *args):
+    def product(self, name="product"):
+        """A real git checkout to stand in for the PRODUCT repo.
+
+        S459 D1: the brief binds the lcars root through `git rev-parse`, so a
+        fixture that is merely a directory is a path fault, not a product repo.
+        """
+        path = self.directory / name
+        path.mkdir(exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(path)], check=True,
+                       stdin=subprocess.DEVNULL)
+        return path
+
+    def serve(self, respond):
+        """A loopback HTTP server on a KERNEL-CHOSEN port — never 8765, which
+        the captain's own viewscreen daemon owns on this machine."""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def do_GET(self):
+                respond(self)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server.server_address[1]
+
+    def run_script(self, *args, env=None):
+        environment = dict(os.environ)
+        # S459: the deliverability check reads the SAME environment init reads.
+        # Tests must own it, never inherit a publisher the captain happens to have.
+        environment.pop("LCARS_ARTIFACT_BIN", None)
+        for key, value in (env or {}).items():
+            if value is None:
+                environment.pop(key, None)
+            else:
+                environment[key] = value
         return subprocess.run(
             ["bash", str(ROOT / SCRIPT), *map(str, args)], cwd=self.repo,
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL, timeout=10)
+            stdin=subprocess.DEVNULL, timeout=10, env=environment)
 
-    def assemble(self, data=None):
+    def assemble(self, data=None, env=None):
         path = self.directory / "fields.json"
         path.write_text(json.dumps(fields() if data is None else data))
-        return self.run_script("assemble", path)
+        return self.run_script("assemble", path, env=env)
 
     def validate(self, prompt):
         path = self.directory / "prompt.txt"
@@ -474,18 +529,309 @@ class Brief(unittest.TestCase):
         self.assertIn("done_when", result.stderr)
         self.assertEqual(result.stdout, "")
 
-    # S448 F40/F44 — the captain's existing live work orders carry no
-    # `viewscreen_permit` key at all, so the baseline `fields()` fixture
-    # (unmodified, still carrying its own ui:true "editor" chunk) MUST keep
-    # assembling and validating exactly as every other test above proves,
-    # and it must say nothing about a permit it was never asked about.
-    def test_existing_shape_work_order_with_no_viewscreen_permit_key_is_unaffected(self):
+    # ===================================================================
+    # S459 F56 — THE BRIEF ASKS FOR THE HOLODECK PERMIT, AND SAYS WHY.
+    #
+    # S448 (row 61) made `viewscreen_permit` optional so the captain's
+    # already-recorded live work orders, which predate the field, keep
+    # working at `init` and at `holodeck-start`. They still do: that
+    # backward compatibility lives in ech.sh and is proved by
+    # tests/lcars-holodeck-start.test.sh, NOT here. What changed in S459
+    # is the NEW-work-order path only: `lcars brief` wrote a slice with
+    # four ui:true chunks and never asked for the permit, which
+    # `ech.sh cmd_holodeck_start` can only mint at `init` and can never
+    # add afterwards. So a brief being assembled now must ask.
+    # ===================================================================
+    def test_ui_chunks_with_no_permit_answer_are_refused_at_brief_time(self):
         data = fields()
-        self.assertNotIn("viewscreen_permit", data)
+        del data["viewscreen_permit"]
+        del data["viewscreen_permit_source"]
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0, "a ui slice assembled with no permit")
+        self.assertEqual(result.stdout, "")
+        self.assertIn("viewscreen_permit", result.stderr)
+        # The EXECUTIVE half: one line that says why it is needed and what
+        # happens without it — never a bare "missing field".
+        reason = result.stderr.strip()
+        self.assertEqual(len(reason.splitlines()), 1, reason)
+        for said in ("1 of this slice's 2 chunks build UI (editor)",
+                     "holodeck-first", "can only", "init",
+                     "never be added", "viewscreen_permit_source"):
+            self.assertIn(said, reason)
+
+    def test_a_slice_with_no_ui_chunks_is_never_asked_for_the_permit(self):
+        # CONTROL, the other way: the question must not be asked when the
+        # answer cannot matter.
+        data = fields()
+        del data["viewscreen_permit"]
+        del data["viewscreen_permit_source"]
+        data["chunks"] = [dict(data["chunks"][0])]
         result = self.assemble(data)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("viewscreen_permit", result.stdout.lower())
+        self.assertIn("No UI chunks in this slice", result.stdout)
+        self.assertNotIn("viewscreen_permit", result.stderr)
         self.assertNotIn("Viewscreen permit", result.stdout)
+        self.assertNotIn("holodeck", result.stdout.lower())
+
+    # ===================================================================
+    # S459 F54 — THE REPORT DESTINATION IS VALIDATED AT BRIEF TIME, with
+    # the same reader `init` uses (publish.py's require_publisher), so the
+    # brief can never promise a destination init is guaranteed to refuse.
+    # ===================================================================
+    def test_undeliverable_report_destination_is_refused_at_brief_time(self):
+        data = fields()
+        data["report"] = {"destination": "artifact"}
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0, "artifact assembled with no publisher")
+        self.assertEqual(result.stdout, "")
+        for said in ("report.destination 'artifact'", "not deliverable",
+                     "LCARS_ARTIFACT_BIN is unset", "init", "REFUSES",
+                     "costs the whole run", "costs nothing", "`file`"):
+            self.assertIn(said, result.stderr)
+
+    def test_artifact_destination_is_accepted_when_a_real_publisher_exists(self):
+        # Not a blanket ban on `artifact`: the brief asks the publisher
+        # contract, so the answer moves when the environment moves.
+        publisher = self.directory / "publisher.sh"
+        publisher.write_text("#!/bin/sh\nexit 0\n")
+        publisher.chmod(0o755)
+        data = fields()
+        data["report"] = {"destination": "artifact"}
+        result = self.assemble(data, env={"LCARS_ARTIFACT_BIN": str(publisher)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Standup destination: artifact.", result.stdout)
+
+    def test_deliverable_destination_passes_without_comment(self):
+        # CONTROL, the other way: a writable product repo delivers `file` and
+        # the captain is told nothing about it.
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(self.product()))
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("Standup destination: file.", result.stdout)
+        self.assertNotIn("not deliverable", result.stdout)
+        self.assertNotIn("NOT VERIFIED", result.stdout)
+
+    # ===================================================================
+    # S459 D2 — the brief's default destination is the one `init` also
+    # defaults to. The old `artifact` default made the brief REFUSE a
+    # shape init ACCEPTS, and broke every fields JSON with no report key.
+    # ===================================================================
+    def test_destination_default_is_file_and_matches_the_init_time_default(self):
+        data = fields()
+        del data["report"]
+        data["repo"] = dict(data["repo"], path=str(self.product()))
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Standup destination: file.", result.stdout)
+        record = json.loads((self.directory / "fields.work-order.json").read_text())
+        self.assertEqual(record["report"],
+                         {"destination": "file", "pictures": True, "required": True})
+        # The same default `standup-clock.py prepare` resolves when a work
+        # order names no destination and config.json names none either.
+        clock = runpy.run_path(str(ROOT / "skills/lcars-eeh/standup-clock.py"))
+        prepared = clock["prepare"]({"fields": {"cadence": "30 minutes"}}, {},
+                                    self.product() / ".git/lcars", "claude")
+        self.assertEqual(prepared["report"]["destination"],
+                         record["report"]["destination"])
+
+    # ===================================================================
+    # S459 D1/D6 — the root is BOUND through git, and a path fault is
+    # reported as a path fault. An error naming the wrong remedy is the
+    # F65 shape this row opened with.
+    # ===================================================================
+    def test_the_checked_root_is_named_in_the_document_with_inits_own_formula(self):
+        product = self.product()
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(product))
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checked at brief time against {}".format(
+            product.resolve() / ".git/lcars"), result.stdout)
+        self.assertIn("LCARS_ECH_CWD", result.stdout)
+        self.assertIn("the two can still disagree", result.stdout)
+
+    def test_the_root_comes_from_git_not_from_string_arithmetic(self):
+        # A RELATIVE repo.path used to resolve against whatever directory
+        # `lcars brief` happened to run in. The repo the brief runs in IS a
+        # checkout, so "." must resolve to it, absolutely.
+        data = fields()
+        data["repo"] = dict(data["repo"], path=".")
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checked at brief time against {}".format(
+            self.repo.resolve() / ".git/lcars"), result.stdout)
+        # And a path INSIDE a checkout resolves to that checkout's top, which
+        # string arithmetic on repo.path cannot produce.
+        product = self.product()
+        inner = product / "src" / "deep"
+        inner.mkdir(parents=True)
+        data["repo"] = dict(data["repo"], path=str(inner))
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checked at brief time against {}".format(
+            product.resolve() / ".git/lcars"), result.stdout)
+        self.assertNotIn(str(inner / ".git"), result.stdout)
+
+    def test_a_path_fault_is_diagnosed_as_a_path_fault_not_a_missing_daemon(self):
+        regular = self.directory / "a-file"
+        regular.write_text("not a repo")
+        nongit = self.directory / "plain"
+        nongit.mkdir()
+        for path, said in (
+            (self.directory / "gone", "does not exist yet"),
+            (regular, "is not a directory"),
+            (nongit, "is not a git checkout"),
+        ):
+            with self.subTest(path=path.name):
+                data = fields()
+                data["repo"] = dict(data["repo"], path=str(path))
+                data["report"] = {"destination": "viewscreen"}
+                result = self.assemble(data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(said, result.stderr)
+                self.assertNotIn("start lcars viewscreen in a terminal", result.stderr)
+
+    def test_viewscreen_destination_without_a_running_daemon_is_refused(self):
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(self.product()))
+        data["report"] = {"destination": "viewscreen"}
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("report.destination 'viewscreen'", result.stderr)
+        self.assertIn("no existing viewscreen daemon recorded", result.stderr)
+
+    def test_viewscreen_destination_is_accepted_when_the_daemon_answers(self):
+        product = self.product()
+        port = self.serve(lambda handler: handler.reply())
+        (product / ".git/lcars").mkdir(parents=True)
+        (product / ".git/lcars/viewscreen.json").write_text(json.dumps(
+            {"url": "http://127.0.0.1:{}/".format(port)}))
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(product))
+        data["report"] = {"destination": "viewscreen"}
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Standup destination: viewscreen.", result.stdout)
+
+    # ===================================================================
+    # S459 D8 — a WALL-CLOCK bound. publish.py's timeout=5 is per socket
+    # operation: a server dripping one header line every four seconds kept
+    # `assemble` alive for 24.15s and it still SUCCEEDED.
+    # ===================================================================
+    def test_a_slow_recorded_viewscreen_cannot_hold_the_brief_open(self):
+        import time
+        product = self.product()
+        # DRIPS one header line at a time, each gap well under publish.py's
+        # own per-operation timeout=5, which is the measured case where that
+        # timeout never fires at all. Disabling the deadline therefore shows up
+        # as a LATE SUCCESS rather than a hang the harness cannot read.
+        def drip(handler):
+            handler.wfile.write(b"HTTP/1.0 200 OK\r\n")
+            for header in (b"Content-Type: text/plain\r\n", b"Content-Length: 2\r\n",
+                           b"X-Dripping: yes\r\n"):
+                time.sleep(1.2)
+                handler.wfile.write(header)
+                handler.wfile.flush()
+            handler.wfile.write(b"\r\nok")
+
+        port = self.serve(drip)
+        (product / ".git/lcars").mkdir(parents=True)
+        (product / ".git/lcars/viewscreen.json").write_text(json.dumps(
+            {"url": "http://127.0.0.1:{}/".format(port)}))
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(product))
+        data["report"] = {"destination": "viewscreen"}
+        started = time.monotonic()
+        result = self.assemble(data, env={"LCARS_BRIEF_PUBLISHER_TIMEOUT": "2"})
+        elapsed = time.monotonic() - started
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("did not answer within 2 seconds", result.stderr)
+        self.assertLess(elapsed, 5, "no wall-clock bound: {:.1f}s".format(elapsed))
+
+    # ===================================================================
+    # S459 D7 — `file` gets a REAL check, or the document says it was not
+    # checked. require_publisher returns immediately for `file` and
+    # verifies nothing, so neither may be implied.
+    # ===================================================================
+    def test_an_unwritable_product_repo_refuses_destination_file(self):
+        product = self.product()
+        lcars = product / ".git/lcars"
+        lcars.mkdir(parents=True)
+        lcars.chmod(0o500)
+        self.addCleanup(lcars.chmod, 0o700)
+        data = fields()
+        data["repo"] = dict(data["repo"], path=str(product))
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("is not writable", result.stderr)
+
+    def test_an_unresolvable_root_discloses_that_file_was_not_verified(self):
+        data = fields()
+        data["repo"] = dict(data["repo"], mode="new-private",
+                            path=str(self.directory / "not-created-yet"))
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Standup destination NOT VERIFIED at brief time", result.stdout)
+        self.assertIn("does not exist yet", result.stdout)
+        self.assertIn("is the first real check", result.stdout)
+
+    # ===================================================================
+    # S459 D10 — the artifact verdict is only as good as the shell the
+    # brief ran in, so the binary that was verified is RECORDED.
+    # ===================================================================
+    def test_the_verified_artifact_publisher_is_recorded_and_named(self):
+        publisher = self.directory / "publisher.sh"
+        publisher.write_text("#!/bin/sh\nexit 0\n")
+        publisher.chmod(0o755)
+        data = fields()
+        data["report"] = {"destination": "artifact"}
+        result = self.assemble(data, env={"LCARS_ARTIFACT_BIN": str(publisher)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads((self.directory / "fields.work-order.json").read_text())
+        self.assertEqual(record["report"].get("publisher"), str(publisher))
+        self.assertIn("LCARS_ARTIFACT_BIN=" + str(publisher), result.stdout)
+        self.assertIn("run `lcars-ech init` with the SAME value", result.stdout)
+
+    # ===================================================================
+    # S459 D9 — EVERY brief-time refusal in ONE pass. Reporting only the
+    # first cost the captain two round trips, in the session built to
+    # stop round trips.
+    # ===================================================================
+    def test_both_brief_time_faults_are_reported_in_one_pass(self):
+        data = fields()
+        del data["viewscreen_permit"]
+        del data["viewscreen_permit_source"]
+        data["report"] = {"destination": "artifact"}
+        result = self.assemble(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        reason = result.stderr.strip()
+        self.assertEqual(len(reason.splitlines()), 1, reason)
+        self.assertIn("report.destination 'artifact'", reason)
+        self.assertIn("viewscreen_permit must be answered", reason)
+
+    # ===================================================================
+    # S459 D3 — a WITHHELD permit must not still order the holodeck step.
+    # ===================================================================
+    def test_a_withheld_permit_does_not_also_order_the_holodeck_step(self):
+        data = fields()
+        data["viewscreen_permit"] = False
+        data["viewscreen_permit_source"] = "captain declined at brief time"
+        result = self.assemble(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("holodeck-first: editor", result.stdout)
+        self.assertNotIn("Prototype and review these UI chunks", result.stdout)
+        self.assertIn("NO holodeck step for editor", result.stdout)
+        self.assertIn("holodeck-first review CANNOT run", result.stdout)
+        self.assertIn("Viewscreen permit: WITHHELD", result.stdout)
+        granted = fields()
+        self.assertIn("holodeck-first: editor", self.assemble(granted).stdout)
 
     def test_viewscreen_permit_granted_is_recorded_and_visible_in_the_work_order(self):
         data = fields()
@@ -524,6 +870,7 @@ class Brief(unittest.TestCase):
             with self.subTest(viewscreen_permit=value):
                 data = fields()
                 data["viewscreen_permit"] = value
+                del data["viewscreen_permit_source"]
                 result = self.assemble(data)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("viewscreen_permit_source", result.stderr)
@@ -600,6 +947,76 @@ def mutations():
          "pass", "test_assembly_is_deterministic_and_spec_grounded", {}),
         ("exit test", 'sourced(data.get("done_when"), "done_when")',
          '"Unspecified"', "test_assembly_is_deterministic_and_spec_grounded", {}),
+        # ---- S459 F54: the report destination is checked at brief time ----
+        ("F54 destination unchecked at brief time",
+         "    refusal, disclosure = check_deliverable(target, root, root_note,\n"
+         "                                            engines.get(\"orchestrator\"))\n",
+         "    refusal, disclosure = None, None\n",
+         "test_undeliverable_report_destination_is_refused_at_brief_time", {}),
+        ("F54 second opinion instead of publish.py's reader",
+         '            with deadline(PUBLISHER_DEADLINE, "the artifact publisher"):\n'
+         '                publisher_reader()(root, {"engine": engine}, target)',
+         '            with deadline(PUBLISHER_DEADLINE, "the artifact publisher"):\n'
+         '                raise ValueError("artifact is never deliverable")',
+         "test_artifact_destination_is_accepted_when_a_real_publisher_exists", {}),
+        ("F54 refusal stops naming what it costs",
+         '        "leaving this answer costs the whole run before a line of it is built, "\n',
+         "", "test_undeliverable_report_destination_is_refused_at_brief_time", {}),
+        ("F54 refusal stops naming what the alternatives deliver",
+         '        "deliver: `file` writes every standup, pictures included, under "',
+         '        "deliver: something else, under "',
+         "test_undeliverable_report_destination_is_refused_at_brief_time", {}),
+        # ---- S459 F56: the brief asks for the Holodeck permit, and says why ----
+        ("F56 ui chunks assemble with no permit answer",
+         "    if ui and viewscreen_permit is None:", "    if False:",
+         "test_ui_chunks_with_no_permit_answer_are_refused_at_brief_time", {}),
+        ("F56 permit asked for even with no ui chunks",
+         "    if ui and viewscreen_permit is None:", "    if viewscreen_permit is None:",
+         "test_a_slice_with_no_ui_chunks_is_never_asked_for_the_permit", {}),
+        ("F56 ask stops naming the guard that needs it",
+         '            "chunks build UI ({}), this work order\'s own holodeck-first rule sends "',
+         '            "chunks build UI ({}), and something downstream sends "',
+         "test_ui_chunks_with_no_permit_answer_are_refused_at_brief_time", {}),
+        ("F56 ask stops naming what happens without it",
+         '            "from this record — it can never be added once the run has started, so "',
+         '            "from this record, so "',
+         "test_ui_chunks_with_no_permit_answer_are_refused_at_brief_time", {}),
+        # ---- S459 fix round 1: D1/D2/D3/D6/D7/D8/D9/D10 ----
+        ("D1 root not bound through git",
+         '    return Path(result.stdout.strip()) / ".git/lcars", None',
+         '    return path / ".git/lcars", None',
+         "test_the_root_comes_from_git_not_from_string_arithmetic", {}),
+        ("D1 document stops naming the root it checked",
+         '        "Standup destination checked at brief time against {}; `lcars-ech init` "\n',
+         "", "test_the_checked_root_is_named_in_the_document_with_inits_own_formula", {}),
+        ("D2 default destination back to artifact",
+         '    target = choice(report.get("destination", "file"),',
+         '    target = choice(report.get("destination", "artifact"),',
+         "test_destination_default_is_file_and_matches_the_init_time_default", {}),
+        ("D3 withheld permit still orders the holodeck step",
+         "    if ui and viewscreen_permit is False:", "    if False:",
+         "test_a_withheld_permit_does_not_also_order_the_holodeck_step", {}),
+        ("D6 path fault reported as a missing daemon",
+         "    if not path.exists():", "    if False:",
+         "test_a_path_fault_is_diagnosed_as_a_path_fault_not_a_missing_daemon", {}),
+        ("D7 destination file never actually checked",
+         "        if not os.access(existing, os.W_OK):", "        if False:",
+         "test_an_unwritable_product_repo_refuses_destination_file", {}),
+        ("D7 unverified root passes silently",
+         "    if disclosure:", "    if False:",
+         "test_an_unresolvable_root_discloses_that_file_was_not_verified", {}),
+        ("D8 no wall-clock deadline on the probe",
+         "    signal.setitimer(signal.ITIMER_REAL, seconds)",
+         "    signal.setitimer(signal.ITIMER_REAL, 0)",
+         "test_a_slow_recorded_viewscreen_cannot_hold_the_brief_open", {}),
+        ("D9 only the first refusal surfaces",
+         '        # D9 — ONE PASS: every brief-time refusal, joined, never just the first.\n'
+         '        raise ValueError("; ".join(problems))',
+         "        raise ValueError(problems[0])",
+         "test_both_brief_time_faults_are_reported_in_one_pass", {}),
+        ("D10 verified publisher not recorded",
+         '        data["report"]["publisher"] = os.environ.get("LCARS_ARTIFACT_BIN", "")',
+         "        pass", "test_the_verified_artifact_publisher_is_recorded_and_named", {}),
         ("forbidden normalization",
          'if re.search(r"\\b(?:" + pattern + r")\\b", normalized, re.IGNORECASE):\n'
          '            problems.append("forbidden phrase: " + phrase)',
@@ -610,10 +1027,36 @@ def mutations():
     scratch = Path(os.environ.get("TMPDIR", ROOT / ".s393/tmp"))
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="mutations-") as directory:
+        # S459, measured: a mutant dropped in a BARE temp directory never ran a
+        # single mutated line. brief.sh resolves work-order.py relatively
+        # (`$(dirname "${BASH_SOURCE[0]}")/../lcars-eeh/work-order.py`), so a
+        # relocated copy died at line 13 with FileNotFoundError — and every
+        # variant below was "caught" only because its control crashed on that
+        # traceback, whatever the mutation was. The mutants now live in a
+        # mirrored skills/ layout, where that lookup still resolves.
+        #
+        # D4, CORRECTING THE FIRST VERSION OF THIS COMMENT: that repair does
+        # NOT make every caught variant meaningful. FOUR are still vacuous one
+        # layer down — `required: fault triage buckets`, `termination signal`,
+        # `mis-specified done-line` and `fixed means observed` each delete only
+        # the FIRST line of a multi-line REQUIRED entry, so the mutant dies on
+        # `SyntaxError: ':' expected after dictionary key` instead of running.
+        # A tester closed that gap independently and confirmed all four items
+        # genuinely ARE enforced, so nothing is hiding behind them — but this
+        # harness does not prove it, and the claim is not made here.
+        #
+        # Also not caught through this path: a mutation of `publish.py`.
+        # `SKILLS = WORK_ORDER_PY.resolve().parents[1]` follows the `lcars-eeh`
+        # symlink out of the mirror and back into the worktree, so the mutant
+        # reads the REAL publish.py, never a mutated copy.
+        skills = Path(directory) / "skills"
+        (skills / "lcars-brief").mkdir(parents=True)
+        for sibling in ("lcars-eeh", "lcars-standup"):
+            (skills / sibling).symlink_to(ROOT / "skills" / sibling)
         for index, (name, old, new, control, extra_env) in enumerate(variants):
             if source.count(old) != 1:
                 raise AssertionError("mutation must replace exactly one site: " + name)
-            script = Path(directory) / ("mutant-{}.sh".format(index))
+            script = skills / "lcars-brief" / ("mutant-{}.sh".format(index))
             script.write_text(source.replace(old, new))
             result = subprocess.run(
                 ["bash", "tests/lcars-brief.test.sh", "Brief." + control],

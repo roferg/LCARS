@@ -150,6 +150,20 @@ init_job() {
   order="${fields%.json}.work-order.json"
   ( cd "$dir" && env -u LCARS_VIEWSCREEN_ALLOW_AI bash "$BRIEF" assemble "$fields" ) \
     >"$TMPROOT/assemble-$mode.out" 2>"$TMPROOT/assemble-$mode.err"
+  if [ "$mode" = permit-absent ]; then
+    # S459 F56: `lcars brief` now REFUSES to assemble a ui slice that never
+    # answered the permit question, so this shape can no longer come out of
+    # the brief at all — which is the point of that session. It is written
+    # straight to the record here because what THIS case proves is unchanged
+    # and still owed: `init` and `holodeck-start` must keep handling the
+    # captain's already-recorded live work orders, which predate the field.
+    "$PY_BIN" - "$fields" "$order" <<'PY'
+import json, sys
+fields = json.load(open(sys.argv[1]))
+fields["report"] = dict(fields.get("report", {}), pictures=True, required=True)
+json.dump(fields, open(sys.argv[2], "w"), indent=2)
+PY
+  fi
   env -u LCARS_VIEWSCREEN_ALLOW_AI LCARS_ECH_CWD="$dir" \
     LCARS_LAUNCHAGENTS_DIR="$TMPROOT/launchagents-$mode" \
     bash "$ECH" init --spec product.md --work-order "$order" \
@@ -195,8 +209,10 @@ check "  …and binds nothing" "! bound_within $NPORT 2"
 ABSENT="$TMPROOT/job-absent"
 new_job "$ABSENT"
 order_absent="$(init_job "$ABSENT" permit-absent)"
-check "init (existing shape): assembled with no viewscreen_permit mention" \
-  "! grep -qi 'viewscreen permit' '$TMPROOT/assemble-permit-absent.out'"
+check "init (existing shape): S459 F56 — lcars brief REFUSES to assemble a ui slice with no permit answer, and says why" \
+  "[ ! -s '$TMPROOT/assemble-permit-absent.out' ] \
+   && grep -qF 'chunks build UI' '$TMPROOT/assemble-permit-absent.err' \
+   && grep -qF 'can never be added once the run has started' '$TMPROOT/assemble-permit-absent.err'"
 check "init (existing shape): autopilot.json recorded, viewscreen_permit absent" \
   "[ \"\$(python3 -c 'import json;print(json.load(open(\"$ABSENT/.git/lcars/autopilot.json\"))[\"workOrder\"][\"fields\"].get(\"viewscreen_permit\"))')\" = 'None' ]"
 APORT="$(free_port)"
