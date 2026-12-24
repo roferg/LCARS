@@ -116,6 +116,37 @@ def prepare(order, config, root, engine):
                        "required": required}}
 
 
+# ---------------------------------------------------------------------------
+# S460 — A DOWNGRADED CADENCE IS RECORDED, NOT JUST SAID.
+#
+# F1: the captain asked for a 30-minute standup and got hourly reports with
+# nothing said, because `init` could not rewrite his crontab and the only cure
+# anyone found was to edit the cadence down by hand. F55: that hand edit did
+# not survive the next `--force`, and nothing warned.
+#
+# So when the installed clock cannot be re-armed, the cadence the run REPORTS
+# ON becomes the one the clock can actually deliver, and the gap is written
+# onto the run record. Two reasons it is a record and not a message: every
+# later surface (`due`, `tick`, the overdue alarm, the heartbeat line) reads
+# `cadence` and would otherwise call a perfectly healthy hourly run overdue
+# every half hour for ever; and a fact on disk is re-stated at the next
+# `init --force`, where a terminal line from last week cannot be.
+# ---------------------------------------------------------------------------
+
+def apply_downgrade(reporting, record):
+    """`reporting` (from prepare) with the clock's real cadence, and the gap named."""
+    effective = record["effective"]
+    if cadence_seconds(effective) < int(record["clockIntervalSeconds"]):
+        raise ValueError(f"downgraded cadence {effective!r} is faster than the "
+                         f"{record['clockIntervalSeconds']}s clock it was derived from")
+    return {**reporting, "cadence": effective,
+            "cadenceDowngrade": {key: record[key] for key in
+                                 ("requested", "requestedSeconds", "effective",
+                                  "effectiveSeconds", "backend",
+                                  "clockIntervalSeconds", "reason")
+                                 if key in record}}
+
+
 def unmet(root):
     beat = runpy.run_path(str(Path(__file__).with_name("progress-beat.py")))["unmet"](root)
     run = read(root / "autopilot.json")
@@ -472,6 +503,23 @@ if __name__ == "__main__":
         elif command == "minutes":
             run = json.loads(args[0]) if args and args[0] else read(Path(root))
             print(",".join(map(str, clock(run)["minutes"])))
+        elif command == "cadence-check":
+            # <value> [<clock-interval-seconds>] — S458's reader, reused as a
+            # door. With an interval it also answers "can the clock on this
+            # machine keep it", which is the question `record cadence` must ask
+            # (fix round 1, F-b) and had no way to.
+            seconds = cadence_seconds(root)
+            if args and args[0]:
+                interval = int(args[0])
+                if seconds < interval:
+                    raise ValueError(
+                        f"a {root} cadence needs a clock that fires at least that often; "
+                        f"the recorded clock fires every {interval}s")
+            print(seconds)
+        elif command == "downgrade":
+            # <reporting-json> <downgrade-record.json> -> reporting with the
+            # cadence the installed clock can actually keep.
+            print(json.dumps(apply_downgrade(json.loads(root), read(Path(args[0])))))
         elif command == "unmet":
             message = unmet(Path(root))
             if message:

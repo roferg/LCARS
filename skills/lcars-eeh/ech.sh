@@ -4049,6 +4049,13 @@ PYORDER
   fi
 
   local HB_SETTINGS="$reporting" HB_DEFER_FALLBACK=1
+  # S460 F1/F55: the clock install reports back here when the cadence the
+  # captain asked for is not the cadence the installed clock can keep, so the
+  # record carries the REAL one and the summary below says so. Cleared first:
+  # a downgrade from a previous init must never be read as this one's.
+  local HB_DOWNGRADE_OUT="$APDIR/clock-downgrade.json"
+  mkdir -p "$APDIR"
+  rm -f "$HB_DOWNGRADE_OUT"
   # A failed reset must not start a watcher that edits the old run's record.
   # Before a fresh record exists, watch start cannot monitor it at all.
   (cmd_heartbeat install) || {
@@ -4057,6 +4064,14 @@ PYORDER
     say "  No run was opened. Run \`$SELF_CMD heartbeat install\`, then retry init."
     return "$clock_rc"
   }
+  if [ -s "$HB_DOWNGRADE_OUT" ]; then
+    reporting="$("$PY" "$SELF_DIR/standup-clock.py" downgrade "$reporting" "$HB_DOWNGRADE_OUT")" \
+      || return $?
+    # FIX ROUND 1, item 8: a consumed obligation is retired. The fact lives on
+    # the run record (cadenceDowngrade); this file is only the hand-off from the
+    # clock installer to here, and a stale one on disk is a second source of truth.
+    rm -f "$HB_DOWNGRADE_OUT"
+  fi
 
   # D14: A DESTRUCTIVE RESET SAYS WHAT IT DISCARDED.
   #
@@ -4265,6 +4280,13 @@ PY
   say "  spec:         $(ap_j spec)"
   say "  scope:        $(ap_keys scope | tr '\n' ' ')"
   say "  engine:       $(ap_j engine)"
+  say "  cadence:      $(ap_j cadence)"
+  # S460 F1: THE DOWNGRADE IS IN HIS OWN SUMMARY, not only in the clock
+  # install's output forty lines up. He asked for a 30-minute standup, got
+  # hourly, and nothing told him; the whole session is that sentence existing.
+  # ONE RENDERER, shared with `heartbeat status` (fix round 1, A-3), so the two
+  # surfaces cannot drift into two different accounts of the same record.
+  hb_say_recorded_downgrade
   if [ -n "$order_record" ]; then
     say "  merge_policy: $(ap_j workOrder.merge_policy)   ceiling_policy: $(ap_j workOrder.ceiling_policy)"
   fi
@@ -4533,6 +4555,39 @@ cmd_record() {
           die "record: '$1' is not a key in the engine matrix. It takes \`engines.<role>.engine\` and \`engines.<role>.model\`, for the roles: $ECH_ROLES. Read the current table with \`$SELF_CMD engines\`."
           ;;
       esac
+      ;;
+    cadence)
+      # FIX ROUND 1, F-b — THE MIRROR OF THE FAULT THIS SESSION EXISTS TO KILL.
+      # `record cadence "30 minutes"` on a downgraded run exited 0, wrote the
+      # cadence, and left `cadenceDowngrade` in the record CONTRADICTING it,
+      # with no warning. Between inits the run was then in exactly F1's state:
+      # claiming a cadence its clock cannot keep. So this verb is the second
+      # place that compares the two — and it does not refuse, because an
+      # operator correcting a record is legitimate; it either RETIRES the
+      # downgrade (the new value is one the clock can keep) or SAYS the clock
+      # cannot keep it. Silence is the one thing it will not do.
+      "$PY" "$SELF_DIR/standup-clock.py" cadence-check "${2-}" >/dev/null \
+        || die "record: cadence '${2-}' is not usable; nothing was written."
+      ap_set "$1" "${2-}" || die "record: could not write $1"
+      say "recorded $1"
+      local dg_interval dg_want
+      dg_want="$(ap_j cadenceDowngrade.requested)"
+      if [ -n "$dg_want" ]; then
+        dg_interval="$(ap_j cadenceDowngrade.clockIntervalSeconds)"
+        if "$PY" "$SELF_DIR/standup-clock.py" cadence-check "${2-}" "$dg_interval" >/dev/null 2>&1; then
+          ap_set cadenceDowngrade "" || die "record: could not retire cadenceDowngrade"
+          say "  the recorded clock fires every $(hb_every "$dg_interval"), which keeps ${2-}, so the"
+          say "  CADENCE DOWNGRADED record from init is retired. Nothing else changed."
+        else
+          say "  ⚠ THE CLOCK ON THIS MACHINE CANNOT KEEP ${2-}. It fires every $(hb_every "$dg_interval"),"
+          say "  init recorded a downgrade to $(ap_j cadenceDowngrade.effective) for that reason, and this edit does NOT"
+          say "  re-arm anything: the record now asks for a cadence nothing will deliver."
+          say "  Fix the clock (\`$SELF_CMD heartbeat remove\` then \`$SELF_CMD heartbeat install\`,"
+          say "  after clearing whatever blocked the write) and re-run \`$SELF_CMD init --force\`,"
+          say "  or record $(ap_j cadenceDowngrade.effective) to match what the clock actually does."
+        fi
+      fi
+      return 0
       ;;
     localOnly|local-only|local_only|localonly)
       case "$(printf '%s' "${2-true}" | tr 'A-Z' 'a-z')" in
@@ -5012,7 +5067,48 @@ cmd_watch() {
       pid="$(LCARS_ECH_CWD="$CWD" "$PY" "$SELF_DIR/helper.py" start --log "$APDIR/watch.log" -- bash "$SELF" watch)" || return $?
       ap_set watch.pid "$pid"
       ap_set watch.startedAt "$(now)"
-      say "watch: LAUNCHED — NOT YET VERIFIED (owning pid $pid); output: $APDIR/watch.log"
+      # S460 F3 — SAY WHAT WAS MEASURED, AND NO MORE THAN THAT.
+      #
+      # WHAT THIS DOES AND DOES NOT CURE, corrected in fix round 1 after a
+      # tester measured it. F3's complaint is that `install`'s fallback said
+      # "LAUNCHED — NOT YET VERIFIED (owning pid NNNNN)" and a `watch status`
+      # moments later said "DOWN — NOT RUNNING". That complaint SURVIVES: a
+      # guard can be alive at launch and dead half a second later, which the
+      # tester reproduced against this very code. **F3 IS NOT CURED HERE.**
+      # All this removes is the one sub-case where the pid was NEVER a live
+      # guard — worth removing, because that one was knowable at launch.
+      #
+      # AND IT CANNOT TELL A DEAD GUARD FROM A BLIND PROBE. Round 1 said "the
+      # launch did not hold — recorded owning pid NNNN is not a live guard",
+      # and the tester produced that sentence with the guard ALIVE THE WHOLE
+      # TIME and only `ps` swapped. `watch_pid_live` is `kill -0` plus two `ps`
+      # reads; every one of those can fail for reasons that are not death. So
+      # the wording below reports the MEASUREMENT (ps does not show it) and
+      # names both readings, instead of picking the one it cannot prove.
+      #
+      # THE BOUND IS WALL CLOCK, NOT ITERATIONS. Round 1 printed "2s" for 20
+      # iterations of `sleep 0.1`; each iteration also forks `ps` twice, and the
+      # tester measured the real cost at ~4.9s. A figure he cannot reproduce is
+      # worse than none, so this bounds on $SECONDS and prints what elapsed.
+      local probe_started="$SECONDS"
+      local probe_bound="${LCARS_ECH_WATCH_PROBE_SECONDS:-5}"
+      case "$probe_bound" in ''|*[!0-9]*) probe_bound=5 ;; esac
+      while ! watch_pid_live "$pid"; do
+        [ "$((SECONDS - probe_started))" -lt "$probe_bound" ] || break
+        sleep 0.2
+      done
+      if ! watch_pid_live "$pid"; then
+        say "watch: COULD NOT CONFIRM THE LAUNCH — nothing is claimed, and nothing was killed."
+        say "  MEASURED: for $((SECONDS - probe_started))s (bound ${probe_bound}s, \`LCARS_ECH_WATCH_PROBE_SECONDS\`), \`ps\` did not"
+        say "  show recorded pid ${pid:-none} running \`bash $SELF watch\`."
+        say "  THAT IS TWO THINGS AT ONCE AND THIS CANNOT TELL THEM APART: either the guard"
+        say "  exited, or this probe cannot see it (it is \`kill -0\` plus \`ps\`, and both can"
+        say "  fail for reasons that are not death). It does not guess which."
+        say "  Read $APDIR/watch.log for what the guard itself said, then \`$SELF_CMD watch"
+        say "  status\` — which runs THE SAME probe, so it will agree, not corroborate."
+        return 1
+      fi
+      say "watch: LAUNCHED — NOT YET VERIFIED (owning pid $pid, measured alive at launch); output: $APDIR/watch.log"
       say "  In a SEPARATE later call run \`$SELF_CMD watch status\`; launch is not persistence."
       return 0 ;;
     stop)
@@ -6846,14 +6942,28 @@ hb_hung_say() {
   say "  /var/at/tabs, and the process doing the writing needs FULL DISK ACCESS."
   say "  Without it the permission request blocks with nobody there to answer it,"
   say "  which is exactly \"no output, still running\"."
-  say "  THE HEARTBEAT CLOCK IS REQUIRED before init can open a run."
-  say "  A timerless watcher cannot satisfy the recorded standup cadence."
-  say "  Either:  grant Full Disk Access to your terminal (System Settings ->"
-  say "           Privacy & Security -> Full Disk Access), then re-run"
-  say "           \`$SELF_CMD heartbeat install\`"
-  say "  Instead: install falls back to \`$SELF_CMD watch start\`, the timerless guard."
-  say "           It watches failed missions as well as free slots; no re-arming."
-  say "  (nothing was written, so there is nothing to undo.)"
+  if [ "${HB_HAVE_CLOCK:-0}" = 1 ]; then
+    # S460: a BLOCKED RE-ARM is not necessarily a missing clock — but round 1
+    # said so outright, and a killed write can also have dropped the old line.
+    # So this promises NOTHING about the table; the caller reads it back and
+    # the next lines of output say what is actually there.
+    say "  A clock for this repo existed before this attempt, and a killed write may have"
+    say "  left it, replaced it or dropped it. NOTHING IS CLAIMED HERE: the table is read"
+    say "  back next, and what follows is measured from it."
+    say "  To get the cadence you asked for: grant Full Disk Access (System Settings ->"
+    say "  Privacy & Security -> Full Disk Access), then \`$SELF_CMD heartbeat remove\`"
+    say "  and \`$SELF_CMD heartbeat install\`."
+  else
+    say "  THE HEARTBEAT CLOCK IS REQUIRED before init can open a run."
+    say "  A timerless watcher cannot satisfy the recorded standup cadence."
+    say "  Either:  grant Full Disk Access to your terminal (System Settings ->"
+    say "           Privacy & Security -> Full Disk Access), then re-run"
+    say "           \`$SELF_CMD heartbeat install\`"
+    say "  Instead: install falls back to \`$SELF_CMD watch start\`, the timerless guard."
+    say "           It watches failed missions as well as free slots; no re-arming."
+    say "  WHAT IS IN THE TABLE NOW IS NOT ASSERTED HERE: a write killed at the bound may"
+    say "  have changed nothing or something. \`$SELF_CMD heartbeat status\` reads it back."
+  fi
 }
 
 # hb_write <what> <file-holding-the-new-table> — the ONE door every crontab
@@ -6886,6 +6996,190 @@ hb_write() {
   return "$rc"
 }
 
+# ==========================================================================
+# S460 — WHEN THE CLOCK ON THE MACHINE FIRES LESS OFTEN THAN HE ASKED FOR.
+# ==========================================================================
+# F1, LIVE ON THE CAPTAIN'S BOX: he asked for a 30-minute standup, his table
+# held `17 * * * *` for this repo, and he got hourly reports with nothing said.
+# `init` gated on the clock MATCHING, tried to rewrite the table, `crontab -`
+# blocked on macOS Full Disk Access for /var/at/tabs, the bound killed it, and
+# init aborted 11. The cure anyone can find is to downgrade the cadence by hand
+# until the slot already matches — and F55: that edit dies at the next --force.
+#
+# AND THE SUFFICIENCY RULE IS NOT WHAT FIXED IT. `heartbeat-clock.py check` has
+# accepted a clock that fires at least as often as the cadence needs since row
+# 61 (`0294b7dc`), with its own passing test. The captain's clock was 3600s
+# against an 1800s cadence — INSUFFICIENT — so that rule never applied to him,
+# and S460's brief naming "exact-match" as the defect was describing work
+# already done. WHAT ACTUALLY CURES F1 IS THIS BLOCK: an insufficient clock
+# earns a re-arm ATTEMPT, and a re-arm the table refuses earns a NAMED
+# DOWNGRADE, a record of it, and an open run. Not a refusal — a refusal is how
+# a captain ends up with no run at all over a report cadence — and not silence,
+# which is the fault itself.
+#
+# NOTHING IS TORN DOWN TO CHASE A FASTER CLOCK. The LaunchAgent backend is
+# downgraded WITHOUT a rewrite on purpose: re-arming it means bootout then
+# bootstrap, and a bootstrap that fails after a successful bootout leaves the
+# run with NO clock at all. Trading a working hourly clock for none is a worse
+# outcome than an hourly report, every time.
+
+# hb_say_recorded_downgrade — the downgrade RECORDED on this run, wherever the
+# reader is standing.
+#
+# FIX ROUND 1, A-3. Round 1 gave `cadenceDowngrade` exactly ONE product reader:
+# `init`'s own summary, printed once, on a terminal he has probably closed.
+# A tester measured `survey`, `survey --details`, `standup`, `stalled` and
+# `heartbeat status` on a downgraded run: not one of them mentioned either the
+# downgrade or the cadence he asked for. `heartbeat status` is the verb anyone
+# types when asking what the clock is doing, so it answers that question now.
+hb_say_recorded_downgrade() {
+  [ -f "$APJSON" ] || return 0
+  local want; want="$(ap_j cadenceDowngrade.requested)"
+  [ -n "$want" ] || return 0
+  say "  ⚠ CADENCE DOWNGRADED: this run reports every $(ap_j cadence), not the $want it asked for."
+  say "    The clock above fires every $(hb_every "$(ap_j cadenceDowngrade.clockIntervalSeconds)"); re-arming it"
+  say "    $(ap_j cadenceDowngrade.reason)"
+  say "    Recorded at cadenceDowngrade in $APJSON; re-derived at every \`$SELF_CMD init\`."
+}
+
+# hb_every <seconds> — an EXACT interval, never integer-divided into a lie.
+# FIX ROUND 1, item 8: `$((interval / 60)) minutes` printed "60 minutes" for a
+# 3601s clock and would have printed "1 minutes" for a 61s one.
+hb_every() {
+  local secs="$1"
+  case "$secs" in ''|*[!0-9]*) printf 'an unreadable interval'; return 0 ;; esac
+  if [ "$((secs % 60))" -ne 0 ]; then
+    printf '%ss' "$secs"
+  elif [ "$((secs / 60))" -eq 1 ]; then
+    printf '1 minute'
+  else
+    printf '%s minutes' "$((secs / 60))"
+  fi
+}
+
+# hb_downgrade <backend> <reason> — crontab bodies arrive on stdin.
+# Says the downgrade in the captain's words, and records it for `init` when
+# HB_DOWNGRADE_OUT names a file. Returns 11 when no honest downgrade exists.
+#
+# FIX ROUND 1, B1/B2: IT DESCRIBES WHAT WAS READ BACK, NEVER WHAT WAS INTENDED.
+# Round 1 said "nothing was written to your crontab, and that clock is untouched
+# and still firing" — a claim this function is in no position to make. Its
+# caller now reads the table back first and passes in the line AS IT NOW READS,
+# so every number below is measured from the machine.
+hb_downgrade() {
+  local backend="$1" reason="$2" facts requested effective interval
+  facts="$("$PY" "$SELF_DIR/heartbeat-clock.py" achievable "$CWD" "$backend" \
+    "$APDIR" "$APJSON" "${HB_SETTINGS:-}" "$reason")" || return 11
+  IFS="$(printf '\t')" read -r requested effective interval <<HB_FACTS_EOF
+$(printf '%s' "$facts" | "$PY" -c 'import json, sys
+f = json.load(sys.stdin)
+print("\t".join((f["requested"], f["effective"], str(f["clockIntervalSeconds"]))))')
+HB_FACTS_EOF
+  [ -n "$effective" ] || return 11
+  mkdir -p "$APDIR"
+  if [ -n "${HB_DOWNGRADE_OUT:-}" ]; then
+    printf '%s\n' "$facts" >"$HB_DOWNGRADE_OUT" || return 11
+  fi
+  say ""
+  say "⚠ CADENCE DOWNGRADED — YOU ASKED FOR $requested; THIS RUN REPORTS EVERY $effective."
+  say "  WHY: $reason"
+  say "  WHAT IS ON THE MACHINE NOW, READ BACK FROM THE $backend AND NOT ASSUMED:"
+  say "       a clock for this repo that fires every $(hb_every "$interval"). It is firing."
+  say "       The run is NOT blocked by this."
+  say "  WHAT IT MEANS FOR YOU: every standup, stall check and published report"
+  say "       arrives every $effective, not every $requested."
+  say "  TO GET THE CADENCE YOU ASKED FOR: clear the cause above, then"
+  say "       \`$SELF_CMD heartbeat remove\` and \`$SELF_CMD heartbeat install\`, and"
+  say "       re-run \`$SELF_CMD init --force\` so the run records $requested again."
+  say ""
+  return 0
+}
+
+# hb_rearm <desired-line> <line-as-it-read-before> — the crontab re-arm.
+#
+# FIX ROUND 1, B1/B2/B4 — THE SERIOUS ONE. Round 1 wrote the table and then
+# ASSERTED the outcome from `crontab`'s exit code. A fresh tester measured all
+# three ways that lies:
+#   * a shim that truncates the table and exits 1 — this repo's line was GONE,
+#     there was NO clock at all, and the captain was told "nothing was written
+#     to your crontab, and that clock is untouched and still firing". The run
+#     opened believing it reported hourly and nothing would ever have fired.
+#   * a shim that exits 0 having silently dropped the line — "heartbeat
+#     re-armed … 17,47", a receipt fingerprinted from the line we INTENDED, and
+#     no clock installed.
+#   * a shim that writes the CORRECT table and exits 3 — "nothing was written",
+#     while the faster line was in fact installed.
+# The LaunchAgent branch was safe from all three only because it refuses to
+# write at all. So: WRITE, THEN READ THE TABLE BACK, AND SAY ONLY WHAT IT SAYS.
+# The exit code is a hint about what to try next; the table is the fact.
+hb_rearm() {
+  local desired="$1" before="$2" tbl wrc present
+  # Dynamically scoped for hb_write -> hb_hung_say: a blocked RE-ARM must not
+  # read out the "no clock, the run cannot open" advice without qualification.
+  local HB_HAVE_CLOCK=1
+  say "heartbeat: the installed crontab clock fires less often than the recorded"
+  say "  cadence; re-arming this repo's one line (every other entry is untouched)."
+  tbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
+  if hb_without_ours >"$tbl"; then
+    printf '%s\n' "$desired" >>"$tbl"
+    hb_write install "$tbl"; wrc=$?
+  else
+    wrc=1
+  fi
+  rm -f "$tbl"
+  # 12 is the TEST-HARNESS permit refusing a real write before it happened, so
+  # the table cannot have changed; that is a suite misconfiguration, never a
+  # cadence the captain should be told about.
+  [ "$wrc" != 12 ] || return 11
+  # THE READ-BACK. Whatever the exit code claimed.
+  if ! present="$(hb_current | hb_filter ours)"; then
+    say "⛔ heartbeat: the table could NOT BE READ BACK after the write (exit $wrc on the"
+    say "  write; \`$CRONTAB_BIN -l\` then failed or timed out). THIS COMMAND DOES NOT KNOW"
+    say "  WHAT IS INSTALLED, so it claims nothing and no run may open on it."
+    say "  Run \`$CRONTAB_BIN -l\` yourself, then \`$SELF_CMD heartbeat status\`."
+    return 11
+  fi
+  if [ -z "$present" ]; then
+    say "⛔ heartbeat: THIS REPO HAS NO CLOCK LINE AT ALL ANY MORE."
+    say "  The re-arm was attempted (crontab exit $wrc) and the table now READS BACK"
+    say "  with no \`$HB_MARK $CWD\` line in it, so the write got far enough to drop the"
+    say "  old one and not far enough to install the new one. NOTHING WILL FIRE for this"
+    say "  repo: no standup, no stall check, no report."
+    say "  The line it should hold is:"
+    printf '    %s\n' "$desired"
+    say "  Add it with \`$SELF_CMD heartbeat install\` once the write can succeed (on macOS"
+    say "  that usually means Full Disk Access), or paste that one line in with"
+    say "  \`$CRONTAB_BIN -e\` yourself. Your other entries read back as:"
+    hb_without_ours | sed 's/^/    /'
+    return 11
+  fi
+  if [ "$present" = "$desired" ]; then
+    [ "$wrc" = 0 ] || say "heartbeat: \`$CRONTAB_BIN\` exited $wrc, but the table READS BACK with this repo's re-armed line, so that is what this reports."
+    # The receipt is fingerprinted from the table AS IT READS, never from the
+    # line we meant to write (B2).
+    printf '%s\n' "$present" | hb_launch record crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}" \
+      || die "heartbeat: clock re-armed, but could not record its cadence."
+    say "heartbeat re-armed (one crontab line, read back from the table):"
+    printf '  %s\n' "$present"
+    return 0
+  fi
+  if [ "$wrc" != 124 ] && [ "$wrc" != 0 ]; then
+    say "heartbeat: crontab refused the new table (exit $wrc)."
+  fi
+  # Even here, say which of the two it is. `present` can differ from the line we
+  # wrote AND from the one that was there before (a partial write), and
+  # "unchanged" would then be one more unmeasured claim.
+  if [ "$present" = "$before" ]; then
+    say "heartbeat: the table reads back with this repo's line UNCHANGED:"
+  else
+    say "heartbeat: the table reads back with a line for this repo that is NEITHER the one"
+    say "  it held before NOR the one just written — going by what is there:"
+  fi
+  printf '  %s\n' "$present"
+  printf '%s\n' "$present" | hb_downgrade crontab \
+    "the re-arm did not take — see the cause above — and the line this repo already had is still the line the table holds, read back just now"
+}
+
 cmd_heartbeat() {
   local sub="${1:-status}"
   case "$sub" in
@@ -6894,7 +7188,14 @@ cmd_heartbeat() {
       local desired installed
       desired="$(hb_line)" || die "heartbeat: cannot determine the recorded cadence; no table written."
       if hb_has_launch; then
+        local lrc
         hb_launch check launchagent "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        lrc=$?
+        # 11 is "INSUFFICIENT": it fires, but less often than the cadence needs.
+        # Anything else (0 sufficient, 1 unverifiable, 12 harness permit) stands.
+        [ "$lrc" = 11 ] || return "$lrc"
+        hb_downgrade launchagent \
+          "re-arming a loaded LaunchAgent means unloading it first, and a reload that then fails would leave this run with no clock at all" </dev/null
         return $?
       fi
       mkdir -p "$APDIR"
@@ -6915,7 +7216,11 @@ cmd_heartbeat() {
       fi
       installed="$(hb_current | hb_filter ours)" || return 11
       if [ -n "$installed" ]; then
+        local crc
         printf '%s\n' "$installed" | hb_launch check crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        crc=$?
+        [ "$crc" = 11 ] || return "$crc"
+        hb_rearm "$desired" "$installed"
         return $?
       fi
       local tbl wrc
@@ -7008,6 +7313,7 @@ cmd_heartbeat() {
           say "heartbeat: not installed for $CWD"
         fi
       fi
+      hb_say_recorded_downgrade
       ;;
     *) die "heartbeat: install | remove | status" ;;
   esac

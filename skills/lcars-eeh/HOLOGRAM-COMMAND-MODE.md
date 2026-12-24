@@ -1478,6 +1478,24 @@ It calls `lcars-ech stalled`, which reports a mission whose driver ended with
 nobody picking it up — decided from the **recorded pid**, not by grepping a log.
 Act on it, then `lcars-ech record drivers.<id>.pickedUpAt <ts>`.
 
+**The slot is `gcd(60, cadence)` minutes past the hour, and a clock that
+ALREADY fires at least as often is accepted untouched.** A 30-minute cadence
+wants `17,47`; an hourly one wants `17`; an installed `17,47` is SUFFICIENT for
+either, and nothing is written. A clock that fires LESS often than the cadence
+needs is **re-armed** — this repo's one line is rewritten, every other entry
+untouched.
+
+**If that rewrite is refused or blocked, the cadence is DOWNGRADED, not the
+run.** `install` says `⚠ CADENCE DOWNGRADED`, `init` repeats it in the captain's
+own summary, and the run records `cadence` as the interval the installed clock
+actually delivers plus a `cadenceDowngrade` block naming what was asked for and
+why it was not given. **That is a working run, not a fault**: do not stop it, do
+not re-run `init` to chase the faster cadence, and do not wake the captain over
+it — the usual cause is macOS Full Disk Access on `/var/at/tabs`, which only he
+can grant, at his keyboard. It is already in his init summary and on the record;
+carry it into the wrap-up note (§ 10). Every `init` re-derives it from the clock
+that is really installed, so it can neither revert nor silently persist.
+
 ### Paste the cadence beat into chat - three tiers, led by YOU
 
 On every recorded cadence, the main ECH **must paste whichever of the three

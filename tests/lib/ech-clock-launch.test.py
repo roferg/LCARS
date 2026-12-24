@@ -1,4 +1,5 @@
 """S424: the heartbeat and delegate CLI seams, with isolated clocks and engines."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,7 +85,20 @@ if sys.argv[1:] == ['-l']:
 elif sys.argv[1:] == ['-']:
     if os.environ.get('TEST_CRON_HANG') == '1': time.sleep(60)
     if os.environ.get('TEST_CRON_REFUSE') == '1': sys.exit(1)
-    table.write_bytes(sys.stdin.buffer.read())
+    incoming = sys.stdin.buffer.read()
+    # S460 fix round 1 (B1/B2/B4): the three ways `crontab`'s exit code lies
+    # about what the table now holds. Each writes something OTHER than what the
+    # caller asked for, or reports something other than what it wrote.
+    if os.environ.get('TEST_CRON_TRUNCATE') == '1':
+        table.write_bytes(b'')            # dropped everything, then said so
+        sys.exit(1)
+    if os.environ.get('TEST_CRON_DROP_OURS') == '1':
+        table.write_bytes(b''.join(
+            line for line in incoming.splitlines(keepends=True)
+            if b'# LCARS-ECH' not in line))
+        sys.exit(0)                       # silently dropped ours, reported fine
+    table.write_bytes(incoming)
+    sys.exit(int(os.environ.get('TEST_CRON_WRITE_THEN_EXIT', '0')))
 else:
     sys.exit(97)
 """)
@@ -138,6 +152,18 @@ with open(os.environ['TEST_ENGINE_CALLS'], 'a') as out:
     def clock_calls(self):
         return [json.loads(row) for row in self.calls.read_text().splitlines()] \
             if self.calls.exists() else []
+
+    def summary(self, output):
+        """Only what `init` printed from `wrote <record>` on — HIS summary.
+
+        FIX ROUND 1, A-2: a tester deleted the whole downgrade block from the
+        summary and all seven S460 cases stayed GREEN, because `install`'s own
+        ⚠ line is on the same captured stream and `assertIn` could not tell the
+        two apart. Every summary assertion now runs against this slice.
+        """
+        marker = f"wrote {self.ap}"
+        self.assertIn(marker, output)
+        return output.split(marker, 1)[1]
 
     def run_record(self, **fields):
         self.write(self.ap, {"engine": "copilot", "cadence": "1 hour", "drivers": {},
@@ -522,17 +548,30 @@ exec sleep 60
         self.assertNotIn(["crontab", "-"], self.clock_calls())
         self.assertFalse((self.data / "autopilot/heartbeat-clock.json").exists())
 
-    def test_insufficient_cron_refuses_without_writing_and_names_missing_slots(self):
+    def test_insufficient_cron_names_its_missing_slots_and_is_rearmed(self):
+        # CONTRACT CHANGED IN S460, DELIBERATELY. This case used to assert that
+        # an INSUFFICIENT clock REFUSES and writes nothing — and that refusal is
+        # F1: `init` exited 11 and opened no run at all because one minute slot
+        # was absent from a table it could not rewrite. The diagnosis is kept
+        # (it still names the missing slot); the verdict is now "re-arm it", and
+        # only a re-arm the table REFUSES produces a named downgrade. Both of
+        # those are pinned by the S460 cases below.
         self.env["TEST_OS"] = "Linux"
         self.run_record(cadence="30 minutes")
         self.cron_line("17")
-        original = self.table.read_bytes()
         installed = self.cli("heartbeat", "install")
-        self.assertNotEqual(installed.returncode, 0)
-        self.assertIn("INSUFFICIENT", installed.stdout + installed.stderr)
-        self.assertRegex(installed.stdout + installed.stderr, r"missing.*47")
-        self.assertEqual(self.table.read_bytes(), original)
-        self.assertNotIn(["crontab", "-"], self.clock_calls())
+        output = installed.stdout + installed.stderr
+        self.assert_ok(installed)
+        self.assertIn("INSUFFICIENT", output)
+        self.assertRegex(output, r"missing.*47")
+        self.assertIn("re-arming", output)
+        self.assertIn(["crontab", "-"], self.clock_calls())
+        table = self.table.read_text()
+        self.assertIn("17,47 * * * *", table)
+        self.assertIn("5 * * * * echo untouched", table)
+        self.assertEqual(sum(f"# LCARS-ECH {self.repo}" in line
+                             for line in table.splitlines()), 1)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
 
     def test_installer_records_clock_cadence_and_reuses_launchagent_without_write(self):
         self.run_record(cadence="30 minutes")
@@ -672,6 +711,349 @@ exec sleep 60
         status = self.cli("watch", "status")
         self.assert_ok(status)
         self.assertIn("UP NOW", status.stdout)
+
+    # ======================================================================
+    # S460 — THE CLOCK HE ASKED FOR IS THE CLOCK HE GETS, OR HE IS TOLD.
+    #
+    # F1, MEASURED ON THE CAPTAIN'S OWN BOX: he asked for a 30-minute standup,
+    # his crontab held ONE line for the repo — `17 * * * *` — and he got hourly
+    # reports with nothing said. 30 minutes resolves to slots 17,47; the
+    # installed line was 17; the rewrite was attempted, `crontab -` BLOCKED on
+    # macOS Full Disk Access for /var/at/tabs, it was killed at the bound, and
+    # `init` aborted with exit 11. The only cure anyone found was to downgrade
+    # the cadence by hand so the slot already matched.
+    #
+    # So these four cases pin the whole contract at the ONE surface the captain
+    # touches (`init`), not at a helper: a clock that fires AT LEAST AS OFTEN as
+    # the cadence needs is accepted untouched; a slower one earns a rewrite
+    # ATTEMPT; and a rewrite that is refused or blocked earns a NAMED downgrade
+    # and an OPEN RUN, never a silent cadence change and never a claimed-but-dead
+    # timerless fallback — there is a clock, it just fires slower.
+    # ======================================================================
+
+    def test_slower_cron_whose_rewrite_blocks_names_a_downgrade_and_opens_the_run(self):
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")               # the captain's own installed line
+        self.env["TEST_CRON_HANG"] = "1"   # and his own blocked write
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        original = self.table.read_bytes()
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        output = opened.stdout + opened.stderr
+        keep, shown = ("CADENCE DOWNGRADED", "cadence:", "WHY:", "WHAT WAS NOT DONE",
+                       "WHAT IT MEANS", "TO GET THE CADENCE", "recorded at cadenceDowngrade",
+                       "did NOT complete", "A CLOCK IS ALREADY INSTALLED"), []
+        for line in output.splitlines():
+            if any(mark in line for mark in keep):
+                shown.append(line)
+        print("DOWNGRADE TRANSCRIPT (what the captain reads):\n"
+              + "\n".join(shown) + f"\n[exit {opened.returncode}]", flush=True)
+        # The run OPENS. (10 is preflight's recorded question on a repo with no
+        # remote; it is raised after the record is written, and is not the clock.)
+        self.assertIn(opened.returncode, (0, 10), output)
+        self.assertTrue(self.ap.is_file(), output)
+        # The rewrite was ATTEMPTED, killed at the bound, and wrote nothing.
+        self.assertIn(["crontab", "-"], self.clock_calls())
+        self.assertEqual(self.table.read_bytes(), original)
+        # And the downgrade is NAMED, in the captain's own init summary — asserted
+        # INSIDE the summary slice, and by the recorded reader's own wording, so
+        # `install`'s earlier line cannot stand in for it (A-2).
+        summary = self.summary(output)
+        self.assertIn("cadence:      1 hour", summary)
+        self.assertIn("⚠ CADENCE DOWNGRADED:", summary)
+        self.assertIn("not the 30 minutes it asked for", summary)
+        self.assertIn("Recorded at cadenceDowngrade", summary)
+        self.assertIn("re-derived at every", summary)
+        self.assertIn("CADENCE DOWNGRADED", output)
+        self.assertIn("30 minutes", output)
+        self.assertIn("1 hour", output)
+        # The hand-off file is retired once the record carries the fact (item 8).
+        self.assertFalse((self.data / "autopilot/clock-downgrade.json").exists(), output)
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "1 hour")
+        self.assertEqual(record["cadenceDowngrade"]["requested"], "30 minutes")
+        self.assertEqual(record["cadenceDowngrade"]["effective"], "1 hour")
+        self.assertEqual(record["cadenceDowngrade"]["backend"], "crontab")
+        # A clock that fires slower is still a clock: no timerless fallback is
+        # claimed, and none is started, so nothing can claim a dead guard.
+        self.assertNotIn("FALLBACK: timerless watcher", output)
+        self.assertFalse(json.loads(self.ap.read_text()).get("watch", {}).get("pid"))
+
+    def test_faster_cron_is_accepted_at_init_with_no_rewrite_and_no_downgrade(self):
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("*/5")              # fires MORE often than 30 minutes needs
+        self.env["TEST_CRON_HANG"] = "1"   # any write at all would hang the run
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        original = self.table.read_bytes()
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        output = opened.stdout + opened.stderr
+        self.assertIn(opened.returncode, (0, 10), output)
+        self.assertIn("SUFFICIENT", output)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+        self.assertEqual(self.table.read_bytes(), original)
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "30 minutes")
+        self.assertNotIn("cadenceDowngrade", record)
+        summary = self.summary(output)
+        self.assertIn("cadence:      30 minutes", summary)
+        self.assertNotIn("CADENCE DOWNGRADED", summary)
+
+    def test_slower_cron_is_rearmed_when_the_table_accepts_the_write(self):
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        output = opened.stdout + opened.stderr
+        self.assertIn(opened.returncode, (0, 10), output)
+        self.assertIn(["crontab", "-"], self.clock_calls())
+        table = self.table.read_text()
+        self.assertIn("17,47 * * * *", table)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        self.assertEqual(json.loads(self.ap.read_text())["cadence"], "30 minutes")
+        # The captain's unrelated entry survives, and we leave exactly one of ours.
+        self.assertIn("5 * * * * echo untouched", table)
+        self.assertEqual(sum(f"# LCARS-ECH {self.repo}" in line
+                             for line in table.splitlines()), 1)
+
+    def test_the_downgrade_is_restated_on_the_next_force_init(self):
+        # F55: the hand-rolled cadence downgrade did not survive the next
+        # `--force`, and nothing warned. A downgrade is re-derived from the
+        # clock that is actually installed, every time, and said out loud.
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_HANG"] = "1"
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        first = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        self.assertIn(first.returncode, (0, 10), first.stdout + first.stderr)
+        self.assertIn("CADENCE DOWNGRADED", first.stdout + first.stderr)
+        again = self.cli("init", "--force", "--spec", "spec.md",
+                         "--work-order", str(self.order))
+        output = again.stdout + again.stderr
+        self.assertIn(again.returncode, (0, 10), output)
+        self.assertIn("⚠ CADENCE DOWNGRADED:", self.summary(output))
+        self.assertIn("not the 30 minutes it asked for", self.summary(output))
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "1 hour")
+        self.assertEqual(record["cadenceDowngrade"]["requested"], "30 minutes")
+
+    def agent_for_this_repo(self, body):
+        """An installed LaunchAgent for this repo, loaded, as launchctl sees it."""
+        label = "com.lcars.ech." + hashlib.sha256(
+            str(self.repo).encode()).hexdigest()[:24]
+        self.agents.mkdir(parents=True, exist_ok=True)
+        agent = self.agents / (label + ".plist")
+        agent.write_bytes(plistlib.dumps({"Label": label, **body}))
+        self.loaded.write_text(str(agent))
+        return agent
+
+    def test_slower_launchagent_is_downgraded_and_never_unloaded_to_chase_a_clock(self):
+        # macOS is the captain's own backend, and a LaunchAgent is re-armed by
+        # unloading it first — a reload that then failed would leave the run with
+        # NO clock. So this one downgrades WITHOUT a rewrite, and says so.
+        self.run_record(cadence="30 minutes")
+        agent = self.agent_for_this_repo(
+            {"WorkingDirectory": str(self.repo),
+             "ProgramArguments": ["/bin/bash", str(ECH), "stalled"],
+             "StartCalendarInterval": [{"Minute": 17}]})
+        before, loaded = agent.read_bytes(), self.loaded.read_text()
+        calls = len(self.clock_calls())
+        installed = self.cli("heartbeat", "install")
+        output = installed.stdout + installed.stderr
+        self.assert_ok(installed)
+        self.assertIn("CADENCE DOWNGRADED", output)
+        self.assertIn("30 minutes", output)
+        self.assertIn("1 hour", output)
+        self.assertEqual(agent.read_bytes(), before, output)
+        self.assertEqual(self.loaded.read_text(), loaded, output)
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+        self.assertFalse(any(row[:2] in (["launchctl", "bootstrap"],
+                                         ["launchctl", "bootout"])
+                             for row in self.clock_calls()[calls:]), output)
+
+    def test_a_clock_slower_than_the_cadence_ceiling_refuses_instead_of_downgrading(self):
+        # The downgrade is only honest while the clock can still deliver a
+        # usable cadence. S458 fixed 7 days as the ceiling; a clock slower than
+        # that cannot be downgraded TO, so this refuses and writes nothing.
+        self.run_record(cadence="30 minutes")
+        agent = self.agent_for_this_repo(
+            {"WorkingDirectory": str(self.repo),
+             "ProgramArguments": ["/bin/bash", str(ECH), "stalled"],
+             "StartInterval": 8 * 86400})
+        before = agent.read_bytes()
+        installed = self.cli("heartbeat", "install")
+        output = installed.stdout + installed.stderr
+        self.assertNotEqual(installed.returncode, 0, output)
+        self.assertIn("INSUFFICIENT", output)
+        self.assertIn("7 days", output)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        self.assertEqual(agent.read_bytes(), before)
+        self.assertNotIn(["crontab", "-"], self.clock_calls())
+
+    # ======================================================================
+    # FIX ROUND 1 — THE RE-ARM MEASURES THE TABLE INSTEAD OF ASSERTING IT.
+    # A tester found `hb_rearm` claiming outcomes from `crontab`'s exit code.
+    # Three shims, three lies, and the worst of them left the repo with NO
+    # CLOCK while telling the captain his was untouched and still firing.
+    # ======================================================================
+
+    def test_a_rearm_that_wipes_the_line_says_there_is_no_clock_and_opens_no_run(self):
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_TRUNCATE"] = "1"     # drops everything, exits 1
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        output = opened.stdout + opened.stderr
+        self.assertNotEqual(opened.returncode, 0, output)
+        # It MEASURED the table and said the true thing.
+        self.assertIn("NO CLOCK LINE AT ALL", output)
+        self.assertIn("NOTHING WILL FIRE", output)
+        self.assertIn("17,47 * * * *", output)   # the line it should hold
+        # And none of round 1's false comfort.
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        self.assertNotIn("still firing", output)
+        self.assertNotIn("heartbeat re-armed", output)
+        # No run opened on a clock that does not exist.
+        self.assertFalse(self.ap.exists(), output)
+        self.assertFalse((self.data / "autopilot/heartbeat-clock.json").exists(), output)
+
+    def test_a_rearm_whose_write_silently_drops_our_line_is_not_claimed_as_armed(self):
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_DROP_OURS"] = "1"    # exits 0, line gone
+        self.run_record(cadence="30 minutes")
+        installed = self.cli("heartbeat", "install")
+        output = installed.stdout + installed.stderr
+        self.assertNotEqual(installed.returncode, 0, output)
+        self.assertIn("NO CLOCK LINE AT ALL", output)
+        self.assertNotIn("heartbeat re-armed", output)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        # No receipt may be fingerprinted from a line that is not in the table.
+        self.assertFalse((self.data / "autopilot/heartbeat-clock.json").exists(), output)
+        self.assertNotIn("# LCARS-ECH", self.table.read_text())
+
+    def test_a_rearm_that_writes_correctly_but_exits_nonzero_reports_the_table(self):
+        # B4: the benign direction is still a measured falsehood. The faster
+        # line IS installed; round 1 said "nothing was written" and recorded the
+        # slower cadence.
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_WRITE_THEN_EXIT"] = "3"
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        output = opened.stdout + opened.stderr
+        self.assertIn(opened.returncode, (0, 10), output)
+        self.assertIn("17,47 * * * *", self.table.read_text())
+        self.assertIn("exited 3, but the table READS BACK", output)
+        self.assertIn("heartbeat re-armed", output)
+        self.assertNotIn("CADENCE DOWNGRADED", output)
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "30 minutes")
+        self.assertNotIn("cadenceDowngrade", record)
+        receipt = json.loads((self.data / "autopilot/heartbeat-clock.json").read_text())
+        self.assertEqual(receipt["intervalSeconds"], 1800)
+
+    def test_heartbeat_status_reports_the_recorded_downgrade(self):
+        # A-3: `cadenceDowngrade` had exactly one reader, `init`'s summary,
+        # printed once on a terminal he has closed. `heartbeat status` is the
+        # verb anyone types to ask what the clock is doing.
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_HANG"] = "1"
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        self.assertIn(opened.returncode, (0, 10), opened.stdout + opened.stderr)
+        status = self.cli("heartbeat", "status")
+        output = status.stdout + status.stderr
+        self.assert_ok(status)
+        self.assertIn("heartbeat: installed", output)
+        self.assertIn("⚠ CADENCE DOWNGRADED:", output)
+        self.assertIn("not the 30 minutes it asked for", output)
+        self.assertIn("every 60 minutes", output)
+        self.assertIn("cadenceDowngrade", output)
+
+    def test_recording_a_cadence_the_clock_cannot_keep_is_never_silent(self):
+        # F-b: the mirror of F1. `record cadence` wrote a cadence that
+        # contradicted the recorded downgrade and said nothing, leaving the run
+        # claiming a cadence its clock cannot keep until the next init.
+        self.env["TEST_OS"] = "Linux"
+        self.cron_line("17")
+        self.env["TEST_CRON_HANG"] = "1"
+        self.write(self.order, {"merge_policy": "wait", "ceiling_policy": "ask",
+                                "cadence": "30 minutes"})
+        opened = self.cli("init", "--spec", "spec.md", "--work-order", str(self.order))
+        self.assertIn(opened.returncode, (0, 10), opened.stdout + opened.stderr)
+        back = self.cli("record", "cadence", "30 minutes")
+        output = back.stdout + back.stderr
+        self.assert_ok(back)
+        self.assertIn("CANNOT KEEP 30 minutes", output)
+        self.assertIn("every 60 minutes", output)
+        self.assertIn("does NOT", output)
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "30 minutes")
+        self.assertEqual(record["cadenceDowngrade"]["effective"], "1 hour")
+        # The other direction RETIRES it: a cadence the clock can keep leaves no
+        # contradiction behind.
+        agreed = self.cli("record", "cadence", "2 hours")
+        agreed_out = agreed.stdout + agreed.stderr
+        self.assert_ok(agreed)
+        self.assertIn("is retired", agreed_out)
+        record = json.loads(self.ap.read_text())
+        self.assertEqual(record["cadence"], "2 hours")
+        self.assertNotIn("cadenceDowngrade", record)
+        self.assertNotIn("CADENCE DOWNGRADED", self.cli("heartbeat", "status").stdout)
+
+    def test_an_interval_that_is_not_whole_minutes_is_printed_exactly(self):
+        # Item 8: integer division printed "60 minutes" for a 3601s clock, and
+        # would have printed "1 minutes" for a 61s one.
+        self.run_record(cadence="30 minutes")
+        self.agent_for_this_repo(
+            {"WorkingDirectory": str(self.repo),
+             "ProgramArguments": ["/bin/bash", str(ECH), "stalled"],
+             "StartInterval": 3601})
+        installed = self.cli("heartbeat", "install")
+        output = installed.stdout + installed.stderr
+        self.assert_ok(installed)
+        self.assertIn("fires every 3601s", output)
+        self.assertNotIn("every 60 minutes", output)
+        self.assertIn("61 minutes", output)      # the honest downgraded cadence
+
+    def test_watch_start_refuses_to_claim_a_launch_it_cannot_measure(self):
+        # F3: `install`'s timerless fallback reported "LAUNCHED — NOT YET
+        # VERIFIED (owning pid NNNNN)" and a `watch status` moments later said
+        # "DOWN — NOT RUNNING; recorded owning pid NNNNN is not a live guard."
+        # Row 61 taught the FALLBACK to probe before claiming; the launch itself
+        # still claimed. `ps` answering for nothing is the measurable shape of
+        # "the pid I just recorded is not a live guard".
+        self.run_record()
+        probe = self.bin / "ps"
+        self.addCleanup(lambda: self.cli("watch", "stop"))
+        self.addCleanup(probe.unlink)
+        self.executable("ps", "#!/bin/sh\nexit 0\n")
+        self.env["LCARS_ECH_WATCH_PROBE_SECONDS"] = "1"
+        started = self.cli("watch", "start")
+        output = started.stdout + started.stderr
+        self.assertNotEqual(started.returncode, 0, output)
+        self.assertNotIn("LAUNCHED", output)
+        print("F3 TRANSCRIPT (what the captain reads):\n" + output, flush=True)
+        self.assertIn("COULD NOT CONFIRM THE LAUNCH", output)
+        # FIX ROUND 1, C: it says what it MEASURED and names both readings. A
+        # tester produced round 1's "is not a live guard" sentence with the
+        # guard alive the whole time and only `ps` swapped — exactly this shim.
+        self.assertIn("MEASURED:", output)
+        self.assertIn("(bound 1s", output)
+        self.assertIn("either the guard", output)
+        self.assertIn("this probe cannot see it", output)
+        self.assertNotIn("is not a live guard", output)
+        self.assertNotIn("did not hold", output)
+        self.assertTrue(json.loads(self.ap.read_text())["watch"]["pid"], output)
+        self.assertTrue((self.data / "autopilot/watch.log").is_file(), output)
 
     def delegate_record(self, engine, model):
         self.run_record(
