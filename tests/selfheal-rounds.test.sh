@@ -669,7 +669,7 @@ case "$PQ6" in
   *) ok "6k. pendingQuestion does not claim a reconcile attempt that never ran" ;;
 esac
 case "$PQ6" in
-  "full-suite regression —"*) ok "6l. …and the KEYED headline leads the field he actually reads" ;;
+  "ticket-suites regression —"*) ok "6l. …and the KEYED headline leads the field he actually reads" ;;
   *) bad "6l. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ6" | head -1 | cut -c1-160)" ;;
 esac
 
@@ -856,7 +856,7 @@ case "$PQ8" in
   *) bad "8f3. no free-then-answer ordering on the apply-failure stop: $(printf '%s' "$PQ8" | tr '\n' ' ' | cut -c1-240)" ;;
 esac
 case "$PQ8" in
-  "full-suite regression —"*) ok "8f4. the keyed headline leads pendingQuestion" ;;
+  "ticket-suites regression —"*) ok "8f4. the keyed headline leads pendingQuestion" ;;
   *) bad "8f4. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ8" | head -1 | cut -c1-160)" ;;
 esac
 AF8="$(grep '"type":"selfheal_apply_failed"' "$EV8" 2>/dev/null | head -1)"
@@ -916,7 +916,7 @@ case "$PQ9" in
   *) ok "9f. pendingQuestion does not claim a reconcile attempt that never ran" ;;
 esac
 case "$PQ9" in
-  "full-suite regression —"*) ok "9g. …and the keyed headline leads it" ;;
+  "ticket-suites regression —"*) ok "9g. …and the keyed headline leads it" ;;
   *) bad "9g. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ9" | head -1 | cut -c1-160)" ;;
 esac
 
@@ -947,7 +947,7 @@ case "$PQ10" in
   *) ok "10d. pendingQuestion does not claim a reconcile attempt that never ran" ;;
 esac
 case "$PQ10" in
-  "full-suite regression —"*) ok "10e. …and the keyed headline leads it" ;;
+  "ticket-suites regression —"*) ok "10e. …and the keyed headline leads it" ;;
   *) bad "10e. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ10" | head -1 | cut -c1-160)" ;;
 esac
 
@@ -1058,7 +1058,7 @@ case "$PQ12" in
   *) ok "12g. …and pendingQuestion names no session cap" ;;
 esac
 case "$PQ12" in
-  "full-suite regression —"*) ok "12h. the keyed headline leads pendingQuestion here too" ;;
+  "ticket-suites regression —"*) ok "12h. the keyed headline leads pendingQuestion here too" ;;
   *) bad "12h. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ12" | head -1 | cut -c1-160)" ;;
 esac
 
@@ -1168,7 +1168,7 @@ for VAR in crash silent; do
     *) bad "${N}l. the recovery advice never names the worker/engine: $(printf '%s' "$PQX" | tr '\n' ' ' | cut -c1-320)" ;;
   esac
   case "$PQX" in
-    "full-suite regression —"*) ok "${N}m. the keyed headline leads pendingQuestion here too" ;;
+    "ticket-suites regression —"*) ok "${N}m. the keyed headline leads pendingQuestion here too" ;;
     *) bad "${N}m. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQX" | head -1 | cut -c1-160)" ;;
   esac
 
@@ -1304,7 +1304,7 @@ else
 
   # --- the two surfaces he reads, with the TRUE story.
   case "$PQ17" in
-    "full-suite regression —"*) ok "17f. the keyed headline leads pendingQuestion on this stop too" ;;
+    "ticket-suites regression —"*) ok "17f. the keyed headline leads pendingQuestion on this stop too" ;;
     *) bad "17f. pendingQuestion does not open with the keyed headline: $(printf '%s' "$PQ17" | head -1 | cut -c1-160)" ;;
   esac
   case "$PQ17" in

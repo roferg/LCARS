@@ -130,14 +130,14 @@ check "7a. post_commit_gate consults the classifier" \
 check "7b. it consults it BEFORE the missing-implementation accusation" \
   '[ -n "$CALL_LINE" ] && [ -n "$ACCUSE_LINE" ] && [ "$CALL_LINE" -lt "$ACCUSE_LINE" ]'
 
-# --- 8. WIRING: the full-suite gate has the SAME fault and the same fix -----
+# --- 8. WIRING: the ticket-suites regression gate has the SAME fault and the same fix -----
 # It re-runs earlier tickets' suites in a provisioned worktree too, so a stale
 # shared install makes healthy suites read as regressions.
-FS_START="$(grep -n '^full_suite_gate() {' "$RUN_SH" | cut -d: -f1)"
+FS_START="$(grep -n '^ticket_suites_regression_gate() {' "$RUN_SH" | cut -d: -f1)"
 FS_CALL="$(awk -v s="$FS_START" 'NR>s && /stale_dep_env_reason/ {print NR; exit}' "$RUN_SH")"
 FS_ACCUSE="$(awk -v s="$FS_START" 'NR>s && /no longer pass against the fully-built repo/ {print NR; exit}' "$RUN_SH")"
 
-check "8a. full_suite_gate consults the classifier" \
+check "8a. ticket_suites_regression_gate consults the classifier" \
   '[ -n "$FS_CALL" ]'
 check "8b. it reads the evidence BEFORE the regression accusation" \
   '[ -n "$FS_CALL" ] && [ -n "$FS_ACCUSE" ] && [ "$FS_CALL" -lt "$FS_ACCUSE" ]'
@@ -167,7 +167,7 @@ FS_STALE_IF="$(awk -v s="$FS_START" -v e="$FS_END" 'NR>s && NR<e && /if \[ -n "\
 FS_STALE_RET="$(awk -v s="${FS_STALE_IF:-0}" -v e="$FS_END" 'NR>s && NR<e && /^    return 1$/ {print NR; exit}' "$RUN_SH")"
 FS_ASSIGN="$(awk -v s="$FS_START" -v e="$FS_END" 'NR>s && NR<e && /^  FULL_SUITE_REGRESSED="\$regressed"/ {print NR; exit}' "$RUN_SH")"
 
-check "9a. full_suite_gate resets FULL_SUITE_REGRESSED at entry (no inherited verdict)" \
+check "9a. ticket_suites_regression_gate resets FULL_SUITE_REGRESSED at entry (no inherited verdict)" \
   '[ -n "$FS_RESET" ] && [ -n "$FS_STALE_IF" ] && [ "$FS_RESET" -lt "$FS_STALE_IF" ]'
 check "9b. the stale-env block exists and RETURNS rather than falling through" \
   '[ -n "$FS_STALE_IF" ] && [ -n "$FS_STALE_RET" ] && [ "$FS_STALE_RET" -gt "$FS_STALE_IF" ]'

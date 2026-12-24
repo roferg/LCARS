@@ -419,6 +419,42 @@ adapter_argv() { # cli role outdir
 # byte-for-byte the old inline `"$BIN" -p "$prompt" --allowedTools <list> ...`.
 adapter_spawn() { # cli role outdir prompt
   local cli="$1" role="$2" outdir="$3" prompt="$4"
+  # === S462 / F68 (second half) — RUN IN THE TREE YOU WERE TOLD ABOUT ========
+  # MEASURED on the captain's live run, 2026-12-23: two abandoned `copilot -p`
+  # workers (PID 15806 / 32645, PPID 1, ELAPSED 04:40:47 / 04:41:46) were
+  # running with their cwd set to the target repository's SHARED WORKING TREE,
+  # not a worktree. `git status --porcelain` was empty so
+  # nothing was damaged, but that is exactly the exposure the worktree rule
+  # exists to prevent.
+  #
+  # Until now this adapter took whatever cwd its caller happened to be standing
+  # in. It still VERIFIES a write role's tree (the `repo-write` /
+  # `number-one-live` refusal a few lines below), but a verified inheritance is
+  # still an inheritance: nothing recorded where the worker actually ran, so an
+  # orphan's tree could only be recovered by hand, hours later, with `lsof`.
+  #
+  # THE CHDIR IS DELIBERATELY *BEFORE* THAT REFUSAL, not after. Validating the
+  # caller's cwd and then running the worker somewhere else would check one tree
+  # and use another — so the worktree rule now judges the tree the worker
+  # actually gets. $outdir is made absolute first, because every path recorded
+  # below would otherwise be resolved against the NEW cwd.
+  #
+  # So `$LCARS_WORKER_CWD` is the EXPLICIT instruction. run.sh sets it to the
+  # worktree it has already validated. When set, the adapter chdirs there and
+  # REFUSES if it cannot — a silent fallback to the caller's tree would be this
+  # exact fault restated. When UNSET the behaviour is byte-for-byte what it was
+  # (the direct-invocation and unit-test paths), so this adds a guarantee
+  # without removing a caller.
+  #
+  # The effective cwd is written to `.worker.cwd` either way, beside the
+  # worker's own output, because the one fact that was missing when those two
+  # processes were found is "which tree is this thing writing in".
+  local run_cwd="${LCARS_WORKER_CWD:-}"
+  if [ -n "$run_cwd" ]; then
+    case "$outdir" in /*) : ;; *) outdir="$PWD/$outdir" ;; esac
+    [ -d "$run_cwd" ] || die "worker cwd: \$LCARS_WORKER_CWD is '$run_cwd', which is not a directory. REFUSING to spawn — falling back to this process's own cwd is how a worker ends up writing in the shared checkout."
+    cd "$run_cwd" || die "worker cwd: could not enter '$run_cwd'. REFUSING to spawn rather than run the worker somewhere else."
+  fi
   local bin="${LCARS_WORKER_BIN:-$cli}"
   local resolution
   resolution="$(python3 "$(dirname "${BASH_SOURCE[0]}")/engine-resolver.py" \
@@ -440,6 +476,9 @@ adapter_spawn() { # cli role outdir prompt
   # failed attempt's record keeps them too instead of losing them to a stream
   # nobody captured.
   mkdir -p "$outdir"
+  # S462 / F68 — the one fact that was missing when two abandoned workers were
+  # found: WHICH TREE is this thing writing in. Recorded beside its output.
+  pwd -P >"$outdir/.worker.cwd" 2>/dev/null || :
   python3 "$(dirname "${BASH_SOURCE[0]}")/worker-load-policy.py" install "$cli" "$outdir/.load-policy" \
     || die "no-synthetic-load rule: REFUSING to spawn without the command-time hook."
   prompt="$prompt

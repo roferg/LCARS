@@ -16539,7 +16539,7 @@ proof_committed_python_run() { # tree rels -> output; same accounting as flip-fl
 #                      → the change is NOT present → the suite must go red).
 #   • normal mode    → the mission branch HEAD.
 # A clean detached worktree is cut at that commit-ish and the suite is staged at a
-# DEPTH-1 dir there (mirroring full_suite_gate), so relative-to-self target
+# DEPTH-1 dir there (mirroring ticket_suites_regression_gate), so relative-to-self target
 # resolution behaves exactly as at green-time. The ticket PASSES only when the
 # suite is GREEN on the committed state; a RED there means the implementation
 # never landed (or only an out-of-scope change was committed) and the attempt
@@ -17302,7 +17302,37 @@ EOF
   exit 0
 }
 
-# --- GUARDRAIL 4: the full-suite regression gate (BUG-013) ------------------
+# --- GUARDRAIL 4: the TICKET-SUITES regression gate (BUG-013; renamed S462) --
+# S462 / F66 — THE NAME WAS HALF THE FAULT, SO THE NAME CHANGED. This was
+# `full_suite_gate`, and it printed "FULL-SUITE GATE". It has never run the
+# repository's suite: through `retest_ticket_suites` it re-runs each ticket's
+# OWN recorded suites and nothing else. "Full suite" reads as a whole-repo
+# guarantee and was a re-run of the tickets' own proofs, and a reader who
+# believed the name had no reason to ask what was NOT being checked — which is
+# how a red `apps/web/src/frame.test.tsx`, declared by no ticket in the mission,
+# reached Verify undetected on the captain's live run (see
+# collateral_regression_leg for the measurement).
+#
+# WHAT WAS RENAMED AND WHAT WAS NOT, deliberately:
+#   • the function and the banner it prints  → renamed, because they ARE the
+#     gate's name and they are what a human reads;
+#   • the `full-suite regression —` headline the captain reads on a park
+#     → renamed with them, for the same reason;
+#   • the FULL_SUITE_* globals and the `full-suite-gate-test` subcommand
+#     → KEPT. They are machine identifiers read by five test suites and by the
+#     board; renaming them buys a reader nothing and costs a wide, unproven
+#     edit. Named here as residue rather than left to be rediscovered.
+#   • every `what=` / `reason=` string that reaches pending.json
+#     → KEPT, AND THIS ONE IS LOAD-BEARING, NOT LAZINESS:
+#     `tests/lcars-run.test.sh:6656` asserts pending.json CONTAINS the text
+#     "full-suite" (`qgrep -qi 'full-suite' .../pending.json`). That suite has
+#     385 pre-existing failures at HEAD and is far too slow to re-prove here, so
+#     renaming those strings would be an unproven edit to the one artifact the
+#     captain actually reads at a park. `escalate_full_suite_regression`'s
+#     `reason=` at the bottom of this file is the specific string that keeps that
+#     assertion true. FIX ROUND 1 renamed the EVENT-STREAM details (what C4
+#     asked for) and left the pending.json prose. The event stream and the park
+#     prose therefore still disagree, and that is RECORDED, not resolved.
 # Every per-ticket gate (ticket_green, the wave loop, the impl-advance precheck)
 # only ever checks each ticket's OWN quarantined suite. Nothing re-runs ALL the
 # accumulated ticket suites TOGETHER against the fully-built repo, so a LATER
@@ -17321,7 +17351,7 @@ EOF
 # or the test-quality check. With NO runner configured it SKIPS LOUD (never a
 # false pass and never a false fail), matching the red gate's no-runner stance.
 # --- SHARED: re-run every named ticket's ridden-along suite against a given tree -
-# Extracted from full_suite_gate (BUG-013) so BOTH the full-suite gate AND the
+# Extracted from the ticket-suites regression gate (BUG-013) so BOTH that gate AND the
 # S76 reconcile gate re-test ticket suites the SAME way. S133 (unified worker):
 # each ticket's tests were authored IN-TREE and committed WITH its source, so the
 # retest runs them IN PLACE at their committed paths, scoped via $LCARS_TESTS_DIR
@@ -17620,8 +17650,449 @@ RT_RELS_EOF
   [ -z "$RETEST_FAILED" ]
 }
 
+# =============================================================================
+# S462 / F66 — THE COLLATERAL REGRESSION LEG
+# =============================================================================
+# THE GATE BELOW DID NOT DO WHAT ITS NAME SAID. It was called `full_suite_gate`
+# and it re-ran, through `retest_ticket_suites`, ONLY each ticket's OWN recorded
+# suites — the files named in that ticket's newTests / testEdits. IT NEVER RAN
+# THE REPOSITORY'S SUITE. "Full suite" read as a whole-repo guarantee and was a
+# re-run of the tickets' own proofs, which is why it is now
+# `ticket_suites_regression_gate`: a name that overstates its guarantee is half
+# the fault.
+#
+# MEASURED, 2026-12-23, on the captain's live run. FAM-07 ticket `t-017` at
+# commit `1668985` built the `/net-worth` screen and thereby FALSIFIED a
+# pre-existing assertion at `apps/web/src/frame.test.tsx:42` — an
+# `it.each(['/net-worth','/scenarios','/fire'])` case asserting those routes
+# still render "Coming in a later chunk". Verified red by hand in the ticket's
+# own worktree. `frame.test.tsx` IS DECLARED AS A PROOF TEST BY NO TICKET IN
+# THAT MISSION (all 24 result.json files checked, zero hits), so no
+# implement-stage gate ever re-ran it. The red would have reached Verify
+# undetected; it was caught only because the ECH read the worker's prose by hand.
+#
+# WHAT THIS LEG ADDS, and the two halves are deliberately different:
+#
+#   (a) TOUCHED BUT UNDECLARED. Any test-classified file the ticket's own commit
+#       changed that is NOT in its recorded proof set is re-run. In the normal
+#       path `declared_edits_guard` already refuses such a commit at implement
+#       time, so this half is a backstop for the records that predate it and for
+#       a DECLARED DELETION's siblings — it is cheap and it closes the door the
+#       fault's first half named.
+#
+#   (b) THE SAME PACKAGE IT COULD HAVE BROKEN. This is the half that catches the
+#       MEASURED fault, and the measured fault needed it: t-017 never touched
+#       frame.test.tsx at all — the worker REVERTED its edit to that file. The
+#       test was broken by the ticket's SOURCE change. So every test file living
+#       in a package the ticket's commit changed, that no ticket declared, is
+#       re-run too.
+#
+# WHY PACKAGE-SCOPED AND NOT WHOLE-REPO. A whole-repo run is the thing LCARS
+# already refuses everywhere else for a measured reason (S308/B1-ROOT: a
+# "scoped" leg that silently became the whole 1255-test suite burned eight
+# Copilot sessions on verdicts that carried no information). A ticket cannot
+# break a package it did not touch except through a published interface, and
+# that is Verify's question, not this gate's. THE BOUND IS SAID OUT LOUD rather
+# than implied — see COLLATERAL_SKIPPED / COLLATERAL_CAPPED, which are printed.
+#
+# WHAT IT CANNOT SEE, stated rather than hidden:
+#   • a regression in a package the ticket's commit did not touch;
+#   • a regression in a test file some OTHER ticket declared — that file is
+#     already re-run by its owner's leg, so it is excluded here to keep the cost
+#     bounded, and a failure there is reported as that ticket's;
+#   • anything at all when the ticket's parent/commit shas are not on record —
+#     that ticket is SKIPPED WITH A REASON, never silently passed.
+#
+# ATTRIBUTION, AND WHAT IS NOT CLAIMED. A collateral failure is NOT added to
+# $RETEST_FAILED and is NOT handed to self-heal as an authored regression. This
+# gate has not proven the ticket caused it: the test is red at the tip, it lives
+# in a package the ticket changed, and no ticket owns it. That is exactly what
+# the detail says, and no more — the same discipline S157 imposed when it
+# removed "a LATER ticket's produced code REGRESSED its locked contract".
+COLLATERAL_FAILED=""    # "<ticket(s)>|<relpath>" per failing collateral file
+COLLATERAL_RAN=0        # how many collateral files were actually executed
+COLLATERAL_SKIPPED=""   # "<ticket>: <reason>" — never a silent skip
+COLLATERAL_CAPPED=""    # a bound was hit, and which
+COLLATERAL_OUT=""       # combined runner output of the failing file(s)
+COLLATERAL_TIERS=""     # "<rel>|<tier>" — WHY each file was in scope
+COLLATERAL_NOTES=""     # how a scope was NARROWED (not a skip: a skip is a gap, this is a bound)
+COLLATERAL_UNRUNNABLE="" # "<rel> (<category>)" — reached no assertion, so NOT a red tip
+
+# === S462 / F66 FIX ROUND 1 — THE SCOPE, AND WHY "" MUST NOT MEAN "EVERYTHING" ==
+# ROUND 1 SHIPPED THE DISASTER ITS OWN HEADER CITED. The first cut resolved a
+# changed file's package with `package_of_relpath`, which walks up for a
+# `package.json` and returns EMPTY when it finds none — and the leg then read
+# empty as "the repo root" and `find`-ed the entire tree. MEASURED by the tester:
+# `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `.github/workflows/ci.yml`
+# and `README.md` all resolved to "" and therefore to the whole repository; in
+# LCARS's own repo, which has no package.json at all, EVERY ticket resolved that
+# way and the candidate set was 572 test files, of which the first 40
+# ALPHABETICALLY were LCARS's own suites (`proof-gates` alone is ~6 minutes).
+# That is S308/B1-ROOT — "a 'scoped' leg that silently became the whole
+# 1255-test suite burned eight Copilot sessions" — reintroduced by the very
+# function whose header cites it as the thing to avoid.
+#
+# THE RULE NOW: A SCOPE IS NAMED, NEVER DEFAULTED, AND THE ROOT IS CRIPPLED.
+#   • the nearest ancestor directory BELOW THE ROOT holding a PACKAGE MANIFEST,
+#     from a closed list covering the stacks LCARS drives   → kind `package`
+#   • no manifest below the root, but one AT the root, or the changed file is
+#     itself at the root                                    → kind `repository-root`
+#   • no manifest anywhere and the file is in a subdirectory → that DIRECTORY,
+#     narrower than a package, and SAID OUT LOUD            → kind `directory`
+#
+# ⚠ `repository-root` IS NOT "THE WHOLE REPO". It runs ONLY tiers 1-3 — same
+# directory, same stem, or a text reference to a changed file — and the
+# alphabetical `scope-fill` tier is NOT AVAILABLE TO IT AT ANY CAP. That is the
+# specific thing that turned 572 LCARS test files into "the first 40
+# alphabetically": the fill, not the walk-up. Refusing the root outright was the
+# other option and it was rejected for a measured reason — a flat `src/` +
+# `tests/` repo (a very common shape, and the shape of this suite's own fixture)
+# would then get NO collateral check at all, which trades one silent hole for
+# another. A crippled root keeps the stem match that finds
+# `tests/frame.test.js` from `src/frame.js` and still cannot alphabetical-fill.
+COLLATERAL_MANIFESTS="package.json pyproject.toml setup.py setup.cfg go.mod Cargo.toml Gemfile composer.json build.gradle build.gradle.kts pom.xml mix.exs Package.swift"
+
+# → "<kind>\t<scope-rel>". $scope-rel is "" ONLY for kind `repository-root`,
+# which is a DELIBERATELY CRIPPLED scope — see collateral_rels_for.
+#
+# ⚠ THE KIND COMES FIRST AND THAT IS NOT COSMETIC. The first cut emitted
+# "<scope>\t<kind>", and the repository-root scope IS the empty string, so the
+# line began with the delimiter. `IFS=<tab> read -r a b` treats TAB as IFS
+# WHITESPACE and strips it leading, so `a` got the KIND and `b` got nothing —
+# the root scope was silently dropped and the leg found zero candidates on a
+# flat src/ + tests/ repo. MEASURED: this suite's own fixture went green with
+# "plus 0 undeclared test file(s)". An empty FIRST field does not survive
+# `read`; an empty LAST one does.
+collateral_scope_of_relpath() { # relpath root
+  local rel="$1" root="$2" d m
+  case "$rel" in */*) d="${rel%/*}" ;; *) d="" ;; esac
+  local walk="$d"
+  while [ -n "$walk" ] && [ "$walk" != "." ]; do
+    for m in $COLLATERAL_MANIFESTS; do
+      if [ -f "$root/$walk/$m" ]; then printf 'package\t%s' "$walk"; return 0; fi
+    done
+    case "$walk" in */*) walk="${walk%/*}" ;; *) walk="." ;; esac
+  done
+  # No manifest in any ancestor BELOW the root. Two honest answers, never "the
+  # tree" by default:
+  #   • a file in a subdirectory → that DIRECTORY, which is narrower than a
+  #     package and is said out loud;
+  #   • a file at the root, or a subdirectory whose own root carries the only
+  #     manifest → the repository root, in ROOT-SCOPE MODE (tiers 1-3 only).
+  for m in $COLLATERAL_MANIFESTS; do
+    if [ -f "$root/$m" ]; then printf 'repository-root\t'; return 0; fi
+  done
+  if [ -n "$d" ]; then printf 'directory\t%s' "$d"; return 0; fi
+  printf 'repository-root\t'
+}
+
+# Every test-classified file under <tree>/<scope>, pruned of provisioning and
+# build trees exactly as intree_dir_extra_tests prunes them (on a repo that
+# symlinks node_modules, a find that followed them would never return). The scope
+# is NEVER empty here — collateral_scope_of_relpath refuses rather than widen.
+collateral_tests_in_package() { # tree scope → relpaths (newline)
+  local tree="$1" pkg="$2" root f rel
+  root="$tree${pkg:+/$pkg}"
+  [ -d "$root" ] || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="${f#"$tree"/}"
+    proof_is_test_path "$rel" || continue
+    printf '%s\n' "$rel"
+  done <<COLL_FIND_EOF
+$(find "$root" \( -name .git -o -name node_modules -o -name .venv -o -name venv \
+      -o -name vendor -o -name target -o -name dist -o -name build \
+      -o -name __pycache__ \) -prune -o -type f -print 2>/dev/null)
+COLL_FIND_EOF
+}
+
+# The base name of a path with EVERY test/source suffix stripped, so
+# `apps/web/src/frame.tsx`, `frame.test.tsx`, `frame.spec.ts`, `test_frame.py`
+# and `frame_test.go` all reduce to `frame`. Used only for RANKING.
+collateral_stem() { # path → stem
+  local b="${1##*/}"
+  b="${b%.*}"                       # drop the final extension
+  b="${b%.test}"; b="${b%.spec}"    # …and a test/spec infix
+  b="${b#test_}"; b="${b%_test}"
+  b="${b#Test}"; b="${b%Tests}"; b="${b%Test}"
+  printf '%s' "$b"
+}
+
+# The collateral set for ONE ticket, RISK-RANKED. Prints "<rel>\t<tier>" lines,
+# or ONE line `!SKIP! <reason>`.
+#
+# === S462 / F66 FIX ROUND 1 — WHY RANKING, NOT ALPHABETICAL ====================
+# ROUND 1 TOOK THE FIRST N FILES IN `sort` ORDER, AND THE TESTER SHOWED THAT CAN
+# DROP THE RED ONE AND STILL REPORT GREEN: 45 clean extras plus one broken
+# `tests/frame.test.js`, default cap — the broken file sorts after the first 40,
+# is never run, and the verdict is FSRC=0 with an honest-looking
+# `BOUND HIT: 46 … capped to the first 40`. Renaming it `aaa-broken.test.js`
+# turned the same fixture red. Worse, F66's OWN measured file
+# (`apps/web/src/frame.test.tsx`) would be sampled out of most real monorepos.
+# A sample that can omit the file the session was built around is not a bound,
+# it is a lottery.
+#
+# SO THE ORDER IS BLAST RADIUS, AND THE CAP TRUNCATES THE TAIL, NOT THE MIDDLE:
+#   1 `adjacent`   — in the SAME DIRECTORY as a file this commit changed.
+#   2 `stem`       — its name reduces to the same stem as a changed file
+#                    (frame.tsx ↔ frame.test.tsx / test_frame.py / frame_test.go).
+#   3 `references` — its text mentions a changed file's stem (one bounded grep).
+#   4 `scope-fill` — the rest of the scope, alphabetical, and ONLY these are the
+#                    ones a cap is allowed to drop quietly.
+# The tier each file ran under is RECORDED (COLLATERAL_TIERS) so a reader never
+# has to re-derive why a file was in scope. In the measured FAM-07 shape
+# `frame.test.tsx` is tier 1 AND tier 2, so no cap can reach it.
+collateral_rels_for() { # ticket run_dir all-declared(newline) → "<rel>\t<tier>" | !SKIP! reason
+  local t="$1" run_dir="$2" all_declared="$3"
+  local td; td="$(ticket_dir "$t")"
+  local parent commit
+  parent="$(cat "$td/.commit-base" 2>/dev/null || true)"
+  [ -n "$parent" ] || parent="$(lcars_json_string "$td/flip-flop.json" parentSha)"
+  commit="$(cat "$td/.commit-sha" 2>/dev/null || true)"
+  if [ -z "$parent" ] || [ -z "$commit" ]; then
+    printf '!SKIP! no recorded commit range (.commit-base=%s, .commit-sha=%s), so the files this ticket changed cannot be read\n' \
+      "${parent:-<none>}" "${commit:-<none>}"
+    return 0
+  fi
+  local changed
+  changed="$("$GIT_BIN" -C "$run_dir" diff --no-renames --name-only "$parent" "$commit" 2>/dev/null)" || {
+    printf '!SKIP! git could not diff %s..%s in this tree\n' "$parent" "$commit"
+    return 0
+  }
+  if [ -z "$(printf '%s' "$changed" | grep . || true)" ]; then
+    printf '!SKIP! the recorded commit range %s..%s changed no files\n' "$parent" "$commit"
+    return 0
+  fi
+  local own; own="$(proof_snapshot_rels "$t")"
+  local picked="" rel scope kind dirs="" stems="" scopes="" d=""
+  # (a) TOUCHED BUT UNDECLARED — the ticket's own commit changed a test file it
+  #     never declared. `declared_edits_guard` refuses that at implement time, so
+  #     this is a backstop for pre-S133 records and a declared deletion's
+  #     siblings. Tier `touched`: a cap must never reach these either.
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    if proof_is_test_path "$rel"; then
+      [ -f "$run_dir/$rel" ] || continue
+      printf '%s\n' "$own" | grep -Fxq -- "$rel" && continue
+      picked="${picked}${rel}	touched
+"
+      continue
+    fi
+    # Collect the blast radius of each changed NON-test file.
+    scope="$(collateral_scope_of_relpath "$rel" "$run_dir")"
+    kind="${scope%%	*}"; scope="${scope#*	}"
+    case "
+$scopes" in *"
+$kind	$scope
+"*) : ;; *) scopes="$scopes$kind	$scope
+" ;; esac
+    case "$rel" in */*) d="${rel%/*}" ;; *) d="" ;; esac
+    case " $dirs " in *" $d "*) : ;; *) dirs="$dirs $d" ;; esac
+    stems="$stems$(collateral_stem "$rel")
+"
+  done <<COLL_CHANGED_EOF
+$changed
+COLL_CHANGED_EOF
+  stems="$(printf '%s' "$stems" | grep . | LC_ALL=C sort -u)"
+  # (b) THE SCOPE EACH CHANGE LIVES IN, ranked by blast radius.
+  local cand scope_cap tier n_in_scope kept
+  scope_cap="${LCARS_COLLATERAL_MAX:-20}"
+  case "$scope_cap" in ''|*[!0-9]*) scope_cap=20 ;; esac
+  while IFS='	' read -r kind scope; do
+    # GUARD ON THE KIND, NOT THE SCOPE: the repository-root scope is the EMPTY
+    # string by construction, and guarding on `$scope` silently dropped it —
+    # which made the leg find nothing at all on a flat src/ + tests/ repo.
+    # Measured the first time ROOT-SCOPE MODE was wired.
+    [ -n "$kind" ] || continue
+    cand="$(collateral_tests_in_package "$run_dir" "$scope" | LC_ALL=C sort -u)"
+    local t1="" t2="" t3="" t4="" cd_
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      printf '%s\n' "$all_declared" | grep -Fxq -- "$rel" && continue
+      case "
+$picked" in *"
+$rel	"*) continue ;; esac
+      case "$rel" in */*) cd_="${rel%/*}" ;; *) cd_="" ;; esac
+      if [ -n "$(printf ' %s ' "$dirs" | grep -F " $cd_ " || true)" ]; then
+        t1="${t1}${rel}	adjacent
+"
+      elif printf '%s\n' "$stems" | grep -Fxq -- "$(collateral_stem "$rel")"; then
+        t2="${t2}${rel}	stem
+"
+      elif [ -n "$stems" ] && grep -Fqf <(printf '%s\n' "$stems") "$run_dir/$rel" 2>/dev/null; then
+        t3="${t3}${rel}	references
+"
+      elif [ "$kind" != repository-root ]; then
+        t4="${t4}${rel}	scope-fill
+"
+      fi
+      # ⚠ ROOT-SCOPE MODE DROPS TIER 4 ENTIRELY — see the header. A repository
+      # root reached as a scope may contribute ONLY files with a demonstrable
+      # link to the change (same directory, same stem, or a text reference). An
+      # alphabetical fill from the root is the S308/B1-ROOT disaster and is not
+      # available here at any cap.
+    done <<COLL_CAND_EOF
+$cand
+COLL_CAND_EOF
+    n_in_scope="$(printf '%s%s%s%s' "$t1" "$t2" "$t3" "$t4" | grep -c . || true)"
+    kept="$(printf '%s%s%s%s' "$t1" "$t2" "$t3" "$t4" | grep . | head -"$scope_cap")"
+    if [ "$n_in_scope" -gt "$scope_cap" ]; then
+      printf '!CAP! %s (%s): %s undeclared test file(s), ran the %s highest-ranked (adjacent, then same-stem, then referencing); the %s dropped are all lowest-rank scope-fill\n' \
+        "$scope" "$kind" "$n_in_scope" "$scope_cap" "$((n_in_scope - scope_cap))"
+    fi
+    case "$kind" in
+      directory) printf '!NOTE! %s: no package manifest resolved above this path, so the scope is the changed file'"'"'s OWN DIRECTORY, which is narrower than a package — not the repository\n' "$scope" ;;
+      repository-root) printf '!NOTE! the only scope that resolved for one or more changed files is the REPOSITORY ROOT, so ROOT-SCOPE MODE applied: only files with a demonstrable link to the change were eligible (same directory, same stem, or a text reference) and the alphabetical scope-fill tier was NOT used. A root-level change has no boundable blast radius and this gate does not pretend otherwise\n' ;;
+    esac
+    picked="${picked}${kept}
+"
+  done <<COLL_SCOPES_EOF
+$scopes
+COLL_SCOPES_EOF
+  printf '%s' "$picked" | grep .
+}
+
+# === S462 / F66 FIX ROUND 1 — "RED AT THE TIP" REQUIRES AN ACTUAL ASSERTION ===
+# A collateral file is NOT any ticket's declared proof, so LCARS has no green
+# baseline for it: if it did not get as far as running an assertion, calling it
+# "red at the branch tip" is an overclaim, and — measured by the tester against
+# round 1 — it dispatched a reconcile worker to fix a TOOLCHAIN. That is #93.
+#
+# WIDER THAN `red_gate_env_failure` ON PURPOSE. The tester's measurement was a
+# MISSING MODULE, and "Cannot find module" lives in `rg_signature resolution`,
+# not in the `env` arm — so the minimum fix (env only) would still have reported
+# that exact case as a red tip. All three non-assertion categories are treated
+# the same here and the CATEGORY IS NAMED in the verdict, because the cure
+# differs: `environment` wants worktreeSetupCommand, `resolution` and `compile`
+# want a look at the branch. Prints the category, or empty when the output does
+# look like a real assertion failure.
+collateral_cannot_run() { # runner-output → category | ""
+  local out="$1"
+  [ -n "$out" ] || return 0
+  if red_gate_env_failure "$out"; then printf 'environment not provisioned'; return 0; fi
+  if printf '%s' "$out" | grep -Eq "$(rg_signature resolution)"; then
+    printf 'an import or module could not be resolved'; return 0; fi
+  if printf '%s' "$out" | grep -Eq "$(rg_signature compile)"; then
+    printf 'it could not be compiled or parsed'; return 0; fi
+  return 0
+}
+
+# Run the collateral set for every named ticket against <run_dir>. Called by the
+# gate ONLY when every ticket's own recorded suite is already green, so a red
+# gate never pays for this, and ONLY inside the gate's verification worktree,
+# which is the same tree the declared suites were just judged in.
+collateral_regression_leg() { # run_dir cmd ticketId...
+  local run_dir="$1" cmd="$2"; shift 2
+  COLLATERAL_FAILED=""; COLLATERAL_RAN=0; COLLATERAL_SKIPPED=""
+  COLLATERAL_CAPPED=""; COLLATERAL_OUT=""; COLLATERAL_TIERS=""; COLLATERAL_NOTES=""
+  COLLATERAL_UNRUNNABLE=""
+  [ "${LCARS_COLLATERAL:-1}" = 0 ] && {
+    COLLATERAL_SKIPPED="all: LCARS_COLLATERAL=0 — the collateral regression leg is switched OFF for this run"
+    return 0
+  }
+  # A TOTAL CEILING AS WELL AS THE PER-SCOPE CAP. The per-scope cap is what stops
+  # one package crowding out another (fix round 1); this stops a 20-package
+  # monorepo multiplying it back into the same cost. Both are printed when hit.
+  local total_cap="${LCARS_COLLATERAL_TOTAL:-60}"
+  case "$total_cap" in ''|*[!0-9]*) total_cap=60 ;; esac
+  local all_declared="" id
+  for id in "$@"; do
+    [ -n "$id" ] || continue
+    all_declared="${all_declared}$(proof_snapshot_rels "$id")
+"
+  done
+  all_declared="$(printf '%s' "$all_declared" | grep . | LC_ALL=C sort -u)"
+
+  # === PASS 1 — WHAT TO RUN, ITS TIER, AND WHO PUT IT IN SCOPE ===============
+  # ONE FILE IS RUN ONCE, however many tickets' scopes contain it: "is this
+  # undeclared test red at the branch tip?" has a ticket-INDEPENDENT answer, so
+  # running it per ticket would multiply the factory's gate time by the ticket
+  # count for no extra information (on the measured 24-ticket mission, tens of
+  # invocations versus ~960). The ticket list is kept only to say WHOSE CHANGE
+  # put the file in scope, and the TIER to say WHY.
+  local pairs="" out line rel tier
+  for id in "$@"; do
+    [ -n "$id" ] || continue
+    out="$(collateral_rels_for "$id" "$run_dir" "$all_declared")"
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      case "$line" in
+        '!SKIP! '*)
+          COLLATERAL_SKIPPED="${COLLATERAL_SKIPPED:+$COLLATERAL_SKIPPED
+}$id: ${line#'!SKIP! '}" ; continue ;;
+        '!NOTE! '*)
+          case "
+$COLLATERAL_NOTES" in *"
+${line#'!NOTE! '}"*) : ;; *) COLLATERAL_NOTES="${COLLATERAL_NOTES:+$COLLATERAL_NOTES
+}${line#'!NOTE! '}" ;; esac
+          continue ;;
+        '!CAP! '*)
+          COLLATERAL_CAPPED="${COLLATERAL_CAPPED:+$COLLATERAL_CAPPED
+}$id: ${line#'!CAP! '}" ; continue ;;
+      esac
+      rel="${line%%	*}"; tier="${line#*	}"
+      pairs="${pairs}${rel}	${id}	${tier}
+"
+    done <<COLL_PASS1_EOF
+$out
+COLL_PASS1_EOF
+  done
+  pairs="$(printf '%s' "$pairs" | grep . | LC_ALL=C sort -u)"
+  # Rank the UNION the same way, so the total ceiling also truncates the tail.
+  local uniq n
+  uniq="$(printf '%s\n' "$pairs" | awk -F'\t' '
+    { r = ($3 == "touched" ? 0 : $3 == "adjacent" ? 1 : $3 == "stem" ? 2 : $3 == "references" ? 3 : 4)
+      if (!(($1) in best) || r < best[$1]) best[$1] = r }
+    END { for (f in best) printf "%d\t%s\n", best[f], f }' | LC_ALL=C sort -k1,1n -k2,2 | cut -f2 | grep . || true)"
+  n="$(printf '%s\n' "$uniq" | grep -c . || true)"
+  [ "$n" -gt 0 ] || return 0
+  if [ "$n" -gt "$total_cap" ]; then
+    COLLATERAL_CAPPED="${COLLATERAL_CAPPED:+$COLLATERAL_CAPPED
+}TOTAL: $n candidate file(s) across all scopes, ran the $total_cap highest-ranked (LCARS_COLLATERAL_TOTAL)"
+    uniq="$(printf '%s\n' "$uniq" | head -"$total_cap")"
+  fi
+
+  # === PASS 2 — RUN EACH ONCE, FROM ITS OWN PACKAGE ==========================
+  local pkg trun scope_cmd rc who
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    tier="$(printf '%s\n' "$pairs" | awk -F'\t' -v r="$rel" '$1 == r {print $3; exit}')"
+    COLLATERAL_TIERS="${COLLATERAL_TIERS:+$COLLATERAL_TIERS
+}$rel|$tier"
+    pkg="$(package_of_relpath "$rel" "$run_dir")"
+    trun="$run_dir${pkg:+/$pkg}"
+    scope_cmd="$(proof_scope_command "$cmd" "$run_dir/$rel")"
+    rc=0
+    out="$( cd "$trun" && LCARS_TESTS_DIR="$run_dir/$rel" bash -c "$scope_cmd" 2>&1 )" || rc=$?
+    COLLATERAL_RAN=$((COLLATERAL_RAN + 1))
+    [ "$rc" -eq 0 ] && continue
+    who="$(printf '%s\n' "$pairs" | awk -F'\t' -v r="$rel" '$1 == r {print $2}' | tr '\n' ' ')"
+    # CLASSIFY HERE, ON THE COMPLETE OUTPUT. Doing it later on $COLLATERAL_OUT
+    # read a `tail -20`, and node prints "Cannot find module" at LINE 5 of a
+    # 27-line stack — so the one line that explains the failure was cut off and
+    # a missing module was reported as a red tip. That is the class this session
+    # exists to stop, committed inside the fix for it. The human-facing quote
+    # keeps BOTH ends of the output for the same reason.
+    local ccat; ccat="$(collateral_cannot_run "$out")"
+    if [ -n "$ccat" ]; then
+      COLLATERAL_UNRUNNABLE="${COLLATERAL_UNRUNNABLE:+$COLLATERAL_UNRUNNABLE
+}$rel ($ccat)"
+    else
+      COLLATERAL_FAILED="${COLLATERAL_FAILED:+$COLLATERAL_FAILED
+}${who% }|$rel"
+    fi
+    COLLATERAL_OUT="${COLLATERAL_OUT}--- $rel (tier $tier; scope changed by ticket(s): ${who% }; exit $rc) ---
+$(printf '%s' "$out" | head -12)
+$(printf '%s' "$out" | tail -12)
+"
+  done <<COLL_RUN_EOF
+$uniq
+COLL_RUN_EOF
+  [ -z "$COLLATERAL_FAILED" ] && [ -z "$COLLATERAL_UNRUNNABLE" ]
+}
+
 FULL_SUITE_SIGNAL=""   # caller may point this at a file to capture the regression detail
-# S157: the ticket ids whose OWN recorded suites failed in the LAST full_suite_gate
+# S157: the ticket ids whose OWN recorded suites failed in the LAST ticket_suites_regression_gate
 # run — i.e. the tickets that AUTHORED the failing tests. Empty on a pass, and
 # empty on the env-unprovisioned path (a runner that never started attributes
 # nothing to anybody). Read by self_heal_full_suite / escalate_full_suite_regression
@@ -17636,7 +18107,7 @@ FULL_SUITE_REGRESSED=""
 FULL_SUITE_ENV_FAULT=""
 FULL_SUITE_SCOPE_REFUSAL=""
 FULL_SUITE_FILES=""
-full_suite_gate() { # ordered ticketId...
+ticket_suites_regression_gate() { # ordered ticketId...
   FULL_SUITE_REGRESSED=""
   FULL_SUITE_ENV_FAULT=""
   FULL_SUITE_SCOPE_REFUSAL=""
@@ -17647,7 +18118,7 @@ full_suite_gate() { # ordered ticketId...
     # NO RUNNER: the same documented degradation as the red gate. We cannot
     # re-check earlier tickets for regressions, so we SKIP LOUD — never a false
     # pass, and (critically) never a false FAIL of a runner-less repo.
-    printf '  ⚠ FULL-SUITE GATE SKIPPED — no test command (set `testCommand` in .git/lcars/config.json or $LCARS_TEST_CMD). The harness cannot re-run earlier tickets to catch a cross-ticket regression without a runner; configure one to close this gap.\n' >&2
+    printf '  ⚠ TICKET-SUITES REGRESSION GATE SKIPPED — no test command (set `testCommand` in .git/lcars/config.json or $LCARS_TEST_CMD). The harness cannot re-run earlier tickets to catch a cross-ticket regression without a runner; configure one to close this gap.\n' >&2
     return 0
   fi
   # BUG-013 (the false-regression defect): a ticket's quarantined suite was
@@ -17669,7 +18140,7 @@ full_suite_gate() { # ordered ticketId...
   # against whatever branch happens to be checked out there (false regressions /
   # false greens). Only the branch-less empty return may fall through to in-tree.
   wt="$(make_ticket_worktree "$wt_base" "$branch" "all")" \
-    || die "the full-suite gate could not cut its verification worktree (see the error above) — refusing to retest in the shared checkout. Free or prune stale worktrees (\`git worktree list\`, \`git worktree prune\`) and re-run."
+    || die "the ticket-suites regression gate could not cut its verification worktree (see the error above) — refusing to retest in the shared checkout. Free or prune stale worktrees (\`git worktree list\`, \`git worktree prune\`) and re-run."
   local regressed=""
   # BUG-018/BUG-019: capture each failing suite's runner output so we can tell a
   # mock/harness TypeError (an incomplete per-ticket test double — a harness gap)
@@ -17684,6 +18155,12 @@ full_suite_gate() { # ordered ticketId...
     # Read the dependency-environment evidence BEFORE the worktree is torn down —
     # the classification below runs after this block, when the path is gone.
     FULL_SUITE_STALE_ENV="$(stale_dep_env_reason "$wt")"
+    # S462 / F66 — THE COLLATERAL LEG, in the SAME tree, before it is torn down.
+    # Only when every ticket's OWN recorded suite is already green: a gate that is
+    # red for a declared suite has its answer and must not pay for this.
+    if [ -z "$regressed" ] && [ -z "$RETEST_ERRORS" ] && [ -z "$RETEST_SCOPE" ]; then
+      collateral_regression_leg "$wt" "$cmd" "$@" || :
+    fi
     # Clean up the worktree on EVERY exit path — never leak into the captain's
     # `git worktree list` or working tree. Mirrors cleanup_ticket_worktrees.
     "$GIT_BIN" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
@@ -17693,9 +18170,19 @@ full_suite_gate() { # ordered ticketId...
     # FALLBACK (no mission branch — a branch-less / local-only mission): keep the
     # original in-tree behaviour, running each suite from $REPO_ROOT.
     RETEST_CAPTURE="$cap" retest_ticket_suites "$REPO_ROOT" "$cmd" "$@" || regressed="$RETEST_FAILED"
+    # S462 / F66 — the same collateral leg would run here on the branch-less
+    # in-tree path. ⚠ THIS ARM IS CURRENTLY UNREACHABLE and the comment above it
+    # is stale: S111 made `make_ticket_worktree` RETURN NON-ZERO on a branch-less
+    # mission rather than print nothing, so the `|| die` above fires and the gate
+    # never falls through here. Kept, and the staleness NAMED, because removing
+    # it would hide that the documented fallback no longer exists — which is a
+    # separate question from this session's three faults.
+    if [ -z "$regressed" ] && [ -z "$RETEST_ERRORS" ] && [ -z "$RETEST_SCOPE" ]; then
+      collateral_regression_leg "$REPO_ROOT" "$cmd" "$@" || :
+    fi
   fi
   if [ -n "$RETEST_SCOPE" ]; then
-    local scope_detail="FULL-SUITE GATE — proof-scope refusal for ticket(s): $RETEST_SCOPE. No regression verdict was measured. Correct the proof scope using the diagnosis below before rerunning the Mission.
+    local scope_detail="TICKET-SUITES REGRESSION GATE — proof-scope refusal for ticket(s): $RETEST_SCOPE. No regression verdict was measured. Correct the proof scope using the diagnosis below before rerunning the Mission.
 $(cat "$cap"/*.log 2>/dev/null | tail -20)"
     FULL_SUITE_SCOPE_REFUSAL="$RETEST_SCOPE"
     emit_event ticket_scope_refused implement "$scope_detail"
@@ -17705,7 +18192,7 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
     return 1
   fi
   if [ -n "$RETEST_ERRORS" ]; then
-    local mdetail="FULL-SUITE GATE — ERROR: could not measure a clean assertion result for ticket(s): $RETEST_ERRORS. A scope/setup error or a result requiring a rerun is not a regression or a clean pass.
+    local mdetail="TICKET-SUITES REGRESSION GATE — ERROR: could not measure a clean assertion result for ticket(s): $RETEST_ERRORS. A scope/setup error or a result requiring a rerun is not a regression or a clean pass.
 $(cat "$cap"/*.log 2>/dev/null | tail -20)"
     FULL_SUITE_ENV_FAULT="measurement"
     emit_event ticket_measurement_error implement "$mdetail"
@@ -17714,7 +18201,81 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
     rm -rf "$cap"
     return 1
   fi
-  if [ -z "$regressed" ]; then rm -rf "$cap" 2>/dev/null; return 0; fi
+  # S462 / F66 — THE COLLATERAL VERDICT. Reported as its OWN reason, never
+  # folded into the authored-regression path: this gate has not proven the
+  # ticket caused it (see collateral_regression_leg's header), so nothing is
+  # attributed and self-heal is not handed a culprit it cannot verify.
+  if [ -n "$COLLATERAL_FAILED" ] || [ -n "$COLLATERAL_UNRUNNABLE" ]; then
+    FULL_SUITE_FILES="$(printf '%s\n' "$COLLATERAL_FAILED" | sed 's/^.*|//' | grep . | LC_ALL=C sort -u)"
+    # === S462 / F66 FIX ROUND 1 — CLASSIFY THE ENVIRONMENT *FIRST* ===========
+    # ROUND 1 EMITTED THIS VERDICT BEFORE BOTH ENVIRONMENT CLASSIFIERS, AND THAT
+    # REINTRODUCED #93 THROUGH A NEW DOOR. MEASURED by the tester: an undeclared
+    # test failing only on a MISSING MODULE produced
+    # "✗ COLLATERAL FAILURE … RED at the branch tip", FSRC=1 and
+    # FSPICK=t-001|unresolved-last-built — so a reconcile worker was dispatched
+    # to fix a TOOLCHAIN. `red_gate_env_failure` and the `$FULL_SUITE_STALE_ENV`
+    # block both sit BELOW the collateral return, so `FULL_SUITE_ENV_FAULT` was
+    # never set and self_heal_full_suite's guard never fired. That is exactly
+    # the "burn sessions re-solving a solved problem" failure #93 exists to end.
+    #
+    # NOTE WHY AN EMPTY $FULL_SUITE_REGRESSED IS NOT ENOUGH: selfheal_regressor
+    # falls back to `unresolved-last-built` and names the LAST ticket when the
+    # list is empty, so emptiness still dispatches somebody. The flag is the
+    # thing that stops it, and only the flag.
+    if [ -n "$COLLATERAL_UNRUNNABLE" ]; then
+      local ccant; ccant="$(printf '%s' "$COLLATERAL_UNRUNNABLE" | tr '\n' '; ')"
+      local cenv="TICKET-SUITES REGRESSION GATE — a collateral test COULD NOT BE RUN ($ccant) — an undeclared test in a scope a ticket changed did not get as far as an assertion: the runner could not start, could not resolve an import, or could not compile it. THIS IS NOT A REGRESSION AND NO TICKET IS AT FAULT — nothing is attributed and no reconcile worker is dispatched. For an unprovisioned environment, set \`worktreeSetupCommand\` in .git/lcars/config.json (see \`lcars update\`); for a resolution or compile failure, READ THE BRANCH TIP — an undeclared test that cannot load may be telling you something a declared one cannot. Command run: $cmd.
+File(s) that could not be run:
+$COLLATERAL_UNRUNNABLE
+Runner said:
+$COLLATERAL_OUT"
+      FULL_SUITE_ENV_FAULT="unprovisioned"
+      FULL_SUITE_FILES=""
+      emit_event ticket_env_unprovisioned implement \
+        "ticket-suites regression gate, collateral leg — a collateral test could not be run ($ccant); no ticket is attributed and no reconcile worker is dispatched" || :
+      printf '  ✗ %s\n' "$cenv" >&2
+      [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$cenv" >"$FULL_SUITE_SIGNAL"
+      rm -rf "$cap" 2>/dev/null
+      return 1
+    fi
+    if [ -n "${FULL_SUITE_STALE_ENV:-}" ]; then
+      local cstale="TICKET-SUITES REGRESSION GATE — STALE DEPENDENCY ENVIRONMENT (collateral leg) — an undeclared test went red, but ${FULL_SUITE_STALE_ENV}. It was run against dependencies this branch's own lockfile replaced, so this is NOT evidence of a regression and NO TICKET IS AT FAULT. Repair the provisioning with \`lcars update\`, then re-run. Command run: $cmd.
+File(s): $(printf '%s\n' "$COLLATERAL_FAILED" | sed 's/^.*|//' | tr '\n' ' ')
+Runner said:
+$COLLATERAL_OUT"
+      FULL_SUITE_ENV_FAULT="stale-deps"
+      FULL_SUITE_FILES=""
+      emit_event ticket_env_unprovisioned implement \
+        "ticket-suites regression gate, collateral leg — stale dependency environment; repair with \`lcars update\`" || :
+      printf '  ✗ %s\n' "$cstale" >&2
+      [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$cstale" >"$FULL_SUITE_SIGNAL"
+      rm -rf "$cap" 2>/dev/null
+      return 1
+    fi
+    local cdetail="TICKET-SUITES REGRESSION GATE — COLLATERAL FAILURE: test file(s) NO TICKET DECLARED are RED at the branch tip, in package(s) a ticket's own commit changed:
+$(printf '%s\n' "$COLLATERAL_FAILED" | sed 's/^\(.*\)|\(.*\)$/  \2   (package changed by ticket(s): \1)/')
+These files are not any ticket's recorded proof, so no per-ticket gate re-ran them and the Mission would otherwise have reached Verify with them red. THE GATE DOES NOT CLAIM THE NAMED TICKET BROKE THEM: what is established is that each file is red at the tip, lives in a scope that ticket's commit touched, and is owned by no ticket's proof record. The runner STARTED and reported a failure (this is not an unprovisioned or stale environment — both are classified above and attribute to nobody). ${COLLATERAL_RAN} collateral file(s) were run, selected by blast radius (touched, then same-directory, then same-stem, then referencing, then scope-fill):
+$COLLATERAL_TIERS
+Command run: $cmd.${COLLATERAL_CAPPED:+
+BOUND HIT: $COLLATERAL_CAPPED}${COLLATERAL_SKIPPED:+
+NOT CHECKED: $COLLATERAL_SKIPPED}${COLLATERAL_NOTES:+
+SCOPE: $COLLATERAL_NOTES}
+Raw failure output:
+$COLLATERAL_OUT"
+    emit_event ticket_collateral_regression implement "$cdetail"
+    printf '  ✗ %s\n' "$cdetail" >&2
+    [ -n "$FULL_SUITE_SIGNAL" ] && printf '%s\n' "$cdetail" >"$FULL_SUITE_SIGNAL"
+    rm -rf "$cap" 2>/dev/null
+    return 1
+  fi
+  if [ -z "$regressed" ]; then
+    # A green gate SAYS WHAT IT CHECKED AND WHAT IT DID NOT. "full suite" used to
+    # be asserted by the name alone; now the bound is printed.
+    printf '  ✓ ticket-suites regression gate: every ticket'"'"'s own recorded suite is still green, plus %s undeclared test file(s) selected by blast radius from the scopes those tickets changed. This is NOT a whole-repository run: a repository-root scope runs only files linked to the change and can never alphabetical-fill.%s%s\n' \
+      "$COLLATERAL_RAN" "${COLLATERAL_CAPPED:+ BOUND HIT: $COLLATERAL_CAPPED}" \
+      "${COLLATERAL_SKIPPED:+ NOT CHECKED: $COLLATERAL_SKIPPED}${COLLATERAL_NOTES:+ SCOPE: $COLLATERAL_NOTES}" >&2
+    rm -rf "$cap" 2>/dev/null; return 0
+  fi
 
   # S84 (gate-worktree-deps): before attributing a cross-ticket REGRESSION, classify
   # whether the suites failed because the test RUNNER could not START in the gate
@@ -17729,9 +18290,9 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
   if [ -d "$cap" ]; then
     local _envout=""; _envout="$(cat "$cap"/*.log 2>/dev/null)"
     if red_gate_env_failure "$_envout"; then
-      local edetail="FULL-SUITE GATE — environment not provisioned — the test runner could not start in the gate worktree (missing node_modules/venv or an absent test binary), so earlier ticket suite(s) could not be re-run against the fully-built repo. This is NOT a cross-ticket regression. Set \`worktreeSetupCommand\` in .git/lcars/config.json (see \`lcars update\`). Command run: $cmd."
+      local edetail="TICKET-SUITES REGRESSION GATE — environment not provisioned — the test runner could not start in the gate worktree (missing node_modules/venv or an absent test binary), so earlier ticket suite(s) could not be re-run against the fully-built repo. This is NOT a cross-ticket regression. Set \`worktreeSetupCommand\` in .git/lcars/config.json (see \`lcars update\`). Command run: $cmd."
       emit_event ticket_env_unprovisioned implement \
-        "full-suite gate — environment not provisioned (the test runner could not start in the gate worktree); set worktreeSetupCommand in .git/lcars/config.json" || :
+        "ticket-suites regression gate — environment not provisioned (the test runner could not start in the gate worktree); set worktreeSetupCommand in .git/lcars/config.json" || :
       FULL_SUITE_ENV_FAULT="unprovisioned"
       rm -rf "$cap" 2>/dev/null
       printf '  ✗ %s\n' "$edetail" >&2
@@ -17752,9 +18313,9 @@ $(cat "$cap"/*.log 2>/dev/null | tail -20)"
   # early return would hand a worker a ticket to "fix" for a break that is a
   # toolchain fault — the false-premise reconcile both changes exist to end.
   if [ -n "${FULL_SUITE_STALE_ENV:-}" ]; then
-    local sdetail="FULL-SUITE GATE — STALE DEPENDENCY ENVIRONMENT — the re-run went RED, but ${FULL_SUITE_STALE_ENV}. These suites did NOT necessarily regress: they were re-run against dependencies this branch's own lockfile replaced. Repair the provisioning with \`lcars update\` (its worktreeSetupCommand migration reinstalls on a lockfile divergence), then re-run. Command run: $cmd."
+    local sdetail="TICKET-SUITES REGRESSION GATE — STALE DEPENDENCY ENVIRONMENT — the re-run went RED, but ${FULL_SUITE_STALE_ENV}. These suites did NOT necessarily regress: they were re-run against dependencies this branch's own lockfile replaced. Repair the provisioning with \`lcars update\` (its worktreeSetupCommand migration reinstalls on a lockfile divergence), then re-run. Command run: $cmd."
     emit_event ticket_env_unprovisioned implement \
-      "full-suite gate — stale dependency environment (the gate worktree's lockfile differs from the shared install it was symlinked); repair with \`lcars update\`" \
+      "ticket-suites regression gate — stale dependency environment (the gate worktree's lockfile differs from the shared install it was symlinked); repair with \`lcars update\`" \
       "" || :
     FULL_SUITE_ENV_FAULT="stale-deps"
     rm -rf "$cap" 2>/dev/null
@@ -17778,7 +18339,7 @@ $(proof_snapshot_rels "$failed_id")"
   # interaction between two changes each built in isolation, or a later ticket are
   # all consistent with the same evidence — and in the 2026-07-27 mission the
   # confident wrong premise sent a worker to the wrong ticket for 8 sessions.
-  local detail="FULL-SUITE GATE — FAILURE: failing runs selected these FILES:
+  local detail="TICKET-SUITES REGRESSION GATE — FAILURE: failing runs selected these FILES:
 $FULL_SUITE_FILES
 The gate cannot attribute the break to a ticket or change. These are the selected test files, not a list of culpable tickets; the cause may be elsewhere, and a single run cannot establish flakiness. The Mission is NOT shippable until it is resolved. Command run: $cmd.
 Raw failure output:
@@ -18135,12 +18696,12 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
   # `pendingQuestion`. It used to be built after them, so it existed only in the
   # `gate` event and on stdout — and the one surface `lcars answer` and the board
   # replay to him later never carried the keyed story at all (0 hits for
-  # "full-suite regression —" across all six stops).
+  # "ticket-suites regression —" across all six stops).
   local spent="${SELFHEAL_ROUNDS_SPENT:-0} of $SELFHEAL_CAP repair round(s) spent"
-  local what="full-suite regression — self-heal exhausted"
+  local what="ticket-suites regression — self-heal exhausted"
   case "${SELFHEAL_STOP_REASON:-}" in
     apply-failed)
-      what="full-suite regression — the rebuild would not LAND (infrastructure, not a defect); $spent" ;;
+      what="ticket-suites regression — the rebuild would not LAND (infrastructure, not a defect); $spent" ;;
     # S320 (D18): this stop's whole point is that the last green was not a heal,
     # so the FIRST line he reads has to say that and nothing friendlier.
     # S320 FIX 1: …but it says only what was MEASURED. This line used to assert
@@ -18149,27 +18710,27 @@ YOUR REPAIR BUDGET IS UNTOUCHED: 0 of $SELFHEAL_CAP self-heal round(s) were spen
     # The verdict is now the one the evidence supports — see
     # selfheal_repair_on_branch.
     heal-unverified)
-      what="full-suite regression — the gate went GREEN but ${SELFHEAL_UNVERIFIED_VERDICT:-the repair could NOT be verified on the branch}, so NO heal is claimed; $spent" ;;
+      what="ticket-suites regression — the gate went GREEN but ${SELFHEAL_UNVERIFIED_VERDICT:-the repair could NOT be verified on the branch}, so NO heal is claimed; $spent" ;;
     base-drift)
-      what="full-suite regression — self-heal REFUSED, the branch is behind its base; $spent" ;;
+      what="ticket-suites regression — self-heal REFUSED, the branch is behind its base; $spent" ;;
     stale-attribution)
-      what="full-suite regression — every regression handed to self-heal had already cleared at the tip; $spent" ;;
+      what="ticket-suites regression — every regression handed to self-heal had already cleared at the tip; $spent" ;;
     contradiction)
-      what="full-suite regression — the suite passes alone and fails in the gate at the same tip; $spent" ;;
+      what="ticket-suites regression — the suite passes alone and fails in the gate at the same tip; $spent" ;;
     ticket-session-cap)
-      what="full-suite regression — the reconcile ticket burned its OWN worker-session cap; $spent" ;;
+      what="ticket-suites regression — the reconcile ticket burned its OWN worker-session cap; $spent" ;;
     # S310 FIX 2 D1: the same exit, the opposite story. Nothing was flagged,
     # the rebuild passed, and the mission's existing park is what blocked it.
     mission-parked)
-      what="full-suite regression — the reconcile went GREEN and could not land: the mission is parked at a human gate; $spent" ;;
+      what="ticket-suites regression — the reconcile went GREEN and could not land: the mission is parked at a human gate; $spent" ;;
     # S310 FIX 3: the third state. No green marker and no flag for the dispatch,
     # so neither story above is true: the worker came back empty.
     worker-no-result)
-      what="full-suite regression — the reconcile worker produced NO RESULT: nothing was rebuilt and no gate was run; $spent" ;;
+      what="ticket-suites regression — the reconcile worker produced NO RESULT: nothing was rebuilt and no gate was run; $spent" ;;
     attempt-cap)
-      what="full-suite regression — self-heal stopped at its attempt backstop; $spent" ;;
+      what="ticket-suites regression — self-heal stopped at its attempt backstop; $spent" ;;
     no-regressor)
-      what="full-suite regression — self-heal could attribute it to no ticket; $spent" ;;
+      what="ticket-suites regression — self-heal could attribute it to no ticket; $spent" ;;
   esac
   if [ "$esctype" = environment ]; then
     what="full-suite gate — environment fault, self-heal SKIPPED (no ticket to dispatch)"
@@ -18517,7 +19078,7 @@ selfheal_merge_base() { # branch base
 }
 
 # Fast-forward when lossless; otherwise merge the base into a working mission.
-# Re-testing remains in selfheal_failing_set_green / full_suite_gate below.
+# Re-testing remains in selfheal_failing_set_green / ticket_suites_regression_gate below.
 # Returns 0 = REFUSE this round. Returns 1 = nothing in the way.
 selfheal_base_drift_blocks() { # branch base
   local branch="${1:-}" base="${2:-}" merge_reason
@@ -18758,7 +19319,7 @@ self_heal_full_suite() { # reason  ordered ticketId...
         "roundsSpent=$SELFHEAL_ROUNDS_SPENT" "workersAvoided=$SELFHEAL_WORKERS_AVOIDED" || :
       selfheal_ledger_write stale-attribution
       fssig="$MISSION_DIR/full-suite-signal.txt"; rm -f "$fssig"
-      if FULL_SUITE_SIGNAL="$fssig" full_suite_gate $ordered; then
+      if FULL_SUITE_SIGNAL="$fssig" ticket_suites_regression_gate $ordered; then
         rm -f "$fssig"
         emit_event selfheal_ok implement \
           "self-heal succeeded with NO worker session — the attributed regression was already absent at the tip and every suite passes again" \
@@ -18814,7 +19375,7 @@ self_heal_full_suite() { # reason  ordered ticketId...
     # the round is refunded, so three attempts emitted three byte-identical
     # "round 1: … attributed to t-002" lines and the timeline read as a stutter.
     emit_event selfheal_attribution implement \
-      "attempt $attempt (defect round $round of $SELFHEAL_CAP): full-suite regression attributed to $regressor ($basis)" \
+      "attempt $attempt (defect round $round of $SELFHEAL_CAP): ticket-suites regression attributed to $regressor ($basis)" \
       "ticket=$regressor" "round=$round" "attempt=$attempt" || :
     emit_event selfheal_reanchor implement \
       "round $round re-anchored to the mission branch tip as it is now: ${SELFHEAL_TIP:-unknown} — the rebuild composes on that commit, not on a base captured earlier" \
@@ -18990,7 +19551,7 @@ $(cat "$SELFHEAL_LAST_REASON")" \
     # HEAL above (which ships a live break AND empties the inbox so nobody
     # looks). That direction is deliberate.
     fssig="$MISSION_DIR/full-suite-signal.txt"; rm -f "$fssig"
-    if FULL_SUITE_SIGNAL="$fssig" full_suite_gate $ordered; then
+    if FULL_SUITE_SIGNAL="$fssig" ticket_suites_regression_gate $ordered; then
       rm -f "$fssig"
       if [ "$landing" = absent ]; then
         # S320 FIX 1 — BEFORE PARKING, INSPECT THE THING. The first cut of this
@@ -19127,7 +19688,7 @@ EOF
   # ticket that regressed an earlier ticket's locked contract. Refuse Verify on
   # any regression, naming the regressed earlier ticket.
   local fssig; fssig="$MISSION_DIR/full-suite-signal.txt"; rm -f "$fssig"
-  if ! FULL_SUITE_SIGNAL="$fssig" full_suite_gate $ordered; then
+  if ! FULL_SUITE_SIGNAL="$fssig" ticket_suites_regression_gate $ordered; then
     local reason="a cross-ticket regression was detected by the full-suite gate"
     [ -f "$fssig" ] && reason="$(cat "$fssig")"
     rm -f "$fssig"
@@ -22275,11 +22836,23 @@ worker_spawn() { # role outdir prompt
     fence_on=1
     fence_before="$(worker_fence_snapshot)" || die "could not snapshot the worker fence — no worker was started."
   fi
+  # S462 / F68 (second half) — NAME THE TREE, DO NOT INHERIT IT. The measured
+  # orphans were running with their cwd set to the SHARED WORKING TREE
+  # (the target repository's SHARED WORKING TREE), which is precisely the exposure the
+  # worktree rule exists to prevent — `git status --porcelain` was empty, so
+  # nothing was damaged that time. Every guard above has already established
+  # that $PWD is an isolated, factory-owned worktree (worktree-owner.py for the
+  # write roles; enter_mission_worktree, which `die`s rather than falling back to
+  # the primary checkout, for everything else). So hand the adapter THAT path
+  # explicitly instead of letting it inherit whatever the caller happened to
+  # stand in: the adapter chdirs into it, refuses if it cannot, and records it
+  # beside the worker's output. Inheritance is untraceable; a named cwd is not.
   LCARS_WORKER_BIN="$WORKER_BIN" LCARS_WORKER_MODEL="$stage_model" \
     LCARS_WORKER_BIN_INTERNAL="$engine_internal" LCARS_CFG="${LCARS_CFG:-}" \
     LCARS_WORKER_STATE="$engine_state" \
     LCARS_WORKER_SESSION_ID="$usage_sid" \
     LCARS_LIVENESS_STAGE="$stage_key" \
+    LCARS_WORKER_CWD="${LCARS_WORKER_CWD:-$PWD}" \
     run_worker_hang_guarded "$outdir" \
     bash "$WORKER_ADAPTER" spawn "$cli" "$role" "$outdir" "$prompt" || spawn_rc=$?
   # …and re-check it the instant the turn ends, BEFORE usage_capture emits its
@@ -25966,6 +26539,43 @@ $(cat "$odir/.worker.out" "$odir/.worker.err" 2>/dev/null | tail -10)"
 "the worker itself reports the ticket is NOT green after $(json_raw "$tdir/result.json" attempts) iteration(s): $(lcars_json_string "$tdir/result.json" summary)"
       continue
     fi
+    # === S462 / F67 — READ WHAT THE WORKER WROTE, NOT JUST WHAT IT TICKED ====
+    # The arm above reads the BOOLEAN. This one reads the PROSE beside it, and
+    # refuses a `passed: true` whose own summary says a test does not pass.
+    #
+    # MEASURED, 2026-12-23, on the captain's live run: FAM-07 ticket t-017 at
+    # commit 1668985 recorded `"passed": true` beside a summary that said "This
+    # ticket's required change supersedes that case, SO IT WILL NOW FAIL until a
+    # revised plan approves updating frame.test.tsx". The red reached Verify
+    # undetected and was caught only because the ECH read the prose by hand.
+    #
+    # THE SEAT DID EVERYTHING RIGHT — it refused to edit a test its ticket had
+    # not declared (which is exactly what declared_edits_guard demands), said so,
+    # and named the cure. ONLY THE BOOKKEEPING LIED. So this is a bounce with the
+    # worker's OWN SENTENCE quoted, and the cure it names is a revised plan, not
+    # a weaker gate.
+    #
+    # ⚠ AND THIS IS THE FIFTH INSTANCE OF ONE STRUCTURAL PATTERN — the factory
+    # captures the exact signal that explains a failure and then discards it:
+    # Chrome's stderr at spawn(stdio:"ignore") (row 61 S451, FIXED);
+    # lcars-ech.test.sh holding stderr in `out1` while check()/bad() print only
+    # the label (OPEN); versioned-write.ts:60-62 SELECTing the whole current row
+    # and throwing everything but actualVersion (OPEN); a worker's written
+    # confession recorded as passed:true (this gate); and — committed BY THIS
+    # SESSION and caught by its tester — S462's own repaired hang suites
+    # reporting 0 failed while emitting 33 `command not found` lines, which made
+    # every line of its F68 wiring inert in the only suites that pin it.
+    # FIXING THE FOURTH WITHOUT NAMING THE CLASS IS HOW THE FIFTH HAPPENS, AND
+    # THE FIFTH HAPPENED WHILE FIXING THE FOURTH. The phrase table, its
+    # must-NOT-fire exclusions, its negation and clause rules, and — above all —
+    # its STATED LIMIT (it catches the measured string and a small family, not
+    # confessions in general; nine rewordings were measured slipping past) live
+    # in skills/lcars-run/worker-report.py. This gate does NOT close F67.
+    if ! gerr="$("${LCARS_PYTHON_BIN:-python3}" "$SKILL_DIR/worker-report.py" \
+          contradiction "$tdir/result.json" 2>&1)"; then
+      _tdd_reject worker-report contradicts-its-own-summary "$gerr"
+      continue
+    fi
     if ! gerr="$(declared_edits_guard "$TICKET" "$parent_sha" "$REPO_ROOT" 2>&1)"; then
       _tdd_reject declared-edits FAIL "$gerr"; continue
     fi
@@ -26251,7 +26861,7 @@ cmd_implement() {
     # ticket establishes the runner in its OWN process; nothing an `export` does
     # there can travel back up to this one. Without this, every child the stage
     # spawns from here on — the next ticket, and above all `impl-advance`, which
-    # runs the STAGE-LEVEL FULL-SUITE GATE — inherits an EMPTY $LCARS_TEST_CMD
+    # runs the STAGE-LEVEL TICKET-SUITES REGRESSION GATE — inherits an EMPTY $LCARS_TEST_CMD
     # and silently skips its gate for the whole mission. Re-read the
     # mission-local record (cheap-probed before it is trusted) once it exists;
     # `test_cmd_is_blank` makes this a no-op afterwards.
@@ -27793,6 +28403,59 @@ _wait_for_exit_or_poll() { # <pid> <secs>
 # legitimate 4-8 min Test-Writer/Implementer turn reads as "idle+silent" and the
 # old 240s window false-killed it; a genuinely wedged worker is still caught
 # within 15 min and the retry loop bounds the waste. Env-overridable.
+# === S462 / F68 — THE WORKER REAPER (register / clear / sweep) ==============
+# `run_worker_hang_guarded` below launches every cold worker as its OWN session
+# and process-group leader. That is what makes a group-kill possible — and it is
+# also what makes an ORPHAN possible: a signal to this driver's group never
+# reaches the worker's, so when the reader exits the worker is reparented to
+# init and keeps running.
+#
+# MEASURED, 2026-12-23 19:05Z, on the captain's LIVE run: two `copilot -p`
+# processes, PID 15806 and 32645, ELAPSED 04:40:47 and 04:41:46, PPID 1, cwd
+# the target repository's SHARED WORKING TREE. No lock file in any live mission
+# referenced either pid, and the workers serving the in-flight tickets were
+# separate, fresh processes. Four and a half hours of output nobody could read.
+#
+# ⚠ A REAPER THAT KILLS A LIVE WORKER IS FAR WORSE THAN THE ORPHANS IT CLEANS
+# UP. So the policy — every refusal, the pid-reuse guard, and the absolute veto
+# a LIVE READER holds — lives in ONE auditable place, skills/lcars-run/
+# worker-reaper.py, and nothing here matches a process by name or by pattern.
+# This harness signals only a process group it RECORDED ITSELF at spawn.
+#
+# All three wrappers are BEST EFFORT: a driver must never fail to drive, and
+# must never fail to release its lock, because bookkeeping about a worker went
+# wrong. A failure to register costs a possible orphan; a failure to reap costs
+# the same. Neither is worth a dead Stage.
+worker_reaper() { # verb args...
+  local script="$SKILL_DIR/worker-reaper.py"
+  [ -f "$script" ] || return 0
+  LCARS_WORKER_REGISTRY="${MISSION_DIR:+$MISSION_DIR/.workers}" \
+    "${LCARS_PYTHON_BIN:-python3}" "$script" "$@" >/dev/null 2>&1 || true
+  return 0
+}
+
+# Sweep every worker this driver registered. Called from release_driver_lock (on
+# the way out, which is when the orphan is made) and once before a fresh spawn,
+# which is the only thing that can clean up after a driver that was SIGKILLed and
+# never ran its trap at all.
+worker_reaper_sweep() { # [--exiting]
+  [ -n "${MISSION_DIR:-}" ] && [ -d "${MISSION_DIR:-}" ] || return 0
+  [ -d "$MISSION_DIR/.workers" ] || return 0
+  # `--exiting` is passed ONLY from release_driver_lock, and it is the whole
+  # reason the exit sweep works at all. At trap time THIS DRIVER IS STILL ALIVE
+  # — it is the process running the trap — so the reaper's live-reader veto
+  # would refuse every record this driver owns, in precisely the case the reaper
+  # exists for (a stage TERMed while blocked in run_worker_hang_guarded's
+  # `wait`). `--exiting-reader $$` lets this process declare ITS OWN exit, and
+  # nothing else: a record belonging to another LIVE reader is still vetoed.
+  if [ "${1:-}" = --exiting ]; then
+    worker_reaper reap --exiting-reader "$$" "$MISSION_DIR/.workers"
+  else
+    worker_reaper reap "$MISSION_DIR/.workers"
+  fi
+  return 0
+}
+
 run_worker_hang_guarded() { # outdir  cmd...
   local outdir="$1"; shift
   local hang_secs="${LCARS_WORKER_HANG_SECS:-900}"
@@ -27811,8 +28474,18 @@ run_worker_hang_guarded() { # outdir  cmd...
   # Launch as its own session/group leader (PGID == PID) so a group-kill reaps
   # the whole tree even when nested workers reparent/orphan. Same perl trick as
   # run_with_watchdog; the perl `exec` preserves the backgrounded pid.
+  # S462 / F68 — clean up after a driver that was SIGKILLed and never ran its
+  # EXIT trap. Done BEFORE this spawn registers, so the sweep can never see (let
+  # alone reap) the worker we are about to start.
+  worker_reaper_sweep
   perl -e 'use POSIX qw(setsid); eval { setsid(); }; exec @ARGV' -- "$@" &
   local cmd_pid=$!
+  # S462 / F68 — RECORD THE GROUP AND ITS READER. `setsid` above makes
+  # PGID == PID, and `$$` is the reader that will `wait` for it below. The record
+  # carries BOTH processes' start times, which is what lets the reaper refuse a
+  # REUSED pid instead of killing a stranger, and the cwd, so an orphan's tree is
+  # traceable from the record instead of discovered four hours later with `lsof`.
+  worker_reaper register "$outdir" "$cmd_pid" "$$" "$PWD"
 
   local out_a="$outdir/.worker.out" out_b="$outdir/.worker.err"
   local last_sig=""; last_sig="$(_file_size_mtime "$out_a")|$(_file_size_mtime "$out_b")"
@@ -27903,10 +28576,17 @@ run_worker_hang_guarded() { # outdir  cmd...
       kill -KILL -"$cmd_pid" 2>/dev/null || kill -KILL "$cmd_pid" 2>/dev/null || true
       wait "$cmd_pid" 2>/dev/null || true
       [ -n "$live_file" ] && rm -f "$live_file" 2>/dev/null   # finalize: HUNG → no pulse
+      # S462 / F68 — the group is dead, so its record must go too: a reaper that
+      # can re-signal a dead pgid is a reaper that can hit a reused pid.
+      worker_reaper clear "$outdir" "$cmd_pid"
       return 137   # HUNG sentinel (128+SIGKILL) — see header
     fi
   done
   [ -n "$live_file" ] && rm -f "$live_file" 2>/dev/null   # finalize: exited → no pulse
+  # S462 / F68 — cleared on the NORMAL exit path too (and on the `break` above,
+  # which falls through to here). A worker that returned is not an orphan, and a
+  # record left behind is a reap candidate forever.
+  worker_reaper clear "$outdir" "$cmd_pid"
   wait "$cmd_pid"
   return $?
 }
@@ -28006,6 +28686,19 @@ release_driver_lock() {
   # whose pid is OURS, so a driver that bailed on someone else's live lock never
   # deletes the real owner's note.
   drive_record_clear
+  # S462 / F68 — THE DRIVER'S EXIT IS THE MOMENT AN ORPHAN IS MADE. A cold
+  # worker is setsid'd into its own session (run_worker_hang_guarded), so a
+  # signal to this driver's group never reaches it: the instant this process
+  # goes, any worker still running is reparented to init and burns on, producing
+  # output nobody can ever read. MEASURED: two `copilot -p` workers, PPID 1,
+  # ELAPSED 04:40:47 and 04:41:46, on the captain's live run, 2026-12-23.
+  #
+  # So the driver reaps ITS OWN registered workers on the way out — by recorded
+  # process-group id and start time only, never by name or pattern, and never a
+  # group whose reader is still alive (see worker-reaper.py's decision table and
+  # tests/worker-reaper.test.sh's must-NOT-fire section). Best effort: a driver
+  # must never fail to release its lock because a reap went wrong.
+  worker_reaper_sweep --exiting
   DRIVER_LOCK_DIR=""
 }
 
@@ -29099,7 +29792,7 @@ case "$SUB" in
     printf 'PCSKIP=%s\n' "${POST_COMMIT_SKIPPED:-}"
     printf 'PCKIND=%s\n' "${POST_COMMIT_SKIPPED_KIND:-}"
     exit 0 ;;
-  # S84 test hook: drive the REAL full_suite_gate over the mission's scheduled
+  # S84 test hook: drive the REAL ticket_suites_regression_gate over the mission's scheduled
   # tickets (parsed from waves.json, exactly as cmd_impl_advance does) WITHOUT the
   # self-heal wrapper — so the gate's env-vs-regression classification can be
   # exercised on a missing runner without spawning any (billable) Implementer
@@ -29117,7 +29810,7 @@ FSG_EOF
     fi
     __fsg_sig="${LCARS_FS_SIGNAL_OUT:-$MISSION_DIR/fs-test-signal.txt}"; rm -f "$__fsg_sig"
     __fsg_rc=0
-    FULL_SUITE_SIGNAL="$__fsg_sig" full_suite_gate $__fsg_ordered || __fsg_rc=$?
+    FULL_SUITE_SIGNAL="$__fsg_sig" ticket_suites_regression_gate $__fsg_ordered || __fsg_rc=$?
     printf 'FSRC=%s\n' "$__fsg_rc"
     # S157 (additive — FSRC keeps its name, value and position): the ids the gate
     # attributed the regression to, and the pick self-heal would hand the

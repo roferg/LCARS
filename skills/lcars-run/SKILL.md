@@ -120,9 +120,65 @@ leaves the code ticket and its plan/proofs in place, and clears only that
 ticket's human gate. Ordinary code deferral still refuses delivered code.
 Neither mode waives the final suite or undeclared-edit gates.
 
-When a full-suite run fails without establishing the cause, its report names
-the selected test **files**, includes raw failure output, and says it cannot
-attribute the break to a ticket or change. File ownership is not causal blame.
+When the ticket-suites regression gate fails without establishing the cause, its
+report names the selected test **files**, includes raw failure output, and says
+it cannot attribute the break to a ticket or change. File ownership is not
+causal blame.
+
+### The ticket-suites regression gate, and what it does NOT cover
+
+This gate was called `full_suite_gate` and printed "FULL-SUITE GATE". **It has
+never run the repository's suite.** It re-runs each ticket's OWN recorded proof
+tests against the assembled branch, and the old name read as a whole-repo
+guarantee it does not give. It was renamed because a reader who believed the
+name had no reason to ask what was not being checked.
+
+It now also runs a **collateral leg**: every test-classified file that lives in
+a package some ticket's own commit changed, and that **no ticket declared**, is
+re-run once against the branch tip. That is the half that catches a
+pre-existing assertion a ticket's source change falsified without touching the
+test file at all. Test files another ticket declared are left to that ticket's
+own leg, which already runs them and owns their attribution.
+
+A collateral failure is reported as its own reason and is **not** attributed to
+a ticket: what the gate establishes is that the file is red at the tip, lives
+in a package that ticket's commit touched, and is owned by no proof record. It
+is not handed to self-heal as an authored regression.
+
+**How a scope is chosen, and why the root is crippled.** The scope is the
+nearest ancestor directory *below the repository root* holding a package
+manifest (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, …). Failing
+that it is the changed file's own directory. Failing that it is the repository
+root — in **ROOT-SCOPE MODE**, which may contribute only files with a
+demonstrable link to the change and **can never alphabetical-fill**. An
+alphabetical fill from the root is the S308/B1-ROOT disaster: in a repository
+with no manifest at all it turns every ticket into "the first N test files in
+the tree".
+
+**Selection is by blast radius, never alphabetical.** Candidates are ordered
+`touched` (a test the commit changed but never declared), then `adjacent` (same
+directory as a changed file), then `stem` (`frame.tsx` ↔ `frame.test.tsx`),
+then `references` (its text mentions a changed file), then `scope-fill`. A cap
+truncates the tail, so it can only ever drop the lowest-ranked. The tier each
+file ran under is recorded in the verdict. A sample that can omit the file that
+matters is not a bound.
+
+**A file that could not RUN is not a red tip.** If a collateral file fails
+without reaching an assertion — unprovisioned environment, unresolved import,
+compile error — the gate reports that, attributes it to no ticket, sets the
+environment-fault flag and dispatches no reconcile worker. A collateral file is
+nobody's declared proof, so there is no green baseline to call it a regression
+against.
+
+**The bound is printed, green or red.** The gate states how many collateral
+files it ran and how each was selected, that this is not a whole-repository
+run, any cap it hit (`LCARS_COLLATERAL_MAX`, default 20 per scope;
+`LCARS_COLLATERAL_TOTAL`, default 60 across the gate), how a scope was narrowed,
+and every ticket it could NOT check — a ticket with no recorded commit range is
+skipped with that reason, never passed silently. `LCARS_COLLATERAL=0` switches
+the leg off. **Still not covered:** a regression in a scope no ticket's commit
+touched, and anything in ROOT-SCOPE MODE with no demonstrable link to the
+change. Both remain Verify's question.
 ### The captain's checkout and shared equipment
 
 Every cold worker runs in a Git worktree, including a direct
@@ -354,12 +410,13 @@ by a checkout, reset or force. `lcars file` does none of this: at file time a
 branch cut at an older commit was cut there on purpose.
 
 **Implement self-heal recovery is different from the startup fast-forward.**
-When the full-suite gate needs a repair and the Mission has both its own commits
+When the ticket-suites regression gate needs a repair and the Mission has both
+its own commits
 and a newer base, the self-heal guard merges the base instead of rewriting those
 commits. It builds the merge in a detached recovery worktree under the replay
 mutex, checks that both original tips remain ancestors, and publishes only if
-the Mission tip has not changed. The existing ticket re-check and full-suite
-gate then judge the merged state. A dirty tree, an operation in progress, a
+the Mission tip has not changed. The existing ticket re-check and the
+ticket-suites regression gate then judge the merged state. A dirty tree, an operation in progress, a
 Mission branch checked out elsewhere, or a failed/conflicting merge stops
 recovery for a human without spending a repair round. The startup helper's
 refusal to force-move committed work and Verify's stage restriction are unchanged.
