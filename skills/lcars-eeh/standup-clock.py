@@ -31,6 +31,9 @@ def now():
     return timestamp(value) if value else datetime.now(timezone.utc).timestamp()
 
 
+CADENCE_CEILING_SECONDS = 7 * 86400
+
+
 def cadence_seconds(value):
     units = {"s": 1, "sec": 1, "second": 1, "m": 60, "min": 60, "minute": 60,
              "h": 3600, "hr": 3600, "hour": 3600, "d": 86400, "day": 86400}
@@ -47,6 +50,16 @@ def cadence_seconds(value):
         total += float(part[1]) * units[unit]
     if total < 60 or total % 60:
         raise ValueError("standup cadence must be a positive whole number of minutes")
+    # FIX ROUND 1, F2 — AN UPPER BOUND, BECAUSE A TYPO MUST NOT MEAN "NEVER DUE".
+    # `0 minutes`, `30 seconds` and `-30 minutes` were all refused by name; an
+    # absurd cadence was SILENT, and silence here is indistinguishable from a
+    # working clock that simply has not come round yet — for the life of the run.
+    # Seven days is the bound: a report the captain is told about less often than
+    # weekly is not the half-hourly check-in this machinery exists to deliver.
+    if total > CADENCE_CEILING_SECONDS:
+        raise ValueError(f"standup cadence {value!r} is longer than "
+                         f"{CADENCE_CEILING_SECONDS // 86400} days; that is a typo, not a "
+                         "cadence — a report due less often than weekly would never arrive")
     return int(total)
 
 
@@ -138,6 +151,203 @@ def unmet(root):
         "run `lcars standup --run` before reporting done" + fault)))
 
 
+# ---------------------------------------------------------------------------
+# S458 — THE DUE-FLAG, AND THE MONITORING ON THE OUTBOX.
+#
+# THE CAPTAIN'S OWN DESIGN: "every 30 minutes, hey it's that time, you need to
+# go take a second or two to go update the report, and if that means something
+# you're watching gets temporarily paused, what is the next thing up when you
+# get back to it." The report is a shift obligation that PREEMPTS, taking one
+# to three minutes, not a chore that waits for an idle moment.
+#
+# WHY IT NEVER HAPPENED: cron renders the standup and queues it; only an agent
+# can publish an artifact, because that is a tool inside a turn and not an
+# executable; and NOTHING EVER TOLD THE AGENT. `build_plan` asked `unmet()` for
+# the reporting obligation only once every milestone in scope was already done
+# (ech.sh's `any = 0` branch) — so for the whole working life of a run, the one
+# surface a seat reads for its next move never mentioned the report at all.
+#
+# `due()` is the flag that surface reads, and it answers ONE question: does the
+# agent owe a report right now. It deliberately does NOT include the progress
+# beat. `unmet()` below concatenates the two because its caller wants every
+# unmet obligation at the end of a run; a due-flag that carried the liveness
+# beat into a progress claim is exactly the confusion row 61's S450 was spent
+# fixing (a frozen run reporting "Steady" for seventeen hours). The beat
+# answers "am I alive"; this answers "am I getting anywhere, and have I said
+# so". Same voice, never the same definition.
+# ---------------------------------------------------------------------------
+
+def reporting(root, run):
+    """(target, required) for this run — the one place the two are resolved."""
+    report = run.get("report", run.get("workOrder", {}).get("fields", {}).get("report", {}))
+    if not isinstance(report, dict):
+        report = {}
+    target = report.get("destination", read(root / "config.json").get("standup", "file"))
+    return target, bool(report.get("required"))
+
+
+def last_published(root, scope):
+    """When this run last got a report OUT, not when one was last rendered.
+
+    Rendering is not delivery. The clock's own `previous` reads
+    `collectedAt`, which is right for deciding when to render again; a
+    due-flag that read the same thing would go quiet the moment cron rendered
+    a standup nobody ever published — which is the exact 20-hour failure.
+    """
+    latest = timestamp(run_started(root, scope))
+    for path in (root / "standups").glob("*/publish.json"):
+        receipt = read(path)
+        if receipt.get("scope") != scope or receipt.get("status") != "published":
+            continue
+        snapshot = read(path.with_name("standup.json"))
+        if "collectedAt" not in snapshot:
+            continue
+        latest = max(latest, timestamp(snapshot["collectedAt"]))
+    return latest
+
+
+def run_started(root, scope):
+    return scope.removeprefix("run:")
+
+
+def due(root):
+    """The reporting obligation ALONE, in the captain's voice. "" when nothing is due.
+
+    FIX ROUND 1, B-1 — A REPORTING OBLIGATION MUST NEVER BE ABLE TO TAKE DOWN THE
+    SURFACE A SEAT READS TO FIND ITS NEXT MOVE. `build_plan` calls this with
+    `|| return $?`, so anything this function raises empties `next`, `next --all`,
+    `next --chunking` AND `status` — rc=1 with no stdout at all. Round 1 guarded
+    the queue read and the cadence read and left five others open:
+    `destinations.json` (which the relay path THIS SESSION ADDED is what writes
+    it), each published snapshot's `publish.json` and `standup.json`,
+    `config.json`, and the run's own `startedAt` stamp. A corrupt ledger — a file
+    this session taught the product to write — left a seat with NOTHING.
+
+    So the guard is on the WHOLE body, not on five call sites: no read added here
+    later can reopen the hole either. It degrades to the same named UNKNOWN the
+    queue's own unreadable case already used, because "I cannot tell whether a
+    report is owed" is a true and actionable thing to say, and an empty plan is
+    not. The rest of the plan is printed by `build_plan` regardless.
+    """
+    try:
+        return _due(root)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as fault:
+        # Deliberately not a list of kinds (unparseable JSON, a directory in
+        # place of a file, mode 000, a stamp that is not a timestamp...): any
+        # failure to read this run's reporting records is the same named fault,
+        # the discipline `publish.py:QueueUnreadable` already documents.
+        return (f"REPORT DUE: this run's reporting records cannot be read ({fault}), so "
+                f"whether it owes the captain a report is UNKNOWN. Repair the records "
+                f"under {root / 'standups'} (destinations.json and each snapshot's "
+                f"publish.json/standup.json) and {root / 'autopilot.json'}, then run "
+                f"`lcars standup --run`. Everything else in this plan still stands.")
+
+
+def _due(root):
+    run = read(root / "autopilot.json")
+    if "startedAt" not in run or run.get("workOrder", {}).get("endedAt"):
+        return ""
+    scope = "run:" + str(run["startedAt"])
+    target, required = reporting(root, run)
+    if target == "off":
+        return ""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+    from publish import run_destination, outstanding_for
+    current = now()
+    try:
+        # F6: `outstanding_for` includes an `unscoped` orphan, because no other
+        # run can ever act on one and the due-flag is the binding channel. A row
+        # that was only visible in a count was, in practice, silent.
+        unsent = outstanding_for(root, scope)
+    except Exception as fault:  # any failure to read the queue, one condition
+        return (f"REPORT DUE: the publish queue cannot be read ({fault}), so whether this "
+                f"run owes the captain a report is UNKNOWN; repair "
+                f"{root / 'standups/publish-queue.json'}, then run `lcars standup --run`")
+    if unsent:
+        # THE RELAY OBLIGATION. This fires whatever `required` says, because a
+        # queued row is not a preference — it is work already done and not
+        # delivered, and only an agent can deliver it.
+        oldest = min((e.get("queuedAt") or "") for e in unsent)
+        where = run_destination(root, scope, target)
+        return (f"REPORT DUE: the published standup to {target} is rendered and UNSENT — "
+                f"{len(unsent)} for this run (oldest queued "
+                f"{oldest or 'at an unrecorded time'}). Only you can publish it. "
+                + (f"Update {where['url']} in place" if where
+                   else f"Publish ONE {target} report for this run")
+                + ", then `lcars-ech publish-queue record <id> <url>` — or "
+                  "`lcars-ech publish-queue fail <id> \"<reason>\"` if your publisher "
+                  "refused. This takes a minute; take your turn, then pick the work back up.")
+    if not required:
+        # Nothing is queued and no published report was contracted. A `file`
+        # destination the driver itself can write is not an agent's obligation;
+        # `tick()` already keeps it current without a turn.
+        return ""
+    try:
+        # Read HERE, not above: a corrupted cadence must not be able to fail
+        # `next` outright. `prepare()` validates it at init, so reaching this
+        # means the record was damaged afterwards — which is itself worth
+        # saying, in the one place that was going to speak anyway.
+        interval = cadence_seconds(cadence(run))
+    except ValueError as fault:
+        return (f"REPORT DUE: this run's recorded cadence is unusable ({fault}), so when "
+                f"its next report falls due cannot be told; repair `cadence` in "
+                f"{root / 'autopilot.json'}, then run `lcars standup --run`")
+    late = current - last_published(root, scope) - interval
+    if late >= 0:
+        # "required published standup to <target>" is the CONTRACT PHRASE this
+        # obligation is named by everywhere else — in `unmet()`, in the work
+        # order's `report.required`, in the standup SKILL. The due-flag uses the
+        # same words on purpose: one obligation, one vocabulary, whichever
+        # surface the reader is holding.
+        return (f"REPORT DUE: the required published standup to {target} is unmet — this "
+                f"run's {cadence(run)} report is {int(late // 60)} "
+                f"minute{'s' if int(late // 60) != 1 else ''} past due (last delivered "
+                f"report for this run: {iso_clock(last_published(root, scope))}). Run "
+                f"`lcars standup --run`, then publish and record it. One to three minutes; "
+                f"the work you paused is still there.")
+    return ""
+
+
+def iso_clock(value):
+    return datetime.fromtimestamp(value, timezone.utc).strftime("%H:%M UTC")
+
+
+def own_outstanding(root, fallback):
+    """How many unsent rows THIS run owns (its own plus any orphan). D8."""
+    try:
+        run = read(root / "autopilot.json")
+        if "startedAt" not in run:
+            return fallback
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+        from publish import outstanding_for
+        return len(outstanding_for(root, "run:" + str(run["startedAt"])))
+    except Exception:  # a side-file fault never fails the heartbeat
+        return fallback
+
+
+def overdue_rows(root, current):
+    """THIS RUN's unsent standups older than one cadence, oldest first.
+
+    The one place the cadence and the outbox are read together, so the
+    heartbeat line and the due-flag cannot disagree about what "late" means.
+    Empty for a finished run, for reporting that is off, and for any fault
+    reading the queue — a side-file fault never fails a heartbeat.
+    """
+    run = read(root / "autopilot.json")
+    if "startedAt" not in run or run.get("workOrder", {}).get("endedAt"):
+        return []
+    scope = "run:" + str(run["startedAt"])
+    target, _ = reporting(root, run)
+    if target == "off":
+        return []
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+    from publish import overdue_entries
+    try:
+        return overdue_entries(root, current, cadence_seconds(cadence(run)), scope)
+    except Exception:  # any failure to read the queue, one condition
+        return []
+
+
 def handed_off(receipt, target):
     """Queued for the orchestrator: a hand-off to report, not a failure to retry."""
     return bool(receipt.get("queued")) and receipt.get("destination") == target \
@@ -157,6 +367,29 @@ def report_queue(root, waiting, in_use=False):
         return
     if count:
         selfcmd = os.environ.get("LCARS_SELF_CMD") or "lcars-ech"
+        # S458 (3): AN UNSENT ROW OLDER THAN ONE CADENCE IS ITSELF AN ALARM.
+        # A queue nobody watches is how 20 hours disappeared, and this line —
+        # which `cmd_stalled` both prints and feeds to the notify channel — was
+        # a bare count with no notion of late. A count says "there is a queue";
+        # an age says "this run has stopped reporting".
+        overdue = overdue_rows(root, now())
+        if overdue:
+            entry, age = overdue[0]
+            aged = f"{int(age // 60)} minutes" if age is not None else "an unrecorded time"
+            # FIX ROUND 1, D8: BOTH NUMBERS ARE THIS RUN'S. `N` was scope-aware
+            # and `M` was `len(waiting(root))` across EVERY scope, so another
+            # run's leftover row inflated the denominator and the sentence
+            # described a queue the reader does not own.
+            count = own_outstanding(root, count)
+            print(f"UNSENT STANDUPS OVERDUE: {len(overdue)} of {count} queued "
+                  f"standup{'s are' if len(overdue) != 1 else ' is'} older than one "
+                  f"{cadence(read(root / 'autopilot.json'))} cadence (oldest: "
+                  f"{entry.get('id')}, queued {entry.get('queuedAt')}, {aged} ago). "
+                  f"Rendering a standup is not delivering one. Run `{selfcmd} "
+                  f"publish-queue`, publish each with your own tool, then `{selfcmd} "
+                  f"publish-queue record <id> <url>` — or `{selfcmd} publish-queue fail "
+                  f"<id> \"<reason>\"` if your publisher refused.", flush=True)
+            return
         print(f"PUBLISH QUEUE: {count} standup{'s' if count != 1 else ''} waiting for the "
               f"orchestrator to publish; run `{selfcmd} publish-queue`, publish each with "
               f"your own tool, then `{selfcmd} publish-queue record <id> <url>`.", flush=True)
@@ -241,6 +474,11 @@ if __name__ == "__main__":
             print(",".join(map(str, clock(run)["minutes"])))
         elif command == "unmet":
             message = unmet(Path(root))
+            if message:
+                print(message)
+        elif command == "due":
+            # The reporting obligation ALONE — never the progress beat with it.
+            message = due(Path(root))
             if message:
                 print(message)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:

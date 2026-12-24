@@ -176,6 +176,30 @@ def alarms(root, now, live, columns, rows):
                        "and no captain gate; this is not a busy run.",
                        f"{selfcmd} next --all",
                        "No work changed; arrange a driving delegate or record a ruling."))
+    # S458 — THE REPORT ALARM IS DELIBERATELY *NOT* RAISED HERE, and the reason
+    # is the whole session. This function's records become CAPTAIN QUESTIONS via
+    # `write_pending`, and an undelivered report is not the captain's to
+    # discharge — it is the agent's. Routing it to him would repeat, inside the
+    # fix, the exact category error the fix exists to correct.
+    #
+    # It was tried, and the recorded 20-hour run showed what it costs: filed
+    # against the queue row's own `mission` ("run"), `work-order.py escalate`
+    # refused a unit the scope does not name and the alarm vanished silently;
+    # filed run-wide as "-", it ARRIVED — and then suppressed the driverless
+    # alarm on `m-core-bug-blocks` for the rest of the run, because a run-wide
+    # open question parks every milestone by design, and it would have sat open
+    # for ever after the report was delivered, with no remedy but an answer to a
+    # question that was never his.
+    #
+    # THE FIX RESTS ON ONE CHANNEL, NOT TWO — round 1's framing was wrong and is
+    # corrected here. `report_queue`'s `UNSENT STANDUPS OVERDUE:` line goes to
+    # this heartbeat's stdout and the notify push, which is the SAME channel F14
+    # already proved nobody acts on; 22 of them fired across the recorded
+    # 20-hour withheld run and nothing changed. Upgrading a count into an age
+    # produced a better sentence, not a better reader. The thing that actually
+    # gets the report out is `report-due` in `build_plan` — the one surface an
+    # agent MUST consult to find its next move. The heartbeat line is
+    # corroboration for a reader who is already looking.
     # S457: every record carries a SIXTH field, the recommendation, so
     # `write_pending`'s existing optional `rec` argument can be fed from here.
     # Only the Mission-gate branch sets one today; the rest pass "" and behave

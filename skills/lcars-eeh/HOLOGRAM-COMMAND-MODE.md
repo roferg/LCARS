@@ -1388,6 +1388,42 @@ recorded pid (or the isolated process group created for that pid), never by
 broad process-name or command-line pattern. Use `lcars-ech watch stop` for the
 guard; do not sweep waiters and accidentally kill the independent heartbeat.
 
+### THE REPORT IS DUE BEFORE YOU TAKE NEW WORK
+
+**`NEXT: report-due` is not advice.** The captain's own rule, in his words: *"if
+I'm responsible for doing an update every hour on a major event, I make sure I
+set a reminder and I take my turn… every 30 minutes, hey it's that time, you
+need to go take a second or two to go update the report, and if that means
+something you're watching gets temporarily paused, what is the next thing up
+when you get back to it."*
+
+Cron renders the standup and queues it. **Only you can publish it** — an
+artifact is a tool inside your turn, not an executable a driver can call. So:
+
+These are `publish-queue` sub-commands of this driver; `lcars-ech usage` prints
+their exact forms.
+
+1. `publish-queue` — it names the ONE report this run owns.
+2. Publish with your own tool. **Update that same artifact in place**; a run
+   whose report URL moves every cadence is one he cannot keep open in a tab.
+   A different URL for the same run is refused, and so is a URL already
+   recorded against a **different** run.
+3. `publish-queue record <id> <url>`, or, if your publisher refused,
+   `publish-queue fail <id> "<reason>"`. **Never go quiet** — a failed row stays
+   outstanding and keeps alarming; a silent one is how thirteen standups sat
+   undelivered for twenty hours.
+4. Then pick the work back up. One to three minutes is the whole cost.
+
+A row left unsent longer than one cadence turns the heartbeat's queue line into
+`UNSENT STANDUPS OVERDUE:`. **That is yours, not his.** It is deliberately never
+raised as a question for the captain: he cannot discharge it, and it would park
+every milestone besides. **And that line is corroboration, not the mechanism** —
+it goes to cron's stdout and a notify push, the same channel that already failed
+to deliver thirteen standups. What is binding is the `report-due` step in this
+driver's own plan, which sits ahead of every `drive`, `verify-gate`, `file` and
+`land`. (It is not always the `NEXT:` line — the chat progress beat sits above
+it, so read the full plan, not only line 1.)
+
 **Two missions at a time is the ceiling**, and only when their write sets do not
 overlap. Two was measured safe on a 10-core Mac; three drove load average to 170
 and killed workers. `lcars-ech next` enforces it and tells you to wait;

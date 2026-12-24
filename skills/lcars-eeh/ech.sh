@@ -294,10 +294,15 @@ usage() {
   stalled              what the crontab heartbeat calls; decides from recorded pids
   progress-beat [delivered <id>]
                        due chat blocks; paste each, then record its delivery receipt
-  publish-queue [list] | publish-queue record <id> <url>
+  publish-queue [list] | publish-queue record <id> <url> | publish-queue fail <id> <reason>
                        standups the driver could not publish (an artifact is YOUR
                        tool, not a binary): list them, publish each yourself, record
-                       the URL back. Recording the same standup twice is a no-op
+                       the URL back. Recording the same standup twice is a no-op.
+                       `fail` records a publisher that REFUSED: the row stays
+                       outstanding, keeps its age, and keeps alarming - it is how
+                       you say "I could not" instead of going quiet. The listing
+                       names the ONE report this run owns, to update in place;
+                       recording a DIFFERENT URL for the same run is refused
   land <mission>       approve.sh --mission + hygiene; exit 10 = a question was written
   push-gated           run the recorded testCommand, push ONLY on exit 0
   exec --refresh <mission>
@@ -1802,6 +1807,7 @@ playbook_heading_verbatim() {
     verify-gate)    printf '%s' "$PB_verify_gate" ;;
     land)           printf '%s' "$PB_land" ;;
     wait|progress-beat) printf '%s' "$PB_wait" ;;
+    report-due|standup) printf '%s' "$PB_wait" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1815,7 +1821,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat report-due standup supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -4561,6 +4567,38 @@ build_plan() {
   local progress_due
   progress_due="$("$PY" "$SELF_DIR/progress-beat.py" unmet "$LCARS_DIR")" || return $?
   [ -z "$progress_due" ] || printf 'progress-beat\t-\t%s\n' "$progress_due"
+  # S458 — THE REPORT IS DUE BEFORE THE NEXT PIECE OF WORK, NOT AFTER THE LAST.
+  #
+  # The reporting obligation used to be asked for in exactly one place: the
+  # `any = 0` branch at the BOTTOM of this function, reached only once every
+  # milestone in scope was already done. So for the entire working life of a
+  # run, the one surface a seat reads for its next move never mentioned the
+  # report — cron rendered standups and queued them, and nothing ever told the
+  # agent that only IT can publish them (F14: 13 queued over ~20 hours, not one
+  # delivered, with cron running correctly throughout).
+  #
+  # IT IS ABOVE EVERY PIECE OF WORK ON PURPOSE, and it is the captain's own
+  # design: "every 30 minutes, hey it's that time, you need to go take a second
+  # or two to go update the report, and if that means something you're watching
+  # gets temporarily paused, what is the next thing up when you get back to it."
+  # A one-to-three-minute obligation that preempts, exactly like taking your
+  # turn on a major-incident update.
+  #
+  # IT IS NOT ALWAYS LINE 1, AND ROUND 1 CLAIMED IT WAS — corrected here after
+  # measurement. The ONE line that can precede it is the chat progress beat
+  # emitted immediately above, which is the same obligation in the other
+  # channel, and on a long unattended run that beat is essentially always due,
+  # so in practice `NEXT:` reads `progress-beat` and this is plan item 2. Both
+  # are reporting turns the agent owes and neither is work; what this line
+  # guarantees is that no `drive`, `verify-gate`, `file` or `land` is ever
+  # offered ahead of it. `next --all` shows the whole order.
+  #
+  # IT ASKS `due`, NOT `unmet`. `unmet` concatenates the progress beat with the
+  # reporting obligation, and the beat is already its own line above. Liveness
+  # and progress share a voice here, never a definition.
+  local report_due
+  report_due="$("$PY" "$SELF_DIR/standup-clock.py" due "$LCARS_DIR")" || return $?
+  [ -z "$report_due" ] || printf 'report-due\t-\t%s\n' "$report_due"
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`

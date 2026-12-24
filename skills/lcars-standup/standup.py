@@ -40,20 +40,62 @@ HERE = Path(__file__).resolve().parent
 # deliberately copy ONLY skills/lcars-standup into an isolated sandbox to
 # exercise it standalone, and must keep doing that without this optional
 # read crashing the whole collector.
-_VERIFY_GATE_MISSIONS = None
-_VERIFY_GATE_MISSIONS_LOAD_TRIED = False
+#
+# S458 EXTENDS THAT FROM ONE FUNCTION TO THE WHOLE SURFACE, because the captain
+# asked for it in those words: the chat message and the published report must
+# render from THE SAME COMPUTED FACTS in THE SAME THEMED FORMAT, so they cannot
+# disagree — "he tweaks it once and gets it everywhere". So this module now
+# reads the beat's own `needs_you_items` (the RAW item list the chat card's
+# count, its tier selection and its NEEDS YOU headlines are all built from) and
+# renders those very strings, rather than describing the same gates in a second
+# vocabulary of its own. One definition, one voice, two surfaces.
+_BEAT = None
+_BEAT_LOAD_TRIED = False
+
+
+def beat(name):
+    """One lazy load of the beat module; None when this sandbox has no sibling.
+
+    A real install (install.sh symlinks every skills/* directory as a sibling
+    under the same destination, and `.resolve()` here follows that symlink back
+    to this same checkout) always has it. Some of this module's own unit suites
+    deliberately copy ONLY skills/lcars-standup into an isolated sandbox to
+    exercise it standalone, and must keep doing that without this optional read
+    crashing the whole collector.
+    """
+    global _BEAT, _BEAT_LOAD_TRIED
+    if not _BEAT_LOAD_TRIED:
+        _BEAT_LOAD_TRIED = True
+        path = HERE.parent / "lcars-eeh" / "progress-beat.py"
+        if path.is_file():
+            _BEAT = runpy.run_path(str(path))
+    return (_BEAT or {}).get(name)
 
 
 def verify_gate_missions(run, current):
-    global _VERIFY_GATE_MISSIONS, _VERIFY_GATE_MISSIONS_LOAD_TRIED
-    if not _VERIFY_GATE_MISSIONS_LOAD_TRIED:
-        _VERIFY_GATE_MISSIONS_LOAD_TRIED = True
-        path = HERE.parent / "lcars-eeh" / "progress-beat.py"
-        if path.is_file():
-            _VERIFY_GATE_MISSIONS = runpy.run_path(str(path))["_verify_gate_missions"]
-    if _VERIFY_GATE_MISSIONS is None:
-        return []
-    return _VERIFY_GATE_MISSIONS(run, current)
+    computed = beat("_verify_gate_missions")
+    return computed(run, current) if computed else []
+
+
+def needs_you(root, run, live=()):
+    """THE chat beat's own "what needs the captain", verbatim, for this page.
+
+    Returns the beat's raw item list (kind / mission / headline / rec / run) or
+    None when it cannot be computed here — never a second, locally-derived
+    answer to the same question, and never a silent empty list standing in for
+    an unknown (an empty list on this page means "nothing needs him", which is a
+    claim; absence means "not recorded", which is the truth when the sibling
+    module or the run's own board cannot be read).
+    """
+    items, snapshot = beat("needs_you_items"), beat("snapshot")
+    if not items or not snapshot:
+        return None
+    try:
+        return items(run, snapshot(root, run, set(live)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # A page that fails to render is worth less to the captain than a page
+        # that renders and says this one reading is not recorded.
+        return None
 INLINE_SCALAR_MAX_CHARS = 80
 HUMAN_WAIT_THRESHOLD_SECONDS = 1800
 IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
@@ -341,7 +383,35 @@ def work_breakdown(record, root, scope, states):
 
 def collect(root, mission):
     run_mode = mission is None
-    now = float(os.environ.get("LCARS_WAIT_NOW", datetime.now(timezone.utc).timestamp()))
+    # S458 FIX ROUND 1, C-1 — ONE CLOCK FOR THE WHOLE REPORTING PATH.
+    # `LCARS_WAIT_NOW` is what the cron tick sets, and it set `LCARS_NOW` too, so
+    # that path was always consistent. But the due-flag's own instruction to the
+    # agent is "run `lcars standup --run`, then publish and record it" — and a
+    # hand-run `standup.sh --run` under `LCARS_NOW` alone wrote `collectedAt` on
+    # the WALL clock. Publish that and `standup-clock.last_published` reads a
+    # future timestamp, so the required-cadence branch of the due-flag goes
+    # PERMANENTLY SILENT (measured silent at +30m, +2h and +20h against a control
+    # that fires). That branch is the one that fires when the queue is EMPTY —
+    # exactly when the relay is working and the cadence is all that is left
+    # watching. Same class as the `publish.py:stamp()` defect the capstone rig
+    # found, one step down.
+    clock = os.environ.get("LCARS_WAIT_NOW") or os.environ.get("LCARS_NOW")
+    if clock:
+        try:
+            if re.fullmatch(r"\d+(?:\.\d+)?", clock):
+                now = float(clock)
+            else:
+                when = datetime.fromisoformat(clock.replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    # Naive is REFUSED, matching `standup-clock.timestamp()`.
+                    # Two modules disagreeing about what a bad clock means is
+                    # exactly how this class of fault bites (C-2).
+                    raise ValueError("reporting timestamps must include a timezone")
+                now = when.timestamp()
+        except (ValueError, OverflowError, OSError) as fault:
+            raise ValueError(f"collection clock {clock!r} is not a usable time: {fault}") from fault
+    else:
+        now = datetime.now(timezone.utc).timestamp()
     if not math.isfinite(now) or now < 0:
         raise ValueError("collection clock must be finite non-negative Unix seconds")
     record = Record(root)
@@ -816,6 +886,34 @@ def collect(root, mission):
                    if run_mode else {}),
                 "missions": waits}, states),
     }
+    if run_mode:
+        # S458 — ONE VOICE. These are the chat beat's OWN NEEDS YOU entries,
+        # carried onto the page verbatim: the same kind, the same headline, the
+        # same recommendation, the same command to run. Not a second rendering
+        # of the same gates in this module's vocabulary — the identical strings,
+        # from the identical function (`progress-beat.py:needs_you_items`), so
+        # the two surfaces cannot disagree about what needs the captain or about
+        # how it is phrased to him. He tweaks the wording once, in one place,
+        # and both surfaces change together.
+        #
+        # ABSENT, NOT EMPTY, when it cannot be computed: an empty list on this
+        # page is the claim "nothing needs you", and this page is not allowed to
+        # make a claim it did not measure.
+        # `live` is not passed: the beat's snapshot records it, but nothing in
+        # `needs_you_items` reads it, and a guessed live-set here would be this
+        # module deriving a fact of its own again.
+        items = needs_you(root, autopilot)
+        if items is not None:
+            right_now["needsYou"] = {
+                "label": "Needs the captain (the chat beat's own NEEDS YOU items)",
+                **fact({"items": len(items),
+                        "entries": [{"kind": item.get("kind"),
+                                     "mission": item.get("mission"),
+                                     "headline": item.get("headline"),
+                                     "recommendation": item.get("rec"),
+                                     "run": item.get("run")} for item in items]},
+                       [record.source("autopilot.json", "/startedAt")] + states),
+            }
     if state.get("awaitingHuman") is True and not question_sources:
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
@@ -1055,9 +1153,13 @@ def render(document, output):
         "goal": GOAL_NOT_RECORDED if doc["goal"].get("unavailable") else goal_text(doc["goal"]["text"]),
         "figures": "".join(figures),
         "stage": text(doc["rightNow"]["stage"]["value"]),
+        # `needsYou` is excluded here for the same reason it is excluded from the
+        # run-mode list below: it has its OWN card (E-1), and rendering it twice
+        # would put the beat's voice next to a generic paraphrase of itself.
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
-                             for key, item in doc["rightNow"].items() if "label" in item),
+                             for key, item in doc["rightNow"].items()
+                             if "label" in item and key != "needsYou"),
         "links": "".join(
             "<p>Local path (will not open remotely): " + text(link["label"]) + "</p>"
             if str(link.get("href", "")).startswith("file:") else
@@ -1308,6 +1410,43 @@ def render(document, output):
         # the value of $run_now, never as template text, so a "$7,315.00" in a
         # record is not read as a placeholder.
         run_now = ""
+        # S458 FIX ROUND 1, E-1 — THE VOICE IS THE PRESENTATION TOO, NOT ONLY
+        # THE STRINGS. Round 1 carried the chat beat's own NEEDS YOU items onto
+        # the page and then let them fall through the GENERIC reading renderer:
+        # the recorded label was never used (no `label_needsYou` fragment
+        # existed), so the words "Needs the captain" appeared ZERO times in the
+        # rendered page, and the items came out buried under "Waiting on a
+        # human" as `Recorded reading: Items 1 · Entries · Recorded entry · Kind
+        # MERGE · …`. One voice in the data and a different voice on the page is
+        # not what the captain asked for — "he tweaks it once and gets it
+        # everywhere" is about what he READS.
+        #
+        # So it gets the card the chat beat gives it, FIRST on the page, in the
+        # beat's own shape: the ⚑ NEEDS YOU flag, the YOU headline with the same
+        # count the beat's Tier 1 line uses, then one entry per item carrying its
+        # kind, its headline, its REC and its RUN — the same five recorded
+        # strings, laid out the same way.
+        needs_you_item = doc["rightNow"].get("needsYou")
+        if needs_you_item is not None:
+            entries = needs_you_item["value"]["entries"]
+            if entries:
+                items = "".join(fragment(
+                    "needs_you_item",
+                    kind=text(entry.get("kind") or "kind not recorded"),
+                    mission=text(entry.get("mission") or "run-wide"),
+                    headline=text(entry.get("headline") or "not recorded"),
+                    rec=(fragment("needs_you_rec", value=text(entry["recommendation"]))
+                         if recorded_string(entry.get("recommendation")) else ""),
+                    run=(fragment("needs_you_run", value=text(entry["run"]))
+                         if recorded_string(entry.get("run")) else ""))
+                    for entry in entries)
+                count = len(entries)
+                body = fragment("needs_you_card", count=str(count), items=items,
+                                headline=f"{count} thing{'s' if count != 1 else ''} "
+                                         "pending your answer")
+            else:
+                body = fragment("needs_you_none")
+            run_now += section(label("needsYou"), body, anchor="needs-you")
         if waiting:
             wait_rows = []
             for row in sorted(waiting, key=lambda row: (
@@ -1338,7 +1477,7 @@ def render(document, output):
         run_now += '<ul class="stand">' + "".join(
             fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
             for key, item in doc["rightNow"].items()
-            if "label" in item and key not in ("humanWaits", "scope")) + "</ul>"
+            if "label" in item and key not in ("humanWaits", "needsYou", "scope")) + "</ul>"
         run_now += fragment("scope", count=text(len(doc["scope"])),
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
         # S452 noise fix: "Captain, no Missions recorded for this watch."

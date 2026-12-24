@@ -238,9 +238,58 @@ headings.
 waiting. The orchestrator drains it:
 
 ```text
-lcars-ech publish-queue                      # list pending entries
-lcars-ech publish-queue record <id> <url>    # after publishing with its own tool
+lcars-ech publish-queue                        # list outstanding entries
+lcars-ech publish-queue record <id> <url>      # after publishing with its own tool
+lcars-ech publish-queue fail <id> "<reason>"   # the publisher refused; still owed
 ```
+
+### The lifecycle, and why a relay needs one
+
+This queue is a **transactional outbox**, and the component that creates the
+obligation cannot discharge it: cron renders and queues the standup, and only an
+agent can publish an artifact, because that is a tool inside a turn and not an
+executable. So every row carries an explicit state, and the run that owns it:
+
+| state | meaning |
+|---|---|
+| `pending` | unsent; the relay still owes it |
+| `published` | sent; `url` and `publishedAt` recorded |
+| `failed` | the relay tried and could not. **Still outstanding** — it keeps its place, its `queuedAt`, its `attempts` and its `lastError`, and it keeps alarming. Failing a row never discharges it. |
+
+`fail` exists so a relay whose publisher refused can say so instead of going
+quiet; re-queueing a failed row returns it to `pending` **without** resetting
+`queuedAt`, so a row that keeps failing cannot stay permanently young.
+
+### Monitoring: an unsent row older than one cadence is an alarm
+
+A queue nobody watches is how twenty hours of reports disappeared with the clock
+running correctly throughout. The heartbeat's own line is therefore an **alarm**,
+not a count, once any row for this run is older than one cadence:
+
+```text
+UNSENT STANDUPS OVERDUE: 2 of 5 queued standups are older than one 30 minutes
+cadence (oldest: <id>, queued <when>, 94 minutes ago). Rendering a standup is
+not delivering one. …
+```
+
+Below one cadence it stays the plain `PUBLISH QUEUE: N … waiting` count. The
+obligation is **never** raised as a question for the captain: he cannot
+discharge it, and a run-wide question would park every milestone besides.
+
+**This heartbeat line is corroboration, not the fix.** It goes to cron's stdout
+and a notify push — the same channel F14 already proved nobody acts on. What
+actually gets the report out is `report-due` in `lcars-ech next`, ahead of every
+`drive`, `verify-gate`, `file` and `land`: the one surface an agent must consult
+to find its next move. The shift-worker rule, enforced rather than suggested.
+(It is not always the `NEXT:` line — the chat progress beat sits above it — so
+read `next --all`.)
+
+### One report per run, updated in place
+
+A run publishes **one** report and updates that same one every cadence; a report
+whose URL moves is one the captain cannot keep open. `publish-queue list` names
+it (`report for run:<id> (artifact): UPDATE IN PLACE <url>`), and recording a
+*different* URL for the same run and destination is refused by name.
 
 Recording marks the entry `published` with its `url` and `publishedAt`, and
 rewrites that snapshot's `publish.json` to `published`, which satisfies a
@@ -430,6 +479,26 @@ These are presentation changes only; stored values and provenance remain intact.
 All markup, including repeated rows, lives in `template.html`. Its named
 `<!-- template:name -->` fragments use escaped `$placeholders`; the renderer
 only repeats/substitutes those fragments. It computes no figures or deltas.
+### Needs the captain — one voice, including the presentation
+
+A run report carries `rightNow.needsYou`: the **chat beat's own** `needs_you_items`
+(`progress-beat.py`), not a second derivation of the same gates. Each entry keeps
+the beat's `kind`, `mission`, `headline`, `recommendation` and `run` **verbatim**,
+so the two surfaces cannot disagree about what needs the captain or about how it
+is worded to him — tweak the wording once, in one place, and both change.
+
+It renders as its **own card**, first in the run panel, under the fixed caption
+`label_needsYou` ("Needs the captain…") and in the beat's shape: the `⚑ NEEDS
+YOU` flag, a `N things pending your answer` headline using the same count the
+beat's own Tier 1 line uses, then one entry per item with its kind, headline,
+`REC` and `RUN`. With nothing open it says so explicitly. It is deliberately
+excluded from the generic reading list: rendering it twice would put the beat's
+voice beside a generic paraphrase of itself.
+
+The reading is **absent, not empty**, when it cannot be computed (no sibling
+`lcars-eeh`, or an unreadable board): an empty list on the page is the claim
+"nothing needs you", and this page does not make claims it did not measure.
+
 Fixed reading captions live in `label_*` template fragments (snapshot `label`
 fields remain descriptive metadata), not in dynamic page data. Those fragment
 names also define the fixed reading identities used in HTML attributes. Unknown

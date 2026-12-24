@@ -21,6 +21,35 @@ DESTINATIONS = ("off", "file", "gist", "artifact", "viewscreen")
 QUEUE = "standups/publish-queue.json"
 QUEUE_HINT = ("list with `lcars-ech publish-queue`; after publishing with your own "
               "tool, `lcars-ech publish-queue record <id> <url>`")
+LEDGER = "standups/destinations.json"
+
+# S458 — THE OUTBOX LIFECYCLE, NAMED. This queue is a transactional outbox: the
+# component that creates the obligation (a driver, or cron) cannot discharge it,
+# because publishing an artifact is a tool inside an agent's turn and not an
+# executable. The pattern's own rule is that a separate RELAY polls the unsent
+# rows, publishes them, and marks them done — so every row needs an explicit
+# state, not just "present or absent", and the relay needs to be able to say
+# "I tried and it did not work" without the row looking published.
+#
+#   pending   unsent; the relay still owes this one.
+#   published sent; `url` and `publishedAt` are recorded.
+#   failed    the relay tried and could not. STILL AN OBLIGATION — it is
+#             counted as outstanding and it still alarms when it ages out.
+#             `failed` is not a tombstone, it is a pending row that carries
+#             its last error, so a run cannot quietly drop a report by
+#             failing it once.
+#
+# OUTSTANDING is what "unsent" means everywhere: a row the relay still owes.
+# Deliberately NOT just `status == "pending"` — a failed row that stopped being
+# counted is precisely how an obligation disappears without anyone deciding to
+# drop it (F14: 13 standups queued over ~20 hours, not one delivered).
+PENDING, PUBLISHED, FAILED = "pending", "published", "failed"
+# The named marker for a row whose run could not be resolved when it was queued.
+# It is NOT a run id: nothing inherits it, `archive_previous_runs` sweeps it, and
+# the current run alarms on it while it exists (F6).
+UNSCOPED = "unscoped"
+LIFECYCLE = (PENDING, PUBLISHED, FAILED)
+OUTSTANDING = (PENDING, FAILED)
 
 
 class Unavailable(ValueError):
@@ -57,7 +86,43 @@ def write_object(path, value):
 
 
 def stamp():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """The run's own clock, not the wall clock.
+
+    S458, found by driving the S449 capstone rig: this used to read
+    `datetime.now()` unconditionally while every other part of the reporting
+    path (`standup-clock.py:now`, the heartbeat, the rig, every replay) reads
+    `LCARS_NOW`. The monitor asks "how long has this row been outstanding",
+    and with the row's `queuedAt` on one clock and the heartbeat's `now` on
+    another, that question had no answer: under a simulated clock every row was
+    stamped in the future, its age came out negative, and AN UNSENT ROW COULD
+    NEVER AGE OUT. The alarm was unreachable by anything that replays a run —
+    which is every proof this session has, and the recorded 20-hour run the
+    whole fault was measured on.
+    """
+    value = os.environ.get("LCARS_NOW")
+    if not value:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # FIX ROUND 1, C-2: A BAD CLOCK IS REFUSED, NOT SILENTLY REPLACED BY THE
+    # WALL CLOCK. Round 1 fell back here, which re-opened the exact hole the
+    # capstone rig had just found: under `LCARS_NOW=garbage`, or a naive
+    # timestamp, the row got a wall-clock `queuedAt` in a simulated run's
+    # future, its age came out negative, and it was excluded from
+    # `overdue_entries` for ever. `standup-clock.now()` REFUSES the same input,
+    # and two modules disagreeing about what a bad clock means is how this
+    # bites. The raise is caught by every caller that already handles a queue
+    # fault by name, so a receipt is never lost — only a lie is.
+    try:
+        if re.fullmatch(r"\d+(?:\.\d+)?", value):
+            when = datetime.fromtimestamp(float(value), timezone.utc)
+        else:
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                raise ValueError("it must include a timezone")
+    except (ValueError, OverflowError, OSError) as fault:
+        raise ValueError(f"LCARS_NOW={value!r} is not a usable time ({fault}), so a queued "
+                         f"report cannot be stamped with a reliable age; unset it or give "
+                         f"it a timezone-qualified ISO time or Unix seconds") from fault
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class QueueBusy(ValueError):
@@ -101,7 +166,139 @@ def queue_entries(root):
 
 
 def waiting(root):
-    return [entry for entry in queue_entries(root) if entry.get("status") == "pending"]
+    """Every row the relay still owes: unsent, whether or not it has failed once."""
+    return [entry for entry in queue_entries(root) if entry.get("status") in OUTSTANDING]
+
+
+def run_scope(root):
+    """The scope every row of THIS run carries. F15: a report belongs to a run.
+
+    `init --force` starts a new run in the same directory, so a queue keyed by
+    nothing but the repo handed the new run the PREVIOUS run's 13 unsent rows,
+    each still naming the old run's id. Scope is how a row says which run owes
+    it; `archive_previous_runs` reads the same key to set the others aside.
+    """
+    run = read_object(root / "autopilot.json")
+    return "run:" + str(run["startedAt"]) if "startedAt" in run else None
+
+
+def scoped(root, scope):
+    return [entry for entry in queue_entries(root) if entry.get("scope") == scope]
+
+
+def run_destination(root, scope, target):
+    """The ONE report this run publishes to `target`, if one is recorded yet.
+
+    S458 (4): publication updates one artifact IN PLACE, per run. This is the
+    single recorded answer to "which one" — read by the queue listing (so the
+    relay is told what to update rather than guessing) and enforced by
+    `record_published` (so a relay that created a second one is refused).
+    """
+    if not scope:
+        return None
+    saved = read_object(root / LEDGER).get(scope)
+    if not isinstance(saved, dict):
+        return None
+    recorded = saved.get(target)
+    if isinstance(recorded, dict) and isinstance(recorded.get("url"), str) \
+            and recorded["url"]:
+        return recorded
+    return None
+
+
+def url_owner(root, url, scope):
+    """The OTHER run in this repository that already publishes to `url`, or None.
+
+    FIX ROUND 1, A-1. The round-1 uniqueness check asked only "does THIS run
+    already have a recorded URL", which is silent about the failure that
+    actually happens: a relay reusing the URL it remembers from the PREVIOUS
+    run. That satisfies the obligation for ever while the captain's report is
+    another run's page — F15's exact shape, in a new place, inside the fix
+    for F15. A URL is a report; a report belongs to one run.
+    """
+    for other, saved in read_object(root / LEDGER).items():
+        if other == scope or not isinstance(saved, dict):
+            continue
+        for kind, recorded in saved.items():
+            if isinstance(recorded, dict) and recorded.get("url") == url:
+                return other, kind
+    return None
+
+
+def foreign_row(root, entry):
+    """Named reason this row is not the CURRENT run's to mark, or None.
+
+    FIX ROUND 1, A-1: `record_failed` had no scope check at all, so a relay
+    could mark a previous run's orphan and believe it had discharged this run's
+    obligation. `init` archives prior scopes out of the active queue, so a
+    foreign row reaching here is already an anomaly worth naming rather than
+    silently acting on.
+
+    An UNREADABLE run record is not a mismatch: without knowing which run is
+    current there is nothing to compare, so the check abstains rather than
+    inventing a refusal. `due()`'s own guard covers the reporting side of that
+    same corruption.
+    """
+    try:
+        current = run_scope(root)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    scope = entry.get("scope")
+    if current is None or scope is None or scope == current:
+        return None
+    return (f"{entry.get('id')} belongs to {scope}, not to this run ({current}); "
+            f"a relay drains its OWN run's rows. `lcars-ech init` archives prior "
+            f"scopes out of the active queue — if this one survived that, archive "
+            f"or remove it rather than publishing it as this run's report.")
+
+
+def entry_age(entry, now):
+    """Seconds this row has been outstanding, or None when it cannot be told."""
+    queued = entry.get("queuedAt")
+    if not isinstance(queued, str):
+        return None
+    try:
+        when = datetime.fromisoformat(queued.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        return None
+    return now - when.timestamp()
+
+
+def outstanding_for(root, scope):
+    """Rows THIS run must drain: its own, plus any orphan no run owns (F6)."""
+    return [entry for entry in queue_entries(root)
+            if entry.get("status") in OUTSTANDING
+            and (scope is None or entry.get("scope") in (scope, UNSCOPED))]
+
+
+def overdue_entries(root, now, interval, scope=None):
+    """S458 (3): THE MONITORING THE PATTERN REQUIRES AND OURS DID NOT HAVE.
+
+    An unsent row older than one cadence is itself an alarm. A queue nobody
+    watches is how 20 hours disappeared with cron running correctly the whole
+    time: the rows piled up, the count was printed on a heartbeat nobody was
+    required to act on, and nothing ever said "this one is late".
+
+    Oldest first, so the caller's headline names a FIXED moment (the oldest
+    row's own queuedAt) rather than a duration that grows on every tick — the
+    same dedupe discipline `stalled-alarms.py:blocked_what` documents.
+    """
+    rows = []
+    for entry in queue_entries(root):
+        if entry.get("status") not in OUTSTANDING:
+            continue
+        # F6: an `unscoped` orphan belongs to no run, so the CURRENT run is the
+        # only thing that can ever act on it. Excluding it made it silent in
+        # every alarm while still being counted in the bare queue line.
+        if scope is not None and entry.get("scope") not in (scope, UNSCOPED):
+            continue
+        age = entry_age(entry, now)
+        if age is None or age >= interval:
+            rows.append((entry, age))
+    rows.sort(key=lambda row: (row[1] is not None, -(row[1] or 0)))
+    return rows
 
 
 def run_report(root):
@@ -135,9 +332,16 @@ def archive_previous_runs(root, scope):
         return 0, None
     with queue_lock(root):
         entries = queue_entries(root)
+        # FIX ROUND 1, F6: `unscoped` IS SWEPT TOO. Round 1 named the orphan and
+        # left it in place — never archived (this filter only knew `run:`
+        # prefixes), never alarmed on, counted only in the bare queue line, and
+        # outliving every run in the directory. Renaming an orphan is not
+        # removing one. A row no run owns is, by definition, not the new run's
+        # to inherit, so it is set aside intact with the rest.
         archived = [entry for entry in entries
-                    if str(entry.get("scope", "")).startswith("run:")
-                    and entry["scope"] != scope]
+                    if (str(entry.get("scope", "")).startswith("run:")
+                        and entry["scope"] != scope)
+                    or entry.get("scope") == UNSCOPED]
         if not archived:
             return 0, None
         directory = root / "standups/publish-queue-archive"
@@ -162,17 +366,67 @@ def queued_entry(root, directory):
 
 def enqueue(root, mission, scope, directory, target, reason):
     """Record a pending publish; one entry per standup snapshot, never a second."""
+    # F15: EVERY ROW NAMES ITS RUN, with no exception for the failure that
+    # queued it. `publish()` computes `scope` only after it has read
+    # autopilot.json, so any fault raised before that line (an unreadable run
+    # record, a destination ledger that will not parse) used to queue a row
+    # with `scope: null` — a row no run owns, which `archive_previous_runs`
+    # skips for ever (it archives `run:`-prefixed scopes) and which therefore
+    # outlives every run in the directory. Resolve it here, where the run
+    # record is read again for exactly this purpose, and fall back to a NAMED
+    # unscoped marker so an un-attributable row is visible rather than silent.
+    if not scope:
+        try:
+            scope = run_scope(root) or UNSCOPED
+        except (OSError, ValueError):
+            scope = UNSCOPED
     with queue_lock(root):
         entries = queue_entries(root)
         entry = next((e for e in entries if e.get("id") == directory.name), None)
         if entry is None:
-            entry = {"id": directory.name, "status": "pending", "destination": target,
+            entry = {"id": directory.name, "status": PENDING, "destination": target,
                      "standup": str((directory / "index.html").resolve()),
                      "mission": mission, "scope": scope, "queuedAt": stamp(),
                      "reason": reason}
             entries.append(entry)
             write_object(root / QUEUE, {"entries": entries})
-        return entry, sum(e.get("status") == "pending" for e in entries)
+        elif entry.get("status") == FAILED:
+            # Re-offered to the relay. The failure history stays on the row;
+            # only its state returns to unsent. `queuedAt` is NOT reset — the
+            # obligation is as old as it ever was, and resetting it would let a
+            # row that keeps failing stay permanently young and never alarm.
+            entry["status"] = PENDING
+            entry["reason"] = reason
+            write_object(root / QUEUE, {"entries": entries})
+        return entry, sum(e.get("status") in OUTSTANDING for e in entries)
+
+
+def record_failed(root, ident, reason):
+    """The relay tried and could not. Still outstanding, now with its reason.
+
+    A relay that can only say "published" has no way to report a publisher that
+    refused, so the only honest options left to it were to lie or to say nothing
+    — and saying nothing is what F14 measured. A failed row keeps its place in
+    the queue, keeps its age, and keeps alarming.
+    """
+    reason = str(reason).strip() or "no reason recorded"
+    with queue_lock(root):
+        entries = queue_entries(root)
+        entry = next((e for e in entries if e.get("id") == ident), None)
+        if entry is None:
+            raise ValueError(f"no queued standup {ident!r}; list with "
+                             "`lcars-ech publish-queue`")
+        foreign = foreign_row(root, entry)
+        if foreign:
+            raise ValueError(foreign)
+        if entry.get("status") == PUBLISHED:
+            raise ValueError(f"{ident} is already published at {entry.get('url')}; "
+                             "refusing to mark a published standup failed")
+        attempts = entry.get("attempts")
+        entry.update(status=FAILED, failedAt=stamp(), lastError=reason,
+                     attempts=(attempts + 1 if type(attempts) is int else 1))
+        write_object(root / QUEUE, {"entries": entries})
+        return entry
 
 
 def record_published(root, ident, url):
@@ -185,13 +439,62 @@ def record_published(root, ident, url):
         entry = next((e for e in entries if e.get("id") == ident), None)
         if entry is None:
             raise ValueError(f"no queued standup {ident!r}; list with `lcars-ech publish-queue`")
-        if entry.get("status") == "published":
+        if entry.get("status") == PUBLISHED:
             if entry.get("url") == url:
                 return entry, False
             raise ValueError(f"{ident} is already published at {entry.get('url')}; "
                              "refusing to record a second publish of the same standup")
-        entry.update(status="published", url=url, publishedAt=stamp())
+        # S458 (4): ONE ARTIFACT PER RUN, UPDATED IN PLACE. The relay is told
+        # which one to update by the queue listing; this is the half that makes
+        # that an obligation rather than a hint. A run whose report moved to a
+        # new URL every cadence is a run the captain cannot keep open in a tab,
+        # and it is indistinguishable, from his side, from no report at all.
+        foreign = foreign_row(root, entry)
+        if foreign:
+            raise ValueError(foreign)
+        target = entry.get("destination") or "artifact"
+        scope = entry.get("scope")
+        try:
+            recorded = run_destination(root, scope, target)
+        except (OSError, ValueError, KeyError, TypeError) as fault:
+            # DELIBERATELY STILL A REFUSAL, but a named and actionable one
+            # instead of a traceback. Recording a URL while unable to check
+            # which report this run already owns is exactly the hole A-1
+            # names; so the obligation stays owed, the file to repair is
+            # named, and so is the way to say "I could not" without going
+            # quiet (`fail` writes no ledger and always works).
+            raise ValueError(
+                f"cannot tell which report this run already owns: {root / LEDGER} cannot "
+                f"be read ({fault}). Repair or remove it and record again — or record a "
+                f"failure now, `lcars-ech publish-queue fail {ident} \"ledger unreadable\"`, "
+                f"so this row stays visible instead of going quiet.") from fault
+        owner = url_owner(root, url, scope)
+        if owner:
+            raise ValueError(
+                f"{url} is already this repository's {owner[1]} report for {owner[0]}; "
+                f"one report belongs to ONE run. Publish a new {target} report for this "
+                f"run and record that — do not hand the captain another run's page.")
+        if recorded and recorded["url"] != url:
+            raise ValueError(
+                f"this run already reports to {recorded['url']}; one run publishes ONE "
+                f"{target} report, updated in place. Update THAT one with your own tool "
+                f"and record its own URL — do not create a second one. (If it was "
+                f"deleted, clear {scope!r} from {root / LEDGER} first.)")
+        entry.update(status=PUBLISHED, url=url, publishedAt=stamp())
         write_object(root / QUEUE, {"entries": entries})
+        if scope:
+            # Record it where `publish()` and the queue listing both already
+            # look, so the NEXT cadence tells the relay to update this one
+            # instead of starting another. `id` is the only handle a relay
+            # publish ever returns, which is its URL.
+            ledger = root / LEDGER
+            destinations = read_object(ledger)
+            saved = destinations.setdefault(scope, {})
+            if isinstance(saved, dict):
+                previous = saved.get(target) if isinstance(saved.get(target), dict) else {}
+                saved[target] = {**previous, "id": previous.get("id") or url,
+                                 "url": url, "snapshot": ident, "via": "queue"}
+                write_object(ledger, destinations)
         directory = Path(entry["standup"]).parent
         if directory.is_dir():
             write_object(directory / "publish.json",
@@ -206,7 +509,16 @@ def queue_main(root, args):
     if verb == "list" and len(args) <= 1:
         pending = waiting(root)
         print(f"standup publish queue: {len(pending)} waiting")
-        print(f"  {run_report(root)}")
+        # FIX ROUND 1, B-1: THE REMEDY THE ALARM NAMES MUST NOT DIE WITH THE
+        # LEDGER. `run_report` reads standups/destinations.json, so a corrupt
+        # ledger used to take down the whole listing — the one command the
+        # overdue alarm tells the relay to run. The rows are what a relay needs;
+        # the run's recorded destination is context beside them, never instead.
+        try:
+            print(f"  {run_report(root)}")
+        except (OSError, ValueError, KeyError, TypeError) as fault:
+            print(f"  standup report: WARNING this run's recorded destination cannot be "
+                  f"read — {fault}; repair {root / LEDGER}. The rows below are unaffected.")
         scopes = sorted({str(entry.get("scope", "unrecorded")) for entry in pending})
         for scope in scopes:
             grouped = [entry for entry in pending
@@ -215,13 +527,46 @@ def queue_main(root, args):
             for entry in grouped:
                 print(f"    {entry.get('id')}\t{entry.get('standup')}\t"
                       f"mission={entry.get('mission')}\tscope={entry.get('scope')}\t"
-                      f"queued={entry.get('queuedAt')}")
+                      f"queued={entry.get('queuedAt')}\tstatus={entry.get('status')}"
+                      + (f"\tattempts={entry['attempts']}\tlastError={entry.get('lastError')}"
+                         if entry.get("status") == FAILED else ""))
         if pending:
+            # S458 (4): the relay is TOLD which artifact to update. Guessing is
+            # how one run ends up with a different report URL every cadence.
+            for scope in scopes:
+                for target in sorted({str(entry.get("destination") or "artifact")
+                                      for entry in pending
+                                      if str(entry.get("scope", "unrecorded")) == scope}):
+                    try:
+                        recorded = run_destination(root, scope, target)
+                    except (OSError, ValueError, KeyError, TypeError) as fault:
+                        print(f"  report for {scope} ({target}): WARNING cannot be read "
+                              f"— {fault}; repair {root / LEDGER} before recording, or "
+                              f"record a failure so the row does not go quiet")
+                        continue
+                    # NOT PREFIXED `  scope=`: that exact prefix is this
+                    # listing's per-run HEADING, which readers (including
+                    # tests/lib/standup-run-lifecycle.test.py:461) parse to
+                    # decide which run the rows beneath belong to. A second
+                    # line opening the same way silently re-opened the heading.
+                    print(f"  report for {scope} ({target}): "
+                          + (f"UPDATE IN PLACE {recorded['url']} (this run's one report)"
+                             if recorded else
+                             "no report published for this run yet — create ONE, then "
+                             "update that same one every cadence"))
             print("  publish each file with your own artifact tool, then record it: "
                   "`lcars-ech publish-queue record <id> <url>`")
+            print("  if your publisher refused, say so instead of going quiet: "
+                  "`lcars-ech publish-queue fail <id> \"<reason>\"` "
+                  "(the row stays outstanding and keeps alarming)")
     elif verb == "count" and len(args) == 1:
         if (root / QUEUE).exists():
             print(len(waiting(root)))
+    elif verb == "fail" and len(args) == 3:
+        entry = record_failed(root, args[1], args[2])
+        print(f"standup {entry['id']} recorded FAILED after {entry['attempts']} "
+              f"attempt{'s' if entry['attempts'] != 1 else ''}: {entry['lastError']}; "
+              f"it is still outstanding ({len(waiting(root))} waiting)")
     elif verb == "record" and len(args) == 3:
         entry, changed = record_published(root, args[1], args[2])
         if changed:
@@ -231,7 +576,8 @@ def queue_main(root, args):
             print(f"standup {entry['id']} already published at {entry['url']}; "
                   "nothing recorded")
     else:
-        raise ValueError("usage: publish-queue [list] | publish-queue record <id> <url>")
+        raise ValueError("usage: publish-queue [list] | publish-queue count | "
+                         "publish-queue record <id> <url> | publish-queue fail <id> <reason>")
 
 
 def command(binary, *args):
