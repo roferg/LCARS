@@ -897,7 +897,14 @@ LAUNCH_WT_BEFORE=""
 # inspector reported nothing back"). This mirrors resolve_stage_model's
 # (a)/(d)/(e) arms in run.sh — that stays the ONE home of the policy:
 #   (a) $LCARS_WORKER_MODEL — the env pin, verbatim.
-#   (d) config.json workerModel — global, verbatim.
+#   (d) config.json workerModel, then config.json `model` — global, verbatim.
+#       S463 (F78): `model` is the key `lcars init` has always SEEDED, and
+#       reading only `workerModel` is why every live worker spawned with no
+#       `--model` at all. This is the THIRD reader of that rung (run.sh's
+#       resolve_worker_model and resolve_stage_model are the other two) and it
+#       takes the identical fallback, in the identical order, because the
+#       measured failure mode of this exact seam is that one reader gets fixed
+#       and another does not.
 #   (e) the write-capable alias: copilot → modelAliases.copilot.opus, else S78's
 #       claude-opus-5.5 (was claude-opus-4.8 until GitHub retired it from
 #       Copilot on 2026-10-16). claude → EMPTY, so the adapter emits no --model and its
@@ -905,8 +912,15 @@ LAUNCH_WT_BEFORE=""
 launch_worker_model() { # cli → flag string (stdout; may be empty)
   local cli="$1" m=""
   if [ -n "${LCARS_WORKER_MODEL:-}" ]; then printf '%s' "$LCARS_WORKER_MODEL"; return 0; fi
-  [ -f "$LCARS_CFG" ] && m="$(lcars_json_string "$LCARS_CFG" workerModel)"
-  if [ -n "$m" ]; then printf '%s' "$m"; return 0; fi
+  if [ -f "$LCARS_CFG" ]; then
+    m="$(lcars_json_string "$LCARS_CFG" workerModel)"
+    # S463/F78 — TOP-LEVEL ONLY (`model` is nested under stages.*/numberOne.*).
+    [ -n "$m" ] || m="$(lcars_json_top_string "$LCARS_CFG" model)"
+  fi
+  # S463 FIX ROUND 1 — the legacy rename, here too. Three readers of this rung,
+  # one table; a reader that skipped it would hand the inspector an id the CLI
+  # rejects in about a second.
+  if [ -n "$m" ]; then lcars_engine_native_model "$cli" "$m"; return 0; fi
   case "$cli" in
     copilot)
       [ -f "$LCARS_CFG" ] && m="$(json_scoped_str "$LCARS_CFG" modelAliases.copilot.opus)"

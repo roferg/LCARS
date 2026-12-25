@@ -55,6 +55,11 @@ WORKER_BIN_SRC=""
 # down into the worker (and back up into anything that re-execs run.sh).
 XO_ENGINE_PIN=0
 WORKER_MODEL_SRC=""
+# S463 (F78) — WHICH CONFIG KEY ANSWERED. `config` alone cannot tell a reader
+# whether the value came from `workerModel` or from the `model` fallback, and
+# that exact ambiguity is the fault: the key that looked like the answer was read
+# by nothing. Empty for env/unset, where there is no key to name.
+WORKER_MODEL_KEY=""
 WORKER_RESOLVED=0   # guard so the resolution log line prints ONCE per process.
 # The test runner the Implement red gate invokes to prove the Test Writer's
 # suite FAILS before the Implementer runs. Env-injectable (like LCARS_GH_BIN) so
@@ -21573,7 +21578,10 @@ cmd_reconcile() {
 #                     >  the MISSION's recorded workerBin (state.json)
 #                     >  config.json workerBin
 #                     >  host-CLI auto-detect (env marker) >  claude (default)
-#   model precedence: $LCARS_WORKER_MODEL > config.json workerModel > unset
+#   model precedence: $LCARS_WORKER_MODEL > config.json workerModel
+#                     >  config.json model (S463/F78: the key `lcars init`
+#                        actually seeds — the fallback that cures every repo
+#                        already on disk) >  unset
 #
 # S196 A3 — WHY THE MISSION NOW SITS ABOVE config.json, AND WHY THAT IS A
 # REVERSAL. Until this session config.json outranked the mission's own recorded
@@ -21838,14 +21846,65 @@ resolve_worker_bin() {
 
 # Resolve WORKER_MODEL + WORKER_MODEL_SRC by the precedence above. Unset model
 # (empty WORKER_MODEL) ⇒ the adapter emits NO --model flag (session-18 argv).
+#
+# S463 (F78) — AND IT FALLS BACK TO `model`, THE KEY `lcars init` ACTUALLY WROTE.
+#
+# MEASURED ON THE CAPTAIN'S LIVE RUN. `lcars init` seeds the model under `model`;
+# this resolver read `workerModel`, which did not exist. So WORKER_MODEL was
+# empty, WORKER_MODEL_SRC was `unset`, worker-adapter.sh's
+# `[ -n "$model" ] && printf '%s\n' '--model' "$model"` emitted nothing, every
+# stage line in every drive log read `model=- (model: unset)`, and `ps` on a live
+# worker showed `copilot -p …` with NO `--model` in argv — across 639
+# implement-tdd spawns, 178 plan spawns and 112 validate spawns.
+#
+# WHY A MISSING `--model` IS WORSE THAN A WEAKER MODEL, and it is why S463 led
+# its row: worker-adapter.sh already records, FROM MEASUREMENT, that THE TOOL
+# SURFACE CHANGES WITH THE MODEL — the same `--available-tools view,grep,glob,
+# create` list resolves to "no file-writing tool is available", AND NO FILE, with
+# no `--model`, and to a written file with one. The workers were running without
+# the tools their own stage prompts assume.
+#
+# THE SAME SEAM FAILED BEFORE, in October 2026 (S309, lcars-init/lcars-common.sh):
+# `lcars init` "seeded `model: claude-sonnet` anyway, because the seed was a
+# constant that never looked at any engine at all". That fix made the seeded
+# VALUE engine-aware. IT DID NOT MAKE THE SEEDED KEY THE ONE THE READER READS.
+# So S463 does BOTH halves — this FALLBACK cures every repo already on disk, and
+# the SEED in `lcars init` cures every new one — because the failure mode of this
+# exact seam is that one half gets fixed and the other does not.
+#
+# IT IS A FALLBACK, NEVER A REVERSAL: `workerModel` still wins when both keys
+# are present, so a repo that was already correct resolves byte-identically. And
+# an empty value is not a model — only a non-empty string counts, exactly as
+# before. WORKER_MODEL_KEY names which key won, because `config` alone cannot
+# tell a reader which of two keys to edit (and that ambiguity is the whole fault).
 resolve_worker_model() {
+  WORKER_MODEL_KEY=""
   if [ -n "${LCARS_WORKER_MODEL:-}" ]; then
     WORKER_MODEL="$LCARS_WORKER_MODEL"; WORKER_MODEL_SRC="env"; return 0
   fi
-  local cfgmodel=""
-  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] && cfgmodel="$(lcars_json_string "$LCARS_CFG" workerModel)"
+  local cfgmodel="" cfgkey=""
+  if [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ]; then
+    cfgmodel="$(lcars_json_string "$LCARS_CFG" workerModel)"; cfgkey=workerModel
+    if [ -z "$cfgmodel" ]; then
+      # TOP-LEVEL ONLY: `model` is nested under stages.<key>.model,
+      # numberOne.model and engines.<role>.model, and the flat reader would
+      # return the first of those as a GLOBAL model (measured — it turned one
+      # stage's tier into every stage's flag).
+      cfgmodel="$(lcars_json_top_string "$LCARS_CFG" model)"; cfgkey=model
+    fi
+  fi
   if [ -n "$cfgmodel" ]; then
-    WORKER_MODEL="$cfgmodel"; WORKER_MODEL_SRC="config"; return 0
+    # S463 FIX ROUND 1 — AND A LEGACY LCARS ID IS RENAMED BEFORE IT IS SENT.
+    # Every repo `lcars init` ever seeded on claude holds `model: claude-sonnet`,
+    # and the live CLI REJECTS that id (rc=1 in ~1s, "isn't described by this
+    # version's model catalog"). While this resolver read a key init never wrote,
+    # the wrong value was never put on an argv and cost nothing — the fallback
+    # above is exactly what starts sending it. `lcars_engine_native_model` is a
+    # RENAME TABLE for three literals LCARS itself wrote, not a guesser: every
+    # other value passes through byte-for-byte to be accepted or refused BY NAME.
+    WORKER_MODEL="$(lcars_engine_native_model "${LCARS_WORKER_CLI:-$(basename "${WORKER_BIN:-}")}" "$cfgmodel")"
+    WORKER_MODEL_SRC="config"; WORKER_MODEL_KEY="$cfgkey"
+    return 0
   fi
   WORKER_MODEL=""; WORKER_MODEL_SRC="unset"
 }
@@ -22094,11 +22153,15 @@ active_model_override() { # → "<scope>:<tier>" or empty
 #       to the estimate below. (Session 62.)
 #   b.  estimate.json models.<key> — logical tier → alias-mapped per active CLI.
 #   c.  config.json stages.<key>.model — logical tier → alias-mapped.
-#   d.  config.json workerModel — global, VERBATIM flag (legacy back-compat).
+#   d.  config.json workerModel, then config.json `model` — global, VERBATIM
+#       flag (legacy back-compat). S463/F78: `model` is the key `lcars init`
+#       has always seeded, and reading only `workerModel` is why every live
+#       worker spawned with no --model at all.
 #   e.  nothing ⇒ empty string (caller emits NO --model flag — byte-identical).
 # `infra` (context-pack) is a cheap repo-fact pass and is NEVER escalated by the
 # estimate/stage map OR the captain override: it short-circuits to the global/
-# legacy value (env pin > the global config workerModel > the S194 write floor).
+# legacy value (env pin > the global config workerModel/model > the S194 write
+# floor).
 # S194 added that last step — and ONLY that step. The exclusion above is intact;
 # what changed is that "unset" is no longer the answer for a worker whose whole
 # contract is to WRITE A FILE on a CLI whose default model has no write tool.
@@ -22140,10 +22203,25 @@ resolve_stage_model() { # stage-key → flag string (stdout; may be empty)
   fi
   # (d) config.json workerModel — global, VERBATIM (it is a raw flag today, not a
   # tier — keep it verbatim for back-compat). Applies to infra too.
+  #
+  # S463 (F78) — AND THEN `model`, THE KEY `lcars init` ACTUALLY WROTE. The same
+  # fallback resolve_worker_model takes, for the same measured reason and in the
+  # same order: `workerModel` first so a repo that was already correct resolves
+  # byte-identically, `model` second so every repo `lcars init` has ever seeded
+  # stops spawning its workers with no `--model` at all. Both keys are read the
+  # same jq-free way, and an empty value is not a model.
   local cfg_global=""
-  [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ] \
-    && cfg_global="$(lcars_json_string "$LCARS_CFG" workerModel)"
-  if [ -n "$cfg_global" ]; then printf '%s' "$cfg_global"; return 0; fi
+  if [ -n "${LCARS_CFG:-}" ] && [ -f "${LCARS_CFG:-}" ]; then
+    cfg_global="$(lcars_json_string "$LCARS_CFG" workerModel)"
+    # TOP-LEVEL ONLY — the flat reader would pick up this very ladder's
+    # `stages.<key>.model` and promote one stage's tier to the global rung.
+    [ -n "$cfg_global" ] || cfg_global="$(lcars_json_top_string "$LCARS_CFG" model)"
+  fi
+  # S463 FIX ROUND 1 — the same legacy rename the global resolver applies, for
+  # the same measured reason (`claude-sonnet` is rejected by the live claude CLI).
+  if [ -n "$cfg_global" ]; then
+    lcars_engine_native_model "$cli" "$cfg_global"; return 0
+  fi
   # (e) the ladder yielded nothing. A cold worker whose CONTRACT IS TO WRITE A
   # FILE must run on a model that HAS a write tool (S194 — see write_capable_alias
   # above for the measurement). Every other stage, and every CLI whose default
@@ -22181,7 +22259,15 @@ cmd_spawn_stage() { # role (positional, in $1)
   if [ -n "$gitdir" ]; then
     case "$gitdir" in /*) : ;; *) gitdir="$PWD/$gitdir" ;; esac
     LCARS_CFG="$gitdir/lcars/config.json"
-    [ -n "${MISSION_ID:-}" ] && MISSION_DIR="$gitdir/lcars/missions/$MISSION_ID"
+    # S463 — AND $STATE, not only $MISSION_DIR. Every real call site sets both;
+    # this surface set only the directory, so worker_spawn's worktree rule read
+    # an UNBOUND $STATE, got an empty branch, and refused — making this entry
+    # point, the ONE place the spawned argv is observable end to end, unusable.
+    # It is the surface F78 would have been caught on.
+    if [ -n "${MISSION_ID:-}" ]; then
+      MISSION_DIR="$gitdir/lcars/missions/$MISSION_ID"
+      STATE="$MISSION_DIR/state.json"
+    fi
   fi
   resolve_worker_bin
   resolve_worker_model
@@ -22203,9 +22289,14 @@ resolve_worker() {
   # their machine-readable artifacts (e.g. context-source's pack PATH) to STDOUT,
   # and this human line must not pollute those surfaces. It still shows in a normal
   # `lcars run` (stderr is on the captain's terminal).
-  printf '  worker: %s (bin: %s) model=%s (model: %s)\n' \
+  # S463 — THE KEY IS NAMED AFTER THE SOURCE, NEVER INSTEAD OF IT. `(model: %s)`
+  # stays byte-identical so the drive log every reader (and every assertion)
+  # already greps is unchanged; the bracket after it says WHICH config key
+  # answered, which is the one thing `config` could not say.
+  printf '  worker: %s (bin: %s) model=%s (model: %s)%s\n' \
     "$(basename "$WORKER_BIN")" "$WORKER_BIN_SRC" \
-    "${WORKER_MODEL:--}" "$WORKER_MODEL_SRC" >&2
+    "${WORKER_MODEL:--}" "$WORKER_MODEL_SRC" \
+    "${WORKER_MODEL_KEY:+ [config.json \"$WORKER_MODEL_KEY\"]}" >&2
   record_engine_provenance
 }
 
@@ -22296,9 +22387,11 @@ cmd_resolve_worker() {
     [ -n "${MISSION_ID:-}" ] && MISSION_DIR="$gitdir/lcars/missions/$MISSION_ID"
   fi
   resolve_worker
-  printf 'WORKER-RESOLVED bin=%s binsrc=%s model=%s modelsrc=%s\n' \
+  # S463 appends `modelkey=` (the config key that answered, or `-`). It is a
+  # SUFFIX: every pre-S463 assertion on this line matches byte-for-byte.
+  printf 'WORKER-RESOLVED bin=%s binsrc=%s model=%s modelsrc=%s modelkey=%s\n' \
     "$(basename "$WORKER_BIN")" "$WORKER_BIN_SRC" \
-    "${WORKER_MODEL:--}" "$WORKER_MODEL_SRC"
+    "${WORKER_MODEL:--}" "$WORKER_MODEL_SRC" "${WORKER_MODEL_KEY:--}"
 }
 
 # === USAGE CAPTURE (session 112) ============================================
@@ -22769,7 +22862,27 @@ worker_spawn() { # role outdir prompt
   # Context-pack and standalone worker entry points also need isolation.
   if [ "$("$GIT_BIN" rev-parse --git-dir)" = "$("$GIT_BIN" rev-parse --git-common-dir)" ]; then
     (
-      enter_mission_worktree "$(lcars_json_string "$STATE" branch)" "$role"
+      # S463 — `${STATE:-}`, NOT `$STATE`. Under `set -u` an unbound $STATE
+      # aborts THIS command substitution only: the branch comes back empty and
+      # the rule below then refuses for "no resolvable mission branch", naming a
+      # cause that is not the cause. That is the row's named class — the factory
+      # captures the exact signal that explains a failure and then discards it —
+      # (`2>/dev/null` on the caller swallowed `STATE: unbound variable`).
+      #
+      # ⚠ ATTRIBUTION, CORRECTED IN FIX ROUND 1. The suite this blinded is
+      # `tests/lcars-run.test.sh`: 32 assertions — every
+      # `<cli>/<mode>. real worker reached the fenced turn`, 16 modes × two
+      # engines — were red at HEAD and pass with this guard plus the $STATE
+      # assignment in `cmd_spawn_stage`, because those fixtures DO record a
+      # branch. (`estimate` recovered 2 more the same way.) An earlier draft of
+      # this comment blamed `stage-model`'s 15 red spawned-argv assertions on
+      # this bug: THAT WAS WRONG. Those stay red with it fixed, because that
+      # fixture's state.json is `{"id":"M58"}` with no `branch` key at all — the
+      # refusal there is CORRECT, and it is a fixture gap, not this defect.
+      # `stage-model` also has 8 checks that pass vacuously for the same fixture
+      # reason (no argv file ⇒ "carries no --model" is trivially true). Also not
+      # this bug. Both are reported, neither is touched here.
+      enter_mission_worktree "$(lcars_json_string "${STATE:-}" branch)" "$role"
       worker_spawn "$role" "$outdir" "$prompt"
     )
     return $?

@@ -3307,9 +3307,34 @@ ECH_ROLES="orchestrator delegate worker tester reviewer numberOne"
 # THE LIBRARY IS SOURCED ONCE, in a subshell that can still see this function's
 # own locals — six roles times three library calls would otherwise be eighteen
 # sources of a 2,000-line file for one screen.
+# S463 (F79) — THE FIELD SEPARATOR IS A UNIT SEPARATOR, NOT A TAB, and that one
+# byte is the whole fix.
+#
+# THE DEFECT, MEASURED. After `record engines.worker.model claude-opus-5.5` with
+# NO engine recorded for that role, `engines` printed:
+#
+#   worker  claude  claude-sonnet  recorded — claude-opus-5.5 is NOT INSTALLED
+#                                  here, so it resolves to claude ; model default
+#
+# TWO ERRORS IN ONE LINE: the recorded MODEL string reported as an ENGINE THAT IS
+# NOT INSTALLED, and "model default" for a model that IS recorded. An operator
+# reading that would reasonably conclude they had just broken engine selection.
+#
+# THE MECHANISM IS POSIX FIELD SPLITTING. TAB is an IFS WHITESPACE character, so
+# `IFS=<tab> read -r role reng rmodel` collapses a RUN of tabs into ONE delimiter
+# and strips leading/trailing ones. The row `worker<TAB><TAB>claude-opus-5.5` —
+# an empty engine field followed by a recorded model — therefore read as
+# reng=claude-opus-5.5 and rmodel='', so the model was resolved as the engine and
+# the (now empty) model fell through to the default. 0x1F (ASCII UNIT SEPARATOR)
+# is NOT IFS whitespace: each occurrence delimits exactly one field, empty fields
+# included, which is the only property this loop ever needed. It cannot appear in
+# an engine or model name, so no value can forge a field boundary.
+#
+# IT IS THE SAME CONFUSION AS F78, SURFACING AT THE OPERATOR instead of at the
+# worker: a model recorded in one place and read as something else in another.
 engine_matrix_rows() {
-  local runeng legacy role recs="" tab runsrc
-  tab="$(printf '\t')"
+  local runeng legacy role recs="" usep runsrc
+  usep="$(printf '\037')"
   runeng="$(ap_j engine)"
   # S352 FIX ROUND 1 (D2) — THE ORCHESTRATOR ROW SAYS WHICH RECORD IT READ, and
   # it does not claim a detection that does not exist. This row used to print
@@ -3329,14 +3354,14 @@ engine_matrix_rows() {
   fi
   legacy="$(ap_j numberOne.engine)"
   for role in $ECH_ROLES; do
-    recs="$recs$role$tab$(ap_j "engines.$role.engine")$tab$(ap_j "engines.$role.model")
+    recs="$recs$role$usep$(ap_j "engines.$role.engine")$usep$(ap_j "engines.$role.model")
 "
   done
   (
     . "$SKILLS_DIR/lcars-init/lcars-common.sh" >/dev/null 2>&1 || true
     avail=" $(lcars_available_engines 2>/dev/null | tr '\n' ' ') "
     fb="$(lcars_default_engine "$CFG" 2>/dev/null)"
-    while IFS="$tab" read -r role reng rmodel; do
+    while IFS="$usep" read -r role reng rmodel; do
       [ -n "${role:-}" ] || continue
       eng="$reng"; src=""
       if [ -n "$eng" ]; then

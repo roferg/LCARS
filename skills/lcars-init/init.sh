@@ -617,7 +617,11 @@ if [ -z "${LCARS_MODEL:-}" ] && [ -z "$ENGINE_RECORDED" ] \
     mission re-guess it:  lcars update --engine <engine> — run: $(update_hint --engine "$ENGINE_CHOSEN")"
   fi
 fi
-[ -n "$MODEL_SEED_NOTE" ] && printf '%s\n' "$MODEL_SEED_NOTE"
+# S463 FIX ROUND 1 — THE SEED IS ANNOUNCED AFTER IT IS ACCEPTED, NOT BEFORE.
+# Measured: on the refusal path stdout said `◇ NO ENGINE RECORDED — model seeded
+# as "claude-sonnet"` and stderr then said `NO CONFIG WAS WRITTEN`. The first
+# line claimed a seed that did not happen. Both notes are now HELD and printed
+# together with the probe's own note, after the probe has let the run continue.
 
 # ---------------------------------------------------------------------------
 # S309 fix round 1, D4 — AND WHEN IT LEAVES AN INCOHERENT PAIR, IT NAMES IT.
@@ -652,7 +656,128 @@ if [ -n "$WORKERBIN_LINE" ] && [ -n "$ENGINE_CHOSEN" ] && [ -n "$EXISTING_MODEL"
     \`lcars update --engine $ENGINE_CHOSEN\` records the engine and moves the model with it; — run: $(update_hint --engine "$ENGINE_CHOSEN")
     \`lcars update --model '<model>'\` sets the model alone. — run: $(update_hint --model "$(lcars_default_model_for_engine "$ENGINE_CHOSEN")")"
 fi
-[ -n "$ENGINE_MODEL_NOTE" ] && printf '%s\n' "$ENGINE_MODEL_NOTE"
+# (held with MODEL_SEED_NOTE above — printed after the probe, not before it.)
+
+# ---------------------------------------------------------------------------
+# S463 — THE MODEL THE WORKER WILL ACTUALLY GET, AND IT IS NOT GUESSED.
+#
+# WHICH VALUE. `workerModel` is what run.sh reads, so that is the one verified
+# and the one reported. It is, in precedence:
+#   an existing `workerModel`  — the captain's standing choice; the merge
+#                                preserves it, so it is what the worker gets.
+#   an existing `model`        — a repo that predates `workerModel` (which is
+#                                every repo on disk). SEEDING $DEFAULT_MODEL
+#                                here instead would hand the worker a DIFFERENT
+#                                model from the one the captain recorded — the
+#                                incoherent pair S309 fix round 1 already had to
+#                                name once. The two keys agree or neither is
+#                                trustworthy.
+#   $DEFAULT_MODEL             — a fresh repo: $LCARS_MODEL, else the engine's
+#                                seed.
+WORKER_MODEL_SEED="$DEFAULT_MODEL"
+EXISTING_WORKER_MODEL=""
+lcars_config_has_key "$CONFIG" workerModel \
+  && EXISTING_WORKER_MODEL="$(lcars_config_get "$CONFIG" workerModel)"
+if [ -n "$EXISTING_WORKER_MODEL" ]; then
+  WORKER_MODEL_SEED="$EXISTING_WORKER_MODEL"
+elif [ -z "${LCARS_MODEL:-}" ] && [ -n "$(lcars_json_top_string "$CONFIG" model)" ]; then
+  # TOP-LEVEL ONLY. `lcars_config_has_key` greps and `lcars_config_get` reads
+  # FLAT, so both would answer yes for a config whose only `model` is nested
+  # under `stages.<key>.model` — and the worker would then be seeded with one
+  # stage's tier as its global model.
+  WORKER_MODEL_SEED="$(lcars_json_top_string "$CONFIG" model)"
+fi
+
+# S463 FIX ROUND 1 — AND A LEGACY LCARS ID IS RENAMED, NOT HANDED ON.
+#
+# Every repo `lcars init` has ever set up on claude holds `model: claude-sonnet`,
+# and the live CLI REJECTS that id (rc=1, "isn't described by this version's
+# model catalog"). Until S463 nothing sent it, so it cost nothing; S463's reader
+# fallback is exactly what starts sending it. Preserving a captain's value is a
+# rule about HIS values — `claude-sonnet` is LCARS's own old seed, not his, and
+# carrying it forward would hand every existing claude repo a model its engine
+# refuses.
+#
+# FINGERPRINTED, exactly like `migrate_stale_testcommand` below it: it fires on
+# three exact literals LCARS is known to have written and on nothing else. Any
+# other value is left alone for the probe to accept or refuse BY NAME.
+MODEL_RENAME_NOTE=""
+if lcars_model_is_legacy "$ENGINE_CHOSEN" "$WORKER_MODEL_SEED"; then
+  MODEL_RENAME_FROM="$WORKER_MODEL_SEED"
+  WORKER_MODEL_SEED="$(lcars_engine_native_model "$ENGINE_CHOSEN" "$WORKER_MODEL_SEED")"
+  MODEL_RENAME_NOTE="  ◇ LEGACY MODEL ID RENAMED — \"$MODEL_RENAME_FROM\" → \"$WORKER_MODEL_SEED\" for $ENGINE_CHOSEN:
+    \"$MODEL_RENAME_FROM\" is an id LCARS itself used to seed, and $ENGINE_CHOSEN rejects it outright
+    (measured: exit 1, \"isn't described by this version's model catalog\"). Nothing ever
+    sent it to a worker before, so it cost nothing; now that the worker model is read
+    and sent, it would. This is a RENAME of an LCARS value, not a change to yours."
+fi
+
+# ⚠ AND IT IS VERIFIED BY A REAL INVOCATION BEFORE IT IS ACCEPTED.
+# `lcars_default_model_for_engine` is a CONSTANT (lcars-common.sh). A constant
+# naming a model id the engine has retired, or one this account cannot reach, is
+# exactly the shape of the fault on the other side of this seam — and a worker
+# spawned on a model the engine will not take either dies or silently runs with
+# NO `--model`, which is measurably WORSE than a weaker model because the tool
+# surface changes with it. So: run it, once, bounded, and REFUSE BY NAME rather
+# than substitute. The refusal never names a model it would have used instead.
+#
+# The probe is SKIPPED, never silently, when: this is a `--dry-run` (which must
+# write nothing and spend nothing), the engine's CLI is not on this machine
+# (there is nothing to ask, and init already has its own worded note for that),
+# or the captain turned it off by name with LCARS_MODEL_PROBE=0 — in which case
+# the readout SAYS the model went unverified rather than implying it passed.
+#
+# AND IT IS NOT RE-PAID ON EVERY RE-INIT (S463 fix round 1). Measured: three
+# consecutive `lcars init` runs made three real invocations — on copilot that is
+# 1m07s and ~7 AI credits EACH, and init is re-run over existing repos routinely.
+# A value this repo ALREADY RECORDS under `workerModel`, unchanged, was verified
+# by the init that wrote it; re-verifying it buys nothing a captain asked for.
+# The probe therefore fires when the value is NEW or CHANGED — which is every
+# case where something would actually be accepted for the first time.
+# `LCARS_MODEL_PROBE=force` re-verifies an unchanged value anyway, which is the
+# door for "the engine may have retired it since".
+#
+# AND IT HONOURS `LCARS_INIT_SKIP_PROBE`, THE SWITCH THIS SCRIPT ALREADY HAS.
+# S463 fix round 1 shipped the probe without it and broke a documented zero-spend
+# invariant: `tests/foundation-gate.test.sh`'s `init_drive` is commented "REAL
+# `lcars init`, ZERO spend", sets exactly this variable, and asserts `6e. ZERO
+# workers were hired across the whole D1 section` by counting invocations of the
+# engine shim. The model probe IS an engine invocation, so the count moved and a
+# real invariant went red — correctly. Honouring the existing switch is the fix;
+# inventing a second knob for the same idea would be the mistake. (It is also
+# what the suite means: every other bounded probe in this script already obeys
+# it, and a caller that asked for no spend asked for all of it.)
+MODEL_PROBE_NOTE=""
+MODEL_PROBE_SKIP=0
+# (a) the caller asked this init to spend nothing at all.
+[ -n "${LCARS_INIT_SKIP_PROBE:-}" ] && MODEL_PROBE_SKIP=1
+# (b) nothing is being accepted for the first time: this repo already records
+#     exactly this value, and the init that wrote it verified it.
+if [ -n "$EXISTING_WORKER_MODEL" ] && [ "$EXISTING_WORKER_MODEL" = "$WORKER_MODEL_SEED" ] \
+   && [ "${LCARS_MODEL_PROBE:-1}" != force ]; then
+  MODEL_PROBE_SKIP=1
+fi
+if [ "$DRY_RUN" -eq 0 ] && [ -n "$WORKER_MODEL_SEED" ] && [ "$MODEL_PROBE_SKIP" -eq 0 ]; then
+  if ! lcars_model_probe_enabled; then
+    MODEL_PROBE_NOTE="  ◇ MODEL NOT VERIFIED — \"$WORKER_MODEL_SEED\" was seeded without asking $ENGINE_CHOSEN:
+    LCARS_MODEL_PROBE=0 was set, so the one check that can tell whether this engine
+    actually accepts this model did not run. If a worker refuses to start, or starts
+    with no model at all, this is the first thing to re-check:  LCARS_MODEL_PROBE=1"
+  else
+    lcars_model_accepted "$ENGINE_CHOSEN" "$WORKER_MODEL_SEED"
+    MODEL_PROBE_STATUS=$?
+    case "$MODEL_PROBE_STATUS" in
+      0|3) : ;;   # accepted, or there is no CLI here to ask
+      *)   die "$(lcars_model_refusal "$ENGINE_CHOSEN" "$WORKER_MODEL_SEED" \
+                   "$MODEL_PROBE_STATUS" "$(update_hint --model '<model>')")" ;;
+    esac
+  fi
+fi
+# The held notes, in the order they were computed, now that the run is going on.
+for _note in "$MODEL_SEED_NOTE" "$ENGINE_MODEL_NOTE" "$MODEL_RENAME_NOTE" "$MODEL_PROBE_NOTE"; do
+  [ -n "$_note" ] && printf '%s\n' "$_note"
+done
+unset _note
 
 # Preserve declarations without adding one to an undeclared repo.
 TEST_RUNNER_LINE=""
@@ -661,8 +786,46 @@ if lcars_config_has_key "$CONFIG" testRunner; then
 testRunner=$(lcars_config_get_raw "$CONFIG" testRunner)"
 fi
 
+# ---------------------------------------------------------------------------
+# S463 (F78) — SEED `workerModel`, THE KEY THE WORKER RESOLVER ACTUALLY READS.
+#
+# THE FAULT, MEASURED ON THE CAPTAIN'S LIVE RUN. This file seeded the model under
+# `model`. `resolve_worker_model` and `resolve_stage_model` (skills/lcars-run/
+# run.sh) read `workerModel`, which did not exist — so WORKER_MODEL was empty,
+# the adapter emitted no `--model` at all, every stage line in every drive log
+# read `model=- (model: unset)`, and `ps` on a live worker showed `copilot -p …`
+# with NO `--model` in argv. 639 implement-tdd spawns, 178 plan, 112 validate.
+# A CONFIG KEY THAT LOOKS LIKE THE ANSWER AND IS READ BY NOTHING IS WORSE THAN
+# NO KEY.
+#
+# ⚠ THIS IS THE HALF THAT WAS MISSED IN OCTOBER. S309 (lcars-common.sh, above)
+# fixed the same seam and recorded that init "seeded `model: claude-sonnet`
+# anyway, because the seed was a constant that never looked at any engine at
+# all". That fix made the seeded VALUE engine-aware. IT DID NOT MAKE THE SEEDED
+# KEY THE ONE THE READER READS. S463 does the SEED (here) and the READER
+# FALLBACK (run.sh) together, because the failure mode of this exact seam is
+# that one half gets fixed and the other does not.
+#
+# BOTH KEYS, ONE VALUE, AND THAT IS DELIBERATE. `model` is still read by `xo`'s
+# cfg_model (Number One's model) and is in every config on disk; removing it
+# would break that reader and every repo at once. So the schema carries both and
+# init seeds them from the SAME `$DEFAULT_MODEL` — one answer, two readers.
+#
+# AND IT MUST BE IN THIS LIST OR IT DIES THE FIRST TIME ANYONE RE-RUNS INIT.
+# `lcars_config_merge` treats this list as the CANONICAL SCHEMA and DELETES every
+# top-level key absent from it. MEASURED at HEAD: a config carrying a hand-set
+# `workerModel` came back out of the merge WITHOUT it — so even a captain who
+# found the right key could not keep it. Same defect cloneId (S196), gateTimeout
+# (S308) and workerBin (S309) each paid for. An existing value is PRESERVED by
+# the merge, so a captain's own model is never clobbered by this line.
+# S463 FIX ROUND 1 — and every OPTIONAL key this config already carries, so the
+# whitelist rebuild stops deleting seventeen of the product's own settings.
+# See `lcars_config_optional_lines` for the measured list and why it is shared.
+OPTIONAL_LINES="$(lcars_config_optional_lines "$CONFIG")"
+
 DESIRED_CONFIG="cloneId=\"$CLONE_ID\"
 model=\"$DEFAULT_MODEL\"$WORKERBIN_LINE
+workerModel=\"$WORKER_MODEL_SEED\"
 projectName=\"$PROJECT_NAME\"
 contextFile=$CONTEXT_VALUE
 stack=$STACK_VALUE
@@ -672,7 +835,7 @@ comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE
 numberOne={\"enabled\": false}$VERSION_LINE
 standup=\"$STANDUP\"
-created=\"$CREATED\""
+created=\"$CREATED\"$OPTIONAL_LINES"
 if [ "$DRY_RUN" -eq 1 ]; then
   printf 'lcars init: dry run — no changes made.\n'
   printf 'Would write config: %s\n' "$CONFIG"
@@ -688,6 +851,24 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 lcars_config_merge "$CONFIG" "$DESIRED_CONFIG" \
   || die "could not merge .git/lcars/config.json; settings were not replaced."
+
+# S463 FIX ROUND 1 — THE LEGACY RENAME IS A DELIBERATE OVERWRITE, and it has to
+# be. `lcars_config_merge` PRESERVES an existing value by design, so the renamed
+# seed above would be discarded for every repo that already carries the legacy
+# id — which is every repo this fix exists for. `lcars_config_set_string` is the
+# file's own documented mechanism for exactly this ("use it only for targeted,
+# fingerprinted migrations"), and the fingerprint is `lcars_model_is_legacy`:
+# three exact literals LCARS itself wrote, nothing else. A captain's own value
+# is still never touched.
+if [ "$DRY_RUN" -eq 0 ] && [ -n "$MODEL_RENAME_NOTE" ]; then
+  for _mk in model workerModel; do
+    if lcars_model_is_legacy "$ENGINE_CHOSEN" "$(lcars_json_top_string "$CONFIG" "$_mk")"; then
+      lcars_config_set_string "$CONFIG" "$_mk" "$WORKER_MODEL_SEED" \
+        || die "could not rename the legacy model id in .git/lcars/config.json — check permissions and re-run."
+    fi
+  done
+  unset _mk
+fi
 
 # The clone-id BRIDGE file has served its purpose: config.json now holds the
 # value (either it always did, or the merge just wrote the one the bridge
