@@ -963,16 +963,160 @@ check "12. verified siblings are NOT folded to Done (no silent partial accept)" 
   "qgrep '\"stage\": *\"verify\"' '$repo12/.git/lcars/missions/lcars-20260601-002/state.json' && ! qgrep '\"stage\": *\"done\"' '$repo12/.git/lcars/missions/lcars-20260601-002/state.json'"
 check "12. the stranded bug 004 is named in the refusal" \
   "qgrep 'lcars-20260601-004' '$repo12/out12.txt'"
-check "12. the parent gate is RE-RAISED (awaitingHuman set + pending.json written)" \
-  "qgrep '\"awaitingHuman\": *true' '$p12' && [ -f '$repo12/.git/lcars/missions/lcars-20260601-001/pending.json' ]"
-# S204: a re-raised gate is a BLOCKED re-verify, and it says so. Number One must
-# never mistake it for the ordinary one and go re-look at a build: nothing it can
-# do clears a stranded child, a failed push or a missing branch. It reads this
-# marker and hands the gate straight back.
-check "12. the re-raised gate records kind reverify-BLOCKED, not reverify" \
-  "qgrep '\"kind\": *\"reverify-blocked\"' '$repo12/.git/lcars/missions/lcars-20260601-001/pending.json'"
-check "12. …and it is still valid JSON" \
-  "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$repo12/.git/lcars/missions/lcars-20260601-001/pending.json'"
+# ⛔ S465 / F81 — THESE THREE CHECKS WERE CHANGED, AND THE CHANGE IS THE FIX.
+# They used to assert that this parent's gate is RE-RAISED as an awaiting-human
+# QUESTION with kind `reverify-blocked`. That is the measured defect: a parent
+# waiting for its own children raised a question, so A WAIT WAS INDISTINGUISHABLE
+# FROM A QUESTION — answering cleared it for a moment, `resolve-logs` reported
+# the children had not reached Verify, and the identical gate came straight back.
+# Three answers, three re-raises, and nothing a human could say advanced it, while
+# every surface that counts awaiting-human gates counted a wait as a question.
+#
+# The REFUSAL is unchanged and still proven above: bulk complete still exits
+# non-zero, still folds nothing, and still names 004. What changed is only the
+# SHAPE of the parent's record — a wait, not an ask. `write_parent_gate` is still
+# exercised as a question by behaviour 12b below, where a child really does have
+# something a human can answer.
+check "12. the parent records a WAIT on the un-driven bug, not a question" \
+  "qgrep '\"waitingOn\"' '$p12' && qgrep 'lcars-20260601-004' '$p12'"
+check "12. …and it does NOT ask the captain anything (no awaitingHuman)" \
+  "! qgrep '\"awaitingHuman\": *true' '$p12' && ! qgrep '\"pendingQuestion\"' '$p12'"
+check "12. …and the parent's state.json is still valid JSON" \
+  "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$p12'"
+check "12. …and no awaiting-human ping was sent for a wait" \
+  "! qgrep 'awaiting-human' '$NOTIFY_LOG'"
+# ⛔ S465 FIX ROUND 1, F-T2 — THE COVERAGE THE FIRST TEST EDIT DROPPED.
+# Three pending.json assertions went out with the re-raise and NOTHING replaced
+# them, and the label removal was never asserted at all. Both gaps hid a live
+# defect: `record_parent_wait` left the question file on disk, and
+# `skills/lcars-eeh/stalled-alarms.py` treats `awaitingHuman OR
+# pending.json.exists()` as GATED, so the residue suppressed the "no workers
+# alive and no gate set" alarm this row exists to fire.
+check "12. …and NO question file is left behind (a wait is not a question)" \
+  "[ ! -f '$repo12/.git/lcars/missions/lcars-20260601-001/pending.json' ]"
+check "12. …and the parent's awaiting-human LABEL is removed from its issue" \
+  "qgrep 'issue edit 42 --remove-label lcars:awaiting-human' '$GH_LOG'"
+
+# --- Behaviour 12c (S465 FIX ROUND 1, F-T2): THE SECOND ITERATION, which is the
+# one the real F81 loop is made of. The parent has ALREADY been gated once, so
+# its pending.json is on disk with kind `reverify-blocked` and the question text
+# intact. Behaviour 12's fixture starts clean and therefore could not see this.
+repo12c="$(new_repo_with_linked_bugs 3)"
+make_gh_stub "$repo12c/gh"; make_notify_stub "$repo12c/notify"
+export GH_LOG="$repo12c/gh.log"; : >"$GH_LOG"; : >"$GH_LOG.n"
+export NOTIFY_LOG="$repo12c/notify.log"; : >"$NOTIFY_LOG"
+for seq in 002 003; do
+  s="$repo12c/.git/lcars/missions/lcars-20260601-$seq/state.json"
+  sed 's/"stage": "plan"/"stage": "verify"/' "$s" >"$s.t" && mv "$s.t" "$s"
+done
+p12c="$repo12c/.git/lcars/missions/lcars-20260601-001/state.json"
+sed 's/"stage": "verify"/"stage": "verify",\n  "awaitingHuman": true,\n  "pendingQuestion": "Re-evaluate the logged bugs before accepting."/' \
+  "$p12c" >"$p12c.t" && mv "$p12c.t" "$p12c"
+cat >"$repo12c/.git/lcars/missions/lcars-20260601-001/pending.json" <<'EOF'
+{
+  "stage": "verify",
+  "kind": "reverify-blocked",
+  "questions": ["Re-evaluate the logged bugs before accepting."]
+}
+EOF
+check "12c. fixture sanity: the parent starts ALREADY GATED with a question file" \
+  "qgrep '\"awaitingHuman\": *true' '$p12c' && qgrep 'reverify-blocked' '$repo12c/.git/lcars/missions/lcars-20260601-001/pending.json'"
+rc12c=0
+(
+  cd "$repo12c"
+  LCARS_GH_BIN="$repo12c/gh" LCARS_GIT_BIN="$(command -v git)" LCARS_NOTIFY="$repo12c/notify" \
+  LCARS_NOTIFY_NO_DESKTOP=1 \
+    bash "$SCRIPT" complete --parent "$PARENT" >out12c.txt 2>&1
+) || rc12c=$?
+check "12c. bulk complete still REFUSES while a logged bug is un-driven" \
+  "[ '$rc12c' -ne 0 ]"
+check "12c. the already-raised question is REPLACED by a wait, not left beside it" \
+  "qgrep '\"waitingOn\"' '$p12c' && ! qgrep '\"awaitingHuman\": *true' '$p12c'"
+check "12c. ⛔ the STALE question file does not survive the wait" \
+  "[ ! -f '$repo12c/.git/lcars/missions/lcars-20260601-001/pending.json' ]"
+check "12c. …and the parent's state.json is still valid JSON" \
+  "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$p12c'"
+
+# --- Behaviour 12d (S465 FIX ROUND 1, FINDING 1c): A STOPPED PASSENGER IS NOT A
+# WAIT. `lcars pause` and lcars-xo both set `paused: true` on a child, and
+# `drive_mark_stage_failed()` writes failedStage/failedReason with NO
+# awaitingHuman by design. Measured, a paused passenger left the parent showing
+# `waiting: … have not reached Verify`, the child showing `paused`, and ZERO
+# findings and ZERO notifications anywhere — the run deadlocked and NOTHING
+# ASKED. Neither state moves without a human, so the gate IS answerable.
+for case in paused failed; do
+  repo12d="$(new_repo_with_linked_bugs 3)"
+  make_gh_stub "$repo12d/gh"; make_notify_stub "$repo12d/notify"
+  export GH_LOG="$repo12d/gh.log"; : >"$GH_LOG"; : >"$GH_LOG.n"
+  export NOTIFY_LOG="$repo12d/notify.log"; : >"$NOTIFY_LOG"
+  for seq in 002 003; do
+    s="$repo12d/.git/lcars/missions/lcars-20260601-$seq/state.json"
+    sed 's/"stage": "plan"/"stage": "verify"/' "$s" >"$s.t" && mv "$s.t" "$s"
+  done
+  s12d="$repo12d/.git/lcars/missions/lcars-20260601-004/state.json"
+  if [ "$case" = paused ]; then
+    stopped='"stage": "plan",\n  "paused": true'
+  else
+    stopped='"stage": "plan",\n  "failedStage": "plan",\n  "failedReason": "the plan grill refused"'
+  fi
+  sed "s/\"stage\": \"plan\"/$stopped/" "$s12d" >"$s12d.t" && mv "$s12d.t" "$s12d"
+  check "12d/$case. fixture sanity: 004's state.json is valid JSON before the run" \
+    "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$s12d'"
+  p12d="$repo12d/.git/lcars/missions/lcars-20260601-001/state.json"
+  rc12d=0
+  (
+    cd "$repo12d"
+    LCARS_GH_BIN="$repo12d/gh" LCARS_GIT_BIN="$(command -v git)" LCARS_NOTIFY="$repo12d/notify" \
+    LCARS_NOTIFY_NO_DESKTOP=1 \
+      bash "$SCRIPT" complete --parent "$PARENT" >out12d.txt 2>&1
+  ) || rc12d=$?
+  check "12d/$case. bulk complete REFUSES while a passenger is stopped" \
+    "[ '$rc12d' -ne 0 ]"
+  check "12d/$case. ⛔ the parent ASKS rather than silently waiting on a stopped passenger" \
+    "qgrep '\"awaitingHuman\": *true' '$p12d' && [ -f '$repo12d/.git/lcars/missions/lcars-20260601-001/pending.json' ]"
+  check "12d/$case. …and it carries NO waitingOn beside the question" \
+    "! qgrep '\"waitingOn\"' '$p12d'"
+  check "12d/$case. …and the question records kind reverify-BLOCKED" \
+    "qgrep '\"kind\": *\"reverify-blocked\"' '$repo12d/.git/lcars/missions/lcars-20260601-001/pending.json'"
+done
+
+# --- Behaviour 12b (S465 / F81's NARROWNESS): the gate IS still raised as a
+# QUESTION when a passenger has one of its own. F81 is not "stop asking"; it is
+# "stop asking when there is nothing to answer". A child parked at
+# awaiting-human makes the parent's gate genuinely answerable — THROUGH that
+# child — so `reverify-blocked` must still appear, kind and all. Without this
+# control the F81 fix would be indistinguishable from deleting the gate.
+repo12b="$(new_repo_with_linked_bugs 3)"
+make_gh_stub "$repo12b/gh"; make_notify_stub "$repo12b/notify"
+export GH_LOG="$repo12b/gh.log"; : >"$GH_LOG"; : >"$GH_LOG.n"
+export NOTIFY_LOG="$repo12b/notify.log"; : >"$NOTIFY_LOG"
+for seq in 002 003; do
+  s="$repo12b/.git/lcars/missions/lcars-20260601-$seq/state.json"
+  sed 's/"stage": "plan"/"stage": "verify"/' "$s" >"$s.t" && mv "$s.t" "$s"
+done
+s12b="$repo12b/.git/lcars/missions/lcars-20260601-004/state.json"
+sed 's/"stage": "plan"/"stage": "plan",\n  "awaitingHuman": true/' "$s12b" >"$s12b.t" \
+  && mv "$s12b.t" "$s12b"
+check "12b. fixture sanity: 004's state.json is valid JSON before the run" \
+  "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$s12b'"
+p12b="$repo12b/.git/lcars/missions/lcars-20260601-001/state.json"
+rc12b=0
+(
+  cd "$repo12b"
+  LCARS_GH_BIN="$repo12b/gh" LCARS_GIT_BIN="$(command -v git)" LCARS_NOTIFY="$repo12b/notify" \
+  LCARS_NOTIFY_NO_DESKTOP=1 \
+    bash "$SCRIPT" complete --parent "$PARENT" >out12b.txt 2>&1
+) || rc12b=$?
+check "12b. bulk complete still REFUSES while a passenger is parked at a question" \
+  "[ '$rc12b' -ne 0 ]"
+check "12b. the parent gate IS raised as a QUESTION (awaitingHuman + pending.json)" \
+  "qgrep '\"awaitingHuman\": *true' '$p12b' && [ -f '$repo12b/.git/lcars/missions/lcars-20260601-001/pending.json' ]"
+check "12b. …and it records kind reverify-BLOCKED, not a wait" \
+  "qgrep '\"kind\": *\"reverify-blocked\"' '$repo12b/.git/lcars/missions/lcars-20260601-001/pending.json'"
+check "12b. …and the parent carries NO waitingOn beside the question" \
+  "! qgrep '\"waitingOn\"' '$p12b'"
+check "12b. …and the gate is still valid JSON" \
+  "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$repo12b/.git/lcars/missions/lcars-20260601-001/pending.json'"
 
 # --- Behaviour 13 (S89, push-on-accept): the BULK consolidated accept PUSHES the
 # parent branch to origin so the open PR reflects the accepted logged-bug fixes,

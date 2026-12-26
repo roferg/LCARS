@@ -91,6 +91,18 @@ def snapshot(root):
                 escalation_stage = str(pending.get("stage") or "unknown")
             except (OSError, ValueError):
                 escalation, escalation_stage = "", "unknown"
+        elif isinstance(state.get("waitingOn"), list) and state["waitingOn"]:
+            # S465 / F81 — A WAIT IS NOT A QUESTION, AND THE BOARD HAS TO SAY SO.
+            # A parent waiting for its own passengers used to raise an
+            # `awaitingHuman` gate, so a wait was indistinguishable from a
+            # question: answering cleared it for a moment, `resolve-logs`
+            # reported the children had not reached Verify, and the identical
+            # gate came back. Three answers, three re-raises, nothing a human
+            # could say. `waitingOn` is now the recorded state, and it must
+            # appear HERE rather than fall through to `none` — a parent showing
+            # no gate is a parent the reconciler would try to DRIVE.
+            gate = ("waiting: " + ", ".join(str(c) for c in state["waitingOn"])
+                    + " have not reached Verify")
         elif state.get("prdPending") is True:
             gate = "PRD required"
         elif state.get("paused") is True or (mission / "xo-stop").exists():
@@ -162,6 +174,13 @@ def alarm(root, mid, record, reason, deliver=True):
         else:
             cure = (f'{name} exec lcars-respond/respond.sh answer --mission {answer_mission} '
                     '--answer "<decision>"')
+    elif gate.startswith("waiting:"):
+        # S465 / F81 — THE CURE IS NOT AN ANSWER, BECAUSE THERE IS NO QUESTION.
+        # What moves a waiting parent is its passengers moving, so the command
+        # names the FIRST passenger rather than pushing the captain at an answer
+        # verb that would clear the gate and change nothing three times running.
+        first = gate.removeprefix("waiting:").strip().split(",")[0].strip().split(" ")[0]
+        cure = f"{name} drive {first}" if first else f"{name} next --all"
     elif gate.startswith("verify"):
         cure = f"{name} land {mid}"
     else:

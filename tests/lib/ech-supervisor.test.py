@@ -74,12 +74,12 @@ class Supervisor(unittest.TestCase):
     def save_state(self):
         (self.mission / "state.json").write_text(json.dumps(self.state))
 
-    def start(self, quiet="0.2", progress="0.3"):
+    def start(self, quiet="0.2", progress="0.3", interval="0.05"):
         self.log = (self.repo / "supervisor.log").open("w+")
         self.addCleanup(self.log.close)
         process = subprocess.Popen(
             ["bash", str(PRODUCT / "skills/lcars-eeh/ech.sh"), "supervise",
-             "--interval", "0.05", "--quiet-seconds", quiet,
+             "--interval", interval, "--quiet-seconds", quiet,
              "--progress-seconds", progress],
             cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
             stdout=self.log, stderr=subprocess.STDOUT)
@@ -491,7 +491,20 @@ class Supervisor(unittest.TestCase):
 
     def test_lcars_observation_bug_escalates_once_without_patching_it(self):
         self.start(quiet="10", progress="10")
-        time.sleep(0.2)
+        # ⚠ DECLARED TEST EDIT — S465 FIX ROUND 1. `time.sleep(0.2)` WAS A RACE
+        # AGAINST PROCESS STARTUP, and it raced a SECOND failure mode into this
+        # identifier that has nothing to do with what it asserts: `main()` calls
+        # `snapshot(root)` in its preamble, BEFORE the loop, so a corrupt record
+        # written while the daemon is still starting kills it outright with
+        # "supervise: NOT MONITORING" and the test reports 0 != 1. Measured at
+        # load 17: HEAD and this session's tree BOTH fail 0 != 1, three runs
+        # each, so at that load the check could not tell them apart at all.
+        # Waiting for the owner receipt — written immediately before the loop —
+        # is what "while supervision is running" always meant. NO ASSERTION
+        # BELOW IS CHANGED, and the escalation race this identifier exists to
+        # catch is still live either way round: whichever half sees the corrupt
+        # record first, the captain must get ONE message.
+        self.wait_for_file(self.root / "ech-supervisor-owner.json")
         result = self.mission / "tickets/t-1/result.json"
         result.parent.mkdir(parents=True)
         result.write_text('{"passed":')
@@ -500,6 +513,106 @@ class Supervisor(unittest.TestCase):
         escalations = [row for row in self.records() if row["what"] == "ech-escalation"]
         self.assertEqual(len(escalations), 1)
         self.assertIn("LCARS observation bug", escalations[0]["why"])
+        self.assertEqual(len(self.notifications.read_text().splitlines()), 1)
+
+    # === S465 / F-T7 — ONE FAULT, ONE PING, WHICHEVER HALF SEES IT FIRST ====
+    def plant_reconciler_only_crash(self):
+        """A fault the RECONCILER hits and the observer cannot.
+
+        `snapshot()` only READS, so a reconciler-only crash has to live in a
+        WRITE. This plants F81's own reclassification (a parent at verify
+        awaiting an answer whose only straggler is merely un-driven) over a
+        state.json in the ONE-LINE shape `lcars-init/lcars-state.sh` refuses to
+        edit, so `reclassify_waiting()` raises the shipped refusal out of
+        `tick()` — deterministically, with no race to lose.
+        """
+        self.state = {"id": "m-416", "title": "Supervisor proof", "stage": "verify",
+                      "awaitingHuman": True,
+                      "pendingQuestion": "Re-evaluate the logged bugs before accepting."}
+        self.save_state()
+        (self.mission / "pending.json").write_text(json.dumps(
+            {"stage": "verify", "kind": "reverify-blocked",
+             "questions": ["Re-evaluate the logged bugs before accepting."]}))
+        child = self.root / "missions/m-bug1"
+        child.mkdir(parents=True)
+        (child / "state.json").write_text(json.dumps(
+            {"id": "m-bug1", "title": "Logged bug", "stage": "plan",
+             "parentMission": "m-416", "type": "bug", "awaitingHuman": False}))
+
+    def wait_for_file(self, path, limit=30.0):
+        """Block until the daemon has written `path`. Never a bare sleep."""
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            if path.exists():
+                return
+            time.sleep(0.02)
+        self.fail(f"the supervisor never wrote {path.name}: "
+                  + (self.repo / "supervisor.log").read_text())
+
+    def wait_for_journal(self, key, limit=15.0):
+        path = self.root / "ech-supervisor.json"
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            try:
+                if key in json.loads(path.read_text()):
+                    return json.loads(path.read_text())
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.02)
+        self.fail(f"the supervisor journal never recorded {key!r}")
+
+    def test_a_reconciler_crash_is_held_for_the_observers_one_voice(self):
+        """⛔ F-T7, THE REGRESSION THIS SESSION CLAIMED CURED AND HAD NOT.
+
+        ONE corrupt result.json produced TWO pings in 11 of 12 runs:
+        "LCARS reconciler bug; no repair performed: …" and then
+        "LCARS observation bug; no recovery permitted: …" — the same fault
+        measured twice, because `observe()` read the board before the corruption
+        landed and the reconciler re-derived it after, so the journal was still
+        empty and the reconciler's own exception was judged `quiet`.
+
+        This drives that exact ORDER deterministically: the reconciler crashes
+        FIRST on a fault only it can hit, and the observer's fault appears
+        afterwards. The captain must get ONE escalation and ONE notification, and
+        it must be the OBSERVER'S, because the observer is the voice.
+        """
+        self.plant_reconciler_only_crash()
+        self.start(quiet="10", progress="10", interval="1")
+        self.wait_for_journal("reconciledAt")
+        self.assertTrue(any(row.get("action") == "reclassify-waiting"
+                            for row in self.records()),
+                        "the planted reconciler crash never happened")
+        result = self.mission / "tickets/t-1/result.json"
+        result.parent.mkdir(parents=True)
+        result.write_text('{"passed":')
+        time.sleep(4)
+        escalations = [row for row in self.records() if row["what"] == "ech-escalation"]
+        self.assertEqual(len(escalations), 1, json.dumps(escalations, indent=2))
+        self.assertIn("LCARS observation bug", escalations[0]["why"])
+        self.assertEqual(len(self.notifications.read_text().splitlines()), 1)
+
+    def test_a_reconciler_only_crash_is_still_reported_once(self):
+        """THE OTHER DIRECTION OF THE HOLD, so it is a hold and not a silence.
+
+        A crash the observer never sees must still reach the captain — once,
+        one iteration later. Holding it forever would have traded a double ping
+        for a silent reconciler, which is the fault this row is about.
+        """
+        self.plant_reconciler_only_crash()
+        self.start(quiet="10", progress="10", interval="0.2")
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            rows = [row for row in self.records() if row["what"] == "ech-escalation"]
+            if rows:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("a reconciler-only crash was never reported at all")
+        time.sleep(1.5)
+        escalations = [row for row in self.records() if row["what"] == "ech-escalation"]
+        self.assertEqual(len(escalations), 1, json.dumps(escalations, indent=2))
+        self.assertIn("LCARS reconciler bug", escalations[0]["why"])
+        self.assertFalse(escalations[0]["observed"]["observerSpoke"])
         self.assertEqual(len(self.notifications.read_text().splitlines()), 1)
 
     def test_broken_scoped_reference_is_visible_without_stopping_supervision(self):

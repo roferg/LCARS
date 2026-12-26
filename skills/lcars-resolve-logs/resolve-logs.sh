@@ -630,6 +630,11 @@ undriven_children() {
 clear_parent_gate() {
   lcars_state_unset "$PARENT_STATE" awaitingHuman
   lcars_state_unset "$PARENT_STATE" pendingQuestion
+  # S465 / F81 — the WAIT goes with the gate. A parent left carrying `waitingOn`
+  # after its passengers folded would show `waiting:` on the board for work that
+  # is finished, which is the same lie in the other direction.
+  lcars_state_unset "$PARENT_STATE" waitingOn
+  lcars_state_unset "$PARENT_STATE" waitingSince
   rm -f "$PARENT_DIR/pending.json" 2>/dev/null || true
   case "$PARENT_ISSUE" in
     ''|null) : ;;
@@ -660,6 +665,11 @@ except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit(f"Cannot write the Mission gate: {error}.")
 PY
   [ "$?" -eq 0 ] || die "Mission $PARENT_ID: could not write the current gate."
+  # S465 / F81 — A REAL QUESTION REPLACES A WAIT, it does not sit beside one.
+  # Both fields set at once would let the board show `waiting:` for a Mission
+  # that is genuinely asking, which is exactly the signal F81 destroyed.
+  lcars_state_unset "$PARENT_STATE" waitingOn
+  lcars_state_unset "$PARENT_STATE" waitingSince
   lcars_state_set "$PARENT_STATE" awaitingHuman true
   lcars_state_set_string "$PARENT_STATE" pendingQuestion "$2"
   lcars_state_refusal_die "lcars resolve-logs"
@@ -672,8 +682,109 @@ PY
 # Instead we RE-RAISE the parent's gate with a corrective ask naming the un-driven
 # bug(s): the parent returns to awaiting-human, and the captain drives them (re-run
 # resolve-logs) before re-accepting. Mirrors the bottom gate-raise; folds nothing.
+# parent_wait_is_answerable — S465 / F81. Is there ANYTHING here a human can
+# answer, or is the parent merely WAITING for its own passengers?
+#
+# ⛔ THE MEASURED DEFECT. A parent waiting for its own children raised an
+# `awaitingHuman` gate, so A WAIT WAS INDISTINGUISHABLE FROM A QUESTION.
+# Answering cleared it for a moment, this very function reported that the
+# children had not reached Verify, and the IDENTICAL gate went straight back up.
+# Three answers, three re-raises, and nothing a human could say ever advanced
+# it. That destroys the one signal a watcher has: every surface that counts
+# awaiting-human gates was counting a wait as a question.
+#
+# THE TEST IS DELIBERATELY NARROW. A passenger that is ITSELF awaiting an answer
+# makes the parent's gate genuinely answerable — through that child — so the
+# gate stays. A passenger whose record cannot be read is also a question,
+# because somebody has to look. Only when EVERY straggler is simply un-driven is
+# this a wait, and a wait is a `waitingOn` state, not a question.
+# rc 0 = answerable (raise the gate); rc 1 = a pure wait (record it instead).
+#
+# ⛔ AND A STOPPED PASSENGER IS NOT A WAIT EITHER — S465 FIX ROUND 1, FINDING 1c.
+# The first version of this test asked only two questions (is the record there,
+# is the child itself asking), and TWO SHIPPED, REACHABLE STATES slipped through
+# as "merely un-driven":
+#   paused: true        — written by `lcars pause` and by lcars-xo/xo.sh on a child
+#   failedStage/failedReason, with NO awaitingHuman — written deliberately by
+#                         `drive_mark_stage_failed()` ("a Mission is at implement,
+#                         FAILED, never at failed")
+# Measured end to end, a paused passenger produced: parent gate `waiting: …`,
+# child gate `paused`, ZERO reconciler findings and ZERO notifications. The child
+# is spared by the reconciler's `_gate_veto` (a deliberate stop is not a stall)
+# and the parent by its own new `waiting:` gate, so THE RUN DEADLOCKED AND
+# NOTHING ASKED. Neither state moves on its own: a human has to unpause or
+# re-drive, which makes the parent's gate answerable and it must stay up.
+parent_wait_is_answerable() { # $1 = "<id>\t<stage>" lines (the undriven set)
+  local bid stage any=0 child stopped
+  while IFS=$'\t' read -r bid stage; do
+    [ -n "$bid" ] || continue
+    child="$MISSIONS_DIR/$bid/state.json"
+    [ -f "$child" ] || return 0
+    [ "$(json_raw "$child" awaitingHuman)" != "true" ] || return 0
+    # A DELIBERATE STOP. Nothing advances until a human says so.
+    [ "$(json_raw "$child" paused)" != "true" ] || return 0
+    [ ! -f "$MISSIONS_DIR/$bid/xo-stop" ] || return 0
+    # A RECORDED FAILURE. `failedStage`/`failedReason` are STRINGS, so they need
+    # the JSON string reader — `json_raw` is a sed for unquoted scalars and would
+    # have returned empty for every one of them, silently passing this guard.
+    stopped="$(lcars_json_string "$child" failedStage 2>/dev/null || true)"
+    [ -z "$stopped" ] || return 0
+    stopped="$(lcars_json_string "$child" failedReason 2>/dev/null || true)"
+    [ -z "$stopped" ] || return 0
+    any=1
+  done <<<"$1"
+  [ "$any" -eq 1 ] && return 1
+  return 0
+}
+
+# record_parent_wait — the other half of F81. The parent stops asking and starts
+# WAITING, in a field the board reads (`watch-progress.py` renders it as
+# `waiting: …`) and the S465 reconciler acts on by driving the passengers. No
+# `awaitingHuman`, no `pendingQuestion`, no awaiting-human label, and NO PING —
+# a wait is not news, and pinging the captain for one is the thing that made him
+# answer the same gate three times.
+#
+# ⛔ AND THE QUESTION FILE GOES WITH THE QUESTION — S465 FIX ROUND 1, F-T2.
+# The first version unset the two state fields and left `pending.json` on disk.
+# The REAL F81 loop is the SECOND iteration — the parent has already been gated
+# once — so on a re-run the stale file survived with `kind: reverify-blocked` and
+# the question text intact. `skills/lcars-eeh/stalled-alarms.py` treats
+# `awaitingHuman OR pending.json.exists()` as GATED, so the residue SUPPRESSED
+# the "no workers alive and no gate set" alarm — the alarm this row exists to
+# fire. `clear_parent_gate()` has always removed it; so does this now, and the
+# reconciler's `reclassify_waiting()` removes it too, so BOTH HALVES OF F81 AGREE
+# on one shape: a wait is `waitingOn` in state.json and NO pending.json at all.
+# A wait is not a question, and pending.json is the question file — every reader
+# of it (lcars-answer, question-triage, gate-mirror, gate-door, lcars status)
+# would otherwise have been handed a question with no questions in it.
+record_parent_wait() { # $1 = "<id>\t<stage>" lines (the undriven set)
+  local bid stage waiting="" sep=""
+  while IFS=$'\t' read -r bid stage; do
+    [ -n "$bid" ] || continue
+    waiting="$waiting$sep\"$bid\""
+    sep=","
+  done <<<"$1"
+  lcars_state_unset "$PARENT_STATE" awaitingHuman
+  lcars_state_unset "$PARENT_STATE" pendingQuestion
+  rm -f "$PARENT_DIR/pending.json" 2>/dev/null || true
+  lcars_state_set "$PARENT_STATE" waitingOn "[$waiting]"
+  lcars_state_set "$PARENT_STATE" waitingSince "$(date +%s)"
+  lcars_state_refusal_die "lcars resolve-logs"
+  case "$PARENT_ISSUE" in
+    ''|null) : ;;
+    *) command -v "$GH_BIN" >/dev/null 2>&1 \
+         && "$GH_BIN" issue edit "$PARENT_ISSUE" \
+              --remove-label "lcars:awaiting-human" >/dev/null 2>&1 || true ;;
+  esac
+}
+
 reraise_incomplete_gate() { # $1 = "<id>\t<stage>" lines (the undriven set)
   local bid stage idlist=""
+  # S465 / F81 — A WAIT IS RECORDED, NOT ASKED. See parent_wait_is_answerable.
+  if ! parent_wait_is_answerable "$1"; then
+    record_parent_wait "$1"
+    return 0
+  fi
   while IFS=$'\t' read -r bid stage; do
     [ -n "$bid" ] || continue
     stage="$(lcars_json_string "$MISSIONS_DIR/$bid/state.json" stage)" \
@@ -1082,6 +1193,9 @@ PY
   else
     write_parent_gate reverify "$ASK"
   fi
+  # S465 / F81 — see write_parent_gate: a question replaces a wait.
+  lcars_state_unset "$PARENT_STATE" waitingOn
+  lcars_state_unset "$PARENT_STATE" waitingSince
   lcars_state_set "$PARENT_STATE" awaitingHuman true
   lcars_state_set_string "$PARENT_STATE" pendingQuestion "$ASK"
   case "$PARENT_ISSUE" in

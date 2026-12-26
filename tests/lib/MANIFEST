@@ -51,6 +51,7 @@
 100644 tests/lib/ech-obligations.test.py          exercised  ech-obligations — what a seat still owes
 100644 tests/lib/ech-progress-beat.test.py          exercised  ech-progress-beat — progress beat delivery and alarm controls
 100644 tests/lib/ech-reconcile-boundary.test.py   exercised  ech-reconcile-boundary — what a reconcile worktree may touch
+100644 tests/lib/ech-reconciler.test.py          exercised  ech-reconciler — S465: the reconciler's rungs, its named vetoes and their ablations
 100644 tests/lib/ech-scope-gate.test.py           exercised  ech-scope-gate — S456: a scope gate names the door that works, both controls
 100644 tests/lib/ech-stalled.test.py              exercised  lcars-ech — the stall question the heartbeat asks
 100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
