@@ -116,7 +116,37 @@ def main():
         state = read(directory / "state.json")
         pending = read(path) if path.exists() else {}
         if pending and pending.get("kind") not in ("reverify", "reverify-blocked"):
-            raise ValueError(f"Mission {parent_id} has an unrelated gate; answer it before refreshing coverage")
+            # === S469 / F71 — THE COVERAGE RIDES BESIDE THE UNRELATED GATE ===
+            #
+            # This used to `raise`, and the refusal was HALF right: the
+            # captain's open question must survive, and replacing it with a
+            # coverage ask would destroy it. What was wrong is that nothing
+            # could then declare a ride-along at all — and because `lcars log`
+            # runs `resolve-logs attach` on its own filing path, EVERY bug
+            # filed against a parent carrying an unrelated gate came back as
+            # "No bug mission was filed" for a Mission that was on disk. That
+            # is how missions 002 and 004 were double-filed on 2026-12-23.
+            #
+            # So neither record is replaced and no SECOND gate is raised: the
+            # coverage is APPENDED to the questions of the gate that is already
+            # standing. `kind` and `stage` are untouched, so `gate-door.py`
+            # still routes a `scope` gate to its own refusal and the inbox
+            # still refuses to print a command that gate rejects. The coverage
+            # reaches its reader through the one record every surface already
+            # opens — `lcars answer`'s inbox, the board's card, `respond show`
+            # — rather than through a new field nobody reads.
+            #
+            # A gate with no `kind` at all takes this path too: an untyped
+            # question is somebody's open question, and overwriting it would
+            # lose it exactly as a typed one.
+            questions = [q for q in (pending.get("questions") or [])
+                         if isinstance(q, str)]
+            if coverage not in questions:
+                questions.append(coverage)
+            pending["questions"] = questions
+            save(path, pending)
+            print("\n".join(questions))
+            return
         pending = {"kind": "reverify" if ready == "1" else "reverify-blocked"}
         pending["stage"] = state["stage"]
         pending["questions"] = [coverage]

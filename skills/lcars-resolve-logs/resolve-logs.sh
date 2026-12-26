@@ -1177,6 +1177,21 @@ cmd_complete() {
 }
 
 raise_reverify_gate() {
+  # S469 / F71 — WAS A GATE ALREADY STANDING HERE BEFORE THIS CALL?
+  # `ridealong.py gate` is the authority on what to do about it (it appends the
+  # coverage beside an unrelated gate rather than replacing it, and the reason
+  # is written out in full there). This reads the same file for ONE narrower
+  # purpose: a gate that is already up has already pinged the captain, so
+  # pinging again for the same gate is the double-ping this row has already
+  # built twice in one night. Read before the call, because the call is what
+  # changes it.
+  local gate_already_standing=0
+  if [ -f "$PARENT_DIR/pending.json" ]; then
+    case "$(lcars_json_string "$PARENT_DIR/pending.json" kind)" in
+      reverify|reverify-blocked) : ;;
+      *) gate_already_standing=1 ;;
+    esac
+  fi
   if [ "${RIDEALONG_GATE:-0}" = "1" ]; then
     lcars_question_guard "$PARENT_ID" "$ASK" || exit 1
     ASK="$(python3 "$SKILL_DIR/ridealong.py" gate "$MISSIONS_DIR" "$PARENT_ID" "$ASK" "${all_ready:-0}")" \
@@ -1204,7 +1219,15 @@ PY
          "$GH_BIN" issue edit "$PARENT_ISSUE" --add-label "lcars:awaiting-human" >/dev/null 2>&1 || true
        fi ;;
   esac
-  if [ "${RIDEALONG_GATE:-0}" != "1" ] || [ "${all_ready:-0}" -eq 1 ]; then
+  # S469 — and NEVER a second ping for a gate that was already standing: the
+  # coverage was APPENDED to a question the captain has already been asked, so
+  # there is nothing new to tell him. Deliberately narrowed to the ride-along
+  # path: that is the only one that appends. The default flow still replaces
+  # the gate through `write_parent_gate` and still pings, exactly as before —
+  # widening the suppression to it would be a behaviour change this session did
+  # not measure.
+  if [ "${RIDEALONG_GATE:-0}" != "1" ] \
+     || { [ "${all_ready:-0}" -eq 1 ] && [ "$gate_already_standing" -eq 0 ]; }; then
     LCARS_CFG="$CONFIG" "$NOTIFY_BIN" "$PARENT_ID" "awaiting-human" "$ASK" >/dev/null 2>&1 || true
   fi
   lcars_state_refusal_die "lcars resolve-logs"

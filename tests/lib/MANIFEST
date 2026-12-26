@@ -123,5 +123,6 @@
 100644 tests/lib/test_doc_claims.py                 exercised  doc-claims — the reader's own unit tests
 100644 tests/lib/ticket-correction.py             exercised  ticket-correction — a corrected ticket and its broken variants
 100644 tests/lib/ticket-park.py                     exercised  ticket-park — public parks, answer ledger and broken variants
+100644 tests/lib/way-forward.test.py             exercised  way-forward — S469: the filing report tells the truth, an unrelated parent gate does not refuse the attach, reconcile runs at implement, the sanctioned re-open works on a detached HEAD at the tip, and `status` names the answer channel that changes the Mission
 100644 tests/lib/watch-progress.test.py           exercised  watch-progress — progress read from recorded state
 100644 tests/lib/webserver-isolation.py             exercised  webserver-isolation — real parallel worktrees and default port-collision mutations

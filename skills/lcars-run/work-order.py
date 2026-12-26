@@ -217,10 +217,78 @@ def git(root, *args):
                           text=True, capture_output=True).stdout.strip()
 
 
+def git_asked(root, *args):
+    """git, where a non-zero rc is an ANSWER instead of a crash.
+
+    Returns (rc, stdout, stderr). `git()` raises `CalledProcessError`, which the
+    handler at the bottom of this file turns into
+    "work order refused: Command '[...]' returned non-zero exit status 128."
+    That is git's return code wearing the costume of a refusal, and a reader
+    cannot act on a return code.
+    """
+    done = subprocess.run(["git", "-C", str(root), *args],
+                          text=True, capture_output=True)
+    return done.returncode, done.stdout.strip(), done.stderr.strip()
+
+
 def reopen(mission, ticket_id, root):
     state = load_object(mission / "state.json")
-    if git(root, "symbolic-ref", "--short", "HEAD") != state.get("branch"):
-        raise Refusal("re-open on the Mission branch tip, not another checkout")
+    branch = state.get("branch")
+    # S469 / F80 — THE TIP, NOT THE NAME.
+    #
+    # This guard's own words are "re-open on the Mission branch TIP", and a tip
+    # is what `rev-parse` measures. `symbolic-ref --short HEAD` measures the
+    # branch NAME, and exits 128 when there is no name to measure — so on a
+    # DETACHED HEAD it never returned a string at all, the comparison never
+    # happened, and the refusal below was never reached. What a seat got instead
+    # was `returned non-zero exit status 128` and `|| exit 1` from
+    # `run.sh`'s call site.
+    #
+    # WHY THAT CLOSED THE LOOP. `run.sh`'s undeclared-drift refusal tells a seat
+    # in capitals to RE-OPEN THE EDITING TICKET, and prints
+    # `implement-ticket --mission … --ticket …` as the one sanctioned way to do
+    # it. But LCARS cuts every ticket and proof worktree DETACHED on purpose,
+    # and the `.commit-base` that triggers this very re-open is written inside
+    # one of them. So the sanctioned re-open crashed on the exact checkout the
+    # product itself creates: on the branch it could not land, off the branch it
+    # was refused, and detached at the same commit it crashed. Every route
+    # closed, for a declaration that was correct.
+    #
+    # A detached HEAD sitting ON the branch tip is the same commit the branch
+    # names; there is nothing about it that is "another checkout". A HEAD at a
+    # DIFFERENT commit still is, and is still refused — now in a sentence that
+    # names both sides, so the reader can see which way it is wrong.
+    if not isinstance(branch, str) or not branch:
+        raise Refusal("the Mission record names no branch to re-open against")
+    rc, head, err = git_asked(root, "rev-parse", "HEAD")
+    if rc != 0:
+        raise Refusal(f"cannot read HEAD in {root} "
+                      f"({err or 'git rev-parse HEAD failed'}); re-open from a "
+                      "checkout of the Mission branch tip")
+    rc, tip, err = git_asked(root, "rev-parse", branch)
+    if rc != 0:
+        raise Refusal(f"the Mission branch {branch} is not present in {root} "
+                      f"({err or 'git could not resolve it'})")
+    if head != tip:
+        # S469 FIX ROUND 1 — AND IT NAMES A WAY BACK. The sentence above is
+        # accurate on both sides (that is the F80 fix) and it still left the
+        # seat exactly where row 62's nine-hour gates left the captain: told
+        # precisely what is wrong and given nothing to run. Its control
+        # (`way-forward` test_k) asserted only that the branch name appeared,
+        # which a refusal with no route satisfies.
+        #
+        # BOTH ROUTES ARE READ FIRST, ACT SECOND, and neither can lose work:
+        # `worktree list` only prints, and `checkout --detach` REFUSES by itself
+        # rather than overwriting a local modification — which matters, because
+        # the reason a seat is here at all is that it HAS an uncommitted edit to
+        # declare.
+        raise Refusal(f"re-open on the Mission branch tip, not another checkout "
+                      f"— HEAD in {root} is at {head[:7]} and {branch} is at "
+                      f"{tip[:7]}. THE WAY BACK: find the checkout that is at "
+                      f"that tip — git -C {root} worktree list — and re-run this "
+                      f"from there; or move THIS checkout onto it, which keeps "
+                      f"an uncommitted edit and refuses rather than overwrite "
+                      f"one — git -C {root} checkout --detach {tip}")
     paths = git(root, "diff", "--name-only", "HEAD").splitlines()
     paths += git(root, "ls-files", "--others", "--exclude-standard").splitlines()
     plan = load(mission / "approved-plan.json")

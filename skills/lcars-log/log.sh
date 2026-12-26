@@ -80,9 +80,37 @@ ESTIMATE_FAIL_BUDGET="${LCARS_LOG_ESTIMATE_FAILURES:-1}"
 # The tally lives in a FILE, not a variable: `file_one_bug` runs inside a
 # command substitution — a subshell — so a counter it increments dies with it.
 ESTIMATE_FAILS_FILE="$(mktemp -t lcars-log-est.XXXXXX)"
+# === S469 / F72 + F76 — WHAT IS ON DISK, RECORDED BY THE PRODUCER ==========
+#
+# THE MEASURED FAULT, and the ECH's own verdict on it: "the single most
+# expensive untruth in the toolchain." `file_one_bug` runs inside a COMMAND
+# SUBSTITUTION, so a `die` after the Mission directory already exists ends only
+# that subshell — the row comes back EMPTY and the loop at the bottom of this
+# file printed, as the LAST thing a reader sees:
+#
+#     lcars log: filed lcars-20261223-00N, but could not declare its Verify routing; …
+#     lcars log: could not file the bug PRD …  No bug mission was filed for it …
+#
+# Three contradictory lines in one output and the last two are the ones a reader
+# believes. Missions 002 and 004 were double-filed on 2026-12-23 because of it,
+# each needing its autopilot references cleared, the Mission retired and the
+# issue closed.
+#
+# THE CURE IS A RECORD, NOT AN INFERENCE. ORCHESTRATION.md's infer-vs-record
+# rule: "does it work out a fact by reading finished output, when it could have
+# written that fact down when it produced it?" The producer now writes down the
+# id the moment the directory exists, so the loop READS what was filed instead
+# of guessing from an empty row. A FILE, not a variable, for the same reason
+# ESTIMATE_FAILS_FILE is a file: the counter dies with the subshell.
+MINTED_FILE="$(mktemp -t lcars-log-minted.XXXXXX)"
+# The Verify-routing step, taken by env the way every other external dependency
+# in this file is (LCARS_GH_BIN, LCARS_GIT_BIN, LCARS_RUN_BIN, …), so a suite
+# can make the step AFTER the filing fail and read what this script then says.
+RESOLVE_LOGS_SCRIPT="${LCARS_RESOLVE_LOGS_SCRIPT:-$(dirname "${BASH_SOURCE[0]}")/../lcars-resolve-logs/resolve-logs.sh}"
 FILING_LOCK=""
-trap 'rm -f "$ESTIMATE_FAILS_FILE"; if [ -n "$FILING_LOCK" ]; then rmdir "$FILING_LOCK"; fi' EXIT
+trap 'rm -f "$ESTIMATE_FAILS_FILE" "$MINTED_FILE"; if [ -n "$FILING_LOCK" ]; then rmdir "$FILING_LOCK"; fi' EXIT
 printf '0\n' >"$ESTIMATE_FAILS_FILE"
+: >"$MINTED_FILE"
 
 estimate_fails()      { head -1 "$ESTIMATE_FAILS_FILE" 2>/dev/null | tr -dc '0-9'; }
 estimate_note_fail()  { printf '%s\n' "$(( $(estimate_fails) + 1 ))" >"$ESTIMATE_FAILS_FILE"; }
@@ -551,6 +579,10 @@ PY
   local id; id="$(next_id)"
   local mdir="$MISSIONS_DIR/$id"
   mkdir -p "$mdir"
+  # S469 — FROM HERE ON THERE IS A MISSION ON DISK. Recorded before anything
+  # else can fail, so no later failure can make this filing invisible. See the
+  # MINTED_FILE block at the top of this file for the cost of the old behaviour.
+  printf '%s\n' "$id" >>"$MINTED_FILE"
 
   # prd.md — the bug report verbatim.
   cat "$prd" >"$mdir/prd.md"
@@ -812,7 +844,7 @@ PY
     printf '}\n'
   } >"$mdir/state.json"
   LCARS_GH_BIN="$GH_BIN" LCARS_GIT_BIN="$GIT_BIN" \
-    bash "$(dirname "${BASH_SOURCE[0]}")/../lcars-resolve-logs/resolve-logs.sh" \
+    bash "$RESOLVE_LOGS_SCRIPT" \
       attach --parent "$PARENT_ID" --bug "$id" >/dev/null \
     || die "filed $id, but could not declare its Verify routing; retry resolve-logs attach."
   printf 'Verify routing for %s: %s\n' "$id" "$(lcars_json_string "$mdir/state.json" rideAlongReason)" >&2
@@ -871,12 +903,115 @@ PY
 # error itself already reached the captain (die's own stderr write happens
 # inside the subshell, which does not capture stderr — only stdout is
 # captured), so nothing here re-prints it; this only stops the false claim.
+#
+# S469 / F72 + F76 — AND THE FAILURE MESSAGE NOW READS THE RECORD. The two
+# outcomes are genuinely different and the old code collapsed them into the
+# lie: a PRD refused BEFORE any `mkdir` files nothing, while a Verify-routing
+# failure leaves a complete, linked Mission on disk. Telling a reader nothing
+# was filed when something was is what produced the double filings; telling one
+# something WAS filed when nothing was would be the same defect pointing the
+# other way, so both arms are kept and both are tested.
+# === S469 FIX ROUND 1 — THE ARM NOW RE-READS THE DISK ======================
+#
+# THE MEASURED FAULT, AND IT IS THIS SESSION'S OWN FIX POINTING THE OTHER WAY.
+# The arm above asserted "the bug is on disk" from MINTED_FILE alone — a record
+# this script wrote at `mkdir` time and then never checked again. A fresh tester
+# drove four shapes through it and every one of them printed
+# "THE BUG WAS FILED … DO NOT FILE IT AGAIN":
+#
+#   A1-F1  the directory was created and then REMOVED mid-flight — nothing at
+#          all on disk, and a real bug is silently dropped by a reader who
+#          believes the sentence.
+#   A1-F2  the directory was left EMPTY — no prd.md, no state.json.
+#   A1-F3  state.json was left HALF-WRITTEN — and the retry the message printed
+#          (`resolve-logs attach`) returned rc 1 three times with "cannot read
+#          state.json (invalid JSON)". A permanent stall, with a real bug on
+#          disk, that no verb can advance and nothing said to retire.
+#   A1-F4  `lcars log` said FILED / DO NOT FILE IT AGAIN about the SAME disk
+#          state that `lcars-ech file-bug` called "no new Mission appeared …
+#          nothing is claimed as filed" — the contradictory-lines defect this
+#          session exists to kill, reproduced between its own two fixes, with
+#          the ECH (the reader that double-filed) on the side that would file
+#          again.
+#
+# WHY ech.sh WAS IMMUNE AND THIS WAS NOT: `cmd_file_bug` derives its `$new` from
+# a LIVE `children_of()` read of the mission directories. It never trusts a
+# record it wrote earlier, so there is nothing for the disk to contradict.
+#
+# SO THE GATE IS THE SAME READ, DELIBERATELY: directory present, `state.json`
+# parses, `type` is "bug" and `parentMission` is this parent — which is
+# `children_of()`'s test, element for element (ech.sh § children_of). The two
+# verbs now answer the same question off the same bytes, so they CANNOT
+# disagree about one disk state again. If that test ever changes there, this
+# comment is the pointer to change it here too.
+mission_filing_state() { # <id> → prints: filed | unusable | absent
+  local mdir="$MISSIONS_DIR/$1"
+  if [ ! -d "$mdir" ]; then printf 'absent\n'; return 0; fi
+  if [ ! -f "$mdir/state.json" ]; then printf 'unusable\n'; return 0; fi
+  if "${LCARS_PYTHON_BIN:-python3}" - "$mdir/state.json" "$PARENT_ID" >/dev/null 2>&1 <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+if not isinstance(record, dict):
+    raise SystemExit(1)
+if record.get("type") != "bug" or record.get("parentMission") != sys.argv[2]:
+    raise SystemExit(1)
+PY
+  then printf 'filed\n'; else printf 'unusable\n'; fi
+}
+
+# THE WAY OUT FOR DEBRIS, AND IT HAS TO BE RUNNABLE (row 63's whole point).
+# `lcars-ech retire` is the sanctioned verb and it ARCHIVES rather than deletes
+# — but `mexists()` gates it on `state.json` being a FILE, so it REFUSES a
+# directory that never got one. Printing it there would be exactly the S456
+# scar: a command that cannot run. So the half-written case gets the verb and
+# the empty case gets the one move that works, and neither throws the evidence
+# away.
+retire_hint() { # <id>
+  local mid="$1"
+  if [ -f "$MISSIONS_DIR/$mid/state.json" ]; then
+    printf 'lcars-ech retire %s --reason "half-written record from a failed filing; re-filed"' "$mid"
+  else
+    printf 'mkdir -p %q && mv %q %q' \
+      "$LCARS_DIR/archived-missions" "$MISSIONS_DIR/$mid" \
+      "$LCARS_DIR/archived-missions/$mid"
+  fi
+}
+
 ROWS=()
 i=0
 for prd in "${PRDS[@]}"; do
+  # awk, not `grep -c`: on an EMPTY file grep prints 0 AND exits 1, so a
+  # `|| printf 0` fallback appends a SECOND zero and the arithmetic below dies
+  # on "0\n0". (Caught by this session's own suite on its first green run.)
+  minted_before="$(awk 'END{print NR}' "$MINTED_FILE" 2>/dev/null)"
+  [ -n "$minted_before" ] || minted_before=0
   row="$(file_one_bug "$prd" "${OVERRIDES[$i]:-}" "${PER_BUG_ATTACH[$i]:-}")"
   rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$row" ]; then
+    on_disk="$(tail -n "+$((minted_before + 1))" "$MINTED_FILE" 2>/dev/null | tr '\n' ' ')"
+    on_disk="${on_disk% }"
+    # THE CLAIM IS NOW MEASURED AGAINST THE FILESYSTEM, NOT AGAINST THE
+    # RECORD. See `mission_filing_state` above for the four shapes that made
+    # this necessary and for why its test is `children_of()`'s test.
+    filed=""; unusable=""
+    for minted_id in $on_disk; do
+      case "$(mission_filing_state "$minted_id")" in
+        filed)    filed="${filed:+$filed }$minted_id" ;;
+        unusable) unusable="${unusable:+$unusable }$minted_id" ;;
+      esac
+    done
+    if [ -n "$filed" ]; then
+      also=""
+      [ -z "$unusable" ] || also=" ALSO ON DISK AND NOT USABLE: $unusable — archive that one with \`$(retire_hint "${unusable%% *}")\` and file it again."
+      # THE RUNNABLE COMMAND ENDS THE MESSAGE AND CARRIES NO TRAILING FULL
+      # STOP. Measured: a probe that ran every printed command exactly as
+      # printed took the full stop as part of the argument. A way out that
+      # breaks when it is copied is not a way out.
+      die "THE BUG WAS FILED — $filed is on disk under $MISSIONS_DIR, linked to $PARENT_ID. DO NOT FILE IT AGAIN. What failed happened AFTER the filing (read the error above); retry only that step. This batch stops here (${#ROWS[@]} filed before it).$also For a Verify-routing failure that step is exactly: bash $(printf '%q' "$RESOLVE_LOGS_SCRIPT") attach --parent $PARENT_ID --bug ${filed%% *}"
+    fi
+    if [ -n "$unusable" ]; then
+      die "A MISSION DIRECTORY IS ON DISK AND IT IS NOT A USABLE MISSION — $unusable under $MISSIONS_DIR has no readable Mission record (no state.json, or one that does not parse as this parent's bug). NOTHING CAN ADVANCE IT: \`resolve-logs attach\`, \`lcars run\` and \`lcars-ech file-bug\` all read that record and will refuse it every time, so DO NOT RETRY THE ATTACH. The bug itself is NOT filed — it is still yours to file, and this batch stops here (${#ROWS[@]} filed before it). RETIRE IT AND FILE AGAIN — archive the debris, never delete it, then re-run this same \`lcars log\` for $prd. The retire step is exactly: $(retire_hint "${unusable%% *}")"
+    fi
     die "could not file the bug PRD $prd — see the error above. No bug mission was filed for it, and this batch stops here (${#ROWS[@]} filed before it)."
   fi
   ROWS+=("$row")

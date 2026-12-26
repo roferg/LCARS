@@ -540,6 +540,70 @@ for q in qs:
 PY
 }
 
+# ==========================================================================
+# S469 / F75 — THE DOOR THIS QUESTION IS ACTUALLY ANSWERED THROUGH
+# ==========================================================================
+# THE MEASURED FAULT. `status` ended on one line — "answer one with:
+# lcars-ech answered <id>" — for every question it listed. `answered` records
+# the answer in autopilot.json, re-derives `.pending`, clears the drive-failure
+# counter, and PRINTS A SUCCESS LINE. It does not touch the Mission: not
+# `state.json`'s awaitingHuman, not pendingQuestion, not pending.json, not the
+# forge label. So a captain who answers from this screen gets
+# "recorded the answer to q3" and a board that has not moved an inch — which is
+# exactly what happened to him on the night of 2026-12-22, twice, from his
+# phone, and his words for it were that he could not tell whether anything had
+# moved. A verb whose success message is indistinguishable from the real thing
+# is worse than no verb.
+#
+# AND THE CURE IS NOT TO LET `answered` CLEAR THE GATE. `gate-mirror.py` records
+# why in full: for a `scope` gate that would be a second route around the
+# escalation refusal row 62 is forbidden to widen, and it would make an agent
+# typing a verb indistinguishable from the captain having decided. The forward
+# door stays the Mission-level act. What was owed is that this screen NAME it.
+#
+# AND IT MUST NOT NAME A COMMAND THAT REFUSES. Row 62's S456 scar: the inbox
+# printed `respond.sh answer` for every gate including a `scope` one, which
+# `work-order.py` refuses by name, and the captain followed it at 2am and again
+# at 4:45am while nothing moved. So the door comes from `gate-door.py` — the one
+# file that answers "what clears THIS gate" for every surface — rather than
+# being composed a second time here.
+answer_door_line() { # <question-id> <mission>
+  local qid="$1" m="${2:-}" ledger
+  ledger="        answer it with: $SELF_CMD answered $qid \"<what he said>\""
+  case "$m" in
+    ''|-)
+      say "$ledger   (run-level — no Mission gate stands behind this one)"
+      return 0 ;;
+  esac
+  if [ ! -f "$MISSIONS/$m/state.json" ]; then
+    say "$ledger   (no readable Mission record for $m)"
+    return 0
+  fi
+  if [ "$(mstate "$m" awaitingHuman)" != "true" ]; then
+    say "$ledger   ($m carries no open gate of its own)"
+    return 0
+  fi
+  local kind stage door
+  kind=""; stage=""
+  if [ -f "$MISSIONS/$m/pending.json" ]; then
+    kind="$(jfile "$MISSIONS/$m/pending.json" escalationType)"
+    [ -n "$kind" ] || kind="$(jfile "$MISSIONS/$m/pending.json" kind)"
+    stage="$(jfile "$MISSIONS/$m/pending.json" stage)"
+  fi
+  door="$("$PY" "$SELF_DIR/gate-door.py" line "$m" "$kind" "${stage:-unknown}" 2>/dev/null)" \
+    || door=""
+  if [ -z "$door" ]; then
+    # AN ABSENCE OF EVIDENCE IS A RED, NOT A PASS. If the one file that knows
+    # the door cannot be read, say so instead of falling back to the verb that
+    # changes nothing.
+    say "        ⚠ $m IS BEHIND ITS OWN GATE and gate-door.py could not be read to name its door."
+    say "          Read it first: $SELF_CMD exec lcars-respond/respond.sh show --mission $m"
+    return 0
+  fi
+  say "        ⚠ $m IS BEHIND ITS OWN MISSION GATE, which \`answered\` does NOT clear:"
+  say "          $door"
+}
+
 # A lock around every read-modify-write of autopilot.json. `mkdir` is the
 # atomic primitive available in bash 3.2 with no coreutils. The driver's waiter
 # and the foreground command both write this file, so without it one of them
@@ -5710,10 +5774,11 @@ cmd_status() {
     while IFS="$(printf '\t')" read -r qid qmission qwhat; do
       [ -n "${qid:-}" ] || continue
       printf '    [%s] %s: %s\n' "$qid" "${qmission:--}" "$qwhat"
+      answer_door_line "$qid" "${qmission:-}"
     done <<EOF
 $qs
 EOF
-    say "    answer one with: $SELF_CMD answered <id> \"<what he said>\""
+    say "    (\`$SELF_CMD answered <id> \"<what he said>\"\` closes the RUN LEDGER's copy of a question and nothing else — where a line above names a Mission door, run that one too or the Mission stays exactly where it is.)"
   else
     say "  open questions for the captain: none"
   fi
@@ -8586,7 +8651,29 @@ cmd_file_bug() {
   local new; new="$(comm -13 "$before" "$after")"
   rm -f "$before" "$after"
   if [ "$lrc" -ne 0 ]; then
-    die "file-bug: \`lcars log\` exited $lrc — nothing is claimed as filed. Read its message above."
+    # S469 / F72 + F76 — `$new` IS THE PROOF, AND THIS FUNCTION WAS COMPUTING
+    # IT AND THEN THROWING IT AWAY.
+    #
+    # The two `children_of` snapshots above exist precisely so this verb never
+    # reports a filing it cannot see. They work in the other direction too: when
+    # `lcars log` fails on a step that runs AFTER the Mission directory is
+    # written, the new child is already in `$new` — on disk, linked, visible —
+    # and the old line discarded it to say "nothing is claimed as filed". That
+    # is this row's recurring class in its purest form (the factory captures the
+    # exact signal that explains a failure and then discards it), and it is the
+    # most expensive instance of it: a reader who believes that sentence files
+    # the bug again, which is how missions 002 and 004 were double-filed on
+    # 2026-12-23. AN ATTACH FAILURE IS NOT A FILING FAILURE.
+    #
+    # The other arm is kept verbatim, because a `log` that genuinely filed
+    # nothing must still say so — the opposite untruth costs just as much.
+    if [ -n "$new" ]; then
+      local filed_ids first_filed
+      filed_ids="$(printf '%s' "$new" | tr '\n' ' ')"; filed_ids="${filed_ids% }"
+      first_filed="$(printf '%s\n' "$new" | head -1)"
+      die "file-bug: THE BUG WAS FILED — $filed_ids is on disk under $MISSIONS and linked to parent $parent. DO NOT FILE IT AGAIN. \`lcars log\` exited $lrc on a step that runs AFTER the filing; read its message above and retry ONLY that step. For a Verify-routing failure that is exactly: bash $SKILLS_DIR/lcars-resolve-logs/resolve-logs.sh attach --parent $parent --bug $first_filed"
+    fi
+    die "file-bug: \`lcars log\` exited $lrc and no new Mission appeared under $parent — nothing is claimed as filed. Read its message above."
   fi
   if [ -z "$new" ]; then
     die "file-bug: \`lcars log\` exited 0 but no linked bug Mission appeared under $parent — refusing to report a filing I cannot see. Check $MISSIONS and the log output above."

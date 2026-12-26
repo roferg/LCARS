@@ -219,6 +219,87 @@ RESPOND_SCRIPT="${LCARS_RESPOND_SCRIPT:-$SKILL_DIR/../lcars-respond/respond.sh}"
 respond_hint() { printf 'bash %q answer --mission %q --answer "<your answer>"' \
                    "$RESPOND_SCRIPT" "$MISSION_ID"; }
 drive_hint()   { printf 'bash %q drive --mission %q' "$SELF" "$MISSION_ID"; }
+
+# === S469 FIX ROUND 1 / F75b — THE DOOR A RECONCILE GATE IS REALLY ANSWERED
+# === THROUGH, AND IT IS NEWLY REACHABLE BECAUSE OF THIS SESSION. ===========
+#
+# MEASURED BY THIS SESSION'S OWN FRESH TESTER. `reconcile`'s escalation printed
+# `respond_hint` — the RAW form, `bash …/respond.sh answer --mission … --answer
+# "<your answer>"`. Run EXACTLY AS PRINTED in an ECH-controlled repo it is
+# REFUSED: "ECH authority: missing caller identity for recorded assistant
+# context … Re-run the SAME command through the ECH: `lcars-ech exec <the
+# script and arguments you just ran>`". That text is pre-existing, but it is
+# NEWLY REACHABLE because S469 permits `reconcile` at `implement` (see
+# cmd_reconcile), and `implement` is the stage an ECH-driven run is parked at
+# when a base moves. So this session made a refused command reachable on the one
+# screen whose stated point is that a stuck Mission has a way forward.
+#
+# WHY IT IS NOT `respond_hint` ITSELF. There are 34 call sites and every other
+# one is pre-existing and unmeasured here; rewriting them all would be a refactor
+# on top of a cure, which has produced a defect in this project every time. The
+# raw form is also CORRECT where it is printed to the captain at a real terminal
+# with no ECH in the repo — `anonymous()` returns before `check()` for him. So
+# the hint stays byte-identical and the RECONCILE paths, the ones this session
+# opened, ask for the door instead.
+#
+# AND THE TEXT COMES FROM gate-door.py, not from a second copy composed here.
+# That file is the single source every surface asks "what clears THIS gate", and
+# S456's nine-hour scar was one command line living in five places at once.
+#
+# ech_controlled — the SAME test `work-order.py anonymous()` applies, in the
+# same order: an identity in the environment means the raw form works, so this
+# returns false for it; otherwise a recorded work order (bound on the Mission or
+# in the run's autopilot.json) or a live drivers ledger means the repo is under
+# ECH authority and the raw form will be refused.
+ech_controlled() {
+  [ -z "${LCARS_ECH_AS:-}${LCARS_ECH_CALLER:-}" ] || return 1
+  [ -n "${MISSION_DIR:-}" ] || return 1
+  [ -e "$MISSION_DIR/work-order.json" ] && return 0
+  local ap; ap="$(dirname "$MISSION_DIR")/../autopilot.json"
+  [ -f "$ap" ] || return 1
+  "${LCARS_PYTHON_BIN:-python3}" - "$ap" <<'PY'
+import json, sys
+try:
+    record = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(1)
+raise SystemExit(0 if (isinstance(record, dict)
+                       and ("workOrder" in record or record.get("drivers")))
+                 else 1)
+PY
+}
+
+# respond_door — the answer channel, as a command that RUNS where it is printed.
+# NEVER silence and never a bare fallthrough: an unreadable gate-door.py drops
+# back to the raw hint, which is the pre-existing behaviour, rather than printing
+# nothing at all.
+respond_door() {
+  local door=""
+  if ech_controlled; then
+    door="$("${LCARS_PYTHON_BIN:-python3}" "${SKILL_DIR%/*}/lcars-eeh/gate-door.py" \
+              line "$MISSION_ID" "" "$(lcars_json_string "$STATE" stage)" 2>/dev/null)" || door=""
+  fi
+  # `$(…)` strips trailing newlines, so a one-line door arrives as one line.
+  # A LITERAL emptiness test, deliberately: an earlier draft of this tried to
+  # also reject a multi-line door with a `*"$(printf '\n')"*` glob, and command
+  # substitution collapsed that pattern to `**`, which matches everything — so
+  # the door was never printed at all. Caught before it shipped; the lesson is
+  # kept here because the broken form looks right.
+  if [ -z "$door" ]; then respond_hint; else printf '%s' "$door"; fi
+}
+
+# drive_door — the same thing for the verb that MOVES a Mission. `drive` enters
+# the build boundary (locate_mission runs `lcars_ech_pickup` for it), so the raw
+# form is refused under ECH authority for exactly the same reason `respond.sh
+# answer` is. A refusal that names it must therefore name it through the door,
+# or it hands over another command that cannot run.
+drive_door() {
+  if ech_controlled; then
+    printf 'lcars-ech exec lcars-run/run.sh drive --mission %q' "$MISSION_ID"
+  else
+    drive_hint
+  fi
+}
 # S456 — THE SCOPE GATE'S REMEDY IS NOT `respond_hint`. `respond.sh answer` is
 # the right hint for the gates a work order may clear (cap, regression, a
 # verify-stage send-back). It is the WRONG hint for a `scope` gate, which the
@@ -3375,6 +3456,54 @@ require_stage() { # wanted-stage
   # Research's in-flight resume pointer feeds the same gate/save as Align.
   [ "$1" = align ] && [ "$stage" = research ] && return 0
   [ "$stage" = "$1" ] || die "mission is at stage '${stage:-unknown}', not '$1' — this Stage only runs on a mission parked at '$1'."
+}
+
+# require_stage_any <stage…> — the same refusal for a Stage that legitimately
+# runs at more than one point in a Mission's life. It is deliberately a SECOND
+# function rather than a variadic `require_stage`: every one of the ~40 callers
+# of `require_stage` means exactly one stage, and a single permitted stage
+# should keep saying so in the singular.
+#
+# S469 / F71 — THE ONE CALLER THAT NEEDED IT. `reconcile` is the only verb built
+# for a base that moved, and it refused at `implement`, which is the stage where
+# bases move. The measured cost is on the record: FAM-08 after FAM-05 merged had
+# every route closed at once — rebase rewrote 24 commits and re-conflicted,
+# the merge conflicted across nine files, `reconcile` refused for being at
+# `implement`, answering the gate was refused because the stale base had to be
+# fixed first, and filing a bug so a worker could do it was refused because the
+# parent held that very gate. That left the ECH hand-resolving 17 conflicts,
+# which is precisely the work "the first hologram never builds" exists to
+# prevent.
+require_stage_any() { # wanted-stage…
+  local stage want list; stage="$(lcars_json_string "$STATE" stage)"
+  for want in "$@"; do
+    [ "$stage" = "$want" ] && return 0
+  done
+  list="$(printf "'%s' " "$@")"
+  # S469 FIX ROUND 1 — A REFUSAL WITH NO WAY OUT IS HALF A REFUSAL. The first
+  # draft of this named the stage and offered nothing, and its control
+  # (`way-forward` test_i) asserted only that the string "stage 'plan'" appeared
+  # — which a refusal with no next step satisfies perfectly. That is the same
+  # shape as the gates row 62 spent nine hours on: accurate, and no door. The
+  # drive is the one verb that runs whatever Stage the Mission IS parked at, so
+  # it is the honest next step from any stage this one refuses; it is printed
+  # through `drive_door` because the raw form is itself refused under ECH
+  # authority (see respond_door).
+  #
+  # AND EVERY PRINTED COMMAND ENDS THE SENTENCE, WITH NO TRAILING FULL STOP.
+  # Measured on the first draft of this very message: it ended
+  # "... python3 -m json.tool <path>." and a probe that ran each printed command
+  # exactly as printed picked up the full stop as part of the path and got rc 1.
+  # A way out that breaks when it is copied is not a way out.
+  #
+  # AND THE SENTENCE DOES NOT PROMISE THE DRIVE WILL BE PERMITTED. Measured:
+  # `lcars-ech exec lcars-run/run.sh drive --mission <id>` from the MAIN
+  # Hologram is answered with "THE FIRST HOLOGRAM NEVER BUILDS: <milestone> has
+  # no open driving sub-ECH", which names `lcars-ech tier` and `lcars-ech
+  # delegate` as its own runnable cures. That is a chained door, not a dead end,
+  # and claiming otherwise here would be the S456 fault again -- so the clause
+  # says so instead of pretending the drive always runs.
+  die "mission is at stage '${stage:-unknown}', not one of ${list% } — this Stage only runs on a mission parked at one of those. To read its recorded state first: python3 -m json.tool $(printf '%q' "$STATE") — and WHAT TO RUN INSTEAD is the drive, which runs the Stage this Mission IS at (under an ECH work order the drive belongs to this Mission's SEAT, so the main Hologram is told to delegate it first and that refusal names its own commands): $(drive_door)"
 }
 
 # A PARKED mission (`"prdPending": true`, filed via `lcars file --park`) sits at
@@ -21310,6 +21439,27 @@ The deterministic failure summary is at:
 # drops a dedicated marker file so `lcars respond` can tell this gate apart from a
 # generic awaiting-human gate — answering it then writes a DEDICATED reconcile
 # answer and RESETS the round budget, rather than reusing the generic answers.json.
+# S469 / F71 — THE STAGE A RECONCILE IS ACTUALLY AT.
+# Every gate this verb writes used to carry the literal `verify`, which was true
+# for exactly as long as `verify` was the only stage it ran at. Now that it also
+# runs at `implement` (see cmd_reconcile), a literal would file the gate under a
+# Stage the Mission is not at and ADD `lcars:verify` to an issue that still
+# carries `lcars:implement` — two stage labels on one card, which is the kind of
+# untruth this session exists to close rather than create.
+# It falls back to `verify`, so every pre-existing verify-stage call site is
+# byte-identical.
+# ⚠ DELIBERATELY NARROW: this is applied to the three records a READER acts on —
+# `write_pending`'s stage and the two `gh_relabel` stage labels. The ~15
+# `emit_event … verify …` calls inside reconcile_gate are left alone, because
+# rewriting them is a refactor rather than a cure and "do not refactor while
+# curing" has produced a defect in this project every time it was ignored. The
+# consequence is MEASURED and stated: events.jsonl records reconcile events
+# under `verify` whatever stage the Mission is at.
+reconcile_stage() {
+  local s; s="$(lcars_json_string "$STATE" stage)"
+  case "${s:-}" in '') printf 'verify' ;; *) printf '%s' "$s" ;; esac
+}
+
 reconcile_escalate() { # diagnosis-text  [design]
   local diag="$1" kind="${2:-}"
   lcars_state_set_string "$STATE" reconcileStatus "escalated"
@@ -21319,16 +21469,16 @@ reconcile_escalate() { # diagnosis-text  [design]
   local qf; qf="$(mktemp)"
   printf 'Reconcile with %s failed after %s round(s). Diagnosis:\n%s\n' \
     "$BASE" "$RECONCILE_MAX" "$diag" >"$qf"
-  write_pending "$qf" "verify"
+  write_pending "$qf" "$(reconcile_stage)"
   local first; first="$(grep -ve '^[[:space:]]*$' "$qf" | head -1)"
   lcars_state_set "$STATE" awaitingHuman true
   lcars_state_set_string "$STATE" pendingQuestion "$first"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   rm -f "$qf"
-  gh_relabel "lcars:verify lcars:awaiting-human" ""
-  emit_event reconcile_escalated verify "reconcile exhausted ${RECONCILE_MAX} round(s) — run: $(respond_hint)"
-  notify_gate awaiting-human "Reconcile with $BASE failed after $RECONCILE_MAX rounds — run: $(respond_hint)"
-  printf 'RECONCILE: escalated — %s rounds exhausted; answer the pending question — run: %s\n' "$RECONCILE_MAX" "$(respond_hint)"
+  gh_relabel "lcars:$(reconcile_stage) lcars:awaiting-human" ""
+  emit_event reconcile_escalated verify "reconcile exhausted ${RECONCILE_MAX} round(s) — run: $(respond_door)"
+  notify_gate awaiting-human "Reconcile with $BASE failed after $RECONCILE_MAX rounds — run: $(respond_door)"
+  printf 'RECONCILE: escalated — %s rounds exhausted; answer the pending question — run: %s\n' "$RECONCILE_MAX" "$(respond_door)"
 }
 
 # S97 — did the reconcile RETEST go red because the RUNNER could not START, rather
@@ -21367,7 +21517,7 @@ reconcile_retest_env_blocked() { # capture-dir-or-log-or-text → 0 if env-block
 reconcile_retest_env_escalate() { # failed-ids  captured-output
   local ids="$1" cap_out="$2"
   lcars_state_set_string "$STATE" reconcileStatus "env-blocked"
-  local note="Reconcile with $BASE merged CLEANLY, but the re-test returned ERROR: could not measure a clean assertion result. This is NOT evidence of a code conflict. Inspect the captured runner output for setup, scope or rerun evidence; check \`worktreeSetupCommand\` when provisioning failed, then answer the gate — run: $(respond_hint)"
+  local note="Reconcile with $BASE merged CLEANLY, but the re-test returned ERROR: could not measure a clean assertion result. This is NOT evidence of a code conflict. Inspect the captured runner output for setup, scope or rerun evidence; check \`worktreeSetupCommand\` when provisioning failed, then answer the gate — run: $(respond_door)"
   local qf; qf="$(mktemp)"
   {
     printf '%s\n\nSuite(s) that could not run: %s\n' "$note" "${ids:-all}"
@@ -21375,16 +21525,16 @@ reconcile_retest_env_escalate() { # failed-ids  captured-output
       printf '\nCaptured retest output (raw):\n%s\n' "$cap_out"
     fi
   } >"$qf"
-  write_pending "$qf" "verify"
+  write_pending "$qf" "$(reconcile_stage)"
   lcars_state_set_string "$STATE" reconcileDiagnosis "$note"
   lcars_state_set "$STATE" awaitingHuman true
   lcars_state_set_string "$STATE" pendingQuestion "$note"
   lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
   rm -f "$qf"
-  gh_relabel "lcars:verify lcars:awaiting-human" ""
-  emit_event reconcile_env_blocked verify "reconcile merged $BASE cleanly but the retest could not run — set worktreeSetupCommand, then answer the gate — run: $(respond_hint)"
+  gh_relabel "lcars:$(reconcile_stage) lcars:awaiting-human" ""
+  emit_event reconcile_env_blocked verify "reconcile merged $BASE cleanly but the retest could not run — set worktreeSetupCommand, then answer the gate — run: $(respond_door)"
   notify_gate awaiting-human "$note"
-  printf 'RECONCILE: env-blocked — merged %s cleanly but the retest could not run; set worktreeSetupCommand, then answer the gate — run: %s\n' "$BASE" "$(respond_hint)"
+  printf 'RECONCILE: env-blocked — merged %s cleanly but the retest could not run; set worktreeSetupCommand, then answer the gate — run: %s\n' "$BASE" "$(respond_door)"
 }
 
 # reconcile_unpushed_count <branch> — how many commits <branch> has that
@@ -21528,7 +21678,7 @@ reconcile_gate() {
   # the BUG-045 earlier (post-heal) design-question escalation. (BUG-041/045)
   if [ "$(lcars_json_string "$STATE" reconcileStatus)" = "escalated" ] \
      && [ "$(json_raw "$STATE" awaitingHuman)" = "true" ]; then
-    echo "RECONCILE: escalated — awaiting the captain's answer; not re-asking — run: $(respond_hint)"
+    echo "RECONCILE: escalated — awaiting the captain's answer; not re-asking — run: $(respond_door)"
     return 20
   fi
 
@@ -21615,7 +21765,7 @@ reconcile_gate() {
             $0==b{print p; exit}' )"
       local wt_diag="Can't reconcile with '$BASE' — the mission branch '$BRANCH' is checked out at ${rc_holder:-another worktree}${rc_holder:+ (likely your own checkout)}. Switch that checkout to another branch (or \`git worktree remove\` a stale tree, then \`git worktree prune\`) and re-run. LCARS reconciles in its own worktree and never touches your checkout."
       reconcile_escalate "$wt_diag"
-      echo "RECONCILE: cannot reconcile — the mission branch is checked out in another worktree or a stale worktree exists; free it, then answer the gate — run: $(respond_hint)"
+      echo "RECONCILE: cannot reconcile — the mission branch is checked out in another worktree or a stale worktree exists; free it, then answer the gate — run: $(respond_door)"
       return 20
     fi
   fi
@@ -21817,9 +21967,9 @@ ${base_log:-(no log available)}"
         lcars_state_refusal_die "lcars run"   # S207 D2: no gate written ⇒ no gate
         local qf; qf="$(mktemp)"
         printf '%s\n' "$note" >"$qf"
-        write_pending "$qf" "verify"
+        write_pending "$qf" "$(reconcile_stage)"
         rm -f "$qf"
-        gh_relabel "lcars:verify lcars:awaiting-human" ""
+        gh_relabel "lcars:$(reconcile_stage) lcars:awaiting-human" ""
         emit_event reconcile_reapprove verify "merged $BASE and re-test is green ($total/$total) — run: $(approve_hint reapprove)"
         notify_gate awaiting-human "$note"
         echo "RECONCILE: awaiting-reapprove — merged $BASE; re-test green ($total/$total) at $short — run: $(approve_hint reapprove)"
@@ -21909,7 +22059,15 @@ ${base_log:-(no log available)}"
 # in-process AND exposed for tests). Mirrors cmd_open_pr's locate/require.
 cmd_reconcile() {
   locate_mission "$MISSION_ID"
-  require_stage verify
+  # S469 / F71 — `implement` IS A STAGE WHERE THE BASE MOVES, and it was the one
+  # stage this verb refused. See require_stage_any for the measured cost. The
+  # gate itself is unchanged: it still only acts when the recorded base is
+  # genuinely ahead of the branch, still returns 0 on "not ahead", and still
+  # self-heals or escalates exactly as it did at `verify`. Nothing else is
+  # permitted — `plan`, `schedule`, `align` and the rest still refuse, and
+  # `way-forward`'s "reconcile still refuses at a stage with no base to move"
+  # is the standing control for that.
+  require_stage_any verify implement
   resolve_worker
   local rc=0
   reconcile_gate || rc=$?
