@@ -31,6 +31,7 @@
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
 #   ech.sh survey [--details]
+#   ech.sh startable
 #   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
@@ -195,6 +196,7 @@ usage() {
                        unresolved prerequisites or the unaccepted plan stop at exit 10
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
   survey [--details]   model-free briefing and plan; --details expands the preserved inventory
+  startable            what is startable right now and why, re-derived from disk (S466)
   landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
@@ -1813,6 +1815,22 @@ playbook_heading_verbatim() {
     # heading prints a `PLAYBOOK:` line naming nothing, which is how a seat
     # ends up working from memory.
     pictures-due)   printf '%s' "$PB_verify_gate" ;;
+    # S466: a dependency hold IS a wait — the run has work recorded that cannot
+    # start yet — so it cites the waiting section. A divergence between the
+    # claim and the record is a supervision question, not a wait: the move is to
+    # read the record and let the state settle, never to narrate a reading.
+    #
+    # ⛔ AND THE OTHER THREE ARE NOT WAITS AT ALL. S466 fix round 1: the first
+    # version printed plan kind `wait-dependency` for every hold, so an
+    # in-flight hold cited the waiting section and an unreadable graph cited it
+    # too, while what settles them is a pid exiting and a human repairing
+    # autopilot.json. `in-flight` is genuinely a wait on a process. The other
+    # two are supervision: somebody has to decide or repair something.
+    wait-dependency) printf '%s' "$PB_wait" ;;
+    in-flight)      printf '%s' "$PB_wait" ;;
+    dependency-unreachable) printf '%s' "$PB_supervise" ;;
+    graph-unreadable) printf '%s' "$PB_supervise" ;;
+    divergence)     printf '%s' "$PB_supervise" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1826,7 +1844,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat report-due pictures-due standup supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait wait-dependency dependency-unreachable in-flight graph-unreadable divergence progress-beat report-due pictures-due standup supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -2598,6 +2616,107 @@ wait_say_way_out() {
     say "  verb-level workaround (§ 9's fourth category): raise it with \`$SELF_CMD ask\`"
     say "  and carry on with the other work."
   fi
+}
+
+# hold_say_way_out <action> <arg> — S466: A HOLD IS NOT A DEAD END EITHER.
+#
+# S305's rule is that every `NEXT: wait` carries its limit, its re-check and its
+# expiry action, because a plan row that says "not this one" without saying what
+# settles it is a dead end a seat cannot leave. S466 adds two plan kinds that are
+# refusals rather than actions, so they owe the same thing.
+#
+# ⚠ IT LIVES OUT HERE, NOT INSIDE `cmd_next`, AND THAT IS A CONSTRAINT RATHER
+# THAN A PREFERENCE — the same one `playbook_cite` carries two thousand lines
+# above. `tests/delegation.test.sh` (S353) holds `cmd_next`'s body to the
+# shipped driver's plus a counted number of executable lines, and inlining ten
+# `say` calls there would read as ten more. One call in the callee keeps that
+# guard meaningful and still changes what the verb prints.
+#
+# It prints NOTHING for every other action, which is what keeps a healthy run's
+# screen byte-identical to the shipped driver's.
+#
+# ⛔ S466 FIX ROUND 1 — A WAY OUT THAT NAMES SOMETHING THAT IS NOT THERE IS
+# WORSE THAN NO WAY OUT. The first version printed ONE of these for all three
+# hold kinds, so:
+#   * an in-flight hold was told "WHAT SETTLES IT: the chunk reaching done" when
+#     what settles it is a worker process exiting;
+#   * an unreadable graph was told the run was "waiting on work that is already
+#     in flight or already gated" — both false — and NOTHING anywhere said
+#     "repair autopilot.json";
+#   * and a dependency on RETIRED work was told to wait for a chunk that can
+#     never reach done, two clauses after the reason said in its own words that
+#     it "needs a human, not a start order".
+# Each kind now owns its way out, and each names an action that EXISTS on the
+# surface it points at.
+#
+# THE ID IN `$2` follows `startable.py`'s `plan_arg` rule: the Mission id, or
+# the chunk id when no Mission is filed yet. The reason line above always names
+# the chunk, so nothing here has to guess which it got.
+hold_say_way_out() {
+  case "$1" in
+    wait-dependency)
+      say "RE-CHECK: \`$SELF_CMD startable\` re-derives this from disk every call and"
+      say "  carries no memory between calls — it is the board, not a reading of it."
+      say "WHAT SETTLES IT: the BLOCKING chunk named in the reason above reaching done,"
+      say "  and that chunk is in this run's scope, so its own row is on"
+      say "  \`$SELF_CMD startable\` and its action on \`$SELF_CMD next --all\`."
+      say "  Work whatever those offer for it, not this line."
+      say "IF THE PLAN ABOVE OFFERS NOTHING AT ALL: then the blocking chunk is held too,"
+      say "  and \`$SELF_CMD startable\` names the reason for every chunk in scope. Do"
+      say "  NOT drive past the declared order — raise it with \`$SELF_CMD ask\` if the"
+      say "  recorded order itself looks wrong."
+      ;;
+    dependency-unreachable)
+      say "THIS IS NOT A WAIT. The blocking chunk named in the reason above was RETIRED,"
+      say "  or its record is one only a human repairs, so it will NEVER reach done and"
+      say "  waiting for it is waiting for nothing."
+      say "WHO SETTLES IT: the captain, on one of two decisions — re-file the blocking"
+      say "  work, or take it out of the declared order in"
+      say "  .git/lcars/autopilot.json (workOrder.fields.chunks)."
+      say "RAISE IT: \`$SELF_CMD ask\` — a dependent of retired work needs a human, not a"
+      say "  start order, and this driver does not make that call for him."
+      say "MEANWHILE: every other chunk in scope is on \`$SELF_CMD next --all\`; this hold"
+      say "  parks one chunk, never the run."
+      ;;
+    in-flight)
+      say "WHAT SETTLES IT: THE PROCESS NAMED IN THE REASON ABOVE EXITING — not a chunk"
+      say "  reaching done. A stage is in flight under a live pid, so there is nothing"
+      say "  to drive and nothing to decide."
+      say "CHECK IT, DO NOT KILL IT: \`ps -o pid=,lstart=,command= -p <pid>\` with the pid"
+      say "  from the reason above. Never signal a worker by name or pattern."
+      say "RE-CHECK: \`$SELF_CMD startable\` — this hold is re-derived every call and"
+      say "  nothing is remembered, so it lifts on the very next call once that process"
+      say "  is gone."
+      say "IF THAT PID IS GONE AND THIS STILL SAYS IN-FLIGHT: the lock is stale; that is"
+      say "  a real bug — raise it with \`$SELF_CMD ask\`."
+      ;;
+    graph-unreadable)
+      say "THIS IS NOT A WAIT EITHER, AND NOTHING WILL CLEAR IT ON ITS OWN. The recorded"
+      say "  dependency order cannot be read at all (a cycle, a self-dependency, or an"
+      say "  id the board does not name), so no start order exists to derive."
+      say "REPAIR THIS FILE: .git/lcars/autopilot.json, key workOrder.fields.chunks."
+      say "  Read it with \`$SELF_CMD startable\`, which names every implicated chunk and"
+      say "  what is wrong with each."
+      say "WHO: a human. \`lcars brief\` validates this graph at assembly time; a copy in"
+      say "  autopilot.json that no longer validates was hand-edited or written by"
+      say "  something that did not check, and this driver will not guess an order."
+      say "RAISE IT: \`$SELF_CMD ask\` — do NOT drive past an order you cannot read."
+      ;;
+    divergence)
+      say "DO NOT PICK A SIDE. state.json is a CLAIM and events.jsonl is the RECORD."
+      say "READ: .git/lcars/missions/$2/events.jsonl (its tail is the record's own last word)."
+      say "WHY NOT JUST RE-READ THE STATE: a Mission genuinely in motion gives a"
+      say "  different answer every read, and narrating each new reading as the answer"
+      say "  is how three wrong calls in a row got reported on one Mission."
+      say "WHO SETTLES IT: a human, and this run cannot. Re-reading will NOT change the"
+      say "  answer — the only thing that writes another stage_done is a drive, and a"
+      say "  drive is what this hold is refusing. So do not sit on it:"
+      say "RAISE IT NOW: \`$SELF_CMD ask\` with the two readings above, and carry on with"
+      say "  whatever else \`$SELF_CMD next --all\` offers. This hold parks ONE Mission."
+      say "NOTHING WAS CHANGED: this driver does not rewrite a state file to resolve a"
+      say "  disagreement, and it did not resolve this one."
+      ;;
+  esac
 }
 
 # pf_settled <what>
@@ -4758,6 +4877,43 @@ EOF
     return 0
   fi
 
+  # ========================================================================
+  # S466 — WHAT TO START NEXT IS READ OFF THE BOARD, NOT REMEMBERED
+  # ========================================================================
+  # `startable.py` re-derives, from disk, which chunks are startable and why,
+  # and this loop CONSUMES that answer. The fault it closes is measured: the
+  # captain's own declared dependency graph (`chunks[].depends_on`, validated
+  # and wave-ordered by `lcars brief`) is recorded verbatim in
+  # `workOrder.fields.chunks` and WAS READ BY NOTHING — so the block below used
+  # to walk `scope` in flat recorded order and offer `drive` on a chunk whose
+  # foundation had not landed, with the real ordering living only in whatever
+  # the agent still remembered of the plan.
+  #
+  # ⛔ CONSUMED, NOT MERELY COMPOSED. A derivation written to a file nothing
+  # reads is this row's own recurring defect, and S465 paid a full tester cycle
+  # for exactly it. The hold set below is what makes the answer ARRIVE: a
+  # Mission the board holds is not offered, and the reason is printed as a plan
+  # row the seat reads on the one surface it reads for its next move.
+  #
+  # ⛔ IT FAILS CLOSED. No env var can empty this hold set — S465's fix round 1
+  # found a hard filter that one empty environment variable turned into nothing.
+  # If the derivation cannot be read, `next` DIES by name rather than quietly
+  # offering work the board would have held.
+  local hold_rows held_ids="" held_chunks="" holds=""
+  hold_rows="$("$PY" "$SELF_DIR/startable.py" --root "$LCARS_DIR" plan-lines)" \
+    || die "next: could not read the board (startable.py). Nothing was offered, because a board this driver cannot read is not a board that says to go ahead. Inspect it with \`$SELF_CMD startable\`, repair autopilot.json, then re-run \`$SELF_CMD next\`."
+  local hrow_kind hrow_a hrow_b hrow_c
+  while IFS="$(printf '\t')" read -r hrow_kind hrow_a hrow_b hrow_c; do
+    case "${hrow_kind:-}" in
+      hold) held_ids="$held_ids $hrow_a" ;;
+      hold-chunk) held_chunks="$held_chunks $hrow_a" ;;
+      line) holds="${holds:+$holds
+}$(printf '%s\t%s\t%s' "$hrow_a" "$hrow_b" "$hrow_c")" ;;
+    esac
+  done <<EOF
+$hold_rows
+EOF
+
   local members
   members="$(job_missions)" || return $?
   local ms id stage any=0 candidates member chunk
@@ -4765,6 +4921,11 @@ EOF
     id="$ms"
     [ "$ms" = "$initialization" ] || id="$(ap_j "missions.$ms.id")"
     if [ -z "$id" ]; then
+      # S466 — AN UNFILED CHUNK WHOSE DECLARED DEPENDENCIES ARE NOT SATISFIED IS
+      # HELD HERE TOO, by its chunk id, because there is no Mission id yet.
+      case " $held_chunks " in
+        *" $ms "*) any=1; continue ;;
+      esac
       printf 'file\t%s\t%s\n' "$ms" "$ms is not filed yet — if its own spec/brief has screens, holodeck first; otherwise file directly"
       any=1
       continue
@@ -4787,6 +4948,17 @@ EOF
       case " $blocked " in
         *" $id "*) continue ;;
       esac
+      # S466 — THE BOARD HOLDS THIS ONE, AND IT SAYS SO BELOW. Only the causes
+      # S466 adds reach this set (an unsatisfied declared dependency in either
+      # of its two forms, a recorded order that cannot be derived at all, and a
+      # stage in flight per the record or under the MISSION's own live driver —
+      # which `driver_live` above cannot see, because it reads only the pid this
+      # ECH recorded). Every other reason a Mission is not startable already has
+      # its own, older arm in this loop, and the hold set deliberately does not
+      # duplicate them — see startable.py HOLD_KINDS.
+      case " $held_ids " in
+        *" $id "*) continue ;;
+      esac
       if [ "$stage" = "verify" ]; then
         printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
         continue
@@ -4794,6 +4966,15 @@ EOF
       printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
     done
   done
+
+  # ⚠ THE HELD ROWS GO BELOW EVERY ACTIONABLE LINE, AND THE ORDER IS THE POINT.
+  # `next` reads line 1 as THE action. A dependency-held chunk printed above a
+  # genuinely drivable one would park a run that has work to do — "a scheduler
+  # that always finds something to do" is the dangerous failure this session
+  # names, and its mirror, a scheduler that reports a wait while work waits, is
+  # the stall the whole row is named after. They are last, so they are the
+  # answer only when there is no other answer.
+  [ -z "$holds" ] || printf '%s\n' "$holds"
 
   if [ "$any" = 0 ]; then
     local reporting_due
@@ -4974,6 +5155,7 @@ EOF
       say "  ($r_why — a question on one milestone does not park the others.)"
     fi
   fi
+  hold_say_way_out "$action" "$arg"
   # A WAIT IS NOT A DEAD END (S305). Every `NEXT: wait` carries its limit, its
   # re-check and its expiry action; anything else clears the recorded start so a
   # later wait is timed from ITS own beginning.
@@ -5276,6 +5458,23 @@ hologram_gate() {
 
 job_missions() {
   "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" members "${1:-job}"
+}
+
+# ==========================================================================
+# startable — S466: WHAT IS STARTABLE RIGHT NOW, AND WHY
+# ==========================================================================
+# Read-only and model-free. It derives the answer from `autopilot.json` (scope,
+# the work order's recorded chunk dependency graph, the question ledger), every
+# Mission's `state.json` (the claim), `events.jsonl` (the record), `pending.json`
+# and `waves.json` — on EVERY call, carrying nothing between calls and writing
+# nothing anywhere. It prints no timestamp, so two calls on an unchanged board
+# are byte-identical. `next` consumes the same derivation; this verb is how a
+# human or an agent reads the whole of it, including the chunks `next` held and
+# the reason for each.
+cmd_startable() {
+  require_state
+  case "$*" in "") ;; *) die "startable: use startable (it takes no arguments)" ;; esac
+  "$PY" "$SELF_DIR/startable.py" --root "$LCARS_DIR" report
 }
 
 cmd_survey() {
@@ -13200,6 +13399,7 @@ case "$SUB" in
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
   survey)      cmd_survey "$@" ;;
+  startable)   cmd_startable "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;

@@ -54,6 +54,7 @@
 100644 tests/lib/ech-reconciler.test.py          exercised  ech-reconciler — S465: the reconciler's rungs, its named vetoes and their ablations
 100644 tests/lib/ech-scope-gate.test.py           exercised  ech-scope-gate — S456: a scope gate names the door that works, both controls
 100644 tests/lib/ech-stalled.test.py              exercised  lcars-ech — the stall question the heartbeat asks
+100644 tests/lib/ech-startable.test.py           exercised  ech-startable — S466: what is startable, the declared graph, claim-vs-record divergence and their ablations
 100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
 100644 tests/lib/ech-survey.test.py                 exercised  ech-survey — survey of current work
 100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls

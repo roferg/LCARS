@@ -155,6 +155,11 @@
       "reason_code": "green-not-yet-gated",
       "wall_s": 51.0
     },
+    "ech-startable": {
+      "detail": "Green (59 passed / 0 failed) at wall_s=50.5 measured on 2026-12-25 in S466 fix round 1, which added 21 tests for the three permanent stalls a fresh tester refused the session for. The row S466 shipped said '36 passed' against a suite that shipped at 38 -- a register misstating the suite it describes is this row's own self-report problem in miniature -- so this count was re-measured, not carried over. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one spawns real disposable processes and copies the S449 capstone rig, so it is well over that bound; a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 50.5
+    },
     "ech-supervisor": {
       "detail": "Green (27 passed / 0 failed) at wall_s=47.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
