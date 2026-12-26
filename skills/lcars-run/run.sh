@@ -15138,6 +15138,30 @@ proof_repair_unavailable() { # changed_src → reason on stdout, rc 1 when withd
 # flip-flop.json writer + the single finish point (event + verdict rc).
 FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
 FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
+# S468 (F74/F82): how many of each leg's extracted failure records LOCATE a test
+# that ran and failed — a resolved file, a line and a test name. This is the fact
+# that tells "the test ran and failed by throwing" apart from "the runner could
+# not construct the run", and both verdicts used to be `outcome: "error"`. ALWAYS
+# written to flip-flop.json so no reader re-derives it. See
+# failure-report.located() for the discriminator and the measurement behind it.
+# FF_PAR_KIND_SUPERSEDED: the kinding `proof_parent_red_kind` produced when a
+# located measurement refuted it. Kept rather than discarded — "the output looked
+# like a dead runner and was not one" is exactly the fact a later reader needs.
+FF_TIP_MEASURED=0; FF_PAR_MEASURED=0; FF_PAR_KIND_SUPERSEDED=""
+# S468 (F73): how many times the PARENT leg was run, and why it was run again.
+# An ERROR is the one verdict worth re-measuring, because the trigger underneath
+# F74 is CONCURRENCY — under load a fixed-port test's unhandled rejections
+# surface before its assertions settle, so the same tree produces a clean
+# failure quiet and an ERROR busy. Bounded at FF_PAR_MAX_ATTEMPTS, with the
+# FIRST attempt's own evidence preserved in the artifact.
+FF_PAR_ATTEMPTS=0; FF_PAR_RETRY_WHY=""; FF_PAR_FIRST_FEEDBACK=""
+FF_PAR_MAX_ATTEMPTS=2
+# S468 FIX ROUND 1: how many NON-TEST, non-provisioning paths this ticket changed
+# between the parent and the tip — the size of `changed_src`. It is the one fact
+# that separates "the product changed and the parent could not run the new
+# behaviour" from "nothing changed and the environment differed", and no runner
+# report contains it. ALWAYS written to flip-flop.json so no reader re-derives it.
+FF_IMPL_CHANGED=0
 # S157 provenance: which copy of each test file the parent leg uses, the whole-leg
 # mode, and whether the leg actually executed. ALWAYS written to flip-flop.json —
 # a reader must never have to INFER which copy was run from the verdict wording.
@@ -15214,6 +15238,9 @@ FF_DATA_REPAIR=""
 _ff_reset() {
   FF_TIP_RC=null; FF_TIP_TAIL=""; FF_TIP_CMD=""; FF_TIP_FAILURE_FEEDBACK=""
   FF_PAR_RC=null; FF_PAR_KIND=""; FF_PAR_TAIL=""; FF_PAR_CMD=""; FF_PAR_FAILURE_FEEDBACK=""
+  FF_TIP_MEASURED=0; FF_PAR_MEASURED=0; FF_PAR_KIND_SUPERSEDED=""
+  FF_PAR_ATTEMPTS=0; FF_PAR_RETRY_WHY=""; FF_PAR_FIRST_FEEDBACK=""
+  FF_IMPL_CHANGED=0
   FF_PAR_SOURCES=""; FF_PAR_MODE="none"; FF_PAR_RAN=false
   FF_PAR_REFUSED=""
   FF_TIP_EXEC=""; FF_PAR_EXEC=""
@@ -15231,6 +15258,24 @@ _ff_rels_with_source() { # source-token
   printf '%s\n' "$FF_PAR_SOURCES" \
     | awk -F'\t' -v k="$1" '$1==k { printf "%s%s", sep, $2; sep=" " } END { print "" }'
 }
+# THE READERS OF flip-flop.json — THE COMPLETE LIST, MEASURED. S468 round 1's
+# own notes named THREE and there are SEVEN (`grep -rln flip-flop.json skills/ web/`):
+#   skills/lcars-run/run.sh              — this file, the writer and the only
+#                                          reader of the parent `kind` token
+#   skills/lcars-run/workspace-scope.py  — implementation_changes(), `parentSha` only
+#   skills/lcars-run/failure-report.py   — docs/CLI surface
+#   skills/lcars-run/SKILL.md            — documentation
+#   skills/lcars-standup/standup.py:694  — THE MISSED LIVE ONE. It loads the WHOLE
+#                                          record into doc["gates"]; harmless only
+#                                          because standup.py:1177 projects it
+#                                          through record_rows(..., ("ticketId",
+#                                          "verdict","reason","executed","gate")),
+#                                          so additive keys never render. Measured,
+#                                          not assumed.
+#   web/lcars_serve/local_adapter.py     — _ticket_proof, verdict + reason only
+#   web/tests/_fixtures.py               — fixture builder
+# An UNDERCOUNT here is how an additive key becomes a rendering fault three
+# sessions later, so the list is written down rather than re-derived each time.
 _ff_write_json() { # file ticket parent verdict reason rels
   local f="$1" t="$2" p="$3" v="$4" r="$5" rels="$6" files="" sep="" rel
   while IFS= read -r rel; do
@@ -15270,8 +15315,17 @@ FFS_EOF
     # for a ticket that did edit a pre-existing test file — non-test paths in the
     # diff. Empty string when the repair
     # path was available, or when no repair was ever in question.
-    printf '  "parentLeg": { "ran": %s, "mode": "%s", "repairPathRefused": "%s", "sources": [%s] },\n' \
-      "$FF_PAR_RAN" "$(json_escape "$FF_PAR_MODE")" "$(json_escape "$FF_PAR_REFUSED")" "$srcs"
+    # S468 FIX ROUND 1 `implementationChanged`: ADDITIVE, ALWAYS printed, and
+    # printed BARE — so it is normalised to a decimal integer for the same reason
+    # timeoutSecs is: an artifact a verdict is read from must parse. It is the
+    # number of NON-TEST, non-provisioning paths the ticket changed, i.e. the
+    # size of the gate's own `changed_src`. Every pre-existing key in this object
+    # keeps its name, position and meaning.
+    local _impl="${FF_IMPL_CHANGED:-0}"
+    case "$_impl" in ''|*[!0-9]*) _impl=0 ;; *) _impl="$(( 10#$_impl ))" ;; esac
+    printf '  "parentLeg": { "ran": %s, "mode": "%s", "repairPathRefused": "%s", "implementationChanged": %s, "sources": [%s] },\n' \
+      "$FF_PAR_RAN" "$(json_escape "$FF_PAR_MODE")" "$(json_escape "$FF_PAR_REFUSED")" \
+      "$_impl" "$srcs"
     # S157 C2 provenance: the executed-test counts the two runners reported, and
     # whether the comparison could be made at all. "" means the runner printed no
     # count this reader understands — recorded, so a skipped check is visible
@@ -15355,14 +15409,30 @@ FFDX_EOF
       "$( [ "${FF_GATE_DECL_METHOD:-}" = leg-invocations ] || [ "${FF_GATE_DECL_METHOD:-}" = ablation ] || [ "${FF_GATE_DECL_METHOD:-}" = leg-reporter ] && printf true || printf false )" \
       "$(json_escape "${FF_GATE_DECL_METHOD:-}")" "$(json_escape "${FF_GATE_DECL_EACH:-}")" \
       "$_dunacc" "$_dexcluded" "$(json_escape "${FF_GATE_DECL_WHY:-}")"
+    # S468: `measured` per leg, `kindSuperseded` / `attempts` / `retryReason` /
+    # `firstAttemptFeedback` on the parent. ALL ADDITIVE — every pre-existing key
+    # keeps its name, position and meaning, `measured` is printed BARE so it is
+    # normalised to a decimal integer for the same reason timeoutSecs is, and the
+    # first attempt's own feedback is carried rather than overwritten, because a
+    # retry that erased the evidence of what it retried would be this row's
+    # recurring class with an extra step.
+    local _tmeas="${FF_TIP_MEASURED:-0}" _pmeas="${FF_PAR_MEASURED:-0}"
+    case "$_tmeas" in ''|*[!0-9]*) _tmeas=0 ;; *) _tmeas="$(( 10#$_tmeas ))" ;; esac
+    case "$_pmeas" in ''|*[!0-9]*) _pmeas=0 ;; *) _pmeas="$(( 10#$_pmeas ))" ;; esac
+    local _patt="${FF_PAR_ATTEMPTS:-0}"
+    case "$_patt" in ''|*[!0-9]*) _patt=0 ;; *) _patt="$(( 10#$_patt ))" ;; esac
     local failure_field=""
     [ -n "$FF_TIP_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_TIP_FAILURE_FEEDBACK"
-    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s"%s },\n' \
-      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" "$failure_field"
+    printf '  "tip": { "rc": %s, "cmd": "%s", "tail": "%s", "measured": %s%s },\n' \
+      "${FF_TIP_RC:-null}" "$(json_escape "${FF_TIP_CMD:-}")" "$(json_escape "${FF_TIP_TAIL:-}")" \
+      "$_tmeas" "$failure_field"
     failure_field=""
     [ -n "$FF_PAR_FAILURE_FEEDBACK" ] && failure_field=", \"failureFeedback\": $FF_PAR_FAILURE_FEEDBACK"
-    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s"%s }\n' \
-      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")" "$failure_field"
+    [ -n "$FF_PAR_FIRST_FEEDBACK" ] && failure_field="$failure_field, \"firstAttemptFeedback\": $FF_PAR_FIRST_FEEDBACK"
+    printf '  "parent": { "rc": %s, "kind": "%s", "cmd": "%s", "tail": "%s", "measured": %s, "kindSuperseded": "%s", "attempts": %s, "retryReason": "%s"%s }\n' \
+      "${FF_PAR_RC:-null}" "$(json_escape "${FF_PAR_KIND:-}")" "$(json_escape "${FF_PAR_CMD:-}")" "$(json_escape "${FF_PAR_TAIL:-}")" \
+      "$_pmeas" "$(json_escape "${FF_PAR_KIND_SUPERSEDED:-}")" "$_patt" \
+      "$(json_escape "${FF_PAR_RETRY_WHY:-}")" "$failure_field"
     echo '}'
   } >"$f"
 }
@@ -15470,6 +15540,11 @@ flip_flop_gate() { # ticket parent-sha worktree
     changed_src="$changed_src$p
 "
   done < <(proof_diff_paths "$parent" "$wt")
+  # S468 FIX ROUND 1: record the COUNT now, on every exit path, so the artifact
+  # carries it even for the verdicts that never reach the parent leg. See the
+  # block comment at the pass site for what it is used for and what it is not.
+  FF_IMPL_CHANGED="$(printf '%s' "$changed_src" | grep -c . || true)"
+  case "$FF_IMPL_CHANGED" in ''|*[!0-9]*) FF_IMPL_CHANGED=0 ;; esac
 
   # S157: decide the parent leg's PER-FILE SOURCE now — it is a pure git question
   # (did this path exist at $parent?) plus the whole-ticket mixed-diff switch, so
@@ -15515,14 +15590,27 @@ flip_flop_gate() { # ticket parent-sha worktree
   FF_TIP_EXEC="$PROOF_LEG_EXEC"
   FF_GATE_DECL_EXCLUDED="$PROOF_LEG_EXCLUDED"
   local ff_tip_zero="$PROOF_LEG_ZERO_EXEC"
-  local tip_outcome=""
+  # S468 (F74/F82), THE SAME RULE ON THE TIP LEG — 16 live events carry this
+  # sentence. A tip test that ran and failed by THROWING is a MEASUREMENT: the
+  # honest verdict is "the TIP leg is RED", which the fail below already says
+  # with the file and line attached. Reporting "could not measure" instead
+  # routes a genuinely red tip into environment self-heal rounds, which can
+  # never cure a product fault. `flaky` still refuses unconditionally.
+  # See failure-report.located() for the discriminator and its measurement.
+  local tip_outcome="" tip_measured=0
   if [ -n "$FF_TIP_FAILURE_FEEDBACK" ]; then
     tip_outcome="$(printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
       python3 "$SKILL_DIR/failure-report.py" outcome)"
+    tip_measured="$(printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" measured)"
+    case "$tip_measured" in ''|*[!0-9]*) tip_measured=0 ;; esac
+    FF_TIP_MEASURED="$tip_measured"
   fi
-  if [ "$tip_outcome" = error ] || [ "$tip_outcome" = flaky ]; then
+  if [ "$tip_outcome" = flaky ] || \
+     { [ "$tip_outcome" = error ] && [ "$tip_measured" -eq 0 ]; }; then
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
-      "the runner reported $tip_outcome, not a clean assertion result; see tip.failureFeedback. A result that required a rerun is not a clean pass" "$rels"
+      "the runner reported $tip_outcome, not a clean assertion result; see tip.failureFeedback. A result that required a rerun is not a clean pass
+  what was checked before refusing: NONE of the extracted failure records locates a test that ran — a measurement carries a resolved file, a line and a test name. Located failures found: $tip_measured." "$rels"
     return $?
   fi
   if [ "$PROOF_LEG_RC" = 96 ] || [ "$PROOF_LEG_RC" = 97 ] || [ "$PROOF_LEG_RC" = 98 ]; then
@@ -15819,9 +15907,15 @@ FF_DECL
       failed_exec="$(proof_executed_count_ext "$PROOF_LEG_OUT")"
       failed_out="$PROOF_LEG_OUT"
     fi
+    # S468: a LOCATED extracted failure is evidence of an executed test method,
+    # exactly as `has-failures` is. `has-failures` only answers true for
+    # `outcome: "failure"`, so a tip run whose every failing case THREW used to
+    # count as "no evidence of executed test methods" while holding the test's
+    # own file and line. Both are read; either one discharges this refusal.
     if { [ -z "$failed_exec" ] || [ "${failed_exec##* }" -eq 0 ] \
          || proof_node_boot_failure "$failed_out"; } \
        && ! proof_assertion_failure "$failed_out" \
+       && [ "${FF_TIP_MEASURED:-0}" -eq 0 ] \
        && ! printf '%s' "$FF_TIP_FAILURE_FEEDBACK" | \
          python3 "$SKILL_DIR/failure-report.py" has-failures; then
       _ff_finish "$t" "$parent" "$ffj" inconclusive \
@@ -15829,8 +15923,15 @@ FF_DECL
   what the TIP leg ran: $FF_TIP_CMD" "$rels"
       return $?
     fi
+    # S468: the located failures are NAMED here, not merely recorded in the
+    # artifact. The opening sentence is unchanged, byte for byte.
+    local tipred_located=""
+    [ "${FF_TIP_MEASURED:-0}" -gt 0 ] && tipred_located="$(printf '%s' \
+      "$FF_TIP_FAILURE_FEEDBACK" | python3 "$SKILL_DIR/failure-report.py" located)"
     _ff_finish "$t" "$parent" "$ffj" fail \
-      "the TIP leg is RED (exit $FF_TIP_RC) — the ticket's tests do not pass on the implemented tree" "$rels"
+      "the TIP leg is RED (exit $FF_TIP_RC) — the ticket's tests do not pass on the implemented tree${tipred_located:+
+  the failing test(s) the runner located, file:line and name:
+$(printf '%s' "$tipred_located" | sed 's/^/    /')}" "$rels"
     return $?
   fi
   # === S318 / D9: DID EACH DECLARED TEST FILE ACTUALLY RUN? ================
@@ -15921,13 +16022,69 @@ ${PROOF_DECL_FIX:-$PROOF_DECL_FIX_RENAME}" "$rels"
   # the source proof_parent_sources decided — the tip's copy STAGED IN for a file
   # that is new at the parent (or when the diff also touches product source), the
   # PARENT'S OWN committed copy left in place for a file that already existed.
-  local scratch; scratch="$(proof_parent_scratch "$wt" "$parent" "$t")"
+  #
+  # === S468 (F73): AN ERROR IS THE ONE VERDICT WORTH RE-MEASURING ============
+  # The concurrency trigger underneath F74. A test that fetches a fixed port
+  # nothing listens on settles its assertions first when the machine is quiet and
+  # surfaces its unhandled rejections first when the machine is busy — the same
+  # tree, the same commit, a clean failure one way and an unmeasurable ERROR the
+  # other. Five drivers running produced it; pausing three made it stop. So the
+  # parent leg runs AGAIN, ONCE, when the first attempt ERRORED and located
+  # NOTHING — the one state in which the gate is about to park a ticket while
+  # admitting it has no verdict.
+  #
+  # THE BOUNDS, each deliberate:
+  #   * FF_PAR_MAX_ATTEMPTS = 2. One retry, not a loop. A second ERROR stands.
+  #   * ONLY when the leg RAN, located NOTHING (`measured == 0`), and reported
+  #     `error` or `unknown` — the MEASURED trigger set, see the note on the
+  #     decision itself. A located measurement is now accepted (above), so it
+  #     never re-runs; `flaky` is not re-run (its first attempt already reran and
+  #     that IS the finding); a leg that never constructed a run (rc 96/97) is
+  #     not re-run, because nothing about it is load-dependent; and a TIMEOUT
+  #     (rc 98) is not re-run, because it would cost a second full gate timeout.
+  #   * NOTHING IS DISCARDED. The first attempt's own failureFeedback is kept in
+  #     the artifact as `parent.firstAttemptFeedback`, with `attempts` and
+  #     `retryReason` beside it. A retry that overwrote the evidence of what it
+  #     retried would be this row's recurring class with an extra step.
+  #   * NO ENVIRONMENT KNOB. S467 shipped a gate one env var could use to park a
+  #     whole run; this has none. The attempt bound is in the source, and the
+  #     control is ablated by patching a product copy.
+  # The scratch worktree is re-cut per attempt by proof_parent_scratch (which
+  # removes any existing one first) and pruned at the end of every attempt, so
+  # the retry cannot leak a worktree.
+  local scratch rel ffsrc ff_par_zero par_out
+  local parent_outcome="" parent_measured=0
+  while :; do
+  FF_PAR_ATTEMPTS=$(( FF_PAR_ATTEMPTS + 1 ))
+  # A REAL GUARD. `parentLeg.ran` is a RECORDED FACT about the attempt whose
+  # verdict is kept, and this line is the only thing that keeps it honest when
+  # attempt 2 cannot construct a run after an attempt 1 that did.
+  #
+  # THE "PROVEN UNREACHABLE" CLAIM THAT USED TO STAND HERE WAS FALSE AND IS
+  # DELETED. It said rc 96/97 are "decided entirely from the config, the
+  # workspace scope, the repo path and the declared relpaths, none of which
+  # change between attempts". COUNTEREXAMPLE IN THIS FILE:
+  # `proof_scoped_leg_run` opens with
+  #     evidence="$(mktemp -d "${TMPDIR:-/tmp}/lcars-imports.XXXXXX")" || { rc=96; ... }
+  # and hands that rc out as PROOF_LEG_RC. A temp-dir creation failure is
+  # TRANSIENT and is none of those four things. DRIVEN, not argued: with attempt
+  # 1 erroring with no location (so the retry fires) and `chmod 500 "$TMPDIR"`,
+  # attempt 2's mktemp fails and the leg returns rc 96 —
+  #     with this line    : parent rc 96, attempts 2, parentLeg.ran FALSE
+  #     with it ABLATED   : the same state,            parentLeg.ran TRUE
+  # i.e. the artifact would claim the parent leg RAN when no runner was ever
+  # constructed. `parentLeg.ran` is read by tests/proof-gates.test.sh:163 and
+  # tests/gate-scope.test.sh:382, so a wrong value there is a recorded-fact fault
+  # of exactly the class this row punishes. A guard documented with a wrong proof
+  # is worse than an undocumented one, because the next reader deletes it.
+  # The control is test_the_recorded_ran_fact_is_false_when_attempt_two_cannot_construct_a_run.
+  FF_PAR_RAN=false
+  scratch="$(proof_parent_scratch "$wt" "$parent" "$t")"
   if [ -z "$scratch" ]; then
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
       "could not cut the parent scratch worktree at $parent — the parent leg never ran" "$rels"
     return $?
   fi
-  local rel ffsrc
   while IFS=$'\t' read -r ffsrc rel; do
     [ -n "$rel" ] || continue
     # parent-own: the scratch is ALREADY at $parent, so the file is there in its
@@ -15956,19 +16113,98 @@ FF_STAGE_EOF
   FF_PAR_TAIL="$(printf '%s' "$PROOF_LEG_OUT" | tail -20)"
   FF_PAR_EXEC="$PROOF_LEG_EXEC"
   FF_PAR_FAILURE_FEEDBACK="$PROOF_LEG_FAILURE_FEEDBACK"
-  local ff_par_zero="$PROOF_LEG_ZERO_EXEC"
-  local par_out="$PROOF_LEG_OUT"
+  ff_par_zero="$PROOF_LEG_ZERO_EXEC"
+  par_out="$PROOF_LEG_OUT"
   # PRUNE FIRST — on every verdict path (behavior: pruned on success AND failure).
   proof_prune_scratch "$wt" "$scratch"
 
-  local parent_outcome=""
+  # === S468 (F74/F82): AN EXTRACTED, LOCATED FAILURE IS A MEASUREMENT ========
+  # THE DEFECT. This refusal used to fire on `outcome: "error"` outright. But
+  # `assertion_kind` decides `failure` vs `error` by reading the ERROR'S TYPE, so
+  # a test that ran and failed by THROWING is kinded `error`, and a run in which
+  # EVERY failing case throws comes back `outcome: "error"` with a complete,
+  # located verdict attached. The gate was handed the right test, the right file,
+  # the right line and the right reason — and answered "could not measure".
+  #
+  # WHY IT WAS A BLOCKER AND NOT A NUISANCE: the parent leg is FIXED CODE. A
+  # worker can only change the tip, so a test file whose parent run throws could
+  # never be corrected through the factory by ANY worker, ever — which is what
+  # forced a human to edit a test by hand in breach of "the first hologram never
+  # builds". MEASURED on the live run: 103 `flip_flop_inconclusive` events
+  # carrying this exact sentence.
+  #
+  # THE DISCRIMINATOR IS ALREADY IN THE DATA THE GATE HOLDS, and it is the
+  # LOCATION, not the kind — see failure-report.located(). Measured both ways
+  # with the real vitest: a throwing test gives {name, file, line}; a
+  # module-level throw gives {name: "suite setup", file, line: None}. Against
+  # the whole live corpus (431 records) the split is exact: all 278 accepted
+  # parent reds are `measured > 0`, and the one genuine setup failure is
+  # `measured == 0`.
+  #
+  # SO: `flaky` still refuses unconditionally — a result that needed a rerun is
+  # not a clean verdict in either direction. `error` refuses ONLY when no
+  # extracted failure carries a location, i.e. when NO failure could be
+  # measured. The rule now fires on the absence of a measurement rather than on
+  # the presence of one.
+  parent_outcome=""; parent_measured=0; FF_PAR_MEASURED=0
   if [ -n "$FF_PAR_FAILURE_FEEDBACK" ]; then
     parent_outcome="$(printf '%s' "$FF_PAR_FAILURE_FEEDBACK" | \
       python3 "$SKILL_DIR/failure-report.py" outcome)"
+    parent_measured="$(printf '%s' "$FF_PAR_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" measured)"
+    case "$parent_measured" in ''|*[!0-9]*) parent_measured=0 ;; esac
+    FF_PAR_MEASURED="$parent_measured"
   fi
-  if [ "$parent_outcome" = error ] || [ "$parent_outcome" = flaky ]; then
+  # S468/F73 — THE RETRY DECISION, and the ONLY `continue` in this loop.
+  #
+  # THE TRIGGER SET WAS MEASURED, NOT ASSUMED. Round 1 fired on
+  # `outcome == "error"` alone and the rig proved that wrong: a leg that dies
+  # BEFORE its reporter writes anything has no structured report to read, so
+  # `feedback()` returns `status: "raw"` with `outcome: "unknown"` — which is
+  # precisely the load-dependent "the runner fell over" shape F73 describes, and
+  # it was not in the set. Both `error` and `unknown` mean the same thing here:
+  # the leg ran and the gate holds no measurement from it.
+  # EXCLUDED, each for its own reason: `flaky` (its first attempt already reran,
+  # and that rerun IS the finding), rc 96/97 (the run was never constructed, so
+  # FF_PAR_RAN is false and nothing about it is load-dependent), and rc 98 (a
+  # timeout already reports its own bound, and re-running one costs a second
+  # full gate timeout for a verdict that would read the same).
+  #
+  # S468 FIX ROUND 1 — **rc 0 IS NOW EXCLUDED TOO, AND IT WAS NOT BEFORE.** The
+  # sentence above ("the leg ran and the gate holds no measurement from it") did
+  # not describe the real trigger set: `feedback()` at rc == 0 calls `reruns()`
+  # -> `validate_success()`, and ANY unreadable or incomplete report RAISES there,
+  # which comes back as `status: "raw"`, `outcome: "error"`. So a parent leg that
+  # EXITED GREEN having run nothing satisfied ran=true / measured==0 / outcome
+  # error and was re-measured. MEASURED with a parent-leg command of literally
+  # `exit 0`: parent rc 0, measured 0, **attempts 2**, parentLeg.ran true. That is
+  # not a correctness fail-open — attempt 2 is read identically and the verdict is
+  # the same inconclusive — but it costs a SECOND FULL PARENT LEG for a leg whose
+  # own exit code already says it did not fail, and F73's cause (unhandled
+  # rejections surfacing before assertions settle under load) produces a NONZERO
+  # exit, never a zero one. A green leg has nothing load-dependent to re-sample.
+  if [ "$FF_PAR_ATTEMPTS" -lt "$FF_PAR_MAX_ATTEMPTS" ] && [ "$FF_PAR_RAN" = true ] \
+     && [ "$parent_measured" -eq 0 ] && [ "$FF_PAR_RC" != 98 ] \
+     && [ "$FF_PAR_RC" != 0 ] \
+     && { [ "$parent_outcome" = error ] || [ "$parent_outcome" = unknown ]; }; then
+    FF_PAR_FIRST_FEEDBACK="$FF_PAR_FAILURE_FEEDBACK"
+    FF_PAR_RETRY_WHY="attempt $FF_PAR_ATTEMPTS reported $parent_outcome and located no failing test (measured 0), which is the one verdict worth re-measuring: under load a fixed-port test's unhandled rejections surface before its assertions settle, so the same tree reports a clean failure quiet and an ERROR busy. Re-running the parent leg once; a second ERROR stands."
+    emit_event proof_parent_leg_retry implement \
+      "flip-flop: the PARENT leg reported $parent_outcome with no located failure on attempt $FF_PAR_ATTEMPTS — re-measuring once before parking the ticket" "ticket=$t" || :
+    continue
+  fi
+  break
+  done
+  if [ "$parent_outcome" = flaky ] || \
+     { [ "$parent_outcome" = error ] && [ "$parent_measured" -eq 0 ]; }; then
+    # The opening sentence is unchanged, byte for byte — runway-scope's
+    # test_playwright_setup_error_control reads it, and this IS still that case.
+    # What is APPENDED is the fact the refusal now rests on, so no reader has to
+    # take "could not measure" on trust.
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
-      "the PARENT runner reported $parent_outcome; setup errors and results requiring a rerun cannot prove red-on-parent. See parent.failureFeedback" "$rels"
+      "the PARENT runner reported $parent_outcome; setup errors and results requiring a rerun cannot prove red-on-parent. See parent.failureFeedback
+  what was checked before refusing: NONE of the extracted failure records locates a test that ran — a measurement carries a resolved file, a line and a test name, and these carry $( [ "$parent_outcome" = flaky ] && printf 'a rerun history instead' || printf 'none of the three' ). Located failures found: $parent_measured.
+  parent leg attempts: $FF_PAR_ATTEMPTS of $FF_PAR_MAX_ATTEMPTS${FF_PAR_RETRY_WHY:+ — it was RE-MEASURED before this refusal, and the second attempt said the same thing. Why it was re-measured: $FF_PAR_RETRY_WHY}" "$rels"
     return $?
   fi
   if [ "$FF_PAR_RC" = 96 ] || [ "$FF_PAR_RC" = 97 ] || [ "$FF_PAR_RC" = 98 ]; then
@@ -16175,13 +16411,45 @@ $FF_PAR_REFUSED"
   # GIT question — is the module python could not import a file this ticket ADDS?
   # — instead of deciding on the phrase. See proof_fail_first_missing_module.
   FF_PAR_KIND="$(proof_parent_red_kind "$par_zero_out" "$changed_src" "$parent" "$wt")"
+  # === S468 / F74: "A DEAD RUNNER IS NOT A RED" MUST FIRE ON THE ABSENCE OF A
+  # === MEASUREMENT, NOT ON THE PRESENCE OF ONE ==============================
+  # This is the rule the fault was filed against. `proof_parent_red_kind` decides
+  # `env-failure` from the OUTPUT TEXT plus a zero/unreadable executed count —
+  # and a vitest that exits uncleanly (an unhandled rejection surfacing before
+  # the summary is printed) satisfies both while its JSON report holds the
+  # complete, located verdict. The gate then threw that verdict away.
+  #
+  # A runner that produced a located per-test failure DEMONSTRABLY STARTED. So
+  # when the parent leg's own extracted failures locate at least one test, the
+  # dead-runner reading is refuted BY MEASUREMENT and the red stands as proof.
+  # Nothing is discarded: the kinding the signature produced is preserved in the
+  # artifact as `parent.kindSuperseded`, because the fact that the output LOOKED
+  # like a dead runner is itself worth keeping.
+  #
+  # MEASURED REACH, so nobody over-reads this arm: on the captain's live run the
+  # dead-runner rule fired exactly TWICE, both `exit 127` — a runner that was not
+  # there and wrote no report at all, which stays refused here because nothing
+  # was measured. The 103 refusals that actually blocked correct work came from
+  # the outcome rule above. This arm is hardening; that one was the blocker.
+  #
+  # DELIBERATELY NARROW — `configuration-red` is NOT overridden. That kind says
+  # LCARS' own setup was absent in the scratch worktree, which is a different
+  # claim from "the runner never started", and widening this to cover it was not
+  # measured. Left as a control, and recorded as unmeasured in the session report.
+  if [ "$FF_PAR_KIND" = env-failure ] && [ "${FF_PAR_MEASURED:-0}" -gt 0 ]; then
+    FF_PAR_KIND_SUPERSEDED=env-failure
+    FF_PAR_KIND=measured-red
+    emit_event proof_parent_measured_red implement \
+      "flip-flop: the PARENT leg's output matched the dead-runner signature, but its runner located ${FF_PAR_MEASURED} failing test(s) — a runner that located a test started, so the red stands (was: env-failure)" "ticket=$t" || :
+  fi
   if [ "$FF_PAR_KIND" = env-failure ] || [ "$FF_PAR_KIND" = configuration-red ]; then
     local redreason="the PARENT leg's runner could not start in the scratch worktree (env failure, exit $FF_PAR_RC) — a dead runner is not a red"
     if [ "$FF_PAR_KIND" = configuration-red ]; then
       redreason="the PARENT leg failed because LCARS configuration was absent in the scratch worktree (configuration-red, exit $FF_PAR_RC) — missing LCARS setup is not proof of missing behavior"
     fi
     _ff_finish "$t" "$parent" "$ffj" inconclusive \
-      "$redreason" "$rels"
+      "$redreason
+  what was checked before refusing: the parent leg's extracted failures locate NO test that ran (a measurement carries a resolved file, a line and a test name). Located failures found: ${FF_PAR_MEASURED:-0}." "$rels"
     return $?
   fi
   # S157: THE ONE ANTI-GUTTING CHECK. Both legs have now run, so ask the two
@@ -16205,6 +16473,89 @@ $FF_PAR_REFUSED"
       fi ;;
   esac
 
+  # === S468 FIX ROUND 1 (F82-b): A FLIP-FLOP WHOSE IMPLEMENTATION DIFF IS =====
+  # === EMPTY IS NOT EVIDENCE OF WORK, WHATEVER THE RUNNER SAID ===============
+  #
+  # THE FAIL-OPEN THIS CLOSES, reproduced end to end against the real gate, real
+  # git and real vitest. A ticket's test carries
+  #     beforeEach(() => { if (!existsSync('fixtures/seed.json')) throw ... })
+  # and `fixtures/` is GITIGNORED. The fixture is therefore present in the tip
+  # worktree and CANNOT be present in a parent scratch worktree cut from the
+  # parent commit, so the parent leg reds and the tip leg greens — with the
+  # ticket's product file BYTE-IDENTICAL on both legs. The worker implemented
+  # nothing and the gate certified `pass`.
+  #
+  # WHY THE DISCRIMINATOR ABOVE CANNOT CATCH IT, measured on vitest 3.2.4 rather
+  # than assumed: vitest attributes a failed `beforeEach` to EACH TEST, with the
+  # test's own name, its own file and its declaration line, and the resulting
+  # report is STRUCTURALLY IDENTICAL to an in-body failure — `message` empty, one
+  # `failed` assertionResult carrying a line. (`beforeAll` DOES differ — message
+  # present, tests reported skipped — which is why that case is still refused by
+  # the outcome rule above, correctly.) So `located()` is working exactly as
+  # specified and still cannot separate the two: the test's body never ran, but
+  # the report says a located test failed. The only text-level separator is the
+  # ERROR STRING, and this row forbids deciding a verdict on the message.
+  #
+  # THE SEPARATING FACT IS NOT IN THE RUNNER REPORT AT ALL. In `staged` mode the
+  # parent leg runs the TIP'S OWN COPY of every declared test file — that is what
+  # "staged" means, and `parentLeg.sources` records it per file — so the TEST
+  # BYTES ARE IDENTICAL ON BOTH LEGS. If `changed_src` is ALSO empty then the
+  # implementation is identical too, and the two legs ran the same tests against
+  # the same product. A colour difference between them is, by construction, a
+  # fact about the ENVIRONMENT and not about the work.
+  #
+  # SCOPED TO `staged`, AND THE SCOPE IS THE WHOLE SAFETY ARGUMENT. In
+  # `parent-own`/`mixed` mode the parent leg runs the PARENT'S OWN copy of a
+  # pre-existing test, so the TEST is what differs between the legs and an empty
+  # implementation diff is the DESIGNED repair path —
+  # `proof_repair_unavailable` withdraws repair precisely when a non-test path IS
+  # in the diff, so those modes exist ONLY when `changed_src` is empty. A blanket
+  # "a pass needs an implementation change" would stall every honest repair.
+  #
+  # MEASURED ON THE CAPTAIN'S LIVE CORPUS BEFORE IT WAS BUILT (431 records; 278
+  # accepted parent reds, all `measured > 0`; each ticket's own commit resolved
+  # by its `lcars(<mission>) <ticket>:` subject, 0 unresolved):
+  #     staged     + NON-EMPTY implementation diff : 258
+  #     staged     + EMPTY     implementation diff :   0   <- nothing stalls
+  #     parent-own + EMPTY     implementation diff :  16   <- the repair path
+  #     mixed      + EMPTY     implementation diff :   1   <- the repair path
+  # So on the whole live corpus this check refuses NOTHING that was accepted, and
+  # the 17 legitimate empty-diff passes are all in the modes it does not touch.
+  #
+  # DIRECTION: `fail`, not `inconclusive`. "This ticket changed no implementation
+  # file" is a complete, actionable finding ABOUT THE WORK, not an admission that
+  # the gate could not measure. Routing it to `inconclusive` would send it to
+  # environment self-heal — which is the very fault this session was opened on,
+  # one gate further along.
+  #
+  # WHAT IT STILL CANNOT DO, said plainly, because a guard oversold is a guard
+  # the next reader trusts too far:
+  #   * It does not detect an environment-only red on a ticket that DID change
+  #     implementation. A worker that changes one product line and relies on a
+  #     gitignored fixture for its red is still accepted. This closes the
+  #     "implemented NOTHING" case — the one the repro demonstrates and the one a
+  #     worker reaches by doing no work at all.
+  #   * ITS ONE POSSIBLE FALSE REFUSAL, named rather than discovered later: a
+  #     staged-mode ticket whose only real change is a TEST-CLASSIFIED path that
+  #     is NOT one of its declared rels (a shared test helper, say) has an empty
+  #     `changed_src` — because changed_src excludes every test path — and would
+  #     be refused here even though the two legs genuinely differ. ZERO such
+  #     records exist in the 431-record corpus, and an undeclared test edit is
+  #     already refused by the declared-edits gate while a DECLARED one makes the
+  #     file parent-own and moves the ticket out of `staged` mode, so it is hard
+  #     to reach — but it is not impossible, and `changed_src` (which already
+  #     filters harness-provisioned symlinks) was chosen over "every diff path not
+  #     in rels" deliberately: an untracked `node_modules` symlink is reported as
+  #     a diff path, so the looser form would be defeated by provisioning alone
+  #     on every monorepo. Fail CLOSED on the measured case, and say where the
+  #     edge is.
+  if [ "$FF_PAR_MODE" = staged ] && [ "${FF_IMPL_CHANGED:-0}" -eq 0 ]; then
+    _ff_finish "$t" "$parent" "$ffj" fail \
+      "the PARENT leg is RED and the TIP leg is GREEN, but this ticket changed NO implementation file — so this is not proof of work. The parent leg ran the TIP'S OWN COPY of $(_ff_rels_with_source staged) (that is what \`staged\` means, and \`parentLeg.sources\` records it per file), so the test bytes were IDENTICAL on both legs; and the diff against $parent contains no non-test path, so the product was identical too. Two identical runs of identical tests cannot differ because of the work — they differ because of the ENVIRONMENT. The usual cause is a test that depends on something present in the worktree and absent from a scratch worktree cut from the parent commit: a GITIGNORED fixture or build output, a .env, a cache, a server or port that only this worktree has. A \`beforeEach\` that throws for such a reason is reported by the runner as a located per-test failure, indistinguishable from a real red, which is why this is checked from the DIFF and not from the runner's report.
+  what to do: implement the behaviour the ticket describes, and make the test red on the parent BECAUSE THE BEHAVIOUR IS MISSING THERE. If the ticket genuinely needs no implementation change, it is a test-only ticket and belongs on the repair path (edit the pre-existing test file it is repairing) or declared \`flipFlop: not-applicable\` with a reason — never certified as a flip-flop.
+  implementation paths changed: 0. Declared test file(s): $(_ff_rels_with_source staged)." "$rels"
+    return $?
+  fi
   # THE RED = PROOF. Again per mode, and stating the REAL bound: the leg runs the
   # ticket's test files together, so a red proves THAT RUN was failing on the
   # parent — it is not attributed to an individual file when there is more than one.
@@ -16220,7 +16571,29 @@ $FF_PAR_REFUSED"
     *)
       passreason="tests GREEN on tip, RED on parent (exit $FF_PAR_RC, $FF_PAR_KIND — a compile/resolution red from the change's new symbols counts as proof)" ;;
   esac
-  _ff_finish "$t" "$parent" "$ffj" pass "$passreason" "$rels" "$approved_proof"
+  # S468: when the parent's red was MEASURED test by test, SAY WHICH TESTS. This
+  # is the signal F74 proved the gate was holding and discarding, and a fact
+  # computed and not reported would be the same defect again.
+  #
+  # TEXT ONLY, AND DELIBERATELY OUTSIDE THE VERDICT — S313's pattern, for S313's
+  # reason. `reason` stays byte-identical: proof-gates B6d pins the new-test pass
+  # sentence with a `case` pattern anchored at BOTH ends ("…counts as proof)"),
+  # so appending inside it would break a deliberate pin. Printed beside the
+  # verdict instead, which reaches every reader that matters — the terminal and
+  # `_tdd_reject`'s bounce prompt, which carries the gate OUTPUT as well as the
+  # json — while the artifact carries the same records in
+  # `parent.failureFeedback` with `parent.measured` beside them.
+  local __ffprc=0
+  _ff_finish "$t" "$parent" "$ffj" pass "$passreason" "$rels" "$approved_proof" \
+    || __ffprc=$?
+  if [ "${FF_PAR_MEASURED:-0}" -gt 0 ]; then
+    local parred_located
+    parred_located="$(printf '%s' "$FF_PAR_FAILURE_FEEDBACK" | \
+      python3 "$SKILL_DIR/failure-report.py" located)"
+    [ -n "$parred_located" ] && printf '    ─ the failing test(s) the PARENT runner LOCATED, file:line and name:\n%s\n' \
+      "$(printf '%s' "$parred_located" | sed 's/^/      /')"
+  fi
+  return $__ffprc
 }
 
 # result.json's declared test paths: newTests ∪ testEdits[].path, one per line.

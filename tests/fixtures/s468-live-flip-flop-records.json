@@ -1,0 +1,221 @@
+{
+  "_note": "S468 \u2014 THREE REAL flip-flop.json RECORDS FROM THE CAPTAIN'S LIVE RUN, REPLAYED. Absolute paths, product file names, test names and error text are REDACTED; every structural fact the discriminator reads is preserved exactly as recorded: status, runner, outcome, verdict, the per-record kind, and the presence or absence of a resolved file and line. `accepted-parent-red` and `mixed-located-and-unhandled` are parent reds the gate accepted. `refused-parent-setup-failure` is the ONE genuine setup failure in the whole corpus and is the true positive that must stay refused. `mixed-located-and-unhandled` is F73's signature as actually recorded: six LOCATED per-test failures beside an unlocated `runner unhandled error` from the rerun reporter. It passed only because two of its failures happened to be assertions; had every one of them thrown, its outcome would have been `error` and the gate would have called this complete verdict unmeasurable. Corpus-wide measurement, 2026-12-26: 431 records, 278 accepted parent reds ALL with a located failure, 1 refusal with none \u2014 the split is exact.",
+  "records": {
+    "accepted-parent-red": {
+      "verdict": "pass",
+      "outcome": "pass",
+      "parent": {
+        "rc": 1,
+        "kind": "missing-new-module",
+        "failureFeedback": {
+          "status": "extracted",
+          "runner": "vitest",
+          "failures": [
+            {
+              "name": "redacted test 1",
+              "file": "packages/p/src/one.test.ts",
+              "line": 31,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 2",
+              "file": "packages/p/src/one.test.ts",
+              "line": 36,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 3",
+              "file": "packages/p/src/one.test.ts",
+              "line": 49,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 4",
+              "file": "packages/p/src/one.test.ts",
+              "line": 62,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 5",
+              "file": "packages/p/src/one.test.ts",
+              "line": 72,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 6",
+              "file": "packages/p/src/one.test.ts",
+              "line": 83,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 7",
+              "file": "packages/p/src/one.test.ts",
+              "line": 97,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 8",
+              "file": "packages/p/src/one.test.ts",
+              "line": 102,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 9",
+              "file": "packages/p/src/one.test.ts",
+              "line": 111,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 10",
+              "file": "packages/p/src/one.test.ts",
+              "line": 120,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 11",
+              "file": "packages/p/src/one.test.ts",
+              "line": 129,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 12",
+              "file": "packages/p/src/one.test.ts",
+              "line": 147,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 13",
+              "file": "packages/p/src/two.test.ts",
+              "line": 22,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 14",
+              "file": "packages/p/src/two.test.ts",
+              "line": 38,
+              "error": "AssertionError: redacted",
+              "kind": "failure"
+            },
+            {
+              "name": "redacted test 15",
+              "file": "packages/p/src/two.test.ts",
+              "line": 53,
+              "error": "Error: redacted",
+              "kind": "error"
+            }
+          ],
+          "outcome": "failure"
+        }
+      },
+      "_expectedLocated": 15
+    },
+    "refused-parent-setup-failure": {
+      "verdict": "inconclusive",
+      "outcome": "error",
+      "parent": {
+        "rc": 1,
+        "kind": "",
+        "failureFeedback": {
+          "status": "extracted",
+          "runner": "playwright",
+          "failures": [
+            {
+              "name": "runner setup",
+              "file": null,
+              "line": null,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "runner setup",
+              "file": null,
+              "line": null,
+              "error": "Error: redacted",
+              "kind": "error"
+            }
+          ],
+          "outcome": "error"
+        }
+      },
+      "_expectedLocated": 0
+    },
+    "mixed-located-and-unhandled": {
+      "verdict": "pass",
+      "outcome": "pass",
+      "parent": {
+        "rc": 1,
+        "kind": "assertion-red",
+        "failureFeedback": {
+          "status": "extracted",
+          "runner": "vitest",
+          "failures": [
+            {
+              "name": "redacted test 1",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 225,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 2",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 298,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 3",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 351,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "redacted test 4",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 351,
+              "error": "AssertionError: redacted",
+              "kind": "failure"
+            },
+            {
+              "name": "redacted test 5",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 351,
+              "error": "AssertionError: redacted",
+              "kind": "failure"
+            },
+            {
+              "name": "redacted test 6",
+              "file": "apps/w/src/m/busy.test.tsx",
+              "line": 471,
+              "error": "Error: redacted",
+              "kind": "error"
+            },
+            {
+              "name": "runner unhandled error",
+              "file": null,
+              "line": null,
+              "error": "Error: redacted",
+              "kind": "error"
+            }
+          ],
+          "outcome": "failure"
+        }
+      },
+      "_expectedLocated": 6
+    }
+  }
+}

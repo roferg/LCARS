@@ -100,6 +100,15 @@ render_human() {
       printf '    ⊗ %s' "$detail" ;;
     flip_flop_skipped)
       printf '    ⊘ %s' "$detail" ;;
+    # S468 — the two events the measured-red rule emits. Added WITH the events,
+    # not after them: S173 measured what happens to a ticket-level event with no
+    # arm here — it hits the `*)` default below and prints with NO glyph and NO
+    # indent, flush-left among the indented ticket lines, which is how `lcars
+    # status` came to be unable to show the captain a bounce. Both describe the
+    # gate CHANGING ITS MIND about a leg it had already judged, so they take the
+    # ⊜ reconciliation glyph rather than a pass or reject accent.
+    proof_parent_measured_red|proof_parent_leg_retry)
+      printf '    ⊜ %s' "$detail" ;;
     # S173 FIX ROUND 2 (N3): the last two survivors of the `*)` default. Once
     # the arms above landed, these were the ONLY ticket-level lines still
     # flush-left — sandwiched between indented neighbours they read as a
