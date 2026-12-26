@@ -1808,6 +1808,11 @@ playbook_heading_verbatim() {
     land)           printf '%s' "$PB_land" ;;
     wait|progress-beat) printf '%s' "$PB_wait" ;;
     report-due|standup) printf '%s' "$PB_wait" ;;
+    # S464: the picture obligation's next move IS the live check, so it cites
+    # the Verify-gate section and not the waiting one. A plan kind with no
+    # heading prints a `PLAYBOOK:` line naming nothing, which is how a seat
+    # ends up working from memory.
+    pictures-due)   printf '%s' "$PB_verify_gate" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1821,7 +1826,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat report-due standup supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat report-due pictures-due standup supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -4679,6 +4684,21 @@ build_plan() {
   local report_due
   report_due="$("$PY" "$SELF_DIR/standup-clock.py" due "$LCARS_DIR")" || return $?
   [ -z "$report_due" ] || printf 'report-due\t-\t%s\n' "$report_due"
+  # S464 — THE PICTURE OBLIGATION RIDES THE SAME SURFACE, FOR S458's MEASURED
+  # REASON. `report.pictures: true` was the captain's gold bar and nothing in
+  # the factory read it: his done-line named observable behaviour and no chunk
+  # was ever opened. An obligation only an agent can discharge has to appear on
+  # the ONE surface a seat reads for its next move — S458 measured that 22
+  # overdue alarms on the heartbeat changed nothing across a recorded 20-hour
+  # run, and that the plan line is what actually got the report out. So this is
+  # a plan line, above the work, exactly like `report-due`.
+  #
+  # IT IS A PRINT, NOT A RESULT RECORD, for S458's other reason: it must not be
+  # able to park a milestone or enter the beat's dedupe. Liveness and progress
+  # stay separate by construction.
+  local pictures_due
+  pictures_due="$("$PY" "$SELF_DIR/done-line.py" due "$LCARS_DIR")" || return $?
+  [ -z "$pictures_due" ] || printf 'pictures-due\t-\t%s\n' "$pictures_due"
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -7597,6 +7617,55 @@ print(json.dumps([r["id"] for r in rows]))
 PY
 )" || die "live-check: could not prepare target/control pairs"
   ap_set "liveChecks.$m.targets" "$targets"
+
+  # ======================================================================
+  # S464 — THE DONE-LINE, ENUMERATED, PREPARED BEFORE ANYBODY LOOKS
+  # ======================================================================
+  # The checklist pairs above prove the product was OPENED. They cannot prove
+  # the CAPTAIN'S OWN DONE-LINE was exercised, because nothing read it: his
+  # work order said `report.pictures: true` and his done-line named observable
+  # behaviour, and no surface in this factory carried a verdict against any
+  # part of either.
+  #
+  # PREPARED, NOT INFERRED, for the same reason `checks.json` is: the clause
+  # ids, their digests, the declared viewports and whether pictures are owed go
+  # on disk BEFORE the look, so `done` compares a filled record against a
+  # STATED EXPECTATION instead of believing whatever shape turns up.
+  #
+  # A RUN WITH NO WORK ORDER IS NOT REFUSED HERE. `live-check` legitimately
+  # runs on repos the ECH never briefed, and refusing those would retire a
+  # working verb. The record is simply absent, and `done` then says so in the
+  # voice this row requires rather than passing quietly.
+  local dl_prepared=0 dl_rc=0
+  if [ -n "$(ap_j workOrder.id)" ]; then
+    "$PY" "$SELF_DIR/done-line.py" prepare "$APJSON" "$m" "$evdir" \
+      "$(mstate "$m" branch)" "$(mission_stage "$m" 2>/dev/null || true)" \
+      >/dev/null 2>"$evdir/.done-line.err"; dl_rc=$?
+    case "$dl_rc" in
+      0) dl_prepared=1 ;;
+      # FIX ROUND 1 — EXIT 3 IS "THERE IS NO QUESTION", NOT "THE ANSWER IS
+      # MISSING", and the two must not be printed in the same voice. A work
+      # order assembled by `lcars brief` always carries a done-line; one
+      # supplied to `init --work-order` as a bare permission record
+      # (`{"merge_policy":…,"ceiling_policy":…}`) carries none, and every repo
+      # briefed before S464 is in that shape. Those runs get a LOUD, NAMED,
+      # UNENFORCED line with the cure — never a refusal, because refusing them
+      # would stop `live-check done` recording any verdict at all.
+      3) say "DONE-LINE: ⚠ NOT ENFORCED ON THIS RUN — $(cat "$evdir/.done-line.err" 2>/dev/null | sed 's/^done-line prepare: UNENFORCED: //')"
+         say "  So nothing here can tell you whether the product does what the captain"
+         say "  asked. Look anyway, and record what you drove." ;;
+      *) say "DONE-LINE: NOT PREPARED — $(cat "$evdir/.done-line.err" 2>/dev/null)"
+         say "  Every clause of the done-line is UNVERIFIED until that is repaired, and"
+         say "  \`live-check done --verdict pass\` will refuse. That is the correct"
+         say "  answer: an absence of evidence is a RED, not a pass." ;;
+    esac
+    rm -f "$evdir/.done-line.err"
+  fi
+  if [ "$dl_prepared" = 1 ]; then
+    say "DONE-LINE: $evdir/done-line.json"
+    "$PY" "$SELF_DIR/done-line.py" brief "$evdir/done-line.json"
+    say ""
+  fi
   say "PAIRED EVIDENCE: $evdir/checks.json"
   say "  Fill EVERY row: same detector on target and known-fail control, distinct evidence"
   say "  and observations. Render/open BOTH for visual checks; a login wall is not the product."
@@ -7695,7 +7764,69 @@ for row in rows:
 print(json.dumps(rows))
 PY
 )" || return 1
+
+  # ======================================================================
+  # S464 — THE DONE-LINE GATE. DONE MEANS SOMEBODY LOOKED.
+  # ======================================================================
+  # THIS IS WHERE THE CHUNK IS REFUSED. `cmd_policy` reads
+  # `liveChecks.<m>.verdict`, which ONLY this function writes, and refuses a
+  # merge call while it is empty — so a record that never gets written is a
+  # chunk that cannot reach a merge. Nothing new had to be invented to make the
+  # refusal bite; the producer/reader split S353 built is what carries it.
+  #
+  # EVERY REFUSAL IS BY CLAUSE ID, and it is a check of FILES, never of
+  # sentences: a clause with no verdict, a verdict with no screenshot, a
+  # screenshot of the wrong dimensions, an action sequence that never names its
+  # clause, a failing clause routed down the channel the agent preferred rather
+  # than the one its landed state dictates. Each of those is a named red here.
+  #
+  # IT RUNS AFTER THE CHECKLIST PAIRS ABOVE AND BEFORE ANY RECORD IS WRITTEN,
+  # so a refusal leaves `liveChecks.<m>.verdict` exactly as it was. A half-
+  # written verdict would read later as a look that happened.
+  local dl_record="$evdir/done-line.json"
+  if [ -n "$(ap_j workOrder.id)" ]; then
+    local dl_out dl_rc
+    dl_out="$("$PY" "$SELF_DIR/done-line.py" verify "$APJSON" "$m" "$evdir" \
+                "$verdict" "$CWD" "$MISSIONS" "$(mstate "$m" branch)" \
+                "$(mission_stage "$m" 2>/dev/null || true)" "" 2>&1 >/dev/null)"; dl_rc=$?
+    [ -n "$dl_out" ] && printf '%s\n' "$dl_out" >&2
+    if [ "$dl_rc" = 3 ]; then
+      # No done-line exists to judge this chunk against. SAY IT, LOUDLY, AND
+      # RECORD THE VERDICT ANYWAY — see the `prepare` note above for why a
+      # refusal here would be wrong. The obligation is deliberately NOT
+      # settled: a run whose work order states no done-line owes nothing this
+      # module can check, and marking it `satisfied` would claim otherwise.
+      say "⚠ NO DONE-LINE WAS ENFORCED for $m. The work order states none, so this"
+      say "  verdict rests on the paired checklist above and NOTHING ELSE. Cure:"
+      say "  re-brief with \`lcars brief\`, which refuses a work order with no done-line."
+      dl_rc=0
+      dl_record=""
+    elif [ "$dl_rc" != 0 ]; then
+      # THE OBLIGATION IS MARKED `failed` AND STAYS OUTSTANDING. S458's rule,
+      # and the reason is the same one: a failed row that stopped being counted
+      # is exactly how an obligation disappears without anybody deciding to
+      # drop it. A refused look is still a look that is owed, it still ages,
+      # and it still alarms on the plan line.
+      "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$m" failed \
+        "live-check done --verdict $verdict was refused by the done-line gate" \
+        >/dev/null 2>&1 || true
+      die "live-check done: THE DONE-LINE IS NOT SATISFIED, so nothing was recorded and $m cannot reach a merge call (\`policy\` refuses while liveChecks.$m.verdict is empty). The refusal above names the clause. Fill in $dl_record — a verdict per clause, its screenshots at the declared viewports, and the action sequence you drove — and re-run this command. If you could not satisfy a clause, record it \`fail\` and route the finding: THE BAR IS NOT ZERO BUGS."
+    fi
+    # SATISFIED ONLY WHEN NOTHING IS LEFT UNVERIFIED. A `bugs` verdict recorded
+    # over a partly-filled record is a real, cheap, first-class outcome — and it
+    # is NOT a discharged picture obligation. Leaving the row outstanding is
+    # what keeps `pictures-due` on `next`'s plan until somebody has actually
+    # looked at every clause. (S458's rule: an obligation that stops being
+    # counted is how one disappears without anyone deciding to drop it.)
+    if [ -n "$dl_record" ] && [ -f "$dl_record" ] \
+       && [ "$("$PY" -c 'import json,sys; print(len((json.load(open(sys.argv[1])).get("exercised") or {}).get("unverified") or []))' "$dl_record" 2>/dev/null || echo 1)" = 0 ]; then
+      "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$m" satisfied \
+        "$verdict, per-clause record at $dl_record" >/dev/null 2>&1 || true
+    fi
+  fi
+
   ap_set "liveChecks.$m.checks" "$checks"
+  [ -f "$dl_record" ] && ap_set "liveChecks.$m.doneLine" "$("$PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("exercised") or {}))' "$dl_record")"
   ap_set "liveChecks.$m.verdict" "$verdict"
   ap_set "liveChecks.$m.at"      "$(now)"
   ap_set "liveChecks.$m.evidence" "$evdir"
@@ -7721,6 +7852,24 @@ for row in rows:
            (row.get("control") or {}).get("verdict") or "not checked"))
 PY
   say "  evidence: $evdir"
+  # ======================================================================
+  # S464 (4) — A VALIDATION PASS THAT FINDS NOTHING MUST SAY WHAT IT EXERCISED.
+  # ======================================================================
+  # SILENCE IS NOT A PASS. The research's own framing is that an agent
+  # reporting a complete review of an incomplete run is the single most
+  # measured failure in the literature — 52.8% of incomplete runs explicitly
+  # claimed completion, and a further 27.5% left the gap undisclosed. A clean
+  # look that printed "pass" and nothing else is indistinguishable from a look
+  # that never happened, which is the fault this session exists to close.
+  #
+  # So a recorded look prints, from its OWN RECORD and not from prose: the
+  # verdict for every clause, the viewports its screenshots were measured
+  # against, and the ordered steps it drove. This is also what the report
+  # carries, which is the other half of the captain's question — "have you been
+  # validating and taking pictures AND INCLUDING THAT IN THE REPORTS".
+  if [ -f "$dl_record" ]; then
+    "$PY" "$SELF_DIR/done-line.py" exercised "$dl_record" || true
+  fi
   [ -n "$label" ] && say "  milestone $label updated"
   if [ "$verdict" = bugs ]; then
     say "  NEXT: file each one with \`$SELF file-bug --parent $m --prd <bug-prd.md>\`, then resolve-logs."
@@ -8515,6 +8664,59 @@ cmd_policy() {
     case "$ev" in /*) ;; *) ev="$CWD/$evidence" ;; esac
     [ -e "$ev" ] || die "policy: the --evidence path does not exist: $evidence. Write the live check that justifies the override first (that is the whole point of recording it)."
   fi
+
+  # ==========================================================================
+  # S464 FIX ROUND 1 — THE GATE IS A GATE, NOT A MONITOR
+  # ==========================================================================
+  # MEASURED, with a clean evidenced pass already recorded and NOTHING else
+  # changed but the four screenshots deleted from disk:
+  #
+  #   lcars-ech policy --mission m-ledger --verdict high --live-check pass
+  #   ACTION: merge
+  #
+  # — and the picture obligation stayed `satisfied`, and `next` printed no
+  # pictures-due line. `live-check done` DOES go red when it is re-run ("is not
+  # a file … An absence of evidence is a RED, not a pass"); the defect was that
+  # NOTHING RE-RAN IT. A teardown that cleans its own tmp directory between the
+  # gate and the merge call silently voided every artefact while the merge
+  # proceeded. `liveChecks.<m>.verdict` is a RECORD OF A PAST CHECK, and the
+  # whole lesson of S353 one block up is that a record of somebody's claim is
+  # not the same thing as the claim being true NOW.
+  #
+  # SO THE EVIDENCE IS RE-MEASURED AGAINST DISK HERE, BEFORE ANY MERGE-SHAPED
+  # ACTION IS ANSWERED, and by a DIFFERENT component from the one that wrote
+  # the record: `done-line.py recheck` re-runs `clause_evidence` — the very
+  # function the gate ran — over the files the record cites. Only merge-shaped
+  # actions are gated: a send-back needs no artefact to be safe, and refusing
+  # one would turn a correct answer into a `die`.
+  #
+  # AND THE OBLIGATION RE-OPENS, exactly as `live-check done` re-opens it on a
+  # refusal: a row that stops being counted is how an obligation disappears
+  # without anybody deciding to drop it (S458's rule).
+  #
+  # EXIT 3 IS NOT A REFUSAL. A work order that states no done-line has nothing
+  # to re-check, and refusing those runs is precisely what earned this file's
+  # first fix round. It is said out loud and the action still stands.
+  case "$action" in
+    merge|merge+follow-ups|override)
+      if [ -n "$mission" ] && [ "$live" = pass ] && [ -n "$(ap_j workOrder.id)" ]; then
+        local rc_evdir rc_out rc_rc=0
+        rc_evdir="$(ap_j "liveChecks.$mission.evidence")"
+        [ -n "$rc_evdir" ] || rc_evdir="$MISSIONS/$mission/live-check"
+        rc_out="$("$PY" "$SELF_DIR/done-line.py" recheck "$APJSON" "$mission" \
+                    "$rc_evdir" 2>&1 >/dev/null)" || rc_rc=$?
+        if [ "$rc_rc" = 3 ]; then
+          say "⚠ NO DONE-LINE WAS ENFORCED for $mission, so nothing here re-measured"
+          say "  the evidence behind the recorded pass. Cure: re-brief with \`lcars brief\`."
+        elif [ "$rc_rc" != 0 ]; then
+          "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$mission" failed \
+            "policy re-checked the recorded pass and its evidence no longer stands" \
+            >/dev/null 2>&1 || true
+          die "policy: THE RECORDED PASS FOR $mission NO LONGER STANDS UP, so NOTHING was decided and no merge was answered. The live-check record says 'pass' and the evidence behind it has changed or gone since it was written — a recorded verdict is a record of a PAST check, not a check. The refusal names the clause: ${rc_out}
+Re-run \`$SELF_CMD live-check $mission --type <types>\`, drive the done-line again and record it with \`$SELF_CMD live-check done $mission --verdict pass|bugs\`, then re-run this command. The picture obligation has been re-opened, so \`$SELF_CMD next\` will keep asking until somebody has looked."
+        fi
+      fi ;;
+  esac
 
   if [ -n "$mission" ] && [ "$action" != send-back ]; then
     lcars_ech_bind_order "$MISSIONS/$mission" || return 1

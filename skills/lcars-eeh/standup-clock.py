@@ -91,6 +91,20 @@ def prepare(order, config, root, engine):
     if target == "gist" and pictures:
         raise ValueError("gist accepts text only, but the work order requires pictures; "
                          "choose a picture-capable standup destination")
+    # S464 — THE VIEWPORTS ARE VALIDATED WHERE `report` ALREADY IS, AND AT INIT.
+    #
+    # `report.pictures: true` is the captain's gold bar, and S464 makes it an
+    # obligation whose discharge is a screenshot AT A DECLARED VIEWPORT with
+    # ITS DIMENSIONS ASSERTED. A malformed `report.viewports` therefore has to
+    # refuse HERE, at init, and not four hours later when a seat has driven the
+    # product and is trying to record what it saw — which is the same
+    # discipline S459 applied to an undeliverable report destination.
+    #
+    # It is validated by `done-line.py:viewports`, not by a second copy of the
+    # rule: one reader of the key, so init and the gate can never disagree
+    # about what a viewport is.
+    views, source = runpy.run_path(str(Path(__file__).with_name("done-line.py")))[
+        "viewports"]({"workOrder": {"fields": {"report": report}}})
     if target == "off" and required:
         raise ValueError("a required published standup contradicts destination off")
     if required:
@@ -113,7 +127,8 @@ def prepare(order, config, root, engine):
                              f"unattended: {error}. Cure: {cure}") from error
     return {"cadence": value,
             "report": {"destination": target, "pictures": pictures,
-                       "required": required}}
+                       "required": required, "viewports": views,
+                       "viewportsSource": source}}
 
 
 # ---------------------------------------------------------------------------

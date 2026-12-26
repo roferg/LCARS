@@ -44,6 +44,7 @@
 100644 tests/lib/defer-ticket.test.py              exercised  defer-ticket — public command preservation, graph and refusal controls
 100644 tests/lib/delivered-work.py                  exercised  delivered-work — delivered ticket preservation
 100644 tests/lib/doc_claims.py                      exercised  doc-claims — the claim reader
+100644 tests/lib/done-line-evidence.test.py      exercised  S464 — done means somebody looked: enumerable done-line, evidence by shape, landed-state routing, the picture obligation
 100644 tests/lib/drive-reanchor.py                  exercised  drive-reanchor — real drive boundary with local git and fake workers
 100755 tests/lib/drive-rig.sh                       exercised  establish-vision, foundation-gate
 100644 tests/lib/ech-clock-launch.test.py           exercised  ech-clock-launch — installed clock launcher boundaries

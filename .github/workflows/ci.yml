@@ -137,6 +137,12 @@ jobs:
         run: python3 tests/lib/cage.py 300 bash tests/preflight-selfheal.test.sh < /dev/null
       - name: tests/host-adapter.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/host-adapter.test.sh < /dev/null
+      # S464 — done means somebody looked. Gated rather than registered: it
+      # drives a disposable product and a local git repo only, with every
+      # engine binary pinned at a stub that exits 99, so a cold runner can run
+      # it exactly as this machine does.
+      - name: tests/done-line-evidence.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/done-line-evidence.test.sh < /dev/null
       # Exclude tests/lcars-xo-rail-pictures.test.sh: it asserts against a
       # PRESERVED LIVE LOOK captured on the captain's own machine
       # (lcars-dev/tests/drives/s247/...), which no runner has, so it exits 77

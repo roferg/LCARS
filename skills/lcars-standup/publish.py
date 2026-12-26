@@ -130,15 +130,29 @@ class QueueBusy(ValueError):
 
 
 @contextmanager
-def queue_lock(root):
+def queue_lock(root, name="publish-queue", directory="standups"):
+    """The ONE non-blocking queue lock in LCARS.
+
+    S464 generalised the two fixed names into parameters and changed nothing
+    else, because the picture obligation is the SAME transactional outbox with
+    a different payload, and a second hand-rolled `flock` would be a second
+    thing that can be subtly wrong. Both defaults are S458's own values, so
+    every existing caller is byte-for-byte unaffected.
+    """
     # One non-blocking attempt, never a wait: a driver that waited here could hang
     # the factory. On contention the caller defers; it never sleeps or retries.
-    (root / "standups").mkdir(parents=True, exist_ok=True)
-    with (root / "standups/.publish-queue.lock").open("a") as lock:
+    (root / directory).mkdir(parents=True, exist_ok=True)
+    path = root / directory / f".{name}.lock"
+    with path.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise QueueBusy(f"publish queue busy: {root / 'standups/.publish-queue.lock'} "
+            # THE WORDING IS THE CONTRACT, NOT DECORATION. `standup-publish-queue`
+            # asserts the receipt's `queueError` says "publish queue busy", and a
+            # generalisation that quietly reworded it would have broken a
+            # recorded behaviour to tidy an internal name. The label is derived
+            # from the queue's own name so every queue gets the same sentence.
+            raise QueueBusy(f"{name.replace('-', ' ')} busy: {path} "
                             "is held by another process") from None
         yield
 
@@ -285,9 +299,21 @@ def overdue_entries(root, now, interval, scope=None):
     row's own queuedAt) rather than a duration that grows on every tick — the
     same dedupe discipline `stalled-alarms.py:blocked_what` documents.
     """
+    return overdue_rows(queue_entries(root), now, interval, scope)
+
+
+def overdue_rows(entries, now, interval, scope=None, outstanding=OUTSTANDING):
+    """S458's selection, lifted out of the publish queue so S464 reuses IT.
+
+    The picture obligation needs the identical question — "which outstanding
+    row is older than one cadence, oldest first" — and the identical answer for
+    a row whose age cannot be told, which is OVERDUE, never fine. Copying
+    fourteen lines would have been two implementations of the rule the row
+    calls its own: an absence of evidence is a RED, not a pass.
+    """
     rows = []
-    for entry in queue_entries(root):
-        if entry.get("status") not in OUTSTANDING:
+    for entry in entries:
+        if entry.get("status") not in outstanding:
             continue
         # F6: an `unscoped` orphan belongs to no run, so the CURRENT run is the
         # only thing that can ever act on it. Excluding it made it silent in
