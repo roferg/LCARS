@@ -9260,7 +9260,125 @@ def shot_href(mid, f):
         os.path.join(os.path.abspath(missions_dir), mid, "live-check", f),
         OUT_DIR)
 
-rows, shot_items, bug_items = [], [], []
+# ==== S471 — AND THE PAGE CARRIES THE BYTES, NOT JUST A ROUTE TO THEM =====
+# A relative `src` into `.git/lcars/missions/...` is a picture only while the
+# file stays exactly that many directories away. Mailed, uploaded or copied on
+# its own - which is what the captain does with a report - the page loses every
+# screenshot and he is back to being handed the shots by hand, which is the
+# defect row 62's capstone already produced. So each shot is EMBEDDED as bytes,
+# under the same 4 MiB budget the standup page uses, and the relative link stays
+# beside it for the full-size file. Over the budget it degrades to the link and
+# SAYS SO on the figure, rather than silently rendering a broken image.
+SHOT_BUDGET_BYTES = 4 * 1024 * 1024
+SHOT_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+             ".gif": "image/gif", ".webp": "image/webp"}
+_embedded = {"used": 0}
+
+def shot_src(mid, f):
+    """(src, note) — embedded bytes where they fit, else the relative link."""
+    href = shot_href(mid, f)
+    mime = SHOT_MIME.get(os.path.splitext(f)[1].lower())
+    if mime is None:
+        return href, "not embedded: unsupported picture format"
+    try:
+        with open(os.path.join(missions_dir, mid, "live-check", f), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return href, "not embedded: could not be read"
+    cost = len(mime) + 20 + 4 * ((len(data) + 2) // 3)
+    if _embedded["used"] + cost > SHOT_BUDGET_BYTES:
+        return href, ("not embedded: beyond the 4 MiB embedded-image budget — "
+                      "this one needs the file beside the report")
+    _embedded["used"] += cost
+    import base64
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode()), ""
+
+# ==== S471 — THE REPORT SAYS WHAT WAS LOOKED AT =========================
+# S464 writes a verdict per done-line clause, the screenshots that back it at
+# the declared viewports, the action sequence that was driven and the channel
+# each finding was routed down — to `missions/<m>/live-check/done-line.json`.
+# Until this session the ONLY way the captain saw any of it was to run a verb.
+# Every figure below is read out of that record; nothing is composed here, and
+# nothing reads a clock (so re-rendering this page is still byte-identical —
+# the picture obligation's STATUS and the time it was OWED SINCE are recorded
+# facts, its AGE would not be).
+def looked(mid):
+    if not mid:
+        return None
+    path = os.path.join(missions_dir, mid, "live-check", "done-line.json")
+    try:
+        record = json.load(open(path))
+    except Exception:
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("clauses"), list) \
+            or not record["clauses"]:
+        return None
+    return record
+
+def obligation(mid):
+    try:
+        entries = json.load(open(os.path.join(
+            os.path.dirname(missions_dir), "standups", "picture-obligations.json")))["entries"]
+    except Exception:
+        return None
+    for row in entries if isinstance(entries, list) else []:
+        if isinstance(row, dict) and row.get("mission") == mid \
+                and row.get("status") in ("unsatisfied", "failed"):
+            return row
+    return None
+
+def looked_block(label, mid, record):
+    views = record.get("viewports")
+    declared = ", ".join(
+        "%s %sx%s" % (v.get("name"), v.get("width"), v.get("height"))
+        for v in views if isinstance(v, dict)) if isinstance(views, list) else ""
+    parts = ['<h3>%s &mdash; %s</h3>' % (esc(label), esc(mid))]
+    parts.append('<p>verdict %s &middot; viewports (%s): %s</p>' % (
+        esc(record.get("verdict") or "NO VERDICT RECORDED"),
+        esc(record.get("viewportsSource") or "source not recorded"),
+        esc(declared or "none declared")))
+    owed = obligation(mid)
+    if owed:
+        parts.append('<p role="alert" class="bugs">PICTURE OBLIGATION OUTSTANDING '
+                     '(%s) &mdash; owed since %s%s</p>' % (
+                         esc(owed.get("status")), esc(owed.get("queuedAt") or "not recorded"),
+                         " &mdash; " + esc(owed["detail"]) if owed.get("detail") else ""))
+    items = []
+    for clause in record["clauses"]:
+        if not isinstance(clause, dict):
+            continue
+        verdict = clause.get("verdict") or "NO VERDICT RECORDED"
+        bits = ['<strong class="%s">%s</strong> &mdash; %s' % (
+            "pass" if verdict == "pass" else "bugs" if verdict != "NO VERDICT RECORDED"
+            else "none", esc(verdict), esc(clause.get("text") or "clause text not recorded"))]
+        steps = [a for a in (clause.get("actions") or []) if isinstance(a, dict)]
+        bits.append('<br>%d action(s) driven%s' % (
+            len(steps), ": " + "; ".join(
+                esc("%s. %s -> %s" % (a.get("step"), a.get("action"), a.get("observed")))
+                for a in steps) if steps else ""))
+        shots = [sh for sh in (clause.get("screenshots") or []) if isinstance(sh, dict)]
+        if shots:
+            bits.append("<br>" + "; ".join(
+                esc("%s measured %sx%s (%s)" % (
+                    sh.get("viewport"), (sh.get("measured") or {}).get("width"),
+                    (sh.get("measured") or {}).get("height"), sh.get("observation")))
+                for sh in shots))
+        else:
+            bits.append("<br>no screenshot recorded against this clause")
+        routing = clause.get("routing")
+        if isinstance(routing, dict):
+            filed = routing.get("mission")
+            bits.append('<br>ROUTED down %s &mdash; %s' % (
+                esc(routing.get("channel")),
+                esc("filed as " + filed) if routing.get("filing") == "filed" and filed
+                else "FILING REFUSED, nothing is on disk"
+                if routing.get("filing") == "refused"
+                else "NO FILED MISSION IS ON DISK FOR IT"))
+        items.append("<li>%s</li>" % "".join(bits))
+    parts.append("<ol>%s</ol>" % "".join(items))
+    return "".join(parts)
+
+rows, shot_items, bug_items, looked_items = [], [], [], []
 for label in scope:
     mid = (ms.get(label) or {}).get("id") or ""
     stage = state(mid, "stage") if mid else ""
@@ -9268,6 +9386,19 @@ for label in scope:
     lc = (ms.get(label) or {}).get("liveCheck") or ""
     kids = children(mid)
     sh = shots(mid)
+    dl = looked(mid)
+    shot_clause = {}
+    for clause in (dl or {}).get("clauses") or []:
+        if not isinstance(clause, dict):
+            continue
+        for shot in clause.get("screenshots") or []:
+            if not isinstance(shot, dict) or not shot.get("path"):
+                continue
+            size = shot.get("measured") or {}
+            shot_clause[os.path.basename(str(shot["path"]))] = "clause %s at %s %s" % (
+                clause.get("id"), shot.get("viewport"),
+                "%sx%s" % (size.get("width"), size.get("height"))
+                if size.get("width") and size.get("height") else "(dimensions not recorded)")
     vcell = "<td>%s</td>" % esc(v) if v else '<td class="none">-</td>'
     if lc:
         lcell = '<td class="%s">%s</td>' % (esc(lc), esc(lc))
@@ -9279,11 +9410,33 @@ for label in scope:
            vcell, lcell, len(sh), len(kids),
            sum(1 for k in kids if k[2] == "done")))
     for f in sh:
-        shot_items.append('<li>%s <a href="%s">%s</a></li>'
-                          % (esc(label), esc(shot_href(mid, f)), esc(f)))
+        # ==== S471: PICTURES IN THE REPORT MEANS PICTURES, NOT PATHS ======
+        # The captain asked for the pictures IN the reports. This page used to
+        # carry a LIST OF FILENAMES, each a link — and row 62's capstone
+        # produced eleven real product screenshots off exactly this surface and
+        # he still had to be handed them by hand. An <img> is what the
+        # destination can carry, so it carries it; the link stays beside it so
+        # the full-size file is still one click away, and the <figcaption>
+        # names the file so a reader can find it on disk. Still clock-free:
+        # a relative src is a fact about where the file is, not about when.
+        src, note = shot_src(mid, f)
+        # The record knows which clause each file backs; the directory listing
+        # does not. With the default `d1/d2/d3` ids across five chunks a caption
+        # that names only the chunk and the filename cannot be told apart from
+        # four others, so where the record names the shot, the caption does too.
+        named = shot_clause.get(f, "")
+        shot_items.append(
+            '<li><figure><img loading="lazy" src="%s" alt="%s %s screenshot %s">'
+            '<figcaption>%s%s &mdash; <a href="%s">%s</a>%s</figcaption></figure></li>'
+            % (esc(src), esc(label), esc(named or mid), esc(f),
+               esc(label), " &mdash; " + esc(named) if named else "",
+               esc(shot_href(mid, f)), esc(f),
+               " &mdash; " + esc(note) if note else ""))
     for cid, title, cstage in kids:
         bug_items.append('<li>%s %s &mdash; %s &mdash; %s</li>'
                          % (esc(label), esc(cid), esc(title), esc(cstage)))
+    if dl is not None:
+        looked_items.append(looked_block(label, mid, dl))
 
 ov_items = []
 if os.path.exists(ovl):
@@ -9350,6 +9503,11 @@ html = """<!doctype html>
   td, th { border-bottom: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
   .pass { color: #0a7a2f; } .bugs { color: #c0392b; } .none { color: #888; }
   ul { padding-left: 1.2rem; }
+  #shots { list-style: none; padding-left: 0; display: grid; gap: 1rem;
+           grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+  #shots figure { margin: 0; } #shots img { width: 100%%; height: auto;
+           border: 1px solid #ddd; background: #fafafa; }
+  #shots figcaption { font-size: .85rem; color: #555; }
   @media (max-width: 500px) { body { margin: .75rem; } }
 </style></head>
 <body>
@@ -9362,6 +9520,12 @@ html = """<!doctype html>
 %(rows)s
 </tbody>
 </table>
+<h2 id="looked-title">What was looked at, against the running product</h2>
+<p class="none">Read straight off each chunk&rsquo;s done-line record
+(<code>live-check/done-line.json</code>): a verdict per clause, the actions that
+were driven, the screenshots with the dimensions they MEASURED, and the channel
+each finding was routed down. A clause with no verdict is a red, never a pass.</p>
+%(looked)s
 <h2 id="shots-title">Screenshots</h2>
 %(shots)s
 <h2 id="bugs-title">Bugs filed</h2>
@@ -9386,6 +9550,10 @@ separate list because it feeds a different fix.</p>
     "started": esc(started_str(d.get("startedAt"))),
     "rows": "\n".join(rows) if rows else '<tr><td colspan="8">nothing in scope yet</td></tr>',
     "shots": ul("shots", shot_items),
+    "looked": ("\n".join(looked_items) if looked_items else
+               '<p id="looked" class="none">No done-line record on disk for any chunk '
+               'in scope &mdash; nothing has been looked at, or nothing recorded it. '
+               'The plan line (<code>pictures-due</code>) is what chases a missing look.</p>'),
     "bugs": ul("bugs", bug_items),
     "overrides": ul("overrides", ov_items),
     "echshort": ul("ech-shortfalls", ech_items),

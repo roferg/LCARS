@@ -19,10 +19,31 @@ BASELINE = Path("tests/fixtures/standup-mission-baseline.json")
 
 
 class Pictures(HTMLParser):
+    """⚠ `images` IS EVERY PICTURE ON THE PAGE; `inline` IS THE BUDGETED ONES.
+
+    S471 FIX-ROUND-1 split these apart. The 4 MiB budget bounds the bytes
+    EMBEDDED IN THE HTML, and until that fix anything over the budget rendered as
+    its original path - dead text on a published page, while a byte-identical copy
+    sat unlinked in `img/` beside it (MEASURED: 24 of 30 on a five-chunk board).
+    Over-budget pictures are now shown FROM that copy, so `len(images)` is no
+    longer a proxy for "what the budget allowed". `inline` is, and it is what the
+    payload assertions below bound.
+    """
+
     def __init__(self, page):
         super().__init__()
         self.images, self.figures, self.links = [], [], []
         self.feed(page)
+
+    @property
+    def inline(self):
+        return [image for image in self.images
+                if image.get("src", "").startswith("data:")]
+
+    @property
+    def beside(self):
+        return [image for image in self.images
+                if image.get("src", "").startswith("img/")]
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -624,14 +645,19 @@ class RunStandup(unittest.TestCase):
         self.events("missions/active/events.jsonl", events)
         _, _, page = self.snapshot("--mission", "active")
         parsed = Pictures(page)
-        self.assertEqual(len(parsed.images), 1)
-        carried = base64.b64decode(parsed.images[0]["src"].split(",", 1)[1])
+        self.assertEqual(len(parsed.inline), 1)
+        carried = base64.b64decode(parsed.inline[0]["src"].split(",", 1)[1])
         self.assertEqual(carried, payloads["screens/view-2.png"])
         self.assertTrue("2 omitted" in page)
         self.assertTrue("4 MiB" in page)
         self.assertTrue("budget" in page)
+        # The two the budget could not carry are still LOOKABLE, from the copy
+        # stored beside the page - they used to render as their original paths.
+        self.assertEqual(len(parsed.beside), 2)
+        for image in parsed.beside:
+            self.assertTrue((self.data / "standups/latest" / image["src"]).is_file())
         pages = list((self.data / "standups/latest").glob("*.html"))
-        self.assertEqual(sum(len(Pictures(p.read_text()).images) for p in pages), 1)
+        self.assertEqual(sum(len(Pictures(p.read_text()).inline) for p in pages), 1)
         self.assertLess(sum(p.stat().st_size for p in pages), 4 * 1024 * 1024)
 
     def test_missing_evidence_is_counted_and_not_recorded_not_silently_dropped(self):
@@ -741,9 +767,9 @@ class RunStandup(unittest.TestCase):
         self.events("missions/active/events.jsonl", [
             self.screen_event([("screens/old.png", "new")], ts=1796590100)])
         _, _, page = self.snapshot("--run")
-        images = Pictures(page).images
-        self.assertEqual(len(images), 1)
-        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), newest)
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.inline), 1)
+        self.assertEqual(base64.b64decode(parsed.inline[0]["src"].split(",", 1)[1]), newest)
         self.assertTrue("file modification time" in page)
         self.assertTrue("observation time not recorded" in page)
 
@@ -755,18 +781,22 @@ class RunStandup(unittest.TestCase):
             ("screens/first.png", "new"), ("screens/second.png", "new"),
             ("screens/third.png", "new")])])
         _, _, page = self.snapshot("--mission", "active")
-        images = Pictures(page).images
-        self.assertEqual(len(images), 1)
-        self.assertEqual(base64.b64decode(images[0]["src"].split(",", 1)[1]), first)
+        parsed = Pictures(page)
+        self.assertEqual(len(parsed.inline), 1)
+        self.assertEqual(base64.b64decode(parsed.inline[0]["src"].split(",", 1)[1]), first)
         self.assertTrue("2 omitted" in page)
+        self.assertEqual(len(parsed.beside), 2)
         shutil.rmtree(self.data / "standups")
         self.events("missions/active/events.jsonl", [self.screen_event([
             ("screens/first.png", "before"), ("screens/second.png", "after")])])
         _, _, page = self.snapshot("--mission", "active")
-        self.assertEqual(Pictures(page).images, [])
+        # A PAIR IS STILL BOTH OR NEITHER. Over the inline budget the pair is not
+        # split: neither half is embedded, and both are shown from the copy
+        # beside the page, which keeps the before/after readable as a pair.
+        parsed = Pictures(page)
+        self.assertEqual(parsed.inline, [])
+        self.assertEqual(len(parsed.beside), 2)
         self.assertTrue("2 omitted" in page)
-        self.assertTrue("no pictures" in page)
-        self.assertNotIn('<div class="shots ', page)
 
     def test_live_check_normalized_evidence_path_stays_inside_the_mission(self):
         png = self.image("live-check/10-normalized.png")

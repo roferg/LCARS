@@ -106,6 +106,7 @@
 100644 tests/lib/skill_frontmatter.py               exercised  skill-frontmatter — the strict SKILL.md frontmatter reader
 100644 tests/lib/stall-recovery.py                exercised  stall-recovery — derived health, real killed drive, recovery and default mutations
 100644 tests/lib/stalled-notify.test.py           exercised  stalled-notify — the notification a stall fires
+100644 tests/lib/looked-at-report.test.py      exercised  S471 — the report says what was looked at: the per-clause verdicts, the measured viewports, the actions driven and the routing reach the chat card, the published standup and `ech.sh report`, with the pictures embedded where the destination carries one
 100644 tests/lib/standup-browser.cjs               exercised  lcars-standup — headless file/HTTP and phone measurements
 100644 tests/lib/standup-clock.test.py            exercised  lcars-standup — the reporting cadence and its queue
 100644 tests/lib/standup-publish-queue.test.py    exercised  lcars-standup-publish — queueing when the destination is unavailable

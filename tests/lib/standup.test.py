@@ -676,17 +676,33 @@ class Standup(unittest.TestCase):
                             self.links.append(dict(attrs).get("href"))
                 page = Images()
                 page.feed(html)
+                # ⚠ THE BUDGET BOUNDS THE EMBEDDED BYTES, NOT THE PICTURES. Over
+                # the budget, S471 FIX-ROUND-1 shows the rest from the
+                # byte-identical copy stored beside the page (`img/<sha>.png`)
+                # instead of printing their original paths as dead text. So the
+                # count that must stay under the budget is the INLINE one, and
+                # EVERY recorded picture must be on the page one way or another.
+                inline = [image for image in page.images
+                          if image["src"].startswith("data:")]
+                beside = [image for image in page.images
+                          if image["src"].startswith("img/")]
+                self.assertEqual(len(page.images), count,
+                                 "every recorded picture must be viewable")
                 if count < 20:
-                    self.assertEqual(len(page.images), count)
+                    self.assertEqual(len(inline), count)
+                    self.assertEqual(beside, [])
                 else:
-                    self.assertGreater(len(page.images), 0)
-                    self.assertLess(len(page.images), count)
-                    self.assertIn(f"{count - len(page.images)} omitted", html)
+                    self.assertGreater(len(inline), 0)
+                    self.assertLess(len(inline), count)
+                    self.assertIn(f"{count - len(inline)} omitted", html)
+                    self.assertEqual(len(beside), count - len(inline))
+                    for image in beside:
+                        self.assertTrue((directory / image["src"]).is_file())
                 self.assertFalse(any(link.startswith(("data:", "file:"))
                                      for link in page.links))
-                self.assertLessEqual(sum(len(image["src"]) for image in page.images),
+                self.assertLessEqual(sum(len(image["src"]) for image in inline),
                                      4 * 1024 * 1024)
-                for image in page.images:
+                for image in inline:
                     self.assertTrue(image["src"].startswith("data:image/png;base64,"))
                     self.assertEqual(base64.b64decode(image["src"].split(",", 1)[1]),
                                      (self.mission / "screens/view-0.png").read_bytes())

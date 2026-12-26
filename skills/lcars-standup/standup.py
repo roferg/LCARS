@@ -242,6 +242,142 @@ def picture_mime(data):
     return None
 
 
+# S471 — a destination that CANNOT carry an image says which one can, and why.
+# The captain asked for the pictures IN the reports. A report that lists
+# filenames has not satisfied him: row 62's capstone produced eleven real
+# product screenshots and he still had to be handed them by hand. So where a
+# shot cannot be carried, the reason is named next to it and the surface that
+# does carry it is named too - never a silent degradation to a path.
+OUTSIDE_THE_MISSION = (
+    "carried as a path, not as an image: the recorded screenshot resolves "
+    "outside this Mission's directory, and this page only embeds bytes it can "
+    "prove belong to the Mission it is reporting on")
+
+
+def clause_shot_lines(clause):
+    """Each screenshot's viewport, DECLARED size and the size it MEASURED.
+
+    Both numbers, deliberately: S464 refuses a shot whose dimensions do not
+    match its declared viewport, so showing only the declared one would be
+    showing the expectation rather than the measurement - which is the
+    self-report this row exists to refuse.
+    """
+    lines = []
+    for shot in clause.get("screenshots") or []:
+        if not isinstance(shot, dict):
+            continue
+        size = shot.get("measured") or {}
+        width, height = size.get("width"), size.get("height")
+        measured = (f"{width}x{height}" if type(width) is int and type(height) is int
+                    else "dimensions not recorded")
+        lines.append({"viewport": shot.get("viewport") or "viewport not recorded",
+                      "measured": measured, "format": size.get("format"),
+                      "scale": size.get("scale"),
+                      "observation": shot.get("observation") or "observation not recorded",
+                      "path": shot.get("path")})
+    return lines
+
+
+def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
+    """One chunk's look, as recorded facts, with its pictures put in the feed.
+
+    EVERY FIGURE COMES FROM THE RECORD (row 61's rule) - the clause verdicts, the
+    declared viewports, the measured dimensions, the action count and the routing
+    channel are all read out of `live-check/done-line.json`, never composed here.
+    """
+    mission_dir = root / prefix
+    clauses, actions, shots = [], 0, 0
+    for index, clause in enumerate(done["clauses"]):
+        if not isinstance(clause, dict):
+            raise ValueError(f"{done_line_path}: clause {index} must be an object")
+        steps = clause.get("actions") or []
+        pictures = clause_shot_lines(clause)
+        actions += len(steps)
+        shots += len(pictures)
+        routing = clause.get("routing")
+        clauses.append({
+            "id": clause.get("id"), "text": clause.get("text"),
+            # A clause with NO verdict is a red, never a pass (S464's own rule,
+            # and row 63's standing one: an absence of evidence is a red).
+            "verdict": clause.get("verdict") or "NO VERDICT RECORDED",
+            "reason": clause.get("reason") or "",
+            "actionsDriven": len(steps),
+            "steps": [f"{step.get('step')}. {step.get('action')} — expected "
+                      f"{step.get('expect')}, observed {step.get('observed')}"
+                      for step in steps if isinstance(step, dict)],
+            "screenshots": pictures,
+            **({"routedDown": routing.get("channel"),
+                "routedFiling": routing.get("filing"),
+                "routedMission": routing.get("mission")}
+               if isinstance(routing, dict) else {}),
+        })
+        for position, shot in enumerate(pictures, 1):
+            raw = shot["path"]
+            # ⚠ THE MISSION IS NAMED FIRST. The default clause ids are `d1..dn`,
+            # so on a five-chunk run every chunk contributes a "clause d1" and
+            # the alt text alone could not tell them apart - only the figcaption's
+            # path disambiguated them, and alt text is what a reader who cannot
+            # see the picture gets. The clause phrase that follows is left
+            # byte-identical, because the suite asserts it verbatim.
+            title = (f"Mission {mid} — Done-line clause {clause.get('id')} — "
+                     f"{shot['viewport']} {shot['measured']}")
+            detail = (f"verdict {clause.get('verdict') or 'NO VERDICT RECORDED'} — "
+                      f"{shot['observation']}")
+            original = Path(raw) if recorded_string(raw) else None
+            if original is not None and not original.is_absolute():
+                original = mission_dir / "live-check" / original
+            if original is not None and not (
+                    original.resolve().is_relative_to(mission_dir.resolve())):
+                # NAMED, NOT DROPPED. `evidence_moment` RAISES on an escape, and
+                # a page that refuses to render is worth less to the captain than
+                # a page that renders and says this one shot could not be
+                # carried (S458's own ruling, applied to a picture).
+                feed_path = record.source(done_line_path,
+                                          f"/clauses/{index}/screenshots/{position - 1}/path")
+                clauses[-1]["screenshots"][position - 1]["unavailable"] = OUTSIDE_THE_MISSION
+                continue
+            # The MEASURED numbers are two keys away in the same record, so the
+            # `<img>` carries them: a tag with no width/height reflows the page
+            # as each picture loads, and the numbers were already on the record.
+            size = clause.get("screenshots")[position - 1].get("measured") or {} \
+                if isinstance(clause.get("screenshots"), list) else {}
+            evidence_moment(
+                original,
+                record.source(done_line_path,
+                              f"/clauses/{index}/screenshots/{position - 1}"),
+                mission_dir, title, detail, str(raw),
+                width=size.get("width"), height=size.get("height"))
+    obligation = None
+    queue_path = "standups/picture-obligations.json"
+    if (root / queue_path).is_file():
+        entries = record.source(queue_path)["value"].get("entries")
+        if isinstance(entries, list):
+            for row in entries:
+                if isinstance(row, dict) and row.get("mission") == mid \
+                        and row.get("status") in ("unsatisfied", "failed"):
+                    obligation = {"status": row.get("status"),
+                                  "owedSince": row.get("queuedAt") or "not recorded",
+                                  "detail": row.get("detail") or ""}
+                    break
+    declared = done.get("viewports")
+    return {
+        "mission": mid,
+        "verdict": done.get("verdict") or "NO VERDICT RECORDED",
+        "verifiedAt": done.get("verifiedAt"),
+        "clausesJudged": sum(1 for c in clauses if c["verdict"] != "NO VERDICT RECORDED"),
+        "clausesTotal": len(clauses),
+        "actionsDriven": actions,
+        "screenshotsRecorded": shots,
+        "picturesOwed": bool(done.get("pictures")),
+        "viewportsSource": done.get("viewportsSource") or "not recorded",
+        "viewportsDeclared": [f"{v.get('name')} {v.get('width')}x{v.get('height')}"
+                              for v in declared if isinstance(v, dict)]
+                             if isinstance(declared, list) else [],
+        "clauses": clauses,
+        **({"pictureObligationOutstanding": obligation} if obligation else {}),
+    }
+
+
 class Record:
     def __init__(self, root):
         self.root = root
@@ -472,6 +608,7 @@ def collect(root, mission):
     selected_events_source = None
     question_sources = []
     feed, assets = [], {}
+    looked_missions = []
 
     def mission_questions(state_path, pending_path, pending):
         entries = [record.field(pending_path, f"/questions/{i}")
@@ -527,7 +664,8 @@ def collect(root, mission):
             "pictures": pictures,
         }, "sources": [source, *evidence]})
 
-    def evidence_moment(original, source, mission_dir, title, detail, path):
+    def evidence_moment(original, source, mission_dir, title, detail, path,
+                        width=None, height=None):
         if original is None:
             feed.append({"record": {"kind": "screen_changed", "ts": None,
                                    "title": title, "detail": detail + " — evidence not recorded",
@@ -540,7 +678,10 @@ def collect(root, mission):
         modified = None
         if mime and mime.startswith("image/"):
             picture = {"path": path, "src": None, "role": "new",
-                       "alt": title, "caption": detail}
+                       "alt": title, "caption": detail,
+                       **({"width": width, "height": height}
+                          if type(width) is int and width > 0
+                          and type(height) is int and height > 0 else {})}
             try:
                 digest = hashlib.sha256(original.read_bytes()).hexdigest()
                 modified = original.stat().st_mtime
@@ -569,6 +710,31 @@ def collect(root, mission):
                 root / prefix / attachment,
                 record.source(source["path"], f"/attachments/{i}"),
                 root / prefix, f"Mission {mid} attachment", attachment, attachment)
+        # ===============================================================
+        # S471 — THE REPORT SAYS WHAT WAS LOOKED AT.
+        # ===============================================================
+        # S464 records a verdict per done-line clause, the screenshots that back
+        # it at the declared viewports, the action sequence that was driven and
+        # the channel each finding was routed down. Until this session, the only
+        # way the captain saw ANY of it was to run a verb — the fourth clause of
+        # his own sentence ("validating and taking pictures AND INCLUDING THAT IN
+        # THE REPORTS") left undone, and row 62's outbox shape for the third time.
+        #
+        # ⚠ PICTURES IN THE REPORT MEANS PICTURES, NOT PATHS. Row 62's capstone
+        # produced eleven real product screenshots and he still had to be handed
+        # them by hand. This page CAN carry an image — it already base64-embeds
+        # the feed's pictures under a 4 MiB budget — so every clause screenshot
+        # goes into the feed as an IMAGE, captioned with the clause it proves,
+        # the viewport it was taken at and the dimensions it MEASURED. The chat
+        # card cannot carry an image and says so in those words rather than
+        # degrading silently into a list of filenames.
+        done_line_path = f"{prefix}/live-check/done-line.json"
+        if (root / done_line_path).is_file():
+            done = record.source(done_line_path)["value"]
+            if not isinstance(done, dict) or not isinstance(done.get("clauses"), list):
+                raise ValueError(f"{done_line_path}: expected a per-clause record")
+            looked_missions.append(looked_at(record, root, mid, prefix,
+                                             done_line_path, done, evidence_moment))
         checks_path = f"{prefix}/live-check/checks.json"
         if (root / checks_path).is_file():
             checks = record.source(checks_path)["value"]
@@ -914,6 +1080,24 @@ def collect(root, mission):
                                      "run": item.get("run")} for item in items]},
                        [record.source("autopilot.json", "/startedAt")] + states),
             }
+    if looked_missions:
+        # S471 — ABSENT, NOT EMPTY, when nothing has been looked at. An empty
+        # block on this page would read as "nothing was found", which is a claim;
+        # absence reads as "no look is on record", which is the truth. The
+        # picture obligation's own plan line (`done-line.py due`) is the surface
+        # that chases a MISSING look, and it reaches the agent, not this page.
+        right_now["lookedAt"] = {
+            "label": "What was looked at, against the running product",
+            **fact({"chunks": len(looked_missions),
+                    "clausesJudged": sum(m["clausesJudged"] for m in looked_missions),
+                    "clausesTotal": sum(m["clausesTotal"] for m in looked_missions),
+                    "actionsDriven": sum(m["actionsDriven"] for m in looked_missions),
+                    "screenshotsRecorded": sum(m["screenshotsRecorded"]
+                                               for m in looked_missions),
+                    "missions": looked_missions},
+                   [record.source(f"missions/{m['mission']}/live-check/done-line.json")
+                    for m in looked_missions]),
+        }
     if state.get("awaitingHuman") is True and not question_sources:
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
@@ -1124,6 +1308,273 @@ def render(document, output):
                 for key in columns)))
         return "".join(rendered)
 
+    # `section` and `plural` used to live inside the run-scope branch below. They
+    # are hoisted here because the looked-at card is rendered in BOTH scopes now
+    # (see `looked_at_card_html`), and a helper that only exists in one scope is
+    # exactly how that card came to be composed on the per-Mission page and
+    # dropped before it reached the HTML.
+    def section(title, body, anchor=None):
+        return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
+                '</span><span class="b"></span><span class="n"></span></h2>' + body)
+
+    def plural(count, word):
+        return f"{count} {word}{'' if count == 1 else 's'}"
+
+    # =====================================================================
+    # WHICH PICTURES THE PAGE CAN EMBED - DECIDED BEFORE ANYTHING IS WRITTEN.
+    # =====================================================================
+    # This pass used to run AFTER the cards were composed, which meant the
+    # looked-at card could only claim "the pictures themselves are below" and
+    # had no way to know that 24 of 30 of them were not. It runs first now, so
+    # every surface on the page is written against the same decision.
+    kinds = {"shipped": "ship", "screen_changed": "screen",
+             "bug_fixed": "bug", "decided_alone": "call"}
+    feed = doc.get("feed", [])
+
+    def feed_chunk(item):
+        """Which Mission a feed item belongs to, read off its own sources."""
+        for source in item.get("sources", []):
+            parts = Path(str(source.get("path", ""))).parts
+            if len(parts) >= 2 and parts[0] == "missions":
+                return parts[1]
+        return ""
+
+    # ⚠ FEED ORDER IS NOT BUDGET ORDER. Strict newest-first feed order gave the
+    # LAST chunk every inline slot and chunks 1-4 none at all: measured on a
+    # five-chunk, thirty-screenshot board, 6 embedded and 24 omitted, all six
+    # belonging to m-c4. "The last chunk gets all of them" is the worst possible
+    # distribution of a scarce budget on a run whose whole point is five chunks,
+    # so the budget is now offered ROUND ROBIN across the chunks - each chunk's
+    # newest picture, then each chunk's next - while the DISPLAY order below is
+    # left exactly as it was. Chunks are taken in the order they appear in the
+    # feed, so this is still fully deterministic: the same record renders the
+    # same bytes.
+    by_chunk, chunk_order = {}, []
+    for index, item in enumerate(feed):
+        key = feed_chunk(item)
+        if key not in by_chunk:
+            by_chunk[key] = []
+            chunk_order.append(key)
+        by_chunk[key].append(index)
+    budget_order = []
+    for round_index in range(max((len(v) for v in by_chunk.values()), default=0)):
+        for key in chunk_order:
+            if round_index < len(by_chunk[key]):
+                budget_order.append(by_chunk[key][round_index])
+
+    embedded_pictures = {}
+    linked_pictures = {}
+    used = 0
+    omissions = {}
+    budget_full = False
+    for position in budget_order:
+        item = feed[position]
+        candidates = []
+        pictures = item["record"].get("pictures", [])
+        pair = [p.get("role") for p in pictures] == ["before", "after"]
+        for picture in pictures:
+            if picture.get("unavailable") or not picture.get("src"):
+                omissions[id(picture)] = (picture.get("unavailable")
+                                          or "image unavailable, not recorded")
+                continue
+            asset = document.parent / picture["src"]
+            if not asset.resolve().is_relative_to(document.parent.resolve()):
+                raise ValueError("stored picture escapes the standup")
+            try:
+                data = asset.read_bytes()
+            except OSError:
+                omissions[id(picture)] = "image unavailable, not recorded"
+                continue
+            mime = picture_mime(data)
+            if mime is None:
+                omissions[id(picture)] = "image unavailable, not recorded: invalid or unsupported image"
+                continue
+            prefix = f"data:{mime};base64,"
+            size = len(prefix) + 4 * ((len(data) + 2) // 3)
+            candidates.append((picture, data, prefix, size))
+        if pair and any(id(picture) in omissions for picture in pictures):
+            omissions.update((id(picture), "image unavailable, not recorded (pair incomplete)")
+                             for picture in pictures)
+            continue
+        groups = [candidates] if pair else [[candidate] for candidate in candidates]
+        for group in groups:
+            cost = sum(candidate[3] for candidate in group)
+            if group and (budget_full or used + cost > IMAGE_BUDGET_BYTES):
+                budget_full = True
+                # ⚠ OMITTED FROM THE INLINE BYTES IS NOT OMITTED FROM THE PAGE.
+                # Every recorded picture is ALSO copied to `img/<sha>.<ext>`
+                # beside this page - 15 MB of them on the five-chunk board - and
+                # until now `index.html` referenced that directory ZERO times
+                # while rendering the omitted shots as their original paths:
+                # dead text, with a byte-identical copy sitting unlinked next to
+                # it. The captain's rule is "pictures in the report means
+                # PICTURES, NOT PATHS", and the test he applies is "if I can
+                # look at it". So a shot the inline budget cannot carry is shown
+                # FROM THE CO-LOCATED COPY instead, and the omission notice says
+                # both things: that it is not inline, and where it is.
+                for candidate in group:
+                    omissions[id(candidate[0])] = "embedded-image budget"
+                    linked_pictures[id(candidate[0])] = candidate[0]["src"]
+                continue
+            carried = {id(picture): prefix + base64.b64encode(data).decode()
+                       for picture, data, prefix, _ in group}
+            used += cost
+            embedded_pictures.update(carried)
+    unavailable = sum(reason.startswith("image unavailable")
+                      for reason in omissions.values())
+    # ⚠ A PICTURE EXCLUDED BEFORE THE FEED IS STILL A PICTURE NOT SHOWN. A clause
+    # screenshot that resolves outside its Mission is named on the card and then
+    # `continue`d before it ever becomes a feed picture, so it reached neither
+    # `embedded_pictures` nor `omissions` and the notice read "0 omitted" on a
+    # page that showed 4 of 5 recorded shots. It is counted here, from the
+    # record, so the notice's own arithmetic adds up.
+    carried_out = sum(
+        1 for entry in (doc["rightNow"].get("lookedAt") or {}).get("value", {}).get("missions", [])
+        for clause in entry.get("clauses", [])
+        for shot in clause.get("screenshots", [])
+        if shot.get("unavailable"))
+    omitted_total = len(omissions) + carried_out
+    # ⚠ THE COUNTS AND THEIR WORDING ARE A CONTRACT. `standup.test.py`,
+    # `standup-run.test.py` and `standup-publish.test.py` assert
+    # "N embedded; M omitted" and "embedded-image budget" as literal substrings -
+    # S464 learned one file over that rewording a receipt breaks a suite that
+    # asserts it verbatim. So nothing here is reworded; what the page could not
+    # say before is APPENDED.
+    image_notice = (f"<p>Pictures: {len(embedded_pictures)} embedded; {omitted_total} omitted "
+                    f"({unavailable + carried_out} unavailable, not recorded; "
+                    f"{omitted_total - unavailable - carried_out} beyond the 4 MiB "
+                    "embedded-image budget). "
+                    "Newest available pictures first; recorded pairs stay together. "
+                    f"Of the omitted, {len(linked_pictures)} are still shown on this "
+                    "page from the byte-identical copy stored beside it (img/), so "
+                    "every recorded picture here can be looked at. Inline budget "
+                    "offered round robin across the chunks, newest first within each "
+                    "chunk; display order is unchanged.</p>")
+
+    # How each chunk's clause screenshots actually came out, so the card can say
+    # so instead of promising "the pictures themselves are below".
+    looked_shots = {}
+    for item in feed:
+        if not any(str(source.get("pointer", "")).startswith("/clauses/")
+                   for source in item.get("sources", [])):
+            continue
+        tally = looked_shots.setdefault(
+            feed_chunk(item), {"embedded": 0, "linked": 0, "absent": 0})
+        for picture in item["record"].get("pictures", []):
+            tally["embedded" if id(picture) in embedded_pictures else
+                  "linked" if id(picture) in linked_pictures else "absent"] += 1
+
+    # =====================================================================
+    # S471 - WHAT WAS LOOKED AT, IN THE SAME VOICE AS THE CHAT CARD.
+    # =====================================================================
+    # S458's ruling (E-1) applies verbatim: carrying the facts onto the page and
+    # letting them fall through the GENERIC reading renderer would print them as
+    # "Recorded reading: Chunks 1 - Clauses judged 3 - ...", and the words the
+    # captain asked for would appear nowhere. So it gets its own card, in the
+    # beat's shape - clause, verdict, what was driven, where the finding went,
+    # and the shots with the dimensions they MEASURED.
+    #
+    # ⚠ AND IT IS BUILT IN ONE PLACE FOR BOTH SCOPES. The first version of this
+    # card was written INSIDE the run-scope branch while `lookedAt` was added to
+    # BOTH generic reading-renderer exclusion lists, which DO run in Mission
+    # scope - so `standup.py --mission <m>` composed the whole thing, published
+    # `rightNow.lookedAt` into `standup.json`, embedded the clause pictures in
+    # the feed, and then rendered the words "What was looked at" ZERO times. That
+    # is this row's own named class: a signal COMPOSED and not DELIVERED. At HEAD
+    # a new `rightNow` key would at least have fallen through to "Recorded
+    # reading: ..."; excluding it from the fallback while emitting it in one
+    # scope only put NOTHING in its place. One builder, rendered in both.
+    def looked_at_card_html():
+        looked_item = doc["rightNow"].get("lookedAt")
+        if looked_item is None:
+            return ""
+        missions_html = ""
+        for entry in looked_item["value"]["missions"]:
+            clauses_html = ""
+            for clause in entry["clauses"]:
+                shots = "".join(fragment(
+                    "looked_at_shot", viewport=text(shot["viewport"]),
+                    measured=text(shot["measured"]),
+                    observation=text(shot.get("unavailable") or shot["observation"]))
+                    for shot in clause["screenshots"])
+                drove = (plural(clause["actionsDriven"], "action") + " driven"
+                         + ("; " + text("; ".join(clause["steps"]))
+                            if clause["steps"] else ""))
+                routed = ""
+                if "routedDown" in clause:
+                    filed = clause.get("routedMission")
+                    routed = fragment("looked_at_routing", value=text(
+                        f"{clause['routedDown']} — "
+                        + (f"filed as {filed}" if clause.get("routedFiling") == "filed"
+                           and filed else
+                           "FILING REFUSED, nothing is on disk"
+                           if clause.get("routedFiling") == "refused" else
+                           "NO FILED MISSION IS ON DISK FOR IT")))
+                clauses_html += fragment(
+                    "looked_at_clause", id=text(clause["id"]),
+                    verdict=text(clause["verdict"]),
+                    text=text(clause["text"]), drove=drove, routing=routed,
+                    shots=(fragment("looked_at_shots", shots=shots) if shots
+                           else "<p>no screenshot recorded against this clause</p>"))
+            outstanding = entry.get("pictureObligationOutstanding")
+            tally = looked_shots.get(entry["mission"], {})
+            carried = sum(1 for clause in entry["clauses"]
+                          for shot in clause["screenshots"] if shot.get("unavailable"))
+            unseen = tally.get("absent", 0) + carried
+            where = (f"{tally.get('embedded', 0)} embedded in the log below, "
+                     f"{tally.get('linked', 0)} shown from the copy beside this page"
+                     + (f", {unseen} not shown" if unseen else ""))
+            missions_html += fragment(
+                "looked_at_mission", mission=text(entry["mission"]),
+                summary=text(
+                    f"verdict {entry['verdict']} — {entry['clausesJudged']} of "
+                    f"{entry['clausesTotal']} clauses judged, "
+                    f"{entry['actionsDriven']} action(s) driven, "
+                    f"{entry['screenshotsRecorded']} screenshot(s) recorded "
+                    f"({where})"),
+                source=text(entry["viewportsSource"]),
+                viewports=text(", ".join(entry["viewportsDeclared"])
+                               or "none declared"),
+                obligation=(fragment("looked_at_obligation", value=text(
+                    f"{outstanding['status']} — owed since "
+                    f"{outstanding['owedSince']}"
+                    + (f" — {outstanding['detail']}" if outstanding["detail"] else "")))
+                    if outstanding else ""),
+                clauses=clauses_html)
+        value = looked_item["value"]
+        # ⚠ THE HEADLINE TELLS THE TRUTH ABOUT THE PICTURES. It used to end "the
+        # pictures themselves are below" on a page where 24 of 30 of them were
+        # not below at all, and the card never named the omission its own feed
+        # notice did. The counts come from the budget pass above, so the card and
+        # the log cannot disagree about what the captain can actually look at.
+        inline = sum(t["embedded"] for t in looked_shots.values())
+        beside = sum(t["linked"] for t in looked_shots.values())
+        missing = sum(t["absent"] for t in looked_shots.values()) + sum(
+            1 for entry in value["missions"] for clause in entry["clauses"]
+            for shot in clause["screenshots"] if shot.get("unavailable"))
+        pictures = (f" — {inline} of them embedded in the log below"
+                    + (f", {beside} shown from the byte-identical copy stored "
+                       "beside this page because the 4 MiB inline budget could "
+                       "not carry them" if beside else "")
+                    + (f", {missing} not shown at all" if missing else ""))
+        return fragment(
+            "looked_at_card", chunks=str(value["chunks"]),
+            headline=text(
+                f"{value['clausesJudged']} of {value['clausesTotal']} done-line "
+                f"clauses judged across {value['chunks']} chunk(s); "
+                f"{value['actionsDriven']} action(s) driven and "
+                f"{value['screenshotsRecorded']} screenshot(s) recorded"
+                + pictures),
+            missions=missions_html)
+
+    looked_card = looked_at_card_html()
+    # The per-Mission page renders the SAME card from the SAME builder. It is
+    # substituted as a VALUE, never spliced into the template, because a clause's
+    # own text may contain a `$` and `Template.substitute` does not recurse.
+    values_looked_at = looked_card and section(
+        label("lookedAt"), looked_card, anchor="looked-at")
+
+
     figures = []
     for key, item in doc["figures"].items():
         if doc["mission"] is None:
@@ -1159,7 +1610,7 @@ def render(document, output):
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
                              for key, item in doc["rightNow"].items()
-                             if "label" in item and key != "needsYou"),
+                             if "label" in item and key not in ("needsYou", "lookedAt")),
         "links": "".join(
             "<p>Local path (will not open remotely): " + text(link["label"]) + "</p>"
             if str(link.get("href", "")).startswith("file:") else
@@ -1169,6 +1620,9 @@ def render(document, output):
                                    "workerSessions", "dependencies")),
         "waves": "".join(fragment("wave", nodes="".join(nodes)) for nodes in waves.values()),
         "feed": "", "older": "", "previous": "",
+        # Mission scope renders the looked-at card here; run scope rewrites
+        # `<main>` entirely and puts the same card in `$run_now`.
+        "looked_at": values_looked_at or "",
         "suites": rows(doc["suites"], ("command", "outcome", "durationSeconds", "timeoutSeconds")),
         "questions": "".join(fragment("question", value=text(q["value"]))
                              for q in doc["questions"]),
@@ -1187,10 +1641,6 @@ def render(document, output):
     if doc["mission"] is None and "reportNumber" in doc:
         values["page_title"] += " · Report " + text(doc["reportNumber"])
     if doc["mission"] is None:
-        def section(title, body, anchor=None):
-            return ('<h2' + (f' id="{anchor}"' if anchor else '') + '><span class="k">' + title +
-                    '</span><span class="b"></span><span class="n"></span></h2>' + body)
-
         def counted(value):
             return type(value) is int and value >= 0
 
@@ -1206,9 +1656,6 @@ def render(document, output):
             return (f'<div class="meter unknown" data-progress="{kind}" data-done="{shown(done)}" '
                     f'data-total="{shown(total)}" data-pct="unknown"></div>'
                     '<p class="meter-line">Progress unknown — ' + text(why_unknown) + '</p>')
-
-        def plural(count, word):
-            return f"{count} {word}{'' if count == 1 else 's'}"
 
         def topline():
             waits = doc["rightNow"].get("humanWaits", {}).get("value", {})
@@ -1447,6 +1894,8 @@ def render(document, output):
             else:
                 body = fragment("needs_you_none")
             run_now += section(label("needsYou"), body, anchor="needs-you")
+        if looked_card:
+            run_now += section(label("lookedAt"), looked_card, anchor="looked-at")
         if waiting:
             wait_rows = []
             for row in sorted(waiting, key=lambda row: (
@@ -1477,7 +1926,8 @@ def render(document, output):
         run_now += '<ul class="stand">' + "".join(
             fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
             for key, item in doc["rightNow"].items()
-            if "label" in item and key not in ("humanWaits", "needsYou", "scope")) + "</ul>"
+            if "label" in item
+            and key not in ("humanWaits", "needsYou", "lookedAt", "scope")) + "</ul>"
         run_now += fragment("scope", count=text(len(doc["scope"])),
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
         # S452 noise fix: "Captain, no Missions recorded for this watch."
@@ -1525,59 +1975,6 @@ def render(document, output):
                                     ".rail{grid-row:2;grid-column:1;display:")
         template = template.replace(".rail{grid-column:1;flex-direction:row;",
                                     ".rail{grid-row:auto;grid-column:1;flex-direction:row;")
-    kinds = {"shipped": "ship", "screen_changed": "screen",
-             "bug_fixed": "bug", "decided_alone": "call"}
-    feed = doc.get("feed", [])
-    embedded_pictures = {}
-    used = 0
-    omissions = {}
-    budget_full = False
-    for item in feed:
-        candidates = []
-        pictures = item["record"].get("pictures", [])
-        pair = [p.get("role") for p in pictures] == ["before", "after"]
-        for picture in pictures:
-            if picture.get("unavailable") or not picture.get("src"):
-                omissions[id(picture)] = (picture.get("unavailable")
-                                          or "image unavailable, not recorded")
-                continue
-            asset = document.parent / picture["src"]
-            if not asset.resolve().is_relative_to(document.parent.resolve()):
-                raise ValueError("stored picture escapes the standup")
-            try:
-                data = asset.read_bytes()
-            except OSError:
-                omissions[id(picture)] = "image unavailable, not recorded"
-                continue
-            mime = picture_mime(data)
-            if mime is None:
-                omissions[id(picture)] = "image unavailable, not recorded: invalid or unsupported image"
-                continue
-            prefix = f"data:{mime};base64,"
-            size = len(prefix) + 4 * ((len(data) + 2) // 3)
-            candidates.append((picture, data, prefix, size))
-        if pair and any(id(picture) in omissions for picture in pictures):
-            omissions.update((id(picture), "image unavailable, not recorded (pair incomplete)")
-                             for picture in pictures)
-            continue
-        groups = [candidates] if pair else [[candidate] for candidate in candidates]
-        for group in groups:
-            cost = sum(candidate[3] for candidate in group)
-            if group and (budget_full or used + cost > IMAGE_BUDGET_BYTES):
-                budget_full = True
-                omissions.update((id(candidate[0]), "embedded-image budget")
-                                 for candidate in group)
-                continue
-            carried = {id(picture): prefix + base64.b64encode(data).decode()
-                       for picture, data, prefix, _ in group}
-            used += cost
-            embedded_pictures.update(carried)
-    unavailable = sum(reason.startswith("image unavailable")
-                      for reason in omissions.values())
-    image_notice = (f"<p>Pictures: {len(embedded_pictures)} embedded; {len(omissions)} omitted "
-                    f"({unavailable} unavailable, not recorded; "
-                    f"{len(omissions) - unavailable} beyond the 4 MiB embedded-image budget). "
-                    "Newest available pictures first; recorded pairs stay together.</p>")
     page_size = 20
     for offset in range(0, max(1, len(feed)), page_size):
         posts = []
@@ -1590,15 +1987,32 @@ def render(document, output):
             shots = []
             omitted_here = []
             for picture in pictures:
-                if id(picture) not in embedded_pictures:
+                linked = linked_pictures.get(id(picture))
+                if id(picture) not in embedded_pictures and linked is None:
+                    # Nothing to show: no bytes were stored for this one. The
+                    # line still names it and says why, which is the only honest
+                    # thing left to render.
                     omitted_here.append(
                         "<p>1 omitted: " + text(picture["path"]) + " — " +
-                        text(omissions[id(picture)]) + " — Sources: " +
+                        text(omissions[id(picture)]) + " — not shown at all: no "
+                        "copy of it was stored beside this page — Sources: " +
                         text("; ".join(source["path"] + " " + source.get("pointer", "")
                                        for source in item.get("sources", [])) or None) + "</p>")
                     continue
                 role = picture.get("role")
-                embedded = embedded_pictures[id(picture)]
+                # The co-located copy is a real picture, not a path: `img/<sha>`
+                # is relative to this page and to every paginated feed page
+                # beside it, so a shot the inline budget could not carry is
+                # still one the captain can LOOK AT.
+                embedded = embedded_pictures.get(id(picture)) or linked
+                if linked is not None:
+                    omitted_here.append(
+                        "<p>1 omitted: " + text(picture["path"]) + " — " +
+                        text(omissions[id(picture)]) +
+                        " — not embedded inline; shown above from the copy stored "
+                        "beside this page, " + text(linked) + " — Sources: " +
+                        text("; ".join(source["path"] + " " + source.get("pointer", "")
+                                       for source in item.get("sources", [])) or None) + "</p>")
                 provenance = "; ".join(
                     source["path"] + " " + source.get("pointer", "")
                     for source in item.get("sources", []))
@@ -1611,7 +2025,9 @@ def render(document, output):
                                        for d in ("width", "height")) else ""),
                     caption=(fragment("before" if role == "before" else "after") + " — "
                              if pair else "") + text(picture["caption"]) +
-                    " — " + text(picture["path"]) + " — Sources: " +
+                    " — " + text(picture["path"]) +
+                    (" — not embedded inline; shown from " + text(linked)
+                     if linked is not None else "") + " — Sources: " +
                     text(provenance or None) +
                     (" — Ordering: file modification time; observation time not recorded"
                      if entry.get("evidenceModifiedAt") is not None else "")))
