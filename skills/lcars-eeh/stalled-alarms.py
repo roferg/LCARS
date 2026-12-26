@@ -12,6 +12,12 @@ CLOCK = runpy.run_path(str(Path(__file__).with_name("standup-clock.py")))
 # The ONE place the captain-facing message and its recommendation are composed
 # (S457 fix round 2, DEFECT 6). Loaded the same way CLOCK is.
 TRIAGE = runpy.run_path(str(Path(__file__).with_name("question-triage.py")))
+# S467 — PROGRESS, MEASURED FROM THE REPOSITORY RATHER THAN FROM A REPORT. This
+# module is the one consumer of `velocity.py`, and `ech.sh`'s `stalled_alarms`
+# raises what it returns through `write_pending` — which is why the detector can
+# be proven to ARRIVE on the captain's Tier 3 card instead of merely having
+# composed a sentence. It is loaded the same way CLOCK and TRIAGE are.
+VELOCITY = runpy.run_path(str(Path(__file__).with_name("velocity.py")))
 
 
 def clock_text(value):
@@ -41,6 +47,46 @@ def ruled(run, mission, what):
     """A ruling is the answered gate itself, never a second suppression store."""
     return any(q.get("answeredAt") and q.get("mission") == mission and q.get("what") == what
                for q in (run.get("questions") or {}).values() if isinstance(q, dict))
+
+
+def blocking(question):
+    """Does this open question explain why a Mission is not being driven?
+
+    ⛔ IT IS A REAL DISTINCTION AND THE COST OF MISSING IT WAS MEASURED, HERE, ON
+    2026-12-26, BEFORE S467's GATE WAS WIRED UP. The per-Mission driverless lane
+    below suppresses itself when a question is open on that Mission OR RUN-WIDE
+    (`mission == "-"`). Measured on a one-Mission board: with no questions the
+    lane reports `Mission m-quiet at implement has no live driver and no gate`;
+    with ONE open run-wide question it reports NOTHING AT ALL. S458 recorded the
+    same mechanism in its own words — *"filed run-wide as `-`, it ARRIVED — and
+    then suppressed the driverless alarm on `m-core-bug-blocks` for the rest of
+    the run"* — which is why S458's report alarm was never raised here.
+
+    So S467's velocity gate, which is run-wide by nature, would have BLINDED the
+    driverless detector for every Mission for the rest of any run it fired in:
+    the session written to measure stalls would have hidden them. A progress
+    MEASUREMENT does not explain any individual Mission's missing driver —
+    answering it releases no work — so it is excluded here, and ONLY here.
+
+    ⚠ It is deliberately NOT excluded from `gated` further down. `gated` asks
+    whether a captain gate exists at all, and this question IS one; keeping it
+    there is what stops the run-wide "no workers alive and no gate set" alarm
+    double-pinging him about the same quiet. One voice, two definitions.
+    ⛔ THAT SENTENCE WAS FALSE ON TICK 1 UNTIL S467 fix round 1, F3 — see `gated`
+    below, where the velocity record is now computed BEFORE the predicate and
+    appended after it.
+
+    Keying on the question's recorded text is the pattern this subsystem already
+    uses: `progress-beat.py:552-563` recognises this very lane's driverless and
+    ceiling questions by regex over the same field. ⚠ THE PREDICATE ITSELF LIVES
+    IN `velocity.py` AND NOWHERE ELSE (S467 fix round 1, F1): `ech.sh`'s
+    `run_wide_question_exists` needs the identical exclusion to stop a measured
+    drop PARKING THE WHOLE RUN, and a second copy of it here is how the wrong copy
+    survives an edit.
+    """
+    if question.get("mission") not in ("-", None, ""):
+        return True
+    return not VELOCITY["is_velocity_question"](question)
 
 
 def mission_clock(state):
@@ -141,7 +187,7 @@ def alarms(root, now, live, columns, rows):
                          "schedule", "implement") or mid in live:
             continue
         if (state.get("awaitingHuman") or path.with_name("pending.json").exists()
-                or any(q.get("mission") in (mid, "-") for q in questions)
+                or any(q.get("mission") in (mid, "-") for q in questions if blocking(q))
                 or any(record[0] in (mid, "-") for record in result)):
             continue
         since = mission_clock(state)
@@ -163,7 +209,41 @@ def alarms(root, now, live, columns, rows):
         for unit in run.get("scope", []))
     if not states and now - CLOCK["timestamp"](run["startedAt"]) < grace:
         warming = True
-    gated = questions or result or any(
+    # S467 — THE VELOCITY RECORD IS COMPUTED HERE AND APPENDED AT THE BOTTOM, AND
+    # THE SPLIT IS THE FIX FOR A MEASURED DOUBLE-PING (fix round 1, F3).
+    # `blocking()`'s docstring claimed that keeping this question inside `gated`
+    # is what stops the run-wide "no workers alive and no gate set" alarm
+    # double-pinging about the same quiet. It was FALSE on tick 1, because
+    # `gated` was computed BEFORE the append: measured on a one-Mission board at
+    # verify under `merge_policy: merge`, HEAD raised 1 question and pushed 1
+    # notify; with the velocity gate it raised 2 questions and pushed 2 notify
+    # pushes, same quiet, same tick, both run-wide. HOLOGRAM-COMMAND-MODE § 9 is
+    # an interrupt budget and this row has already reintroduced a double-ping
+    # once tonight (S465).
+    #
+    # ⚠ COMPUTED EARLY, APPENDED LATE, AND BOTH HALVES MATTER. Appending it here
+    # would put a run-wide record into `result` where the per-Mission driverless
+    # loop above scans it (`any(record[0] in (mid, "-") …)`) — the live-tick twin
+    # of the cross-tick hazard `blocking()` documents. Computing it here is what
+    # lets `gated` see it. The append order on the wire is unchanged.
+    #
+    # ⚠ NOT WRAPPED IN A try/except, DELIBERATELY. A detector that swallows its
+    # own failure is this row's defining defect. If the measurement cannot be
+    # taken, `alarms()` raises, `__main__` prints `lcars ech: stalled alarms: …`
+    # on stderr and exits 1 — and `cmd_stalled` still runs the beat and then
+    # returns that failure, so the heartbeat is never silently half-blind.
+    #
+    # `ruled()` is the same suppression the delegate lane uses: once the captain
+    # has answered a stall it is HIS ruling. It no longer silences the stall for
+    # ever — `velocity.escalation_band` re-raises a stall that has doubled past
+    # the arm's own firing point — and when a ruling DOES hold, this record is
+    # absent from `gated`, so the liveness lane below speaks instead of nothing.
+    found = VELOCITY["finding"](root, now, selfcmd)
+    velocity_record = None
+    if found is not None and not ruled(run, found["mission"], found["what"]):
+        velocity_record = (found["mission"], found["what"], found["why"],
+                           found["command"], found["rollback"], found["rec"])
+    gated = questions or result or velocity_record is not None or any(
         state.get("awaitingHuman") or (root / "missions" / mid / "pending.json").exists()
         for mid, state in states.items())
     if unfinished and not (live or gated or warming):
@@ -200,6 +280,38 @@ def alarms(root, now, live, columns, rows):
     # gets the report out is `report-due` in `build_plan` — the one surface an
     # agent MUST consult to find its next move. The heartbeat line is
     # corroboration for a reader who is already looking.
+    # S467 — AND NOW: AM I GETTING ANYWHERE? Everything above this line is
+    # LIVENESS — a driver that died, a delegate that stopped beating, a run with
+    # nobody home. None of it can see the captain's own complaint, which was a
+    # run that was alive, reporting progress truthfully as far as it went, and
+    # not getting anywhere: *"things that were running kind of petered out. I
+    # noticed a drop in commit velocity."* That is a separate definition and it
+    # is measured from the REPOSITORY (events.jsonl advances and real commits),
+    # never from anything the agent said about itself.
+    #
+    # IT IS APPENDED LAST ON PURPOSE. `result` above is scanned by the driverless
+    # lane (`any(record[0] in (mid, "-") …)`), so a run-wide record appended
+    # before that loop would suppress every per-Mission alarm within this same
+    # tick — the live-tick twin of the cross-tick hazard `blocking()` documents.
+    # It is COMPUTED further up, above `gated`, and that split is S467 fix round
+    # 1's F3; the reasoning is recorded there.
+    #
+    # The `what` carries the DATED clock of the last recorded advance, so the
+    # question is idempotent across ticks (write_pending dedupes on (mission,
+    # what)) and a stall that resumes and stops again is a genuinely NEW question
+    # with a new clock. ⚠ THE DATE IS LOAD-BEARING AND WAS MISSING (S467 fix round
+    # 1, F4): without it, two stalls a day apart whose last advances fell on the
+    # same wall-clock minute produced byte-identical text and the second was
+    # silently ruled by the first. A ruled stall that never advances again no
+    # longer stays ruled for ever either — `velocity.escalation_band` re-raises it
+    # once it has DOUBLED past the arm's own firing point, and never while an
+    # earlier band is still unanswered (fix round 1, F2).
+    #
+    # The record itself was computed above `gated` (S467 fix round 1, F3); this
+    # is the append, which stays LAST so the per-Mission driverless loop never
+    # sees a run-wide record in `result` on its own tick.
+    if velocity_record is not None:
+        result.append(velocity_record)
     # S457: every record carries a SIXTH field, the recommendation, so
     # `write_pending`'s existing optional `rec` argument can be fed from here.
     # Only the Mission-gate branch sets one today; the rest pass "" and behave

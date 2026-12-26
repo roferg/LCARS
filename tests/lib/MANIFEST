@@ -57,6 +57,7 @@
 100644 tests/lib/ech-startable.test.py           exercised  ech-startable — S466: what is startable, the declared graph, claim-vs-record divergence and their ablations
 100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
 100644 tests/lib/ech-survey.test.py                 exercised  ech-survey — survey of current work
+100644 tests/lib/ech-velocity.test.py            exercised  ech-velocity — S467: throughput measured off the repository, the gate's arrival on the captain's card, and twelve ablations
 100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls
 100644 tests/lib/ech-work-order.test.py             exercised  ech-work-order — job authority and default mutation controls
 100644 tests/lib/engine-routing.test.py           exercised  engine-routing — which CLI a role is hired on

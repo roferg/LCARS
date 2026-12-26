@@ -170,6 +170,11 @@
       "reason_code": "green-not-yet-gated",
       "wall_s": 63.3
     },
+    "ech-velocity": {
+      "detail": "Green (77 passed / 0 failed) at wall_s=66.7 measured on 2026-12-26 by S467's fix round 1 against the suite as shipped, under python3 tests/lib/cage.py 900 with LCARS_SKILLS_DEST/LCARS_AGENTS_DEST pointed at throwaway scratch dirs. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one drives the real ech.sh heartbeat, makes real git commits and copies the S449 capstone rig, so it is well over that bound; a candidate for a future gating pass, not a known problem. Its four test_s449_* cases still SKIP when the S449 capstone rig is absent (lcars-dev/s449-capstone-rig, overridable with LCARS_S449_RIG) -- but the suite NO LONGER GREENS when they do: fix round 1 F7 measured OK (skipped=7) with its whole declared proof surface absent, so test_zzz_the_declared_proof_surface_must_have_been_exercised now FAILS with a named refusal in that case (measured: FAILED (failures=1, skipped=7)). The count above is from a run with the rig present.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 66.7
+    },
     "ech-work-order": {
       "detail": "66 passed / 19 failed at wall_s=87.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",

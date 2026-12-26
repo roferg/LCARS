@@ -32,6 +32,7 @@
 #   ech.sh status
 #   ech.sh survey [--details]
 #   ech.sh startable
+#   ech.sh velocity
 #   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
@@ -197,6 +198,7 @@ usage() {
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
   survey [--details]   model-free briefing and plan; --details expands the preserved inventory
   startable            what is startable right now and why, re-derived from disk (S466)
+  velocity             am I getting anywhere? throughput measured off the repository (S467)
   landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
@@ -4987,13 +4989,45 @@ EOF
   fi
 }
 
+# ⛔ NOT EVERY RUN-WIDE QUESTION PARKS THE RUN, AND THE ONE THAT DOES NOT WAS
+# MEASURED PARKING IT (S467 fix round 1, F1). A question filed `--mission -`
+# normally means a PREFLIGHT STOP — nowhere to push, no login, no engine
+# permission — and no milestone works around one, which is why `cmd_next` below
+# replaces `ALSO RUNNABLE` with a stop when one is open. S467's velocity gate is
+# run-wide BY NATURE (`velocity.finding()` returns `mission: "-"`, because a
+# progress MEASUREMENT belongs to no milestone), so a measured drop turned `next`
+# — the ONE surface a seat reads for its next move — into a halt for as long as
+# the captain was asleep, and the run could not clear it without him. MEASURED on
+# identical boards, with only the velocity question differing: HEAD printed
+# `NEXT: verify-gate m-wing`; with the gate standing, `NEXT: answer-pending` plus
+# "NOTHING ELSE IS OFFERED", with `verify-gate m-wing` demoted to plan line 2 and
+# the seat told not to drive past it. The way-out text was false there too: there
+# is no preflight for a velocity drop and re-running `preflight` changes nothing.
+#
+# So a progress measurement is EXCLUDED here, by the same narrow predicate
+# `stalled-alarms.blocking()` already uses for the driverless lane, read from the
+# ONE place it is defined (`velocity.WHAT_PREFIX` /
+# `velocity.is_velocity_question`) rather than copied into a third reader. A
+# GENUINE preflight stop still parks everything, including when it is open
+# ALONGSIDE a velocity gate — that control is asserted both ways.
 run_wide_question_exists() {
   local run_wide
-  run_wide="$("$PY" - "$APJSON" <<'PYRUNWIDE'
-import json, sys
+  run_wide="$("$PY" - "$APJSON" "$SELF_DIR/velocity.py" <<'PYRUNWIDE'
+import json, runpy, sys
 d = json.load(open(sys.argv[1]))
+try:
+    velocity = runpy.run_path(sys.argv[2])
+    is_measurement = velocity["is_velocity_question"]
+except (OSError, ValueError, KeyError, TypeError):
+    # ⚠ THE FAILURE DIRECTION IS "PARK", NOT "OFFER". If the detector cannot be
+    # read, nothing is excluded and this behaves exactly as it did before S467.
+    # The opposite default — an empty prefix — would match EVERY question and
+    # walk a real preflight stop straight past the playbook.
+    def is_measurement(_question):
+        return False
 print("yes" if any(isinstance(q, dict) and not q.get("answeredAt")
                   and (q.get("mission") or "-") == "-"
+                  and not is_measurement(q)
                   for q in (d.get("questions") or {}).values()) else "no")
 PYRUNWIDE
 )" || die "next: cannot read the question ledger."
@@ -5475,6 +5509,30 @@ cmd_startable() {
   require_state
   case "$*" in "") ;; *) die "startable: use startable (it takes no arguments)" ;; esac
   "$PY" "$SELF_DIR/startable.py" --root "$LCARS_DIR" report
+}
+
+# ==========================================================================
+# velocity — S467: PROGRESS IS MEASURED, NOT CLAIMED
+# ==========================================================================
+# Read-only and model-free. It derives throughput from the REPOSITORY — every
+# Mission's `events.jsonl` (ticket_green, stage_done, mission_done, merged) and
+# the repo's own git commits — and compares it to the run's OWN rolling
+# baseline, on every call, carrying nothing between calls and writing nothing
+# anywhere. `state.json` is a CLAIM and is deliberately not counted (E3).
+#
+# THIS VERB IS THE HUMAN READ. The captain-facing half does not live here: a
+# sustained DROP is raised as one ordinary question by `stalled_alarms` on the
+# heartbeat, which `write_pending` turns into the Tier 3 NEEDS YOU card. There
+# is nothing to type to make that happen and nothing to remember to re-arm.
+#
+# ⚠ AND IT IS A DETECTOR, NEVER A TARGET (the row doc says so in capitals). A
+# steady or RISING rate produces no output on the gate path at all; nothing
+# here can hold a chunk, refuse a merge or fail a ticket. See velocity.py's
+# docstring for what this metric would reward if somebody gamed it.
+cmd_velocity() {
+  require_state
+  case "$*" in "") ;; *) die "velocity: use velocity (it takes no arguments)" ;; esac
+  "$PY" "$SELF_DIR/velocity.py" --root "$LCARS_DIR" --now "$(now)" report
 }
 
 cmd_survey() {
@@ -13400,6 +13458,7 @@ case "$SUB" in
   status)      cmd_status "$@" ;;
   survey)      cmd_survey "$@" ;;
   startable)   cmd_startable "$@" ;;
+  velocity)    cmd_velocity "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;
