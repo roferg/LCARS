@@ -199,6 +199,11 @@ usage() {
   survey [--details]   model-free briefing and plan; --details expands the preserved inventory
   startable            what is startable right now and why, re-derived from disk (S466)
   velocity             am I getting anywhere? throughput measured off the repository (S467)
+  teardown <offer|inventory|approve|gaps|release|repair>
+                       what a teardown WOULD destroy, with the done-line evidence
+                       beside it; nothing is destroyed until `approve` then
+                       `release`. Unanswered, everything stays standing — it
+                       never times out into a teardown (S472)
   landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
@@ -5098,6 +5103,80 @@ PYRUNWIDE
   [ "$run_wide" = yes ]
 }
 
+# ==========================================================================
+# teardown — S472: THE RUN ASKS BEFORE IT ERASES WHAT IT DID
+# ==========================================================================
+# The captain's own proposal, 2026-12-25, after phase 2 of `runway` finished and
+# left 14 processes and 7 mission worktrees standing: *"when it hits the goal
+# that it was supposed to do, it requests if it should clean up and tear
+# everything down ... and then the human can basically say yep go for it, or hey
+# I think there's still some gaps."*
+#
+# ⛔ AUTOMATIC TEARDOWN WOULD BE THE BUG, AND THAT IS THE WHOLE POINT. Teardown
+# destroys the evidence that the run was WRONG ABOUT BEING FINISHED, and this row
+# exists because 52.8% of frontier agents claim completion on incomplete runs.
+#
+# ⚠ THIS MUST NOT BECOME A QUESTION. A run-wide question (`mission: "-"`) makes
+# `run_wide_question_exists` above print "NOTHING ELSE IS OFFERED" and makes
+# `stalled-alarms.blocking()` suppress the driverless lane for every Mission on
+# the board — S467 parked a whole run that way. Only the captain can answer a
+# teardown ask, so filing it as a question would turn every night he sleeps
+# through into a stop. It lives in its own record, read by its own verb, and
+# `build_plan`'s line 1 is untouched by it.
+#
+# ⚠ AND IT IS BEST EFFORT, LIKE `worker_reaper`. A run must never fail to report
+# its own completion because bookkeeping about a leftover went wrong, and the
+# failure direction is "say nothing", never "destroy something".
+teardown_ask() { # verb args...
+  local script="$SELF_DIR/teardown-ask.py"
+  [ -f "$script" ] || return 0
+  # STDOUT IS SWALLOWED ON PURPOSE. `teardown_offer_say` below is the ONE voice
+  # that prints the ask, so a `raise` and the offer on the same `next` cannot
+  # print it twice. Row 62 measured a double-ping twice in one night.
+  "$PY" "$script" "$@" --root "$LCARS_DIR" >/dev/null 2>&1 || true
+  return 0
+}
+
+# Print a PENDING ask, and nothing at all when there is none.
+# ⚠ THE SILENCE IS A CONTRACT. `cmd_next` calls this on every invocation, so a
+# healthy run — one that has not reached its goal — must print output
+# BYTE-IDENTICAL to the shipped verb. Several suites assert `next`'s screen
+# verbatim; S464 learned one file over that the wording was the contract.
+teardown_offer_say() {
+  local script="$SELF_DIR/teardown-ask.py"
+  [ -f "$script" ] || return 0
+  local text
+  text="$("$PY" "$script" offer --root "$LCARS_DIR" 2>/dev/null)" || return 0
+  [ -n "$text" ] || return 0
+  printf '%s\n' "$text"
+  return 0
+}
+
+cmd_teardown() {
+  require_state
+  local sub="${1:-offer}"; shift 2>/dev/null || true
+  case "$sub" in
+    offer|inventory|repair)
+      # ⚠ `repair` IS HERE BECAUSE A REFUSAL WITH NO WAY OUT IS A STALL. A
+      # request whose `answer` field is not the object `approve` writes used to
+      # make `offer` print NOTHING, so the ask vanished from `next` and the
+      # leftovers stood with nobody told. `repair` clears the unreadable answer
+      # and destroys nothing — it touches the REQUEST and never a path or a pid.
+      "$PY" "$SELF_DIR/teardown-ask.py" "$sub" --root "$LCARS_DIR" ;;
+    release)
+      "$PY" "$SELF_DIR/teardown-ask.py" release --root "$LCARS_DIR" "$@" ;;
+    gaps)
+      "$PY" "$SELF_DIR/teardown-ask.py" answer --gaps --root "$LCARS_DIR" "$@" ;;
+    approve)
+      # "yep, go for it" RECORDS THE ANSWER AND DESTROYS NOTHING. The act is a
+      # second, separate command, so the word and the deed are never the same
+      # keystroke on a boundary with this blast radius.
+      "$PY" "$SELF_DIR/teardown-ask.py" answer --release --root "$LCARS_DIR" "$@" ;;
+    *)
+      die "teardown: use offer | inventory | approve | gaps | release | repair" ;;
+  esac
+}
+
 cmd_next_chunking() {
   (cd "$CWD" && "$PY" "$SKILLS_DIR/lcars-status/merge-health.py" "$MISSIONS") \
     || die "could not check PR/Mission consistency."
@@ -5193,6 +5272,17 @@ EOF
       fi
     fi
   fi
+  # S472 — THE RUN HIT THE GOAL IT WAS SUPPOSED TO DO. Raise the teardown ASK,
+  # which destroys nothing and blocks on nothing. It is raised inside the `done`
+  # branch and OFFERED below on every subsequent `next`, which is what makes it
+  # outlive the process that raised it: the 2026-12-25 leftovers outlived their
+  # parents by six days.
+  # ⚠ NOT INSIDE THE `endedAt` GUARD'S BODY ABOVE — that body runs exactly once,
+  # and an ask only the first `next` after completion could raise would be gone
+  # by the time he read it.
+  if [ "$action" = done ]; then
+    teardown_ask raise --goal "$why"
+  fi
   if [ "$action" = "file" ]; then
     say "IF $arg has screens (judge its own spec/brief):"
     say "NEXT: holodeck $arg"
@@ -5262,6 +5352,14 @@ EOF
   else
     wait_clear
   fi
+  # S472 — A PENDING TEARDOWN ASK IS OFFERED BY THE NEXT VERB, WHICHEVER RUN IT
+  # IS. This is the half that makes the request outlive the process that raised
+  # it: the record is on disk, so the ask the captain reads at breakfast is the
+  # one a run that exited at 02:00 wrote. It prints NOTHING when none is
+  # pending, which is what keeps a healthy run's screen byte-identical, and it
+  # NEVER changes the `NEXT:` line above — an ask only he can answer must not be
+  # able to park a run that still has work to do.
+  teardown_offer_say
   if [ "$all" = 1 ]; then
     say ""
     say "PLAN (in order):"
@@ -13714,6 +13812,7 @@ case "$SUB" in
   survey)      cmd_survey "$@" ;;
   startable)   cmd_startable "$@" ;;
   velocity)    cmd_velocity "$@" ;;
+  teardown)    cmd_teardown "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;

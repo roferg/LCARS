@@ -56,6 +56,7 @@
 100644 tests/lib/ech-stalled.test.py              exercised  lcars-ech — the stall question the heartbeat asks
 100644 tests/lib/ech-startable.test.py           exercised  ech-startable — S466: what is startable, the declared graph, claim-vs-record divergence and their ablations
 100644 tests/lib/ech-supervisor.test.py           exercised  ech-supervisor — the escalation bar and what may be raised
+100644 tests/lib/ech-teardown-ask.test.py        exercised  ech-teardown-ask — S472: the run asks before it erases what it did; the inventory from all three sources, the done-line evidence beside it, both answers, and the must-NOT-fire control that an unanswered ask destroys nothing and never fires on a timeout
 100644 tests/lib/ech-survey.test.py                 exercised  ech-survey — survey of current work
 100644 tests/lib/ech-velocity.test.py            exercised  ech-velocity — S467: throughput measured off the repository, the gate's arrival on the captain's card, and twelve ablations
 100644 tests/lib/ech-work-order-mutations.py        exercised  ech-work-order — default broken variants for both permission directions and safety controls
