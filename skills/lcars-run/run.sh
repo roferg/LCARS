@@ -19895,6 +19895,51 @@ self_heal_full_suite() { # reason  ordered ticketId...
     # an undeclared weakening of the regressed test is still blocked by the
     # declared-edits guard + the pre-merge drift check).
     local irc=0
+    # S474 — CLEARING THE PAPERWORK IS NOT ENOUGH; TAKE THE WORK OFF TOO.
+    # Deleting these three files while the ticket's commit stays on the branch is
+    # what made its OWN commit the proof parent of its own retry: the fresh
+    # worktree is cut at the tip, `.commit-base` is re-recorded as that tip, and
+    # every per-ticket gate is then asked whether the ticket was red on a tree
+    # that already contains its work. Measured 2026-12-27: thirteen retries of an
+    # unpassable gate, with an empty diff every time. See unland_ticket_commit —
+    # the work is preserved (the commits stay reachable; the revert is recorded)
+    # and the rebuild re-lands the ticket's cumulative work on a fresh commit.
+    local unland_sha
+    unland_sha="$(cat "$(ticket_dir "$regressor")/.commit-sha" 2>/dev/null || true)"
+    if ! unland_ticket_commit "$branch" "$regressor"; then
+      # An un-landing that cannot be done is an INFRASTRUCTURE outcome, exactly
+      # like an apply failure: nothing about the ticket's CODE was established, so
+      # the defect round is refunded rather than charged. Dispatching anyway would
+      # walk straight back into the unpassable gate, so this stops instead.
+      round=$((round - 1)); SELFHEAL_ROUNDS_SPENT="$round"
+      SELFHEAL_STOP_REASON="unland-failed"
+      emit_event selfheal_unland_failed implement \
+        "self-heal STOPPED before attempt $attempt — $regressor has a commit on '$branch' that could NOT be taken off, so its re-dispatch would be proven against its own work and could never go green: ${UNLAND_FAIL_REASON:-unknown}. NO worker was dispatched and the round is REFUNDED (${SELFHEAL_ROUNDS_SPENT} of $SELFHEAL_CAP spent) — nothing about this ticket's code was established." \
+        "ticket=$regressor" "attempt=$attempt" "roundsSpent=$SELFHEAL_ROUNDS_SPENT" \
+        "tip=${SELFHEAL_TIP:-}" "stop=unland-failed" || :
+      selfheal_ledger_write unland-failed
+      printf '  ⚠ SELF-HEAL STOPPED — could not take %s'"'"'s commit off %s: %s\n' \
+        "$regressor" "$branch" "${UNLAND_FAIL_REASON:-unknown}" >&2
+      return 1
+    fi
+    if [ "$UNLAND_OUTCOME" = "reverted" ]; then
+      # The tip MOVED, so re-anchor the recorded tip before the dispatch reads it.
+      SELFHEAL_TIP="$(selfheal_branch_tip "$branch")"
+      emit_event selfheal_unlanded implement \
+        "$regressor's landed commit ${unland_sha:0:7} was taken OFF '$branch' before its re-dispatch (revert ${UNLAND_REVERT_SHA:0:7}; new tip ${SELFHEAL_TIP:-unknown}), so the fresh worker cuts from a tip that does NOT contain its work and its proof parent is a tree its tests are genuinely red on. Nothing is lost — the original commit is still reachable in this history and the rebuild re-lands the ticket's cumulative work; the record is tickets/$regressor/unlanded.jsonl." \
+        "ticket=$regressor" "round=$round" "commit=$unland_sha" \
+        "revert=${UNLAND_REVERT_SHA:-}" "tip=${SELFHEAL_TIP:-}" || :
+      # S474 FIX ROUND 1 / D2: a correct un-land can still orphan a SIBLING's
+      # landed work. It is not a reason to refuse — but it IS a reason the next
+      # full-suite failure may belong to a blameless ticket, so it is recorded
+      # and visible here rather than left to be inferred from a diff.
+      if [ -n "${UNLAND_WARNING:-}" ]; then
+        emit_event selfheal_unland_orphan_risk implement \
+          "taking $regressor's work off '$branch' left other tickets' landed work referring to files it removed: ${UNLAND_WARNING}" \
+          "ticket=$regressor" "round=$round" "revert=${UNLAND_REVERT_SHA:-}" || :
+        printf '  ⚠ %s\n' "$UNLAND_WARNING" >&2
+      fi
+    fi
     rm -f "$(ticket_dir "$regressor")/.build-rc" "$(ticket_dir "$regressor")/.commit-sha" "$(ticket_dir "$regressor")/.commit-base" 2>/dev/null
     # S310 FIX 2 D1/D4: the two facts that make the next check honest, read
     # BEFORE the dispatch — how many flags were already on record, and whether
@@ -27997,13 +28042,704 @@ _replay_ticket_commit_locked() { # branch  sha  ticket
   }
   # Cherry-pick changes commit identity, even for disjoint frozen-base tickets.
   # Delivery records must name the landed tip, not the detached worker object.
-  if ! "$GIT_BIN" -C "$land" rev-parse HEAD >"$(ticket_dir "$t")/.commit-sha" \
-      || ! printf '%s\n' "$landed_base" >"$(ticket_dir "$t")/.commit-base"; then
-    REPLAY_FAIL_REASON="could not record landed commit range for ticket $t in .commit-sha/.commit-base; landing worktree retained at $land"
+  # S474 FIX ROUND 1 / D1 — THE LANDING LEDGER. `.commit-base` is REWRITTEN on
+  # every successful landing (and by `make_ticket_worktree` on every worktree
+  # cut), so the pair of records can only ever describe the MOST RECENT landing.
+  # A ticket that lands twice therefore leaves its FIRST landing's commits
+  # unnamed by any record — and `unland_ticket_commit`, which reads exactly these
+  # two files, used to revert "the range" and report success while the earlier
+  # landing's work (including its test file) stayed at the tip. `landed.jsonl` is
+  # the append-only truth those two files cannot carry: one line per landing,
+  # naming the range that landing put on the branch. Nothing else reads it and no
+  # existing record changes meaning; the re-dispatch's `rm -f` deliberately does
+  # NOT clear it, which is what lets the un-land see landings the records forgot.
+  # It is written in the SAME all-or-nothing step as .commit-sha/.commit-base: a
+  # landing whose range cannot be recorded is a landing nobody can un-land.
+  local landed_tip
+  landed_tip="$("$GIT_BIN" -C "$land" rev-parse HEAD 2>/dev/null)"
+  if [ -z "$landed_tip" ] \
+      || ! printf '%s\n' "$landed_tip" >"$(ticket_dir "$t")/.commit-sha" \
+      || ! printf '%s\n' "$landed_base" >"$(ticket_dir "$t")/.commit-base" \
+      || ! printf '{"ticket":"%s","branch":"%s","base":"%s","sha":"%s","at":"%s"}\n' \
+           "$t" "$branch" "$landed_base" "$landed_tip" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+           >>"$(ticket_dir "$t")/landed.jsonl"; then
+    REPLAY_FAIL_REASON="could not record landed commit range for ticket $t in .commit-sha/.commit-base/landed.jsonl; landing worktree retained at $land"
     rm -f "$(ticket_dir "$t")/result.json"
     return 1
   fi
   _landing_cleanup || { REPLAY_FAIL_REASON="could not clean up the owned landing worktree"; return 1; }
+  return 0
+}
+
+# === S474: TAKE A RE-DISPATCHED TICKET'S COMMIT OFF THE MISSION BRANCH =======
+#
+# MEASURED 2026-12-27 in a real capstone. A ticket COMMITTED, its commit LANDED,
+# the full-suite gate attributed a regression to it, and the self-heal
+# re-dispatched it. The re-dispatch deleted its `.build-rc` / `.commit-sha` /
+# `.commit-base` and dispatched a fresh worker — AND NOTHING TOOK ITS COMMIT OFF
+# THE BRANCH. `make_ticket_worktree` then cut the fresh worker's worktree at the
+# mission-branch tip and recorded `rev-parse HEAD` as `.commit-base`, so the
+# ticket's PROOF PARENT became THE TICKET'S OWN WORK. Every per-ticket gate asks
+# "what did this ticket change, and was it red before?" against that parent:
+# declared-edits finds the ticket's own test file already committed there, and
+# the flip-flop's parent leg runs the ticket's tests on a tree that already
+# passes them. No edit any worker could make satisfies either. The factory
+# retried that impossible gate THIRTEEN times; workers reported `passed: true`
+# while changing nothing, and one named the defect and refused to rig the test.
+#
+# AND THE SECOND FAILURE: the retry's DIFF IS EMPTY. The work is already at the
+# tip, so even a gate that somehow passed would have nothing to commit — which is
+# precisely what sessions 11-13 did.
+#
+# BOTH follow from ONE broken precondition. The whole per-ticket worktree design
+# assumes the ticket's work is NOT present at the tip its worker cuts from. That
+# is exactly what `rebuild_ticket_on_tip` enjoys for free (it only runs after a
+# cherry-pick FAILED, so the commit was never on the branch), and the self-heal
+# re-dispatch is the one path that re-drives a ticket whose commit DID land. So
+# the cure restores the precondition: take the commit off, then re-dispatch.
+#
+# NOTHING IS LOST. Reverting does not remove a commit — the originals stay
+# reachable in the branch's history, recoverable with `git show` or by reverting
+# the revert, and the ticket's cumulative work rides back on the rebuild's own
+# fresh commit. The revert is also RECORDED (tickets/<id>/unlanded.jsonl plus a
+# `selfheal_unlanded` event) rather than left to be inferred later from a diff.
+#
+# THE RANGE, NOT THE TIP — AND EXACTLY WHAT THAT IS WORTH (corrected in S474 fix
+# round 1; the previous wording promised protection this code cannot deliver).
+# `.commit-base .. .commit-sha` is the set ONE landing put on the branch — THE
+# LAST ONE. `_replay_ticket_commit_locked` rewrites `.commit-base` on every
+# successful landing, so the pair can never span two landings, and the tester
+# measured that range as exactly ONE commit in every state real calls can reach
+# (`commit_ticket` SOFT-RESETS a multi-session ticket's prior session commits to
+# the wave base, so its cumulative work rides in ONE commit on purpose — that is
+# how the 2026-07-27 loss is prevented, not by this revert spanning sessions).
+# So:
+#   * reverting the RANGE, not just `.commit-sha`, is still right — a landing CAN
+#     span more than one commit (a failed soft reset, a hand-written record), and
+#     every commit in the range comes off together or none does;
+#   * but the range is NOT "everything the ticket owns". A ticket that landed
+#     TWICE owns commits OUTSIDE it, and reverting the range alone would take the
+#     last landing off and leave the earlier one — INCLUDING ITS TEST FILE — at
+#     the tip, restoring the very S474 deadlock under an `UNLAND-OK`. So those
+#     commits are detected from the append-only `landed.jsonl` landing ledger and
+#     this REFUSES. A loud refusal refunds the self-heal round and claims nothing;
+#     a half-revert under a success report is the silent-false-heal failure class
+#     S320's D18 note says must never ship again.
+# With no usable recorded base the range cannot be established at all, and this
+# likewise REFUSES rather than guess which commits belong to the ticket.
+#
+# WHO DECIDES THAT, AND HOW (corrected in S474 fix round 2). The ledger only says
+# which commits to LOOK AT; whether an earlier landing's work really survives is
+# decided from the POST-REVERT TREE — the staged inverse in the landing worktree,
+# which is exactly the tree the branch would carry if this un-land committed.
+# Round 1 asked the ledger instead and excluded any landing whose recorded revert
+# commit was still an ancestor; that stays true forever (reverting a commit does
+# not unmake it), including after the captain reverts the revert exactly as the
+# revert message below tells him to, so the work came back and the guard still
+# called it gone (NEW-B). And the per-entry ledger read SKIPPED what it could not
+# parse or enumerate, which restored D1 outright through the guard meant to stop
+# it; it now FAILS CLOSED on every unreadable entry (NEW-A). The legitimate skips
+# survive both changes: the entry that IS the current range, a landing no longer
+# on the branch at all, and — via the tree — a landing a recorded un-land really
+# did take off, which is what stops every normal second self-heal round being
+# refused.
+#
+# IT IS NEVER SILENT. A revert that is correct for this ticket can still leave a
+# SIBLING's landed work importing a file it removes — the branch stops building
+# and the next full-suite gate blames a ticket that did nothing wrong. Refusing
+# every such un-land would block legitimate ones, so this does not refuse: it
+# NAMES the orphaned sibling files in $UNLAND_WARNING, in the revert commit
+# message and in unlanded.jsonl, so no reader has to infer it from a diff.
+#
+# S399 WORKER ISOLATION IS UNTOUCHED. This never checks out the mission branch in
+# the captain's checkout: it uses the SAME mutex-protected ephemeral owned
+# "landing" worktree `_replay_ticket_commit_locked` lands every mission commit
+# through, and a failed revert's residue dies with that tree.
+UNLAND_FAIL_REASON=""
+UNLAND_OUTCOME=""      # none | absent | reverted
+UNLAND_REVERT_SHA=""
+UNLAND_WARNING=""      # non-empty ⇒ the revert went through but orphaned sibling work
+unland_ticket_commit() { # branch  ticket → 0 ok (see $UNLAND_OUTCOME), 1 refused
+  local branch="$1" t="$2" rc=0
+  UNLAND_FAIL_REASON=""; UNLAND_OUTCOME="none"; UNLAND_REVERT_SHA=""; UNLAND_WARNING=""
+  # S474 ABLATION HOOK (tests/redispatch-proof-parent.test.sh section 6): neuter
+  # the cure and the deadlock must come back. A test-only switch, never set by
+  # the harness itself.
+  [ -z "${LCARS_ABLATE_UNLAND:-}" ] || { UNLAND_OUTCOME="ablated"; return 0; }
+  acquire_replay_lock
+  _unland_ticket_commit_locked "$branch" "$t" || rc=$?
+  release_replay_lock
+  return "$rc"
+}
+
+# Has a RECORDED un-land already taken this commit off $branch — AND IS IT STILL
+# OFF? Ancestry of the COMMIT cannot answer the first half: a revert deliberately
+# leaves the reverted commit reachable (that is how nothing is lost), so
+# `merge-base --is-ancestor <sha> <branch>` stays TRUE after a successful un-land
+# and "already taken off" is indistinguishable from "landed". The record is the
+# one thing that can tell them apart — and only while ITS OWN revert commit is
+# still on the branch (a re-anchored or rewound branch drops both, and then the
+# commit really is landed again). Matches the sha anywhere in the line: as the
+# "commit" it names or inside its "reverted" array.
+#
+# S474 FIX ROUND 2 / NEW-B — THE REVERT COMMIT'S ANCESTRY IS NOT THE QUESTION.
+# MEASURED: round 1 lands and is un-landed; the captain then performs the
+# recovery THIS CODE'S OWN REVERT COMMIT MESSAGE RECOMMENDS and reverts the
+# revert, putting the work back on the branch (verified present at the tip). The
+# revert commit is STILL an ancestor — reverting a commit does not unmake it — so
+# this answered "already taken off" about work that is demonstrably back, the
+# ledger scan below excluded that landing, and the un-land reported `UNLAND-OK
+# reverted` over a tree still carrying the ticket's test file. "Is the revert
+# commit still reachable" is not "is the work off the branch".
+# So the record is now only a NECESSARY condition: a recorded un-land whose
+# commit's own content is sitting at the branch tip is NOT honoured. That is the
+# standard D3's second half already applies one function over — the tree is the
+# fact. It can only ever turn a "yes, already off" into "no", which falls through
+# to a real tree inspection (the staged inverse, or _unland_survivors); it can
+# never invent a refusal of its own, so it cannot over-refuse.
+_unland_already_reverted() { # ticket-dir  sha  branch
+  local td="$1" sha="$2" branch="$3" line rv
+  [ -n "$sha" ] && [ -s "$td/unlanded.jsonl" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *"\"$sha\""*) ;; *) continue ;; esac
+    rv="${line##*\"revert\":\"}"; rv="${rv%%\"*}"
+    [ -n "$rv" ] && [ "$rv" != "$line" ] || continue
+    "$GIT_BIN" merge-base --is-ancestor "$rv" "$branch" 2>/dev/null || continue
+    _unland_content_at_tip "$sha" "$branch" && continue
+    return 0
+  done <"$td/unlanded.jsonl"
+  return 1
+}
+
+# Is $sha's OWN CONTENT sitting at $branch's tip? Narrow, and says so: for every
+# path $sha wrote, compare the blob $sha left there with the blob the branch tip
+# carries now, and answer yes on the first match. Deletions are not consulted (a
+# landing that only removes files is not the work-standing-at-the-tip harm S474
+# is about) and neither is authorship — a sibling that happens to have written
+# the identical bytes reads as "present". That is the safe direction: "present"
+# only ever costs a fall-through to a real tree inspection, and an unreadable
+# commit reads as "present" for the same reason.
+_unland_content_at_tip() { # sha  branch
+  local sha="$1" branch="$2" paths p cb tb
+  paths="$("$GIT_BIN" diff-tree -r --no-commit-id --name-only "$sha" 2>/dev/null)" || return 0
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    cb="$("$GIT_BIN" rev-parse --verify --quiet "$sha:$p" 2>/dev/null)" || continue
+    tb="$("$GIT_BIN" rev-parse --verify --quiet "$branch:$p" 2>/dev/null)" || continue
+    [ -n "$cb" ] && [ "$cb" = "$tb" ] && return 0
+  done <<<"$paths"
+  return 1
+}
+
+# Commits this ticket's OWN EARLIER landings put on $branch that the recorded
+# range `base..sha` does not cover — the CANDIDATES for work a range revert would
+# leave standing at the tip while reporting success. Read from the append-only
+# landing ledger, because the two commit records only ever describe the last
+# landing. Prints them space-separated (empty ⇒ the range really is everything
+# the ticket owns). Whether a candidate's work ACTUALLY survives the revert is
+# decided later, from the post-revert tree (`_unland_survivors`) — this half only
+# says which commits to look at. On failure it prints the REASON instead (the
+# caller reads the same variable, since a non-zero rc discards the list).
+#
+# S474 FIX ROUND 2 / NEW-A — IT NOW FAILS CLOSED, like the whole-ledger
+# `rev-list` above always did. MEASURED: with the first ledger entry's "base"
+# rewritten to a well-formed but non-existent sha — what a pruned or gc'd base, a
+# rewritten branch or a partial write produces — the PER-ENTRY `rev-list` failed,
+# the here-string DISCARDED its exit status, the entry silently contributed
+# nothing, and the un-land reported `UNLAND-OK reverted` over a half-revert: D1's
+# exact failure mode restored through the guard built to prevent it. A truncated
+# final ledger line (a crash mid-append) did the same through a `|| continue`.
+# A guard whose whole job is to refuse must never SKIP what it cannot read.
+# The LEGITIMATE skips are kept and are the only ones left: the entry that IS the
+# current range, and (via the post-revert tree) any landing a recorded un-land
+# has really taken off.
+_unland_outside_range() { # ticket-dir  branch  base  sha
+  local td="$1" branch="$2" base="$3" sha="$4"
+  [ -s "$td/landed.jsonl" ] || return 0
+  local in_range line lb ls rev out="" n=0 ent
+  in_range="$("$GIT_BIN" rev-list "$sha" "^$base" 2>/dev/null)" || {
+    printf 'the recorded range %s..%s cannot be enumerated in this repository' "$base" "$sha"
+    return 1
+  }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    # A COMPLETE LEDGER LINE IS ONE `printf` AND ENDS IN `}`. Anything else is a
+    # partial write or a hand edit — and "I could not read it" is not "there was
+    # nothing there". The `|| [ -n "$line" ]` above is what lets a truncated FINAL
+    # line (no trailing newline) be seen at all rather than dropped by `read`.
+    case "$line" in
+      *'}') ;;
+      *) printf 'ledger line %s is truncated or malformed (a complete record ends in "}"): %s' "$n" "$line"; return 1 ;;
+    esac
+    lb="${line##*\"base\":\"}"; lb="${lb%%\"*}"
+    ls="${line##*\"sha\":\"}";  ls="${ls%%\"*}"
+    if [ -z "$lb" ] || [ -z "$ls" ] || [ "$lb" = "$line" ] || [ "$ls" = "$line" ]; then
+      printf 'ledger line %s names no readable "base"/"sha" pair: %s' "$n" "$line"
+      return 1
+    fi
+    [ "$ls" = "$sha" ] && [ "$lb" = "$base" ] && continue
+    ent="$("$GIT_BIN" rev-list "$ls" "^$lb" 2>/dev/null)" || {
+      printf 'ledger line %s records the landed range %s..%s, which this repository cannot enumerate (a pruned, gc'"'"'d or rewritten commit)' "$n" "$lb" "$ls"
+      return 1
+    }
+    while IFS= read -r rev; do
+      [ -n "$rev" ] || continue
+      printf '%s\n' "$in_range" | grep -qxF "$rev" && continue
+      "$GIT_BIN" merge-base --is-ancestor "$rev" "$branch" 2>/dev/null || continue
+      case " $out " in *" $rev "*) ;; *) out="${out:+$out }$rev" ;; esac
+    done <<<"$ent"
+  done <"$td/landed.jsonl"
+  printf '%s' "$out"
+}
+
+# WHICH TICKET DOES A LANDED COMMIT BELONG TO? Every ticket commit this factory
+# makes carries the subject prefix `lcars(<mission>) <ticket-id>: ` (written in
+# commit_ticket, and already load-bearing — child_commits_reachable and
+# resolve-logs match on it), and `cherry-pick` preserves it when the commit is
+# landed. So the BRANCH ITSELF records authorship and nothing else has to be
+# read. Prints the id, or NOTHING when the subject does not carry the prefix — a
+# hand-made commit, a revert, a squash. "Nothing" is the conservative answer
+# everywhere this is used: it can only leave a path attributed to the ticket
+# being un-landed, which KEEPS a refusal and never invents one.
+_unland_commit_ticket() { # subject → ticket id, or empty
+  local s="$1" id
+  case "$s" in 'lcars('*') '*': '*) ;; *) return 0 ;; esac
+  id="${s#*') '}"; id="${id%%:*}"
+  case "$id" in ''|*' '*) return 0 ;; esac
+  printf '%s' "$id"
+}
+
+# S474 FIX ROUND 3 / NEW-E — AUTHORSHIP. Is the state of $p on $branch ANOTHER
+# TICKET'S work? `git rev-list -1 <branch> -- <path>` names the commit that last
+# changed that path and the subject prefix above says whose it is.
+# MEASURED, and this is exactly why the test is this shape and not the bare "the
+# last writer is not one of my own commits": t-001 landed `config.json`, was
+# un-landed, t-002 then landed its OWN `config.json` with BYTE-IDENTICAL content,
+# and t-001 re-landed. The blob comparison below read t-002's bytes as t-001's
+# surviving work and REFUSED — and the printed remedy then reverted t-001's
+# earlier commit and DESTROYED t-002's committed file while t-002's records still
+# said it was on the branch. Asking only "did one of MY commits write it last"
+# would have cured that and BROKEN section 14: there the path's last writer is the
+# captain's hand `Revert "lcars: take ticket ..."`, which belongs to no ticket at
+# all, so the ticket's own TEST FILE would have stopped being named as a survivor
+# and NEW-B would be back. Naming the other ticket POSITIVELY separates the two —
+# t-002's landing says `lcars(m1) t-002:`, a revert-of-the-revert says nothing.
+# The ordinary "landing 2 modified what landing 1 wrote" shape also says
+# nothing-other (the last writer is this same ticket), so it stays attributed here
+# and the blob comparison keeps deciding it, exactly as in round 2.
+_unland_path_owned_by_other_ticket() { # land-dir  branch  path  ticket
+  local land="$1" branch="$2" p="$3" t="$4" last subj id
+  last="$("$GIT_BIN" -C "$land" rev-list -1 "$branch" -- "$p" 2>/dev/null)" || return 1
+  [ -n "$last" ] || return 1
+  subj="$("$GIT_BIN" -C "$land" log -1 --format=%s "$last" 2>/dev/null)" || return 1
+  id="$(_unland_commit_ticket "$subj")"
+  [ -n "$id" ] && [ "$id" != "$t" ]
+}
+
+# Which of the candidate commits still have their work in the LANDING WORKTREE'S
+# INDEX after `revert --no-commit` has staged the range's inverse? That index IS
+# the tree $branch would carry if this un-land committed, so it is the only place
+# that can answer D1's question without guessing from ancestry (S474 fix round 2
+# / NEW-B). EVERY surviving path is named, not just the first — the one that
+# makes the proof parent fatal is the ticket's own TEST FILE, and the captain has
+# to be able to see it in the refusal. Prints "<sha> (still at <paths>)" per
+# survivor; empty ⇒ the revert really does take everything off. Returns non-zero
+# with the reason on stdout if a candidate cannot be read at all — FAIL CLOSED,
+# same as the ledger scan.
+#
+# S474 FIX ROUND 3 / NEW-F — A DELETION IS WORK TOO. This consulted only paths the
+# candidate WROTE (`<cand>:<path>` had to resolve to a blob), so a landing whose
+# whole contribution was a DELETION was invisible. MEASURED: t-001's first landing
+# only deleted `README.md`; it landed a second time adding `new.ts`; the un-land
+# reported `UNLAND-OK reverted` over a tree in which `README.md` was STILL
+# deleted — landing 1's contribution still in force under a success report, and
+# the re-dispatched worker then told to delete a file its own proof parent no
+# longer has, i.e. an EMPTY DIFF, D1's second symptom restored for deletions.
+# `--name-status` sees the deletion, and for a `D` path the question is INVERTED:
+# the candidate's contribution is still in effect exactly when the path is ABSENT
+# from the post-revert index.
+# DELIBERATELY NOT EXTENDED: `_unland_content_at_tip` is still blind to deletions,
+# and measurement says it must stay that way. Teaching it deletions would make a
+# landing whose deleted path a LATER ticket deleted again read as "content at the
+# tip", so a repeat un-land would fall through and commit a SECOND revert that
+# re-adds the file and undoes that ticket's work (D3's idempotency, broken, and
+# destructively). Adding the authorship test there to stop that cancels the whole
+# extension out — the last writer in the hole it would close is a hand revert,
+# which is not ours either. So the hole it leaves (a hand revert-of-revert of a
+# deletion-only landing) is DISCLOSED, not papered over.
+_unland_survivors() { # land-dir  branch  ticket  commit...
+  local land="$1" branch="$2" t="$3"; shift 3
+  local cand lines ln st p cb ib mark out="" hits
+  for cand in "$@"; do
+    lines="$("$GIT_BIN" -C "$land" diff-tree -r --no-commit-id --name-status "$cand" 2>/dev/null)" || {
+      printf 'the earlier landed commit %s named by the landing ledger cannot be read in this repository' "$cand"
+      return 1
+    }
+    hits=""
+    while IFS= read -r ln; do
+      [ -n "$ln" ] || continue
+      st="${ln%%	*}"; p="${ln##*	}"
+      [ -n "$p" ] && [ "$p" != "$st" ] || continue
+      # THE CHEAP TREE QUESTION FIRST, so the authorship query below only ever runs
+      # for a path that would otherwise be reported.
+      case "$st" in
+        D*)
+          # NEW-F: the contribution WAS the removal, so it survives the revert
+          # exactly when the path is still absent from the post-revert index.
+          "$GIT_BIN" -C "$land" rev-parse --verify --quiet ":0:$p" >/dev/null 2>&1 && continue
+          mark=" (still deleted)"
+          ;;
+        *)
+          cb="$("$GIT_BIN" -C "$land" rev-parse --verify --quiet "$cand:$p" 2>/dev/null)" || continue
+          ib="$("$GIT_BIN" -C "$land" rev-parse --verify --quiet ":0:$p" 2>/dev/null)" || continue
+          [ -n "$cb" ] && [ "$cb" = "$ib" ] || continue
+          mark=""
+          ;;
+      esac
+      # NEW-E: another ticket's work at this path is not THIS ticket's survival.
+      _unland_path_owned_by_other_ticket "$land" "$branch" "$p" "$t" && continue
+      hits="${hits:+$hits, }${p}${mark}"
+    done <<<"$lines"
+    [ -n "$hits" ] || continue
+    out="${out:+$out; }${cand} (still at $hits)"
+  done
+  printf '%s' "$out"
+}
+
+# S474 FIX ROUND 3 / NEW-E, SECOND HALF — THE REMEDY MUST NOT BE ABLE TO DESTROY A
+# SIBLING'S WORK. The authorship test above stops a byte-identical sibling RAISING
+# a refusal, but one candidate commit can carry BOTH a genuinely surviving path of
+# its own AND a path another ticket now owns (a shared config, barrel, index,
+# lockfile or snapshot beside the ticket's own test file) — and a plain
+# `git revert <candidate>` would still delete that sibling's committed file while
+# its records say it is on the branch. Every such path is listed here and the
+# printed remedy RESTORES it. Only paths that EXIST at the branch tip are named: a
+# path the candidate added that someone has since deleted needs no protection
+# (reverting it is a no-op there), and `git checkout HEAD -- <path>` would fail on
+# a pathspec the tip does not carry.
+_unland_foreign_paths() { # land-dir  branch  ticket  commit... → space-separated
+  local land="$1" branch="$2" t="$3"; shift 3
+  local cand lines ln st p out=""
+  for cand in "$@"; do
+    lines="$("$GIT_BIN" -C "$land" diff-tree -r --no-commit-id --name-status "$cand" 2>/dev/null)" || continue
+    while IFS= read -r ln; do
+      [ -n "$ln" ] || continue
+      st="${ln%%	*}"; p="${ln##*	}"
+      [ -n "$p" ] && [ "$p" != "$st" ] || continue
+      case " $out " in *" $p "*) continue ;; esac
+      _unland_path_owned_by_other_ticket "$land" "$branch" "$p" "$t" || continue
+      "$GIT_BIN" -C "$land" rev-parse --verify --quiet "$branch:$p" >/dev/null 2>&1 || continue
+      out="${out:+$out }$p"
+    done <<<"$lines"
+  done
+  printf '%s' "$out"
+}
+
+# Does a reference to `<stem>` inside $hit resolve to something that is STILL
+# there after this revert, rather than to the file the revert removes? (S474 fix
+# round 2 / NEW-C.) A relative module reference resolves against the REFERRING
+# file's own directory, so a sibling `<stem>.*` directly beside $hit satisfies it
+# and $hit is not orphaned. Checked against the landing worktree's INDEX, which is
+# the post-revert tree. One exception, and it is the whole reason this is not just
+# a directory listing: a hit that also carries the removed file's FULL PATH form
+# (`src/core`) cannot be satisfied by any sibling — only the real file would do —
+# so that hit is still reported.
+_unland_stem_resolves_locally() { # land-dir  hit-path  stem  removed-path  noext
+  local land="$1" hit="$2" stem="$3" removed="$4" noext="$5" dir sib sibdir
+  case "$noext" in
+    */*) ( cd "$land" && "$GIT_BIN" grep -I -q -F -e "$noext" -- "$hit" ) 2>/dev/null && return 1 ;;
+  esac
+  dir="${hit%/*}"; [ "$dir" != "$hit" ] || dir=""
+  while IFS= read -r sib; do
+    [ -n "$sib" ] && [ "$sib" != "$removed" ] || continue
+    sibdir="${sib%/*}"; [ "$sibdir" != "$sib" ] || sibdir=""
+    [ "$sibdir" = "$dir" ] || continue
+    case "${sib##*/}" in "$stem".*) return 0 ;; esac
+  done <<<"$( cd "$land" && "$GIT_BIN" ls-files -- "${dir:-.}" 2>/dev/null )"
+  return 1
+}
+
+# S474 FIX ROUND 1 / D4 — SURFACING ONLY, ON THIS PATH ONLY. worktree-owner.py's
+# refusal line interpolates whatever exception it caught, and for a target that is
+# not a git worktree AT ALL that is a `CalledProcessError` repr: "Command '['git',
+# ..., 'rev-parse', '--show-toplevel']' returned non-zero exit status 128." The
+# refusal is right and the target is rightly preserved, but the captain should not
+# be reading a Python repr to learn he has a stray directory in the way. This
+# translates that one shape into English and keeps every other reason verbatim;
+# worktree-owner.py itself is NOT touched.
+_unland_owner_english() { # raw-stderr  path
+  local raw="$1" path="$2" line
+  line="$(printf '%s' "$raw" | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')"
+  case "$line" in
+    *"returned non-zero exit status"*|*CalledProcessError*|*Traceback*)
+      printf 'there is something at %s that git does not recognise as a worktree at all (most likely a leftover plain directory or file). It is PRESERVED for inspection and nothing was changed on the branch — move or delete it and re-run.' "$path" ;;
+    "") printf 'the ownership check for %s failed without saying why' "$path" ;;
+    *)  printf '%s' "$line" ;;
+  esac
+}
+
+# The atomic critical section — runs ONLY while the replay mutex is held.
+_unland_ticket_commit_locked() { # branch  ticket
+  local branch="$1" t="$2" td; td="$(ticket_dir "$t")"
+  local sha base
+  sha="$(cat "$td/.commit-sha" 2>/dev/null || true)"
+  base="$(cat "$td/.commit-base" 2>/dev/null || true)"
+  # NOTHING RECORDED ⇒ nothing landed ⇒ nothing to take off. This is the
+  # never-committed ticket, and it must behave EXACTLY as it does today.
+  [ -n "$sha" ] || { UNLAND_OUTCOME="none"; return 0; }
+  "$GIT_BIN" show-ref --verify --quiet "refs/heads/$branch" \
+    || { UNLAND_FAIL_REASON="branch $branch does not exist — nothing to take a commit off"; return 1; }
+  "$GIT_BIN" rev-parse --verify --quiet "${sha}^{commit}" >/dev/null 2>&1 \
+    || { UNLAND_FAIL_REASON="ticket $t's recorded commit $sha is not a commit in this repository"; return 1; }
+  # NOT ON THE BRANCH ⇒ the cherry-pick failed or it never landed (the
+  # rebuild_ticket_on_tip shape). Leave it alone; inventing a revert here would
+  # undo a SIBLING's work that happens to look similar.
+  "$GIT_BIN" merge-base --is-ancestor "$sha" "$branch" 2>/dev/null \
+    || { UNLAND_OUTCOME="absent"; return 0; }
+  # ALREADY TAKEN OFF (S474 fix round 1 / D3). Asked a second time — the crash or
+  # failed-`rm` window — the ancestry test above is still true, because the revert
+  # left the original commit reachable on purpose. Without this, a repeat call put
+  # a SECOND, EMPTY revert commit on the mission branch and wrote a second record
+  # line claiming the same commit was reverted again: idempotent in effect, not in
+  # its record. Decide from the recorded un-land, not from ancestry.
+  if _unland_already_reverted "$td" "$sha" "$branch"; then
+    UNLAND_OUTCOME="absent"; return 0
+  fi
+  if [ -z "$base" ] || ! "$GIT_BIN" merge-base --is-ancestor "$base" "$sha" 2>/dev/null; then
+    UNLAND_FAIL_REASON="ticket $t has a landed commit $sha but no usable recorded base (.commit-base=${base:-<missing>}), so the range it owns on $branch cannot be established — refusing to guess which commits to take off"
+    return 1
+  fi
+  local revisions revision picks=()
+  # NEWEST FIRST: that is the order a revert has to apply them in.
+  revisions="$("$GIT_BIN" rev-list --topo-order "$sha" "^$base")" \
+    || { UNLAND_FAIL_REASON="cannot enumerate ticket $t's landed commit chain ${base}..${sha}"; return 1; }
+  while IFS= read -r revision; do
+    [ -n "$revision" ] && picks+=("$revision")
+  done <<<"$revisions"
+  if [ "${#picks[@]}" -eq 0 ]; then
+    # The recorded range is empty: the ticket owns no commits on the branch even
+    # though its tip is reachable there (someone else's commit carries it).
+    UNLAND_OUTCOME="absent"; return 0
+  fi
+  # THE RECORDED RANGE IS THE LAST LANDING'S, AND THIS TICKET MAY HAVE LANDED
+  # MORE THAN ONCE (S474 fix round 1 / D1). Reverting the range while an earlier
+  # landing's work stands at the tip is a HALF-REVERT, and reporting UNLAND-OK
+  # over it hands the re-dispatch back exactly the proof parent S474 exists to
+  # remove. This half reads the ledger for CANDIDATES and FAILS CLOSED if it
+  # cannot read it (round 2 / NEW-A); whether their work really survives is
+  # settled further down, from the post-revert tree (round 2 / NEW-B).
+  local outside=""
+  outside="$(_unland_outside_range "$td" "$branch" "$base" "$sha")" || {
+    UNLAND_FAIL_REASON="could not read ticket $t's landing ledger (tickets/$t/landed.jsonl) against $branch: ${outside:-no reason recorded}. Whether it landed more than once therefore cannot be established, and a guard that cannot read its own ledger must REFUSE rather than skip the entry and report a possible half-revert as a success. Nothing was changed on $branch. Repair or remove the unreadable line in tickets/$t/landed.jsonl (each line is one landing: {\"ticket\",\"branch\",\"base\",\"sha\",\"at\"}) and re-run."
+    return 1
+  }
+  local land="$MISSION_DIR/landing"
+  # D4: the ownership check's own stderr is CAPTURED here (not left to print
+  # itself) so the refusal the captain reads is one English sentence instead of a
+  # Python exception repr. See _unland_owner_english.
+  local owner_err=""
+  _unland_cleanup() {
+    owner_err="$(python3 "$SKILL_DIR/worktree-owner.py" remove "$land" landing "$MISSION_ID" 2>&1 >/dev/null)" \
+      || return 1
+    "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
+  }
+  _unland_cleanup || { UNLAND_FAIL_REASON="refusing to discard an unowned landing target at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+  local add_err=""
+  if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
+    "$GIT_BIN" worktree prune >/dev/null 2>&1 || :
+    _unland_cleanup || { UNLAND_FAIL_REASON="an unexpected landing target remains at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+    if ! add_err="$("$GIT_BIN" worktree add -q "$land" "$branch" 2>&1 >/dev/null)"; then
+      local held_wt
+      held_wt="$( cd "$REPO_ROOT" && "$GIT_BIN" worktree list --porcelain 2>/dev/null \
+        | awk -v b="branch refs/heads/$branch" '
+            /^worktree /{p=substr($0,10)}
+            $0==b{print p; exit}' )"
+      if [ -n "$held_wt" ]; then
+        UNLAND_FAIL_REASON="branch $branch is checked out at $held_wt (likely your own checkout) — git will not let LCARS take ticket $t's commit off the branch while that tree holds it. Switch that checkout to another branch (or \`git worktree remove\` a stale tree) and re-run; LCARS never touches your checkout."
+      else
+        UNLAND_FAIL_REASON="could not cut the landing worktree for branch $branch${add_err:+; git: $(printf '%s' "$add_err" | tr '\n' ' ')}"
+      fi
+      return 1
+    fi
+  fi
+  owner_err="$(python3 "$SKILL_DIR/worktree-owner.py" record "$land" landing "$MISSION_ID" 2>&1 >/dev/null)" \
+    || { UNLAND_FAIL_REASON="could not record ownership of the landing worktree at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+  # ONE revert commit for the whole range (`--no-commit` stages every inverse,
+  # then a single commit), so the branch log says plainly what happened and why
+  # rather than N bare "Revert ..." subjects.
+  local rv_err
+  if ! rv_err="$( cd "$land" && "$GIT_BIN" revert --no-commit --no-edit "${picks[@]}" 2>&1 >/dev/null )"; then
+    local rv_conflicts
+    rv_conflicts="$( cd "$land" && "$GIT_BIN" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ' )"
+    UNLAND_FAIL_REASON="could not take ticket $t's commit(s) off $branch${rv_conflicts:+; conflicted paths: ${rv_conflicts% }}${rv_err:+; git: $(printf '%s' "$rv_err" | tr '\n' ' ')}. A later commit has changed the same lines, so the revert needs a human."
+    ( cd "$land" && "$GIT_BIN" revert --quit >/dev/null 2>&1 ) || :
+    _unland_cleanup || { UNLAND_FAIL_REASON="could not clean up the owned landing worktree at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+    return 1
+  fi
+  # THE TREE DECIDES, NOT ANCESTRY (S474 fix round 1 / D3, backstop). If the
+  # staged inverse is EMPTY the work is already off this branch — the record was
+  # lost or never written, but the tree is the fact. Committing here would add a
+  # pointless empty revert to the mission branch and a record claiming a revert
+  # that reverted nothing. Nothing to take off is `absent`, not `reverted`.
+  if ( cd "$land" && "$GIT_BIN" diff --cached --quiet ); then
+    _unland_cleanup || { UNLAND_FAIL_REASON="could not clean up the owned landing worktree at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+    UNLAND_OUTCOME="absent"; return 0
+  fi
+  # AN EARLIER LANDING'S WORK, DECIDED FROM THE POST-REVERT TREE (S474 fix round
+  # 1 / D1, re-seated in round 2 / NEW-B). The staged index above IS the tree
+  # $branch would carry if this un-land committed, so it is the one place that can
+  # say whether the range revert really takes the ticket's work off. Round 1 asked
+  # the ledger instead and excluded any landing whose RECORDED revert commit was
+  # still an ancestor — which stays true forever, including after the captain
+  # reverts the revert exactly as the revert message tells him to, so the work came
+  # back and the guard still said it was gone. The tree cannot be fooled that way:
+  # the re-landed-identically second round (the shape the over-refusal guard
+  # exists for) has its content removed BY this revert and so survives nothing,
+  # while work standing outside the range survives and is named.
+  if [ -n "$outside" ]; then
+    local survivors=""
+    survivors="$(_unland_survivors "$land" "$branch" "$t" $outside)" || {
+      UNLAND_FAIL_REASON="could not check ticket $t's earlier landed commit(s) ${outside} against the post-revert tree: ${survivors:-no reason recorded}. REFUSING rather than reporting a revert that may be a half-revert. Nothing was changed on $branch."
+      ( cd "$land" && "$GIT_BIN" revert --quit >/dev/null 2>&1 ) || :
+      _unland_cleanup || :
+      return 1
+    }
+    if [ -n "$survivors" ]; then
+      local repo_top
+      repo_top="$("$GIT_BIN" rev-parse --show-toplevel 2>/dev/null || true)"
+      [ -n "$repo_top" ] || repo_top="${REPO_ROOT:-.}"
+      # NEW-D: A REFUSAL WITH NO RUNNABLE REMEDY IS STILL A PARK THE CAPTAIN HAS TO
+      # WORRY ABOUT. `unland-ticket-test` is a test hook, not an operator command,
+      # and LCARS deliberately does not grow one here — so the refusal carries the
+      # exact commands instead. They run in a THROWAWAY worktree, so the captain's
+      # own checkout never has to hold the mission branch (S399 sovereignty).
+      #
+      # S474 FIX ROUND 3 / NEW-E, SECOND HALF — AND THE COMMANDS MUST NOT DESTROY A
+      # BLAMELESS TICKET'S WORK. MEASURED: following the three commands below
+      # verbatim deleted a SIBLING's committed `config.json` — the file the sibling
+      # had landed itself, with its records still naming it on the branch — because
+      # `git revert` of this ticket's earlier commit removes every path that commit
+      # added, including one another ticket has since written. A tool that parks a
+      # mission and then tells the captain to destroy blameless work is worse than
+      # the park. So any such path is NAMED and the remedy RESTORES it, with a
+      # `checkout HEAD --` that is NOT optional (and the explicit commit that then
+      # has to follow it). With no such path the remedy is the proven
+      # three-command NEW-D form, byte for byte unchanged.
+      local foreign=""
+      foreign="$(_unland_foreign_paths "$land" "$branch" "$t" $outside)"
+      local remedy
+      if [ -n "$foreign" ]; then
+        remedy="$(printf 'REMEDY — there is no operator un-land command; this is the whole of it, and it never needs your own checkout to hold %s:\n  git -C %s worktree add /tmp/lcars-unland-%s %s\n  git -C /tmp/lcars-unland-%s revert --no-edit --no-commit %s\n  git -C /tmp/lcars-unland-%s checkout HEAD -- %s\n  git -C /tmp/lcars-unland-%s commit -m "lcars: take ticket %s'"'"'s earlier landings off %s"\n  git -C %s worktree remove /tmp/lcars-unland-%s\n⚠ THE THIRD COMMAND IS NOT OPTIONAL. %s carries bytes that ANOTHER TICKET'"'"'S landing wrote last, and a plain revert of %s would DELETE that work while its own records still say it is on this branch. Reverting without it destroys a ticket that did nothing wrong.' \
+          "$branch" "$repo_top" "$t" "$branch" "$t" "$outside" "$t" "$foreign" "$t" "$t" "$branch" "$repo_top" "$t" "$foreign" "$outside")"
+      else
+        remedy="$(printf 'REMEDY — there is no operator un-land command; this is the whole of it, and it never needs your own checkout to hold %s:\n  git -C %s worktree add /tmp/lcars-unland-%s %s\n  git -C /tmp/lcars-unland-%s revert --no-edit %s\n  git -C %s worktree remove /tmp/lcars-unland-%s' \
+          "$branch" "$repo_top" "$t" "$branch" "$t" "$outside" "$repo_top" "$t")"
+      fi
+      UNLAND_FAIL_REASON="ticket $t landed on $branch more than once, and its records name only the LAST landing (${base} .. ${sha}). After reverting that range its earlier landed work is STILL in the tree: ${survivors}. Taking the range off would therefore leave that work — including any test file it carries — at the tip, and the re-dispatch would again be proven against the ticket's own work. REFUSING to report a half-revert as a success; nothing was changed on $branch. The landing ledger is tickets/$t/landed.jsonl.
+${remedy}
+then re-run the mission. (Or re-anchor $branch so those commits are no longer on it, which has the same effect and loses the same nothing — the commits stay reachable either way.)"
+      ( cd "$land" && "$GIT_BIN" revert --quit >/dev/null 2>&1 ) || :
+      _unland_cleanup || :
+      return 1
+    fi
+  fi
+  # D2 — A BLAMELESS SIBLING MUST NOT BE SILENTLY SET UP TO FAIL. Measured: t-001
+  # landed src/core.ts, t-002 then landed src/use.ts importing it; un-landing
+  # t-001 deleted core.ts and left use.ts importing a file that is gone, so the
+  # next full-suite gate attributed a FRESH regression to t-002, which did nothing
+  # wrong, and a parked re-dispatch left the mission branch not building. Refusing
+  # every such un-land would block legitimate ones, so this does NOT refuse — it
+  # names them. Deliberately narrow (and said so): only files this revert DELETES,
+  # only references in files the revert does not itself touch, and only
+  # module-path-shaped references (`src/core`, `./core`, `../core`, `"core"`,
+  # `'core'`), which is the shape that breaks a build. It is warning-grade: a
+  # false name costs one line, an unnamed orphan costs a blamed sibling.
+  local orphan_lines=() ns_line st_code rv_path touched hit stem noext
+  touched="$( cd "$land" && "$GIT_BIN" diff --cached --name-only )"
+  while IFS= read -r ns_line; do
+    [ -n "$ns_line" ] || continue
+    st_code="${ns_line%%	*}"; rv_path="${ns_line#*	}"
+    [ "$st_code" = "D" ] && [ -n "$rv_path" ] || continue
+    noext="${rv_path%.*}"; stem="${noext##*/}"
+    [ -n "$stem" ] || continue
+    # S474 FIX ROUND 2 / NEW-C — THE PATTERNS, AND WHAT THEY CANNOT SEE.
+    # `$noext` is only a PATH when the file is nested: for a ROOT-LEVEL `core.py`
+    # it collapses to the bare stem `core`, and grepping that tree-wide as a fixed
+    # substring warned (measured) about a sibling reading "The scoreboard is
+    # unrelated to anything." and one reading "# a hardcore test fixture" — so
+    # precision depended on whether the file happened to sit at the repo root. A
+    # bare stem is therefore NO LONGER used as a path pattern; the
+    # module-path-shaped forms carry it instead, plus the bare-module import forms
+    # a root-level Python file is really referenced by (`from core import`,
+    # `import core`, which the old substring caught only by accident) and the `@/`
+    # and `~/` path-alias forms a TS/Next repo uses (`import {core} from "@/core"`)
+    # which this scan used to miss in SILENCE.
+    # STILL BLIND, AND SAYING SO: an alias that is not `@` or `~`; an alias mapped
+    # to anything other than the file's own path prefix or bare stem; a re-export
+    # chain; a dynamic `require(variable)`; Go/Java/Rust package imports; and any
+    # reference written across two lines. Still loose, and saying so: `import core`
+    # is a fixed substring, so `import coreutils` can false-fire. Warning-grade
+    # either way — a false name costs one line, an unnamed orphan costs a blamed
+    # sibling — and it never refuses.
+    local pats=( -e "./$stem" -e "../$stem" -e "\"$stem\"" -e "'$stem'"
+                 -e "@/$stem" -e "~/$stem"
+                 -e "from $stem import" -e "import $stem" )
+    case "$noext" in */*) pats+=( -e "$noext" -e "@/$noext" -e "~/$noext" ) ;; esac
+    local refs=""
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      printf '%s\n' "$touched" | grep -qxF "$hit" && continue
+      # A SAME-STEM SIBLING IS NOT AN ORPHAN. Measured: t-001 landed `src/core.ts`;
+      # t-002 landed its OWN `lib/core.ts` plus `lib/use.ts` importing `"./core"`,
+      # which resolves to `lib/core.ts` and survives this revert — and the scan
+      # warned about `src/core.ts` anyway. A relative reference resolves against
+      # the REFERRING file's directory, so if that directory still holds a
+      # `<stem>.*` after the revert the reference is satisfied.
+      _unland_stem_resolves_locally "$land" "$hit" "$stem" "$rv_path" "$noext" && continue
+      refs="${refs:+$refs, }$hit"
+    done <<<"$( cd "$land" && "$GIT_BIN" grep -I -l -F "${pats[@]}" -- . 2>/dev/null )"
+    [ -n "$refs" ] || continue
+    orphan_lines+=("$rv_path is removed by this revert but is still referenced by: $refs")
+  done <<<"$( cd "$land" && "$GIT_BIN" diff --cached --name-status )"
+  local orphan_block=""
+  if [ "${#orphan_lines[@]}" -gt 0 ]; then
+    UNLAND_WARNING="taking ticket $t's work off $branch ORPHANS work that is still on the branch: $(printf '%s; ' "${orphan_lines[@]}" | sed 's/; $//'). The branch may no longer build, and the next full-suite gate can blame the ticket that owns those files instead of $t. Check them before trusting the next gate's attribution."
+    orphan_block="$(printf '\n⚠ ORPHAN RISK — this revert leaves work on the branch referring to files it\nremoves. Do not read a later suite failure in these files as a NEW regression:\n%s\n' "$(printf '  %s\n' "${orphan_lines[@]}")")"
+  fi
+  local msg_body
+  msg_body="$(printf 'The regression self-heal is re-driving this ticket. Its work must NOT be\npresent at the tip its fresh worker cuts from, or its own commit becomes the\nproof parent and its tests can never be red there (S474).\n\nTaken off, newest first:\n%s\n\nNothing is lost: those commits are still reachable in this history, and the\nticket re-lands its cumulative work on its own fresh commit.\n%s' "$(printf '  %s\n' "${picks[@]}")" "$orphan_block")"
+  ( cd "$land" && "$GIT_BIN" commit -q --allow-empty \
+      -m "lcars: take ticket $t's commit(s) off $branch for re-dispatch" \
+      -m "$msg_body" ) || {
+    UNLAND_FAIL_REASON="could not record the revert commit for ticket $t on $branch"
+    _unland_cleanup || :
+    return 1
+  }
+  UNLAND_REVERT_SHA="$( cd "$land" && "$GIT_BIN" rev-parse HEAD )" || {
+    UNLAND_FAIL_REASON="could not read the revert commit for ticket $t"
+    _unland_cleanup || :
+    return 1
+  }
+  _unland_cleanup || { UNLAND_FAIL_REASON="could not clean up the owned landing worktree at $land: $(_unland_owner_english "$owner_err" "$land")"; return 1; }
+  # RECORD IT. The next reader must not have to work out from a diff that this
+  # ticket's work was deliberately taken off the branch.
+  {
+    printf '{"ticket":"%s","branch":"%s","base":"%s","commit":"%s","revert":"%s","reverted":[' \
+      "$t" "$branch" "$base" "$sha" "$UNLAND_REVERT_SHA"
+    local i=0
+    for revision in "${picks[@]}"; do
+      [ "$i" -eq 0 ] || printf ','
+      printf '"%s"' "$revision"; i=$((i + 1))
+    done
+    printf '],"orphanRisk":['
+    i=0
+    for revision in "${orphan_lines[@]+"${orphan_lines[@]}"}"; do
+      [ "$i" -eq 0 ] || printf ','
+      printf '"%s"' "$(printf '%s' "$revision" | sed 's/\\/\\\\/g; s/"/\\"/g')"; i=$((i + 1))
+    done
+    printf '],"at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } >>"$td/unlanded.jsonl"
+  UNLAND_OUTCOME="reverted"
   return 0
 }
 
@@ -30304,6 +31040,21 @@ case "$SUB" in
       printf 'REPLAY-OK\n'; exit 0
     else
       printf 'REPLAY-ERR: %s\n' "${REPLAY_FAIL_REASON:-failed}"; exit 1
+    fi ;;
+  # S474 test hook: drive the REAL un-landing — take a ticket's recorded landed
+  # commit range off the mission branch, exactly as the regression re-dispatch
+  # does. --ticket defaults t-001; --branch overrides state.json's. Prints
+  # UNLAND-OK <outcome> (none | absent | reverted | ablated), or UNLAND-ERR with
+  # the recorded reason and exits 1 — so the test can assert the branch state AND
+  # that the captain's checkout was never touched.
+  unland-ticket-test)
+    locate_mission "$MISSION_ID"
+    if unland_ticket_commit "${RC_BRANCH:-$(lcars_json_string "$STATE" branch)}" "${TICKET:-t-001}"; then
+      printf 'UNLAND-OK %s %s\n' "$UNLAND_OUTCOME" "${UNLAND_REVERT_SHA:-}"
+      [ -z "${UNLAND_WARNING:-}" ] || printf 'UNLAND-WARN: %s\n' "$UNLAND_WARNING"
+      exit 0
+    else
+      printf 'UNLAND-ERR: %s\n' "${UNLAND_FAIL_REASON:-failed}"; exit 1
     fi ;;
   # Session 65 test/maintenance hook: start the Implement comment heartbeat,
   # report its ticker pid, let it run its bounded ticks ($LCARS_COMMENT_HEARTBEAT_TICKS),
