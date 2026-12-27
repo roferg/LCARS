@@ -9457,12 +9457,24 @@ def looked_block(label, mid, record):
         shots = [sh for sh in (clause.get("screenshots") or []) if isinstance(sh, dict)]
         if shots:
             bits.append("<br>" + "; ".join(
-                esc("%s measured %sx%s (%s)" % (
-                    sh.get("viewport"), (sh.get("measured") or {}).get("width"),
-                    (sh.get("measured") or {}).get("height"), sh.get("observation")))
+                esc("%s measured %s (%s)" % (
+                    sh.get("viewport"),
+                    "%sx%s" % ((sh.get("measured") or {}).get("width"),
+                               (sh.get("measured") or {}).get("height"))
+                    if sh.get("measured") else "dimensions not recorded",
+                    sh.get("observation")))
                 for sh in shots))
         else:
             bits.append("<br>no screenshot recorded against this clause")
+        # S473 — "THIS NEEDS NO PICTURE" IS A RECORDED, VISIBLE DECISION. The
+        # obligation went per clause so a mixed run's API clause is not made to
+        # produce a screenshot it has no surface for; the way out leaves a
+        # receipt, and this is where the receipt reaches him COLD, after a merge
+        # he may have delegated.
+        if clause.get("visualSurface") is False or clause.get("noPictureReason"):
+            bits.append("<br>NO VISUAL SURFACE DECLARED &mdash; %s" % esc(
+                clause.get("noPictureReason")
+                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
         routing = clause.get("routing")
         if isinstance(routing, dict):
             filed = routing.get("mission")

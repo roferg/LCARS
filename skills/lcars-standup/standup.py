@@ -306,6 +306,16 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
                       f"{step.get('expect')}, observed {step.get('observed')}"
                       for step in steps if isinstance(step, dict)],
             "screenshots": pictures,
+            # S473 FIX ROUND 1 — THE RECEIPT TRAVELS WITH THE CLAUSE. `done-line`
+            # now lets a clause declare `visualSurface: false` with a reason, and
+            # the gate, the `exercised` readout and `ech.sh report` all carry it
+            # — this page did not, so a PASSING clause with no shot rendered as
+            # the bare "no screenshot recorded against this clause" with no
+            # reason at all. The decision is read off the record, never inferred.
+            **({"noVisualSurface": clause.get("noPictureReason")
+                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"}
+               if clause.get("visualSurface") is False
+               or clause.get("noPictureReason") else {}),
             **({"routedDown": routing.get("channel"),
                 "routedFiling": routing.get("filing"),
                 "routedMission": routing.get("mission")}
@@ -1515,6 +1525,9 @@ def render(document, output):
                     verdict=text(clause["verdict"]),
                     text=text(clause["text"]), drove=drove, routing=routed,
                     shots=(fragment("looked_at_shots", shots=shots) if shots
+                           else "<p>NO VISUAL SURFACE DECLARED: "
+                                + escape(str(clause["noVisualSurface"])) + "</p>"
+                           if clause.get("noVisualSurface")
                            else "<p>no screenshot recorded against this clause</p>"))
             outstanding = entry.get("pictureObligationOutstanding")
             tally = looked_shots.get(entry["mission"], {})

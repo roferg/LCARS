@@ -455,6 +455,23 @@ def looked_lines(record, obligation, now):
             views.append(want + " (shot recorded, dimensions not recorded)")
         else:
             views.append(want + " (NO SHOT RECORDED AT THIS VIEWPORT)")
+    # ⚠ S473 FIX ROUND 1 — A SHOT KEYED TO NOTHING THE WORK ORDER DECLARED IS
+    # STILL A SHOT. S473 removed the two refusals that made a missing or
+    # undeclared viewport name illegal, so such a shot now reaches this card —
+    # and this loop, which keys only off `declared`, rendered it NOWHERE while
+    # the tally below still counted it. The card then said "(NO SHOT RECORDED AT
+    # THIS VIEWPORT)" at EVERY viewport two lines above its own "1 screenshot(s)
+    # recorded": the same self-contradiction the branch above was rewritten to
+    # stop telling. `standup.py:clause_shot_lines` already renders these as
+    # "viewport not recorded", so the card now says it in the same words.
+    for name in sorted(shot_at - {view.get("name") for view in declared
+                                  if isinstance(view, dict)},
+                       key=lambda value: (value is None, str(value))):
+        sizes = sorted(measured.get(name) or [])
+        where = name if isinstance(name, str) and name.strip() \
+            else "viewport not recorded"
+        views.append(where + (" shot " + ", ".join(sizes) if sizes
+                              else " (shot recorded, dimensions not recorded)"))
     source = record.get("viewportsSource")
     if views:
         lines.append(f"viewports {source or 'source not recorded'}: " + "; ".join(views))
@@ -462,6 +479,19 @@ def looked_lines(record, obligation, now):
     actions = sum(len(c.get("actions") or []) for c in clauses)
     shots = sum(len(c.get("screenshots") or []) for c in clauses)
     lines.append(f"{actions} action(s) driven, {shots} screenshot(s) recorded")
+    # ⚠ S473 FIX ROUND 1 — THE RECEIPT REACHES THIS CARD TOO. A clause may now
+    # declare `visualSurface: false` with a reason, and without this the card
+    # read WORSE than silence: it asserted "(NO SHOT RECORDED AT THIS VIEWPORT)"
+    # against a passing clause that had honestly said it has nothing to look at
+    # and named what it exercised instead. The gate, the `exercised` readout,
+    # `ech.sh report` and the published page all carry the receipt; this is the
+    # fourth surface, and the one he reads in chat while the run is still going.
+    for clause in clauses:
+        if clause.get("visualSurface") is False or clause.get("noPictureReason"):
+            lines.append(
+                f"{clause.get('id')} NO VISUAL SURFACE DECLARED: "
+                + (clause.get("noPictureReason")
+                   or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
     lines.append(CHAT_CANNOT_CARRY_AN_IMAGE)
 
     for clause in clauses:

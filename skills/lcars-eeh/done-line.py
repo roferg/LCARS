@@ -79,6 +79,53 @@ been successfully filed — because `file-bug` is broken until S469 lands (it
 prints "no bug mission was filed" for bugs it DID file). An unverified filing
 is recorded AS unverified and named in the output. It is never silently
 treated as done, and it never blocks the finding from being recorded.
+
+===========================================================================
+S473 — THE EXIT REQUIREMENT IS UNFORGETTABLE, AND THE METHOD IS THE ECH'S
+===========================================================================
+
+S464 BUILT THE MACHINERY FOR A LIAR, AND THE LIAR IS NOT THE THREAT MODEL.
+The captain's ruling, 2026-12-26, in his own words:
+
+    *"All I want is: hey, you didn't forget to measure that. That is an exit
+    requirement… I'm scared about adding any level of rigidity where it's like
+    you need to measure this by pixels. If I'm a boss of people at work, I
+    don't tell them I need it exactly like this… just prove to me that this
+    works. If you can bring enough evidence to convince me that this works, I
+    believe you — IF I CAN LOOK AT IT."*
+
+He built a rule-enforcer called Number One and it was a disaster; he backs the
+ECH because it JUDGES. His fault is OMISSION, not FABRICATION. So this file
+keeps the OBLIGATION and gives up the ADJUDICATION. Of the 65 distinct refusals
+S464 emitted, TWELVE were prescriptive and are gone — all one family: the
+run-wide viewport declaration and its validation, the pixel-dimension gate,
+the screenshot-shape checks, and the picture-file disjointness policing. A
+THIRTEENTH was SOFTENED, not deleted: a finding is still routed with EVIDENCE
+and never with an assertion; the word *picture* was the prescription and went.
+
+THE OTHER 53 ARE OBLIGATIONS AND THEY STAND, UNWEAKENED. A pass with no action
+recorded is silence and silence is not a pass. A verdict with no artefact is
+refused. An absence of evidence is a red. A failing clause records where the
+finding was routed, and the channel is decided by whether the work landed.
+Those are "prove it worked", not "prove it this way".
+
+AND THE MEASUREMENT IS KEPT. *"Removing the grading must never become removing
+the showing."* The dimensions are still read, still written to the record and
+still printed beside the viewport that was declared — they simply cannot
+refuse. He may delegate the merge; he cannot delegate being able to go back
+and look, so the record is an AUDIT SURFACE and not a gate he stands at.
+
+THE MIXED RUN, WHICH HE RAISED HIMSELF: *"what about cases that are API-based,
+where the UI didn't change at all?"* `report.pictures` was run-wide with no
+per-clause opt-out, so a work order with UI screens AND an API enhancement
+demanded a screenshot of the API clause too. The obligation is now PER CLAUSE,
+and the way out is a DECLARATION WITH A RECEIPT: `visualSurface: false` plus
+`noPictureReason`, recorded on the clause, carried on the `exercised` summary
+and rendered on every surface that reads this record. The ECH declares it; the
+gate records the declaration and makes it visible. TRUST WITH A RECEIPT, NOT A
+REFEREE — a validator that decided for itself whether a clause "really" has a
+UI would be Number One again. The one thing refused is a declaration with no
+receipt, because that is the silent skip with a flag on it.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -314,40 +361,54 @@ def pictures_required(run):
 
 
 def viewports(run):
-    """`(rows, source)` — the viewports the WORK ORDER declares, dimensions and all.
+    """`(rows, source)` — the viewports the work order SUGGESTS. S473: NEVER A GATE.
 
-    A DEFAULT IS RECORDED AS A DEFAULT, never passed off as a declaration. A
-    run that asked for pictures and named no viewport still gets its
-    dimensions asserted — against `desktop 1280x800` — and the record says
-    `viewportsSource: "default"` so a reader can tell a measured viewport from
-    an assumed one. Refusing instead would make every repo on disk unable to
-    pass its own live check, which is the failure mode the captain named: a
-    session that makes looking expensive has failed.
+    S464 made a declared viewport a PRECONDITION: five of this module's twelve
+    prescriptive refusals lived in this one function, and `standup-clock.py`
+    called it at `init` so a viewport it could not read stopped the whole run
+    before a single chunk was driven.
+
+    THE CAPTAIN'S RULING, 2026-12-26, IS WHY THAT IS GONE: *"I'm scared about
+    adding any level of rigidity where it's like you need to measure this by
+    pixels. If I'm a boss of people at work, I don't tell them I need it
+    exactly like this… just prove to me that this works."* So a viewport is now
+    a HINT — printed in the brief so the ECH knows what he likes to see, and
+    printed in the record so he can see what was actually taken. A hint this
+    function cannot read is DROPPED FROM THE MEASUREMENT AND NAMED IN THE
+    SOURCE, which keeps the fact visible without letting it refuse anything.
+
+    A DEFAULT IS STILL RECORDED AS A DEFAULT, never passed off as a
+    declaration, because a reader has to be able to tell a measured viewport
+    from an assumed one.
     """
     declared = report_fields(run).get("viewports")
     if declared is None:
         return [dict(v) for v in DEFAULT_VIEWPORTS], "default"
-    if not isinstance(declared, list) or not declared:
-        raise Refused("report.viewports must be a non-empty list of "
-                      "{name, width, height} objects.")
-    rows, seen = [], set()
-    for item in declared:
+    if not isinstance(declared, list):
+        declared = [declared]
+    rows, unreadable, seen = [], [], set()
+    for position, item in enumerate(declared, 1):
         if not isinstance(item, dict):
-            raise Refused("every report.viewports entry must be an object with "
-                          "name, width and height.")
-        name = normalise(item.get("name") or "")
+            unreadable.append(f"entry {position} ({item!r})")
+            continue
+        name = normalise(item.get("name") or "") or f"viewport {position}"
         width, height = item.get("width"), item.get("height")
-        if not name:
-            raise Refused("a declared viewport needs a name — a screenshot keys "
-                          "itself to the name, and two viewports can share a width.")
-        for key, value in (("width", width), ("height", height)):
-            if type(value) is not int or value <= 0:
-                raise Refused(f"viewport {name!r} {key} must be a positive integer; "
-                              f"got {value!r}.")
+        if (type(width) is not int or type(height) is not int
+                or width <= 0 or height <= 0):
+            unreadable.append(f"{name} ({width!r}x{height!r})")
+            continue
         if name in seen:
-            raise Refused(f"viewport {name!r} is declared twice.")
+            unreadable.append(f"{name} (declared twice)")
+            continue
         seen.add(name)
         rows.append({"name": name, "width": int(width), "height": int(height)})
+    if not rows:
+        return [dict(v) for v in DEFAULT_VIEWPORTS], (
+            "default" if not unreadable else
+            "default — the work order's viewports could not be read: "
+            + "; ".join(unreadable))
+    if unreadable:
+        return rows, "work order (could not be read: " + "; ".join(unreadable) + ")"
     return rows, "work order"
 
 
@@ -363,9 +424,15 @@ def image_size(path):
     exist. PNG/JPEG/GIF/WEBP headers are a few bytes each and cover every
     screenshot any tool in this factory produces.
 
-    THIS IS THE ONE CHECK A BLANK FILE CANNOT SURVIVE. "A verdict with no
-    screenshot" and "a screenshot of the wrong dimensions" are the two
-    ablations this session was told to run, and both of them end here.
+    ⚠ S473 — IT NO LONGER REFUSES ANYTHING, AND THE DOCSTRING SAYS SO. At HEAD
+    this read "THIS IS THE ONE CHECK A BLANK FILE CANNOT SURVIVE", which was
+    true while `Unreadable` threw the file out. It does not any more:
+    `check_screenshot` catches it and records `dimensions` instead, so the only
+    floor under a blank file is the `st_size == 0` refusal above it. A one-byte
+    garbage file with an observation written against it now reaches done — that
+    is the deliberate soft edge of *"the form is yours"*, not an oversight, and
+    a sentence here claiming otherwise would be the wrong premise behind the
+    right conclusion this row has already corrected three times.
     """
     blob = Path(path).read_bytes()
     if blob.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -405,8 +472,10 @@ def image_size(path):
             bits = int.from_bytes(blob[21:25], "little")
             return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, "webp"
     raise Unreadable(f"{path} is not a PNG, JPEG, GIF or WEBP screenshot "
-                     f"(first bytes {blob[:8]!r}); a verdict backed by a file "
-                     "this module cannot measure is a verdict backed by nothing")
+                     f"(first bytes {blob[:8]!r}); its dimensions are RECORDED "
+                     "AS UNMEASURED, not refused — the form of the evidence is "
+                     "the ECH's to choose, and this module keeps the "
+                     "measurement without the power to throw the file out")
 
 
 def match_viewport(width, height, viewport):
@@ -424,16 +493,34 @@ def match_viewport(width, height, viewport):
     return None
 
 
-def check_screenshot(shot, index, clause, want, base):
-    """One screenshot row against one declared viewport. Returns it, resolved."""
+def check_screenshot(shot, index, clause, views, base):
+    """One piece of looked-at evidence. MEASURED AND SHOWN, NEVER GRADED (S473).
+
+    WHAT STILL REFUSES, because each of these is an OBLIGATION and not a
+    method: the row names a file, the file is there, the file is not empty,
+    and SOMEBODY SAID WHAT THEY SAW. *"A screenshot is looked at, not just
+    taken"* is kept deliberately — it forces the ECH to say what it saw rather
+    than merely produce a file, which is his standard working rather than a
+    format rule.
+
+    WHAT STOPPED REFUSING, and why: the viewport name no longer has to match a
+    declaration (a viewport nobody declared is a fact about the look, not an
+    offence), the pixel dimensions are no longer asserted against it, and a
+    file whose header this module cannot parse is RECORDED AS UNMEASURED
+    rather than thrown out. The last one is the pixel gate's other branch — a
+    screen recording or a captured response is still something he can look at,
+    and deciding otherwise is this module choosing the form for him.
+
+    THE MEASUREMENT IS KEPT AND MADE LOUDER, which is the half of his standard
+    that survives — *"if I can look at it."* When the shot names a viewport the
+    work order declared, the record carries the DECLARED size beside the
+    MEASURED one and says whether they agree, so the disagreement the gate no
+    longer judges is still in front of a reader.
+    """
     where = f"clause {clause['id']} screenshot {index}"
     if not isinstance(shot, dict):
-        raise Refused(f"{where}: must be an object with viewport, path and observation.")
+        shot = {}
     name = normalise(shot.get("viewport") or "")
-    if name != want["name"]:
-        raise Refused(f"{where}: names viewport {name or '(none)'!r} where the work "
-                      f"order declares {want['name']!r}. A screenshot that does not "
-                      "say which viewport it is cannot prove a viewport.")
     raw = shot.get("path") or ""
     if not isinstance(raw, str) or not raw.strip():
         raise Refused(f"{where}: needs a path. A VERDICT WITH NO ARTEFACT IS REFUSED.")
@@ -445,23 +532,30 @@ def check_screenshot(shot, index, clause, want, base):
                       "RED, not a pass.")
     if path.stat().st_size == 0:
         raise Refused(f"{where}: {path} is empty.")
-    width, height, kind = image_size(path)
-    scale = match_viewport(width, height, want)
-    if scale is None:
-        raise Refused(
-            f"{where}: {path} measures {width}x{height} ({kind}); viewport "
-            f"{want['name']!r} is {want['width']}x{want['height']}. A screenshot of "
-            "the wrong dimensions is not a screenshot of that viewport — take it at "
-            "the declared viewport, or declare the viewport you actually took.")
     observation = shot.get("observation")
     if not isinstance(observation, str) or not observation.strip():
         raise Refused(f"{where}: needs an observation. A SCREENSHOT IS LOOKED AT, NOT "
                       "MERELY PRODUCED — a file nobody read proves a renderer ran, "
                       "not that the clause holds.")
-    return {"viewport": want["name"], "path": str(path.resolve()),
-            "observation": observation.strip(),
-            "measured": {"width": width, "height": height,
-                         "format": kind, "scale": scale}}
+    row = {"viewport": name or None, "path": str(path.resolve()),
+           "observation": observation.strip()}
+    want = next((v for v in views if v["name"] == name), None) if name else None
+    try:
+        width, height, kind = image_size(path)
+    except Unreadable as error:
+        # NOT A REFUSAL ANY MORE. `progress-beat.py:looked_lines` and
+        # `standup.py:clause_shot_lines` already render a shot with no
+        # `measured` block as "dimensions not recorded" — this is the record
+        # they were written for.
+        row["dimensions"] = str(error)
+        return row
+    row["measured"] = {
+        "width": width, "height": height, "format": kind,
+        "declared": f"{want['width']}x{want['height']}" if want else None,
+        "matchesDeclared": (match_viewport(width, height, want) is not None
+                            if want else None),
+        "scale": match_viewport(width, height, want) if want else None}
+    return row
 
 
 def check_actions(rows, clause):
@@ -522,95 +616,112 @@ def check_actions(rows, clause):
 # FUNCTION `verify` calls — because two checkers is how the two drift apart, and
 # a second checker that was fractionally more generous would be the hole.
 
+# ---------------------------------------------------------------------------
+# S473 — THE OBLIGATION IS PER CLAUSE, AND "NO PICTURE" IS A RECORDED DECISION
+#
+# THE CAPTAIN RAISED THE GAP HIMSELF, 2026-12-26: *"what about cases that are
+# API-based, where the UI didn't change at all? My worry is this creates a
+# situation where the thing always expects some level of UI."* MEASURED, AND HE
+# WAS RIGHT: `report.pictures` is read run-wide from `report_fields(run)` and
+# there was no per-clause opt-out anywhere in this file. An API-only run was
+# fine (the default is false) — but a MIXED run, UI screens and an API
+# enhancement under one work order with pictures on, demanded a screenshot of
+# the API clause too, and nothing could say it has no visual surface. That is a
+# stall, and the capstone would have hit it first.
+#
+# ⚠ AND THE HOLE IT OPENS IS THE ONE THAT MATTERS: a clause must not dodge the
+# requirement by CLAIMING no visual surface when it has one. The temptation is a
+# validator that decides for itself whether a clause "really" has a UI — and
+# that is Number One, which he built as a rule-enforcer and which was a
+# disaster. So: THE ECH DECLARES IT; THE GATE RECORDS THE DECLARATION AND MAKES
+# IT VISIBLE. Trust with a receipt, not a referee. The one thing refused is a
+# declaration with no receipt, because "this needs no picture" with no reason
+# recorded is not a decision — it is the silent skip with a flag on it.
+NO_SURFACE_REASON = "noPictureReason"
+
+
+def visual_surface(row, clause):
+    """`(has_surface, reason)` — the ECH's own declaration, with its receipt.
+
+    Absent or `true` means ordinary: this clause has something to show and the
+    obligation stands. `false` means the ECH states there is nothing to look
+    at, and it must say what it exercised instead.
+    """
+    declared = row.get("visualSurface")
+    if declared is None or declared is True:
+        return True, ""
+    if declared is not False:
+        raise Refused(f"clause {clause['id']}: `visualSurface` must be true or false; "
+                      f"got {declared!r}. It is the ECH's own declaration of whether "
+                      "this clause has anything to look at, and a value nobody can "
+                      "read is not a declaration.")
+    reason = row.get(NO_SURFACE_REASON)
+    if not isinstance(reason, str) or not reason.strip():
+        raise Refused(
+            f"clause {clause['id']} declares it has NO VISUAL SURFACE and says why "
+            f"nowhere — {clause['text']!r}. \"THIS NEEDS NO PICTURE\" IS A DECISION, "
+            "AND AN UNRECORDED DECISION IS A SILENT SKIP. Record "
+            f"`{NO_SURFACE_REASON}` naming what you exercised instead — the call you "
+            "made, the response you read, the log line you checked. The declaration "
+            "is TRUSTED; it leaves a receipt, and the receipt reaches the report.")
+    return False, reason.strip()
+
+
 def clause_evidence(row, clause, views, base, pictures, decided):
     """ONE clause's artefacts, measured against DISK. `(actions, screenshots)`.
 
     Raises `Refused`, by clause id, for anything it can prove wrong. This is
-    `verify`'s PASS TWO body, lifted whole and unchanged in behaviour so that
-    the re-check and the gate cannot answer differently.
+    `verify`'s PASS TWO body, so the re-check and the gate cannot answer
+    differently.
     """
     actions = check_actions(row.get("actions"), clause)
     shots = row.get("screenshots")
     if not isinstance(shots, list):
         raise Refused(f"clause {clause['id']}: screenshots must be a list.")
-    if pictures:
-        have = {}
-        for index, shot in enumerate(shots, 1):
-            name = normalise((shot or {}).get("viewport") or "") \
-                if isinstance(shot, dict) else ""
-            want = next((v for v in views if v["name"] == name), None)
-            if want is None:
-                raise Refused(
-                    f"clause {clause['id']} screenshot {index}: viewport "
-                    f"{name or '(none)'!r} is not declared by the work order "
-                    f"({[v['name'] for v in views]}).")
-            have.setdefault(name, []).append(
-                check_screenshot(shot, index, clause, want, base))
-        wanted = [v["name"] for v in views] if decided == "pass" \
-            else [v["name"] for v in views if v["name"] in have]
-        absent = [name for name in wanted if name not in have]
-        if decided == "pass" and absent:
-            raise Refused(
-                f"clause {clause['id']} is recorded PASS with no screenshot at "
-                f"{', '.join(absent)}. `report.pictures: true` and the work order "
-                f"declares {[v['name'] for v in views]}: A VERDICT WITH NO "
-                "ARTEFACT IS REFUSED.")
-        if decided == "fail" and not have:
-            raise Refused(
-                f"clause {clause['id']} is recorded FAIL with no screenshot at any "
-                "declared viewport. The bar is not zero bugs — but a finding is "
-                "routed with the picture that shows it, not with a sentence.")
-        return actions, [shot for name in have for shot in have[name]]
-    if shots:
-        return actions, [
-            check_screenshot(shot, index, clause,
-                             next((v for v in views
-                                   if v["name"] == normalise((shot or {}).get("viewport") or "")),
-                                  views[0]), base)
-            for index, shot in enumerate(shots, 1)]
-    return actions, []
+    looked = [check_screenshot(shot, index, clause, views, base)
+              for index, shot in enumerate(shots, 1)]
+    if not pictures:
+        return actions, looked
+    has_surface, _ = visual_surface(row, clause)
+    if looked or not has_surface or decided not in ("pass", "fail"):
+        return actions, looked
+    if decided == "pass":
+        raise Refused(
+            f"clause {clause['id']} is recorded PASS with no evidence anybody looked "
+            f"at it — {clause['text']!r}. `report.pictures: true` for this run: A "
+            "VERDICT WITH NO ARTEFACT IS REFUSED. Record what you looked at — a "
+            "screenshot, a capture, a recording, whatever shows it; the FORM IS "
+            "YOURS. If this clause genuinely has nothing to look at, say so on the "
+            f"clause: `visualSurface: false` with `{NO_SURFACE_REASON}` naming what "
+            "you exercised instead.")
+    # THE THIRTEENTH REFUSAL, SOFTENED AND NOT DELETED. The substance is his
+    # standard — a bug is routed with EVIDENCE, never an assertion — and that
+    # stays. The word *picture* was the prescription and it is gone.
+    raise Refused(
+        f"clause {clause['id']} is recorded FAIL with no evidence anybody looked at "
+        f"it — {clause['text']!r}. The bar is not zero bugs — but A FINDING IS ROUTED "
+        "WITH THE EVIDENCE THAT SHOWS IT, NEVER WITH AN ASSERTION. Record what you "
+        f"saw, or declare `visualSurface: false` with `{NO_SURFACE_REASON}`.")
 
 
-def cite(cited, clause_id, shots):
-    """A FILE BACKS EXACTLY ONE CLAUSE. Refuses reuse, naming the file and both.
+def files_cited(cited, clause_id, shots):
+    """Key every shot by the file the filesystem will actually open. S473: RECORD.
 
-    DEFECT B, MEASURED: keep only clause d1's two pictures, delete d2's, point
-    d2's `screenshots` at d1's files and copy d1's observation text across.
-    `live-check done --verdict pass` returned rc=0 and recorded d1=pass d2=pass,
-    `screenshots: 4` — with TWO files on disk. Every cited file's dimensions
-    were measured and none of them was measured twice; nothing asked whether
-    two clauses had cited the SAME file, so one correctly-sized pair backed an
-    unlimited number of clauses.
+    S464 REFUSED REUSE HERE (`cite`), and that refusal is gone. It existed
+    solely to catch a FORGER — a seat pointing two clauses at one picture — and
+    the forger is not the threat model: *"his fault is OMISSION, not
+    FABRICATION… if it remembers, it does a good job."*
 
-    KEYED BY RESOLVED REAL PATH. A symlink to a real, correctly-sized image is
-    accepted BY DESIGN — a screenshot tool that writes through a link is still a
-    screenshot tool — so two clauses must not be able to launder the reuse
-    through one. `os.path.realpath` collapses the link, the mount and the `..`,
-    and the key is what the filesystem will actually open.
-
-    AND THE COUNT IS WHY THIS MATTERS DISPROPORTIONATELY. The captain's question
-    was "have you been validating and taking pictures AND INCLUDING THAT IN THE
-    REPORTS". A report that says `4 screenshots` when one picture was shown four
-    times is precisely the overclaiming this row exists to stop, so the count
-    and the evidence have to mean the same thing.
+    BUT THE KEYING ITSELF SURVIVES, because the captain's complaint was *"have
+    you been validating and taking pictures AND INCLUDING THAT IN THE
+    REPORTS"*, and a report that says `4 screenshots` when one picture was shown
+    four times is the overclaiming this row exists to stop. `os.path.realpath`
+    collapses the link, the mount and the `..`, so the DISTINCT-FILE count beside
+    the shot count tells a reader exactly how many things were looked at. The
+    reuse is now SHOWN instead of POLICED.
     """
     for index, shot in enumerate(shots, 1):
-        key = os.path.realpath(str(shot["path"]))
-        owner = cited.get(key)
-        if owner is not None:
-            first, first_index = owner
-            where = (f"clause {first} screenshot {first_index}"
-                     if first != clause_id else
-                     f"clause {clause_id} screenshot {first_index}")
-            raise Refused(
-                f"clause {clause_id} screenshot {index} cites {key}, and so does "
-                f"{where}. A SCREENSHOT IS KEYED TO THE CLAUSE IT PROVES: one "
-                f"picture cannot back both {first} and {clause_id}, because then "
-                "the number of screenshots in the report stops meaning the number "
-                "of things anybody looked at. Take this clause's own picture at "
-                "each declared viewport. (The path above is the RESOLVED real "
-                "path, so a symlink to the same image is the same evidence.)")
-        cited[key] = (clause_id, index)
+        cited.setdefault(os.path.realpath(str(shot["path"])), (clause_id, index))
     return cited
 
 
@@ -656,12 +767,15 @@ def reverify(run, mission, evdir, *, record=None):
     for row in rows:
         if isinstance(row, dict) and isinstance(row.get("id"), str):
             by_id[row["id"]] = row
+    # S473 — A DECLARED VIEWPORT IS A HINT, NOT A PRECONDITION. `<path> records
+    # no declared viewports` used to refuse here and in `verify`; a run that
+    # declared none simply has none to show, and the look still counts.
     views = record.get("viewports")
-    if not isinstance(views, list) or not views:
-        raise Refused(f"{path} records no declared viewports.")
+    views = [v for v in views if isinstance(v, dict)] if isinstance(views, list) else []
     pictures = bool(record.get("pictures"))
     strict = decided_overall == "pass"
     cited, actions_seen, shots_seen, checked = {}, 0, 0, []
+    no_surface = {}
     for clause in line["clauses"]:
         row = by_id.get(clause["id"])
         if row is None or (row.get("verdict") or "") == "":
@@ -683,19 +797,27 @@ def reverify(run, mission, evdir, *, record=None):
         if decided == "blocked":
             continue
         actions, shots = clause_evidence(row, clause, views, base, pictures, decided)
-        cite(cited, clause["id"], shots)
+        files_cited(cited, clause["id"], shots)
         actions_seen += len(actions)
         shots_seen += len(shots)
         checked.append(clause["id"])
-    if strict and shots_seen == 0 and pictures:
+        has_surface, why = visual_surface(row, clause)
+        if not has_surface:
+            no_surface[clause["id"]] = why
+    # S473 — the run-wide "no screenshot at all" red now has to allow the run
+    # where EVERY clause honestly declared no visual surface, which is the
+    # API-only mixed case the captain named. A pass that showed nothing AND
+    # declared nothing is still a red.
+    if strict and shots_seen == 0 and pictures and len(no_surface) < len(checked):
         raise Refused("report.pictures is true and the recorded pass carries no "
-                      "screenshot at all.")
+                      "evidence anybody looked at all.")
     if strict and actions_seen == 0:
         raise Refused("a PASS with no action recorded against any clause is SILENCE, "
                       "AND SILENCE IS NOT A PASS.")
     return record, {"mission": mission, "record": str(path), "verdict": decided_overall,
                     "clauses": checked, "actions": actions_seen,
-                    "screenshots": shots_seen,
+                    "screenshots": shots_seen, "distinctFiles": len(cited),
+                    "noVisualSurface": no_surface,
                     "files": sorted(cited), "recheckedAt": stamp()}
 
 
@@ -847,8 +969,13 @@ def prepare(run, mission, evdir, branch=None, stage=None):
         "doneLine": {k: line[k] for k in ("text", "source", "digest")},
         "pictures": pictures, "viewports": views, "viewportsSource": source,
         "preparedAt": stamp(),
+        # S473 — `visualSurface` AND ITS RECEIPT ARE PREPARED, NOT INFERRED, for
+        # the same reason every other field here is: a seat compares a filled
+        # record against a stated expectation, and a field nobody was shown is
+        # a way out nobody can take.
         "clauses": [{**clause, "verdict": None, "screenshots": [], "actions": [],
-                     "routing": None, "reason": ""} for clause in line["clauses"]],
+                     "routing": None, "reason": "", "visualSurface": None,
+                     NO_SURFACE_REASON: ""} for clause in line["clauses"]],
     }
     path = Path(evdir) / RECORD
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -963,17 +1090,15 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
             warnings.append(message)
             del by_id[clause["id"]]
 
+    # S473 — TWO PRESCRIPTIONS REMOVED HERE. `<path> records no declared
+    # viewports` made a hint a precondition for a pass, and `the record was
+    # prepared for viewports [...] and the work order now declares [...]`
+    # refused a look because somebody RENAMED A VIEWPORT. Neither changes the
+    # QUESTION the evidence answers — the done-line digest is what does, and
+    # that red is an obligation and stays exactly where it was, above.
     views = record.get("viewports")
-    if not isinstance(views, list) or not views:
-        raise Refused(f"{path} records no declared viewports.")
+    views = [v for v in views if isinstance(v, dict)] if isinstance(views, list) else []
     pictures = bool(record.get("pictures"))
-    declared, _ = viewports(run)
-    if pictures and [v["name"] for v in views] != [v["name"] for v in declared]:
-        raise Refused(
-            f"the record was prepared for viewports {[v['name'] for v in views]} and "
-            f"the work order now declares {[v['name'] for v in declared]}. Re-prepare: "
-            "a screenshot proves the viewport it was taken at, not the one that was "
-            "later asked for.")
     if pictures_required(run) and not pictures:
         raise Refused("report.pictures is true for this run and the record was "
                       "prepared without it. Re-prepare the record.")
@@ -1032,7 +1157,7 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     # `reverify`, which `policy` and `reconcile` call later against the same
     # files — so the gate and the re-check cannot answer differently.
     actions_seen = screenshots_seen = 0
-    cited = {}
+    cited, no_surface = {}, {}
     for clause in line["clauses"]:
         if clause["id"] not in verdicts:
             continue
@@ -1043,9 +1168,16 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         actions, shots = clause_evidence(row, clause, views, base, pictures, decided)
         row["actions"] = actions
         actions_seen += len(actions)
-        cite(cited, clause["id"], shots)
+        files_cited(cited, clause["id"], shots)
         row["screenshots"] = shots
         screenshots_seen += len(shots)
+        # S473 — THE DECLARATION IS NORMALISED ONTO THE ROW AND COLLECTED FOR
+        # THE SUMMARY, so every surface that renders this record can show it.
+        has_surface, why = visual_surface(row, clause)
+        if not has_surface:
+            row["visualSurface"] = False
+            row[NO_SURFACE_REASON] = why
+            no_surface[clause["id"]] = why
         if decided == "fail":
             computed = landed_state(repo, branch or record.get("branch"),
                                     main or resolve_main(repo, git=git),
@@ -1067,9 +1199,12 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         if actions_seen == 0:
             raise Refused("a PASS with no action recorded against any clause is "
                           "SILENCE, AND SILENCE IS NOT A PASS. Say what you drove.")
-        if pictures and screenshots_seen == 0:
-            raise Refused("report.pictures is true and this pass carries no "
-                          "screenshot at all.")
+        # S473 — a run whose every clause HONESTLY DECLARED no visual surface is
+        # the API-only case the captain named, and it is not a red. A pass that
+        # showed nothing and declared nothing still is.
+        if pictures and screenshots_seen == 0 and len(no_surface) < len(verdicts):
+            raise Refused("report.pictures is true and this pass carries no evidence "
+                          "anybody looked at all.")
 
     exercised = {
         "clauses": len(line["clauses"]),
@@ -1077,6 +1212,13 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         "unverified": unverified,
         "actions": actions_seen,
         "screenshots": screenshots_seen,
+        # S473 — BOTH NUMBERS, so "4 screenshots" can never quietly mean one
+        # picture shown four times now that the reuse is shown and not refused.
+        "distinctFiles": len(cited),
+        "files": sorted(cited),
+        # S473 — THE RECEIPT FOR EVERY "this needs no picture", carried on the
+        # summary every reader of this record already reads.
+        "noVisualSurface": no_surface,
         "viewports": [f"{v['name']} {v['width']}x{v['height']}" for v in views],
         "viewportsSource": record.get("viewportsSource"),
         "pictures": pictures,
@@ -1269,8 +1411,9 @@ def due(root, run=None, now=None):
     missions = ", ".join(sorted(row["mission"] for row in rows))
     head = (f"report.pictures is true and {len(rows)} chunk(s) have no look on record: "
             f"{missions}. Run `live-check <mission> --type <types>`, drive the "
-            "done-line clause by clause, and record a verdict per clause with its "
-            "screenshots. DONE MEANS SOMEBODY LOOKED.")
+            "done-line clause by clause, and record a verdict per clause with the "
+            "evidence that shows it — the form is yours, and a clause with no "
+            "visual surface says so on the clause. DONE MEANS SOMEBODY LOOKED.")
     if late:
         row, age = late[0]
         when = row.get("queuedAt") or "an unknown time"
@@ -1309,12 +1452,22 @@ def brief(path):
     for clause in record["clauses"]:
         out.append(f"  CLAUSE {clause['id']}: {clause['text']}")
     if record.get("pictures"):
-        out.append("  report.pictures is TRUE, so EVERY clause you record `pass` needs a")
-        out.append(f"  screenshot at EVERY viewport declared by the {record.get('viewportsSource')},")
-        out.append("  and the check READS THE IMAGE HEADER — wrong dimensions are refused:")
-        for view in views:
-            out.append(f"    {view['name']:<12} {view['width']}x{view['height']}"
-                       "   (device pixel ratio 1, 2 or 3; taller is fine, narrower is not)")
+        out.append("  report.pictures is TRUE, so EVERY clause you record `pass` or")
+        out.append("  `fail` needs EVIDENCE SOMEBODY LOOKED, with its observation. THE")
+        out.append("  FORM IS YOURS — a screenshot, a capture, a recording: bring enough")
+        out.append("  to convince a reader who can open it. Nothing here grades pixels.")
+        if views:
+            out.append(f"  The {record.get('viewportsSource')} suggests these viewports; they are")
+            out.append("  RECORDED AND SHOWN beside whatever you actually took, never enforced:")
+            for view in views:
+                out.append(f"    {view['name']:<12} {view['width']}x{view['height']}")
+        out.append("  A CLAUSE WITH NO VISUAL SURFACE — an API change, a log line, a")
+        out.append("  migration — says so ON THE CLAUSE, and that is a DECISION, never a")
+        out.append("  silent skip:")
+        out.append('    "visualSurface": false,')
+        out.append(f'    "{NO_SURFACE_REASON}": "what you exercised instead, in a sentence"')
+        out.append("  The declaration is TRUSTED and it leaves a receipt: it is recorded,")
+        out.append("  and it reaches the report the captain reads later.")
     else:
         out.append("  report.pictures is FALSE for this run: screenshots are optional. The")
         out.append("  per-clause verdict and its action sequence are NOT.")
@@ -1349,8 +1502,12 @@ def exercised(path):
               "not a pass.")
         return
     verdicts = summary.get("verdicts") or {}
+    distinct = summary.get("distinctFiles")
     print(f"  EXERCISED: {summary['clauses']} done-line clause(s), "
-          f"{summary['actions']} action(s), {summary['screenshots']} screenshot(s)")
+          f"{summary['actions']} action(s), {summary['screenshots']} screenshot(s)"
+          # S473 — BOTH NUMBERS. The reuse is no longer refused, so the reader
+          # is told how many DISTINCT files back those shots.
+          + (f" from {distinct} distinct file(s)" if distinct is not None else ""))
     print("    viewports: " + ", ".join(summary.get("viewports") or ["none"])
           + f"  ({summary.get('viewportsSource')}; "
           + ("pictures required" if summary.get("pictures") else "pictures optional")
@@ -1358,6 +1515,12 @@ def exercised(path):
     for clause in record.get("clauses", []):
         mark = verdicts.get(clause["id"], "NOT CHECKED")
         print(f"    {clause['id']}: {mark} — {clause['text']}")
+        why = (summary.get("noVisualSurface") or {}).get(clause["id"])
+        if why:
+            # S473 — THE RECEIPT, ON THE SURFACE A SEAT ACTUALLY READS. A
+            # decision that reaches no reader is the silent skip with extra
+            # steps.
+            print(f"      NO VISUAL SURFACE DECLARED: {why}")
         for shot in clause.get("screenshots") or []:
             measured = shot.get("measured") or {}
             # FIX ROUND 1 — THE SHOT LINE NAMES ITS FILE. It printed the
@@ -1368,10 +1531,24 @@ def exercised(path):
             # reports"; a readout that says four when one was shown four times
             # is the overclaiming, not the cure. The gate now refuses the reuse
             # (`cite`), and this line is what lets a READER see it too.
-            print(f"      shot  {Path(shot['path']).name}  {shot['viewport']} "
-                  f"{measured.get('width')}x{measured.get('height')} "
-                  f"@{measured.get('scale')}x {measured.get('format')}: "
-                  f"{shot['observation']}")
+            # S473 — THE MEASUREMENT IS STILL PRINTED, and a disagreement with
+            # a declared viewport is printed BESIDE it instead of refusing it:
+            # *"keep the measurement, keep printing it so the captain can see
+            # it, remove its power to refuse."* A file whose dimensions could
+            # not be read says so, in the same words the chat card and the
+            # published page already use.
+            size = (f"{measured['width']}x{measured['height']}" if measured
+                    else "dimensions not recorded")
+            against = ""
+            if measured.get("declared"):
+                against = (f" (declared {measured['declared']}"
+                           + ("" if measured.get("matchesDeclared")
+                              else ", WHICH IS NOT WHAT THIS SHOT MEASURES")
+                           + ")")
+            print(f"      shot  {Path(shot['path']).name}  "
+                  f"{shot.get('viewport') or 'viewport not recorded'} {size}"
+                  + (f" {measured['format']}" if measured.get("format") else "")
+                  + against + f": {shot['observation']}")
         routing = clause.get("routing")
         if routing:
             print(f"      routed {routing['channel']} "

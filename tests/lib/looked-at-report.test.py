@@ -77,6 +77,11 @@ SOURCE = Path(__file__).resolve().parents[2]
 ECH = SOURCE / "skills/lcars-eeh/ech.sh"
 STANDUP = SOURCE / "skills/lcars-standup/standup.py"
 BEAT = SOURCE / "skills/lcars-eeh/progress-beat.py"
+# The card's own label, and therefore the hanging indent `looked()` keys the
+# end of the LOOKED block on. Pinned against the product in
+# `test_no_line_this_session_adds_runs_past_the_cards_own_border`, so it
+# cannot drift away from `progress-beat.LOOKED_LABEL` unnoticed.
+LOOKED_LABEL = "LOOKED"
 START = 2000000000
 RIG = Path(os.environ.get("LCARS_S449_RIG",
                           Path.home() / "Projects/lcars-dev/s449-capstone-rig"))
@@ -357,15 +362,26 @@ class Harness(unittest.TestCase):
         assertion is about what ARRIVED, and
         `test_no_line_this_session_adds_runs_past_the_cards_own_border` is what
         holds the wrap itself.
+
+        ⚠ FIX ROUND 1 — IT ENDS THE BLOCK ON THE INDENT, NOT ON THREE LETTERS.
+        It used to stop at the first STRIPPED line starting "REC", "RUN" or
+        "WHY" — and `looked_card_lines` hangs its continuations at the same
+        words it wraps, so a viewport line that wrapped immediately before
+        "RECORDED AT THIS VIEWPORT)" ended the block mid-sentence and every
+        assertion after it silently asked about nothing. MEASURED: it truncated
+        two of this session's new cards, and an `assertNotIn` against a
+        truncated block is a test that cannot fail. A continuation is indented
+        by exactly `6 + len(label) + 1`; a new field is not.
         """
         card = self.card(result)
+        pad = " " * (6 + len(LOOKED_LABEL) + 1)
         block, collecting = [], False
         for line in card.splitlines():
             stripped = line.strip()
-            if stripped.startswith("LOOKED"):
-                collecting = True
-            elif collecting and stripped.startswith(("REC", "RUN", "WHY")):
-                collecting = False
+            if not collecting:
+                collecting = stripped.startswith(LOOKED_LABEL)
+            elif not line.startswith(pad):
+                break
             if collecting:
                 block.append(stripped)
         return " ".join(" ".join(line.split()) for line in block)
@@ -809,6 +825,9 @@ class Controls(Harness):
         card = self.card(self.cli("stalled"))
         module = runpy.run_path(str(BEAT))
         label = module["LOOKED_LABEL"]
+        self.assertEqual(label, LOOKED_LABEL,
+                         "the card's label moved and `looked()`'s hanging-indent "
+                         "terminator did not move with it")
         block, collecting = [], False
         for line in card.splitlines():
             if line.strip().startswith(label):
@@ -1080,6 +1099,116 @@ class SurfacesAgree(Harness):
         looked = self.looked(self.cli("stalled"))
         self.assertIn("desk 1280x800 (NO SHOT RECORDED AT THIS VIEWPORT)", looked)
         self.assertNotIn("desk 1280x800 (shot recorded", looked)
+
+    NO_SURFACE_REASON = ("exercised GET /api/notes and read the 200 JSON body; "
+                         "this clause has no screen")
+
+    def excused(self, cid="d2"):
+        """`cid` declares no visual surface, with its reason, and keeps no shot.
+
+        Exactly the record `done-line.py verify` writes for it: the clause
+        carries `visualSurface: false` and `noPictureReason`, and the run-wide
+        `exercised` summary carries the same receipt under `noVisualSurface`.
+        """
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        clause = next(c for c in record["clauses"] if c["id"] == cid)
+        clause["screenshots"] = []
+        clause["visualSurface"] = False
+        clause["noPictureReason"] = self.NO_SURFACE_REASON
+        record["exercised"]["screenshots"] = sum(
+            len(c["screenshots"]) for c in record["clauses"])
+        record["exercised"]["noVisualSurface"] = {cid: self.NO_SURFACE_REASON}
+        path.write_text(json.dumps(record, indent=2))
+        return record
+
+    def test_a_clause_that_declared_no_visual_surface_says_so_on_BOTH_surfaces(self):
+        """⚠ ARRIVAL, ON THE TWO SURFACES THE CAPTAIN ACTUALLY READS.
+
+        S473 gave a clause a way to say "there is nothing here to look at" with
+        a receipt naming what was exercised instead, and `done-line.py`'s own
+        readout and `ech.sh report` both carry it. THESE TWO DID NOT. On the
+        published page a PASSING, excused clause rendered as the bare "no
+        screenshot recorded against this clause" with no reason at all; on the
+        Tier 3 card it was worse than silence — the card asserted "(NO SHOT
+        RECORDED AT THIS VIEWPORT)" against a clause that had honestly declared
+        it has no viewport to shoot. A decision that reaches no reader is the
+        silent skip with extra steps, and that is the thing S473 exists to
+        refuse.
+        """
+        self.board()
+        self.excused("d2")
+
+        card = self.looked(self.cli("stalled"))
+        self.assertIn("d2 NO VISUAL SURFACE DECLARED:", card)
+        self.assertIn(self.NO_SURFACE_REASON, card)
+
+        page = self.standup()
+        self.assertIn("NO VISUAL SURFACE DECLARED:", page)
+        self.assertIn("exercised GET /api/notes and read the 200 JSON body", page)
+        # AND IT REPLACES THE WORDING THAT SAID NOTHING, rather than sitting
+        # under it. d3 is the control inside the same page: it also has no
+        # screenshot and made NO declaration, so exactly ONE clause still reads
+        # the old line, and it is not the excused one.
+        self.assertEqual(page.count("no screenshot recorded against this clause"), 1)
+        self.assertEqual(page.count("NO VISUAL SURFACE DECLARED:"), 1)
+
+    def test_a_clause_with_NO_declaration_and_no_shot_still_says_no_screenshot(self):
+        """MUST NOT FIRE. The receipt is shown where a receipt exists; a clause
+        that simply has no picture and said nothing about it is unchanged — the
+        new line is not a blanket excuse printed over every empty clause."""
+        self.board()
+        page = self.standup()
+        self.assertIn("no screenshot recorded against this clause", page)
+        self.assertNotIn("NO VISUAL SURFACE DECLARED", page)
+        self.assertNotIn("NO VISUAL SURFACE DECLARED",
+                         self.looked(self.cli("stalled")))
+
+    def test_a_shot_keyed_to_no_declared_viewport_is_still_SHOWN_on_the_card(self):
+        """⚠ S473'S OWN CONSEQUENCE: "NO SHOT" AT EVERY VIEWPORT, AND ONE SHOT
+        RECORDED, TWO LINES APART.
+
+        S473 removed the refusals that made a missing or undeclared viewport
+        name illegal, so a shot keyed to neither declared name now reaches this
+        card for the first time. `looked_lines` built its viewport line only
+        from the DECLARED names, so the shot was invisible there while the tally
+        below still counted it — the exact self-contradiction the three-state
+        branch above was rewritten to stop telling. The page already said
+        "viewport not recorded"; the card now says it in the same words.
+        """
+        self.board()
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        keep = record["clauses"][0]["screenshots"][0]
+        keep.pop("viewport", None)
+        record["clauses"][0]["screenshots"] = [keep]
+        record["clauses"][1]["screenshots"] = []
+        record["exercised"]["screenshots"] = 1
+        path.write_text(json.dumps(record, indent=2))
+
+        card = self.looked(self.cli("stalled"))
+        self.assertIn("1 screenshot(s) recorded", card)
+        self.assertIn("viewport not recorded shot 390x844", card)
+        # the page, on the identical record, in the identical words
+        self.assertIn("viewport not recorded", self.standup())
+
+    def test_a_shot_naming_an_UNDECLARED_viewport_is_shown_under_that_name(self):
+        """The other half of the same consequence — a name nobody declared is a
+        fact about the look, not an offence, and it is not swallowed either."""
+        self.board()
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        keep = record["clauses"][0]["screenshots"][0]
+        keep["viewport"] = "watch"
+        record["clauses"][0]["screenshots"] = [keep]
+        record["clauses"][1]["screenshots"] = []
+        record["exercised"]["screenshots"] = 1
+        path.write_text(json.dumps(record, indent=2))
+
+        card = self.looked(self.cli("stalled"))
+        self.assertIn("1 screenshot(s) recorded", card)
+        self.assertIn("watch shot 390x844", card)
+        self.assertIn("watch", self.standup())
 
 
 class Capstone(Harness):

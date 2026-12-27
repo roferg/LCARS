@@ -47,6 +47,37 @@ is accepted WITH A NAMED WARNING rather than refused.
 NO NETWORK, NO ENGINE, NO REAL CLOCK. Every engine binary is pinned at a stub
 that exits 99 if anything reaches for it; `~/Library/LaunchAgents` is redirected
 and the real clocks are snapshotted and re-compared at the end of the module.
+
+===========================================================================
+S473 — THE EXIT REQUIREMENT IS UNFORGETTABLE, AND THE METHOD IS THE ECH'S
+===========================================================================
+
+THE CAPTAIN'S RULING, 2026-12-26: *"All I want is: hey, you didn't forget to
+measure that. That is an exit requirement… I'm scared about adding any level of
+rigidity where it's like you need to measure this by pixels… just prove to me
+that this works. If you can bring enough evidence to convince me that this
+works, I believe you — IF I CAN LOOK AT IT."* He built a rule-enforcer called
+Number One and it was a disaster. HIS FAULT IS OMISSION, NOT FABRICATION.
+
+So twelve prescriptive refusals are gone and this suite now asserts the
+OPPOSITE of what it used to for each one — a shot of other dimensions, a shot
+at an undeclared viewport, a file whose header cannot be read and one picture
+backing two clauses are all RECORDED AND SHOWN instead of refused (B1b, B2,
+B3, B4, B11, F1, F2, H1, H2, K1-K4). THE MEASUREMENT IS KEPT AND STILL
+PRINTED, because *"removing the grading must never become removing the
+showing"*.
+
+THE OBLIGATIONS ARE UNCHANGED AND ARE ASSERTED AS A BLOCK (K5, plus every A/B/
+C/D/E/G/H test that was already here): a pass with no action recorded is
+silence, a verdict with no artefact is refused, an absence of evidence is a
+red, a failing clause records where the finding was routed.
+
+AND THE MIXED RUN, WHICH HE RAISED HIMSELF (J1-J8): UI clauses and an API
+clause under one work order with pictures on. The API clause reaches done on
+its exercised action sequence alone; a UI clause with no declaration still
+cannot; and `"this needs no picture"` is a RECORDED, VISIBLE DECISION — refused
+when it leaves no receipt, and asserted to ARRIVE on the real verb readout and
+on the HTML the captain reads later. TRUST WITH A RECEIPT, NOT A REFEREE.
 """
 import contextlib
 from datetime import datetime, timezone
@@ -81,6 +112,15 @@ DONE_LINE = ("Create a note and reload it offline. "
              "The list shows every note after a restart.")
 MISSION = "m-notes"
 BRANCH = "lcars/notes-001"
+
+# S473 — THE SUITE'S OWN DECLARED PROOF SURFACE, AS A LEDGER AND NOT A BELIEF.
+#
+# ROW 63's RULE, PAID FOR BY S467: a suite that greens WITHOUT exercising the
+# thing it was written to prove is worthless, and `OK (skipped=7)` is how that
+# looks from the outside. So each proof-surface fact is RECORDED BY THE TEST
+# THAT ESTABLISHED IT, and `ProofSurface` below refuses to be green unless all
+# of them are on the ledger — NAMING the ones that are not.
+PROOF_SURFACE = set()
 
 
 def iso(value):
@@ -528,51 +568,93 @@ class Shape(Fixture):
         with self.assertRaises(DL["Refused"]) as caught:
             self.verify("pass")
         message = str(caught.exception)
-        self.assertIn("clause d2 is recorded PASS with no screenshot at phone, desktop",
+        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
                       message)
         self.assertIn("A VERDICT WITH NO ARTEFACT IS REFUSED", message)
+        # S473 — AND THE WAY OUT IS NAMED, because an obligation with no way to
+        # discharge it honestly is the rigidity this session removes.
+        self.assertIn("visualSurface", message)
 
-    def test_B1b_one_missing_viewport_is_still_refused_and_named(self):
+    def test_B1b_S473_one_picture_at_one_viewport_satisfies_the_obligation(self):
+        """THE OBLIGATION IS "SOMEBODY LOOKED", NOT "AT THESE PIXEL SIZES".
+
+        S464 refused a pass unless every DECLARED viewport carried its own shot.
+        That is the method, and the method is the ECH's: *"I'm scared about
+        adding any level of rigidity where it's like you need to measure this by
+        pixels… just prove to me that this works."* The declared viewports are
+        still recorded and still printed; they no longer refuse.
+        """
         row = next(r for r in self.record["clauses"] if r["id"] == "d1")
         row["screenshots"] = [s for s in row["screenshots"] if s["viewport"] != "desktop"]
         self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("clause d1 is recorded PASS with no screenshot at desktop",
-                      str(caught.exception))
+        record, warnings = self.verify("pass")
+        self.assertEqual(record["exercised"]["screenshots"], 3)
+        self.assertEqual(warnings, [])
 
-    def test_B2_a_screenshot_of_the_wrong_dimensions_is_refused(self):
+    def test_B2_S473_a_screenshot_of_other_dimensions_is_RECORDED_not_refused(self):
+        """THE PIXEL GATE, REMOVED — AND THE MEASUREMENT KEPT AND SHOWN.
+
+        *"Keep the measurement, keep printing it so the captain can see it,
+        remove its power to refuse."* So the mismatch is still measured, still
+        written to the record and still rendered; it just is not a verdict.
+        """
         shot = self.shot("d1", "phone")
         (self.evidence / shot["path"]).write_bytes(png(1280, 800, "wrong viewport"))
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("measures 1280x800", message)
-        self.assertIn("viewport 'phone' is 390x844", message)
-        self.assertIn("wrong dimensions", message)
+        record, warnings = self.verify("pass")
+        measured = next(s for s in record["clauses"][0]["screenshots"]
+                        if s["viewport"] == "phone")["measured"]
+        self.assertEqual((measured["width"], measured["height"]), (1280, 800))
+        # THE RECORD SAYS SO OUT LOUD: the declared size is beside the measured
+        # one, so a reader can see the disagreement the gate no longer judges.
+        self.assertEqual(measured["declared"], "390x844")
+        self.assertIs(measured["matchesDeclared"], False)
+        self.assertEqual(warnings, [])
 
-    def test_B3_retina_and_full_page_are_the_same_viewport_narrower_is_not(self):
+    def test_B3_S473_the_measured_dimensions_are_recorded_and_never_graded(self):
         shot = self.shot("d1", "phone")
         path = self.evidence / shot["path"]
-        for width, height, want in ((780, 1688, 2), (390, 4000, 1), (1170, 2532, 3)):
+        # Retina, full-page and one-pixel-narrow: every one of them is now a
+        # recorded measurement. The first three used to pass and the last used
+        # to be refused; the difference was the prescription.
+        for width, height in ((780, 1688), (390, 4000), (1170, 2532), (389, 844)):
             with self.subTest(size=(width, height)):
                 path.write_bytes(png(width, height, "dpr"))
                 record, _ = self.verify("pass")
-                measured = record["clauses"][0]["screenshots"][0]["measured"]
-                self.assertEqual((measured["width"], measured["scale"]),
-                                 (width, want))
-        path.write_bytes(png(389, 844, "one pixel narrow"))
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("measures 389x844", str(caught.exception))
+                measured = next(s for s in record["clauses"][0]["screenshots"]
+                                if s["viewport"] == "phone")["measured"]
+                self.assertEqual((measured["width"], measured["height"]),
+                                 (width, height))
+                self.assertEqual(measured["declared"], "390x844")
 
-    def test_B4_a_file_that_is_not_an_image_is_refused(self):
+    def test_B4_S473_a_file_whose_dimensions_cannot_be_read_is_recorded_not_refused(self):
+        """A SCREEN RECORDING IS STILL EVIDENCE — THE FORM IS LEFT TO JUDGEMENT.
+
+        The obligations that remain are the ones that matter: the file is
+        named, it exists, it is not empty, and SOMEBODY SAID WHAT THEY SAW.
+        Whether this module can parse its header is a measurement outcome, not
+        a verdict — and a record with no `measured` block is precisely what
+        `progress-beat.py:looked_lines` and `standup.py:clause_shot_lines`
+        already say "dimensions not recorded" about.
+        """
         shot = self.shot("d1", "phone")
-        (self.evidence / shot["path"]).write_text("I took a screenshot, honest.\n")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("is not a PNG, JPEG, GIF or WEBP screenshot",
-                      str(caught.exception))
+        (self.evidence / shot["path"]).write_text("a screen recording, transcoded.\n")
+        record, warnings = self.verify("pass")
+        kept = next(s for s in record["clauses"][0]["screenshots"]
+                    if s["viewport"] == "phone")
+        self.assertNotIn("measured", kept)
+        self.assertIn("not a PNG, JPEG, GIF or WEBP", kept["dimensions"])
+        self.assertEqual(warnings, [])
+        # FIX ROUND 1 — AND THE STORED SENTENCE IS NOT A FALSE ONE. This string
+        # is kept ON THE RECORD, so it is read later, cold, by whoever reviews
+        # the run. At HEAD it ended "a verdict backed by a file this module
+        # cannot measure is a verdict backed by nothing" — which was true while
+        # that was a refusal and became FALSE the moment this session started
+        # recording the file instead. A wrong premise behind a right conclusion
+        # is a defect this row has already corrected three times (S469's clock
+        # guard, S471's growth claim, S472's protection claim); this is the
+        # fourth and it is not being left.
+        self.assertNotIn("backed by nothing", kept["dimensions"])
+        self.assertIn("RECORDED AS UNMEASURED, not refused", kept["dimensions"])
 
     def test_B5_an_empty_or_absent_screenshot_file_is_refused(self):
         shot = self.shot("d1", "phone")
@@ -639,13 +721,23 @@ class Shape(Fixture):
                 row["actions"][0][key] = kept
                 self.write_record(self.record)
 
-    def test_B11_a_screenshot_naming_an_undeclared_viewport_is_refused(self):
+    def test_B11_S473_a_screenshot_naming_an_undeclared_viewport_is_recorded(self):
+        """A viewport nobody declared is a FACT ABOUT THE LOOK, not an offence.
+
+        The ECH opened something the work order did not list. Refusing that
+        told it how to look; recording it tells the captain what it did.
+        """
         self.shot("d1", "phone")["viewport"] = "tablet"
         self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("viewport 'tablet' is not declared by the work order",
-                      str(caught.exception))
+        record, warnings = self.verify("pass")
+        kept = next(s for s in record["clauses"][0]["screenshots"]
+                    if s["viewport"] == "tablet")
+        self.assertEqual((kept["measured"]["width"], kept["measured"]["height"]),
+                         (390, 844))
+        # Nothing was DECLARED under that name, and the record says that rather
+        # than inventing a comparison.
+        self.assertIsNone(kept["measured"]["declared"])
+        self.assertEqual(warnings, [])
 
     def test_B12_a_pass_that_drove_nothing_at_all_is_silence_not_a_pass(self):
         # Every clause verdict present, every screenshot present and correctly
@@ -1116,23 +1208,61 @@ class Viewports(Fixture):
             row["screenshots"] = [{"viewport": "desktop", "path": shot.name,
                                    "observation": "looked"}]
         self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("measures 390x844", str(caught.exception))
-        self.assertIn("viewport 'desktop' is 1280x800", str(caught.exception))
+        # S473 — THE DIMENSIONS ARE STILL MEASURED AND STILL SHOWN. d1's shot is
+        # phone-sized and labelled `desktop`; that disagreement is now a
+        # RECORDED FACT the captain can look at, not a refusal.
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        d1 = next(r for r in accepted["clauses"] if r["id"] == "d1")
+        self.assertEqual(d1["screenshots"][0]["measured"],
+                         {"width": 390, "height": 844, "format": "png",
+                          "declared": "1280x800", "matchesDeclared": False,
+                          "scale": None})
+        d2 = next(r for r in accepted["clauses"] if r["id"] == "d2")
+        self.assertIs(d2["screenshots"][0]["measured"]["matchesDeclared"], True)
 
-    def test_F2_a_malformed_viewport_refuses_at_init_not_at_the_gate(self):
-        bad = [({"name": "phone", "width": 0, "height": 844}, "positive integer"),
-               ({"name": "", "width": 390, "height": 844}, "needs a name"),
-               ({"name": "phone", "width": "390", "height": 844}, "positive integer")]
-        for item, expected in bad:
+    def test_F2_S473_a_malformed_viewport_no_longer_blocks_the_whole_run(self):
+        """S464 refused `lcars-ech init` outright for a viewport it could not
+
+        read. A DECLARED VIEWPORT IS A HINT NOW, not a precondition for a pass,
+        so a hint this module cannot read is DROPPED FROM THE MEASUREMENT AND
+        NAMED IN THE SOURCE — never a reason the factory will not start.
+        """
+        bad = [{"name": "phone", "width": 0, "height": 844},
+               {"name": "", "width": 390, "height": 844},
+               {"name": "phone", "width": "390", "height": 844}]
+        for item in bad:
             with self.subTest(viewport=item):
-                with self.assertRaises(ValueError) as caught:
-                    CLOCK["prepare"]({"fields": {
-                        "cadence": CADENCE,
-                        "report": {"destination": "file", "pictures": True,
-                                   "viewports": [item]}}}, {}, self.data, "claude")
-                self.assertIn(expected, str(caught.exception))
+                prepared = CLOCK["prepare"]({"fields": {
+                    "cadence": CADENCE,
+                    "report": {"destination": "file", "pictures": True,
+                               "viewports": [item]}}}, {}, self.data, "claude")
+                # Nothing readable was declared, so the DEFAULT is used — and
+                # the source says, in words, that the declaration was unreadable.
+                views = prepared["report"]["viewports"]
+                source = prepared["report"]["viewportsSource"]
+                if views == [{"name": "desktop", "width": 1280, "height": 800}]:
+                    # Nothing readable was declared, so the DEFAULT is used --
+                    # and the source says, in words, why.
+                    self.assertIn("could not be read", source)
+                else:
+                    # A nameless viewport with real dimensions is still a
+                    # dimension he can look at; it is kept under a positional
+                    # name rather than thrown away.
+                    self.assertEqual(views, [{"name": "viewport 1", "width": 390,
+                                              "height": 844}])
+                    self.assertEqual(source, "work order")
+        # A readable entry beside an unreadable one keeps the readable one and
+        # names the other, rather than throwing the whole declaration away.
+        mixed = CLOCK["prepare"]({"fields": {
+            "cadence": CADENCE,
+            "report": {"destination": "file", "pictures": True,
+                       "viewports": [{"name": "phone", "width": 390, "height": 844},
+                                     {"name": "broken", "width": None,
+                                      "height": 844}]}}}, {}, self.data, "claude")
+        self.assertEqual(mixed["report"]["viewports"],
+                         [{"name": "phone", "width": 390, "height": 844}])
+        self.assertIn("broken", mixed["report"]["viewportsSource"])
 
     def test_F3_prepare_carries_the_declared_viewports_onto_the_run_record(self):
         prepared = CLOCK["prepare"](
@@ -1276,7 +1406,8 @@ class Cheap(Fixture):
         self.write_record(record)
         with self.assertRaises(DL["Refused"]) as caught:
             self.verify("bugs")
-        self.assertIn("clause d1 is recorded PASS with no screenshot", str(caught.exception))
+        self.assertIn("clause d1 is recorded PASS with no evidence anybody looked",
+                      str(caught.exception))
         # (b) a failing clause routed down the wrong channel
         record = self.drive(DEFECT)
         self.route(record, "d2", "bug-mission")
@@ -1374,9 +1505,17 @@ class FixRoundOne(Fixture):
         record["workOrder"]["merge_policy"] = "merge"
         self.save(self.data / "autopilot.json", record)
 
-    # -- DEFECT B: one picture cannot back two clauses --------------------
+    # -- S473: the disjointness POLICING goes, the SHOWING stays -----------
 
-    def test_H1_one_picture_cannot_back_two_clauses(self):
+    def test_H1_S473_one_picture_backing_two_clauses_is_SHOWN_not_policed(self):
+        """`cite()` existed solely to catch a FORGER, and the forger is not the
+
+        threat model: *"his fault is OMISSION, not FABRICATION."* So the reuse
+        is no longer refused — it is RECORDED AND MADE VISIBLE, which is the
+        half that actually answers *"have you been validating and taking
+        pictures and including that in the reports"*: the record now says how
+        many DISTINCT FILES back the shots, beside how many shots there are.
+        """
         record = self.drive(FIXED)
         d1 = next(r for r in record["clauses"] if r["id"] == "d1")
         d2 = next(r for r in record["clauses"] if r["id"] == "d2")
@@ -1384,49 +1523,38 @@ class FixRoundOne(Fixture):
             (self.evidence / f"d2-{view['name']}.png").unlink()
         d2["screenshots"] = [dict(shot) for shot in d1["screenshots"]]
         self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        # IT NAMES THE SHARED FILE AND BOTH CLAUSE IDS — a refusal that said
-        # only "duplicate screenshot" would send a seat through four artefacts.
-        self.assertIn("d1-phone.png", message)
-        self.assertIn("A SCREENSHOT IS KEYED TO THE CLAUSE IT PROVES", message)
-        self.assertIn("both d1 and d2", message)
-        # And the reuse never reaches the recorded count.
-        self.assertIsNone(self.record_on_disk().get("exercised"))
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["exercised"]["screenshots"], 4)
+        # FOUR SHOTS, TWO FILES, AND THE RECORD SAYS BOTH NUMBERS.
+        self.assertEqual(len(accepted["exercised"]["files"]), 2)
+        self.assertEqual(accepted["exercised"]["distinctFiles"], 2)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            DL["exercised"](self.evidence / "done-line.json")
+        printed = buffer.getvalue()
+        self.assertIn("4 screenshot(s)", printed)
+        self.assertIn("2 distinct file(s)", printed)
 
-    def test_H2_the_reuse_cannot_be_laundered_through_a_symlink(self):
-        """Attack 3 established a symlink to a real image is accepted BY DESIGN.
+    def test_H2_the_resolved_real_path_is_what_the_record_names(self):
+        """A symlink is still collapsed to the file the filesystem will open —
 
-        So the key is the RESOLVED real path, or two clauses would launder the
-        reuse through a link and the fix would be decoration.
+        the KEYING survives even though the policing does not, because a
+        reader counting distinct evidence must not be fooled by a link.
         """
         record = self.drive(FIXED)
-        d1 = next(r for r in record["clauses"] if r["id"] == "d1")
-        d2 = next(r for r in record["clauses"] if r["id"] == "d2")
         for view in VIEWPORTS:
             target = self.evidence / f"d2-{view['name']}.png"
             target.unlink()
             target.symlink_to(self.evidence / f"d1-{view['name']}.png")
         self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("d1-phone.png", message)
-        self.assertIn("both d1 and d2", message)
-        self.assertIn("RESOLVED real path", message)
-        # MUST NOT FIRE: a symlink to this clause's OWN, UNIQUE image is still
-        # accepted. The link is not the offence; the shared file is.
-        self.setUp()
-        record = self.drive(FIXED)
-        d1 = next(r for r in record["clauses"] if r["id"] == "d1")
-        link = self.evidence / "d1-phone-link.png"
-        link.symlink_to(self.evidence / "d1-phone.png")
-        next(s for s in d1["screenshots"] if s["viewport"] == "phone")["path"] = link.name
-        self.write_record(record)
         accepted, warnings = self.verify("pass")
-        self.assertEqual(accepted["exercised"]["screenshots"], 4)
         self.assertEqual(warnings, [])
+        self.assertEqual(accepted["exercised"]["screenshots"], 4)
+        self.assertEqual(accepted["exercised"]["distinctFiles"], 2)
+        self.assertEqual(sorted(Path(p).name
+                                for p in accepted["exercised"]["files"]),
+                         ["d1-desktop.png", "d1-phone.png"])
 
     # -- DEFECT B2: the readout names the file ----------------------------
 
@@ -1453,7 +1581,7 @@ class FixRoundOne(Fixture):
         # Every shot line still carries what it carried before: the viewport,
         # the measured dimensions and the observation it was read for.
         for line in shots:
-            self.assertRegex(line, r"shot  \S+\.png  \w+ \d+x\d+ @\dx png: ")
+            self.assertRegex(line, r"shot  \S+\.png  \w+ \d+x\d+ png")
         # FOUR SCREENSHOTS MEANS FOUR FILES, and the readout proves it.
         named = {line.split("shot  ")[1].split("  ")[0] for line in shots}
         self.assertEqual(len(named), 4, printed)
@@ -1543,11 +1671,6 @@ class FixRoundOne(Fixture):
         cases = {
             "the file is gone": ("is not a file", lambda path: path.unlink()),
             "the file is empty": ("is empty", lambda path: path.write_bytes(b"")),
-            "the wrong viewport": ("wrong dimensions",
-                                   lambda path: path.write_bytes(
-                                       png(1280, 800, "wrong viewport"))),
-            "not an image at all": ("is not a PNG, JPEG, GIF or WEBP screenshot",
-                                    lambda path: path.write_text("honest.\n")),
         }
         for name, (expected, break_it) in cases.items():
             with self.subTest(case=name):
@@ -1623,6 +1746,422 @@ class FixRoundOne(Fixture):
         self.assertIn("ACTION: merge", answered.stdout)
         self.assertIn("NO DONE-LINE WAS ENFORCED", answered.stdout)
         self.assertNotIn("NO LONGER STANDS UP", answered.stderr)
+
+
+# ===========================================================================
+# J. S473 — THE OBLIGATION IS PER CLAUSE, AND "NO PICTURE" IS A RECORDED
+#    DECISION, NEVER A SILENT SKIP
+# ===========================================================================
+#
+# THE CAPTAIN RAISED THE GAP HIMSELF: *"what about cases that are API-based,
+# where the UI didn't change at all? My worry is this creates a situation where
+# the thing always expects some level of UI."* MEASURED, AND HE WAS RIGHT:
+# `report.pictures` is read from `report_fields(run)` — RUN-LEVEL, with no
+# per-clause opt-out anywhere in the file. An API-only run is fine (the default
+# is false), but a MIXED run — UI screens and an API enhancement under one work
+# order with pictures on — demanded a screenshot of the API clause too.
+#
+# ⚠ AND THE HOLE IT OPENS IS THE ONE THAT MATTERS: a clause must not dodge the
+# requirement by CLAIMING no visual surface when it has one. So the declaration
+# is TRUSTED AND LEAVES A RECEIPT — the ECH declares it, the gate records the
+# declaration with its reason and makes it visible on the surfaces the captain
+# reads. A validator that decided for itself whether a clause "really" has a UI
+# would be Number One again, and Number One was a disaster.
+
+class PerClauseSurface(Fixture):
+    """J1-J8. The mixed run passes; the silent skip does not exist."""
+
+    API_REASON = ("this clause is an HTTP API enhancement with no visual surface; "
+                  "exercised with `notes.py list` and its stdout is recorded above")
+
+    def api_clause(self, record, cid="d2", reason=None, surface=False, shots=None):
+        row = next(r for r in record["clauses"] if r["id"] == cid)
+        row["visualSurface"] = surface
+        if reason is not None:
+            row["noPictureReason"] = reason
+        for view in VIEWPORTS:
+            shot = self.evidence / f"{cid}-{view['name']}.png"
+            if shot.exists():
+                shot.unlink()
+        row["screenshots"] = shots if shots is not None else []
+        self.write_record(record)
+        return row
+
+    def test_J1_a_clause_with_no_visual_surface_passes_on_what_it_drove(self):
+        """THE MIXED RUN, WHICH IS WHY THIS SESSION RUNS BEFORE THE CAPSTONE.
+
+        d1 is a UI clause with its pictures; d2 is the API clause. One work
+        order, `report.pictures: true`, and the API clause reaches done on its
+        exercised action sequence ALONE.
+        """
+        record = self.drive(FIXED)
+        self.api_clause(record, reason=self.API_REASON)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["exercised"]["verdicts"],
+                         {"d1": "pass", "d2": "pass"})
+        # TWO shots, not four, and the record says WHY the other two are absent.
+        self.assertEqual(accepted["exercised"]["screenshots"], 2)
+        self.assertEqual(accepted["exercised"]["noVisualSurface"],
+                         {"d2": self.API_REASON})
+        # And d1 — the UI clause in the same record — is untouched by it.
+        d1 = next(r for r in accepted["clauses"] if r["id"] == "d1")
+        self.assertEqual(len(d1["screenshots"]), 2)
+        self.assertIsNone(d1.get("visualSurface"))
+        PROOF_SURFACE.add("a MIXED run's API clause reaches done on its "
+                          "exercised action sequence alone")
+
+    def test_J2_MUST_NOT_FIRE_a_ui_clause_still_cannot_pass_unexercised(self):
+        """THE CONTROL THAT MATTERS. Removing the prescription must not remove
+
+        the obligation: a clause that declares NOTHING and shows NOTHING is
+        still refused, by its own id, exactly as S464 refused it.
+        """
+        record = self.drive(FIXED)
+        self.api_clause(record, surface=None, reason="")
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        message = str(caught.exception)
+        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
+                      message)
+        self.assertIn("A VERDICT WITH NO ARTEFACT IS REFUSED", message)
+        # Declaring the clause DOES have a visual surface is the same refusal —
+        # saying "yes it has a UI" is not a way out of showing it.
+        self.api_clause(record, surface=True, reason=self.API_REASON)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
+                      str(caught.exception))
+        PROOF_SURFACE.add("a UI clause with no declaration still cannot pass "
+                          "unexercised")
+
+    def test_J3_THE_SILENT_SKIP_a_no_picture_claim_with_no_reason_is_refused(self):
+        """*"This needs no picture" must be a RECORDED, VISIBLE DECISION that
+
+        reaches the report, NEVER A SILENT SKIP.* The declaration is trusted —
+        and it is refused when it leaves no receipt, which is the only thing
+        standing between "trust with a receipt" and "a flag that turns the gate
+        off".
+        """
+        record = self.drive(FIXED)
+        for empty in (None, "", "   "):
+            with self.subTest(reason=empty):
+                self.api_clause(record, reason="" if empty is None else empty)
+                if empty is None:
+                    row = next(r for r in record["clauses"] if r["id"] == "d2")
+                    row.pop("noPictureReason", None)
+                    self.write_record(record)
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify("pass")
+                message = str(caught.exception)
+                self.assertIn("clause d2 declares it has NO VISUAL SURFACE", message)
+                self.assertIn("IS A SILENT SKIP", message)
+                self.assertIn("noPictureReason", message)
+        PROOF_SURFACE.add("a wrongly-silent no-picture claim is REFUSED, so the "
+                          "declaration can never be a silent skip")
+
+    def test_J4_the_declaration_REACHES_THE_READER_through_the_real_verbs(self):
+        """ARRIVAL, NOT COMPOSITION. A signal composed and dropped at render is
+
+        the defect wearing a hat (S471 did exactly that), so this drives the
+        REAL surfaces — `live-check done`'s own readout and `ech.sh report`'s
+        looked-at block — and asserts the decision ARRIVES on both.
+        """
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        self.fill_checks()
+        record = self.drive(FIXED)
+        self.api_clause(record, reason=self.API_REASON)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        # READER ONE: the verb's own readout, which is what a seat sees.
+        self.assertIn("NO VISUAL SURFACE DECLARED", done.stdout)
+        self.assertIn(self.API_REASON, done.stdout)
+        # READER TWO: the HTML the captain reads later, cold, after a merge he
+        # may have delegated — *"if I go back and look at it later on, I want
+        # to make sure I can be convinced too."*
+        report = self.cli("report")
+        self.assertEqual(report.returncode, 0, report.stderr)
+        page = self.data / "autopilot/report.html"
+        self.assertTrue(page.is_file(), report.stdout)
+        html = page.read_text()
+        self.assertIn("NO VISUAL SURFACE DECLARED", html, report.stdout)
+        self.assertIn(self.API_REASON, html)
+        PROOF_SURFACE.add("the no-visual-surface decision ARRIVES on the real "
+                          "verb readout and on the HTML the captain reads later")
+
+    fill_checks = PlantedDefect.fill_checks
+    remove_worktrees = PlantedDefect.remove_worktrees
+
+    def test_J5_a_visualSurface_that_is_not_a_yes_or_a_no_is_refused(self):
+        record = self.drive(FIXED)
+        self.api_clause(record, surface="no", reason=self.API_REASON)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("`visualSurface` must be true or false", str(caught.exception))
+
+    def test_J6_the_RE_CHECK_applies_the_same_per_clause_rule(self):
+        """One checker, called twice — S464's own fix-round-1 rule, kept.
+
+        `policy` and `reconcile` re-run `clause_evidence` later; a re-check that
+        did not know about the declaration would re-open an obligation the gate
+        had correctly discharged, and the run would never be able to finish.
+        """
+        record = self.drive(FIXED)
+        self.api_clause(record, reason=self.API_REASON)
+        self.verify("pass")
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertEqual(summary["screenshots"], 2)
+        self.assertEqual(summary["clauses"], ["d1", "d2"])
+        # AND THE RE-CHECK CARRIES THE RECEIPT TOO. `recheck` is what `policy`
+        # runs before a merge, and its JSON is the audit record of that
+        # certification — a re-check that certified the chunk without saying
+        # which clause was excused is the silent skip at the merge gate.
+        # (MEASURED: ablating this field reddened NOTHING until this line
+        # existed, and a guard whose ablation reddens nothing is not a guard.)
+        self.assertEqual(summary["noVisualSurface"], {"d2": self.API_REASON})
+        # And the silent skip is refused on the re-check too, in the same words.
+        row = next(r for r in self.record_on_disk()["clauses"] if r["id"] == "d2")
+        broken = self.record_on_disk()
+        next(r for r in broken["clauses"] if r["id"] == "d2")["noPictureReason"] = ""
+        self.write_record(broken)
+        with self.assertRaises(DL["Refused"]) as recheck:
+            DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertIn("IS A SILENT SKIP", str(recheck.exception))
+        self.assertEqual(row["noPictureReason"], self.API_REASON)
+
+    def test_J7_the_brief_TELLS_the_seat_the_declaration_exists(self):
+        """A way out nobody is told about is not a way out — it is a stall.
+
+        S472's fix moved a circle one surface over; the cure is that the
+        surface which states the obligation also states how to discharge it.
+        """
+        self.prepare()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            DL["brief"](self.evidence / "done-line.json")
+        printed = buffer.getvalue()
+        self.assertIn("visualSurface", printed)
+        self.assertIn("noPictureReason", printed)
+        self.assertIn("no visual surface", printed.lower())
+
+    def test_J8_a_FAILING_clause_is_routed_with_EVIDENCE_not_an_assertion(self):
+        """THE THIRTEENTH REFUSAL, SOFTENED AND NOT DELETED. The substance is
+
+        his standard — a bug is routed with EVIDENCE, never an assertion — and
+        it stays. The word *picture* was the prescription and it goes.
+        """
+        record = self.drive(DEFECT)
+        row = next(r for r in record["clauses"] if r["id"] == "d2")
+        self.assertEqual(row["verdict"], "fail")
+        self.api_clause(record, surface=None, reason="")
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("bugs")
+        message = str(caught.exception)
+        self.assertIn("clause d2 is recorded FAIL with no evidence anybody looked",
+                      message)
+        self.assertIn("NEVER WITH AN ASSERTION", message)
+        self.assertNotIn("with the picture that shows it", message)
+        # AND THE WAY OUT IS THE SAME ONE: an API clause that failed is routed
+        # on what it drove, with the decision recorded.
+        self.api_clause(record, reason=self.API_REASON)
+        self.route(record, "d2", "logged-bug")
+        accepted, _ = self.verify("bugs")
+        self.assertEqual(accepted["exercised"]["noVisualSurface"],
+                         {"d2": self.API_REASON})
+
+    CLI_REASON = ("this whole chunk is the `notes.py` HTTP/CLI surface and has no "
+                  "screen at all; exercised end to end and its stdout is recorded "
+                  "against every step above")
+
+    def test_J9_the_PURE_API_RUN_every_clause_excused_reaches_done(self):
+        """⚠ THE CAPTAIN'S OWN NAMED CASE, AND THE SESSION'S HEADLINE DELIVERABLE.
+
+        *"What about cases that are API-based, where the UI didn't change at
+        all?"* — a run where EVERY clause honestly declares no visual surface
+        and NOT ONE screenshot exists. J1 only ever covered one excused clause
+        inside a MIXED run, so the run-wide allowance that makes the pure case
+        possible was carried by nothing: FIX ROUND 1 MEASURED IT, and reverting
+        BOTH halves of it (`len(no_surface) < len(verdicts)` in `verify` and
+        `len(no_surface) < len(checked)` in `reverify`) back to HEAD's
+        strictness left all 81 tests green. A future session could reintroduce
+        his stall and this suite would have said nothing.
+
+        Both halves are asserted here, because `policy` runs the re-check
+        before a merge: a gate that passes the API-only run and a re-check that
+        re-opens it is the stall moved one surface over (S472's own defect).
+        """
+        record = self.drive(FIXED)
+        for cid in ("d1", "d2"):
+            self.api_clause(record, cid=cid, reason=self.CLI_REASON)
+        for row in self.record_on_disk()["clauses"]:
+            self.assertEqual(row["screenshots"], [], row["id"])
+
+        # HALF ONE — THE GATE. `report.pictures` is TRUE and there is not one
+        # picture in the run, and that is a PASS, not the red it was at HEAD.
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["verdict"], "pass")
+        self.assertEqual(accepted["exercised"]["screenshots"], 0)
+        self.assertTrue(accepted["exercised"]["pictures"],
+                        "the run must still be one that ASKED for pictures, or "
+                        "this proves nothing about the allowance")
+        self.assertEqual(accepted["exercised"]["verdicts"],
+                         {"d1": "pass", "d2": "pass"})
+        # THE RECEIPT IS ON EVERY CLAUSE — the whole point is that a run with no
+        # pictures is readable, not that it is quiet.
+        self.assertEqual(accepted["exercised"]["noVisualSurface"],
+                         {"d1": self.CLI_REASON, "d2": self.CLI_REASON})
+
+        # HALF TWO — THE RE-CHECK, which is what `policy` certifies a merge on.
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertEqual(summary["screenshots"], 0)
+        self.assertEqual(summary["clauses"], ["d1", "d2"])
+        self.assertEqual(summary["noVisualSurface"],
+                         {"d1": self.CLI_REASON, "d2": self.CLI_REASON})
+
+        # AND IT IS NOT A HOLE. One clause dropping its declaration puts the
+        # run straight back to the run-wide red, so "every clause excused" is
+        # an allowance for the honest case and not an off switch.
+        broken = self.record_on_disk()
+        row = next(r for r in broken["clauses"] if r["id"] == "d1")
+        row.pop("visualSurface", None)
+        row.pop("noPictureReason", None)
+        self.write_record(broken)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("no evidence anybody looked", str(caught.exception))
+        PROOF_SURFACE.add("the PURE API-ONLY run — every clause excused, zero "
+                          "screenshots — reaches done at the gate AND on the "
+                          "re-check")
+
+
+# ===========================================================================
+# K. S473 — THE METHOD IS THE ECH'S. WHAT USED TO REFUSE NOW RECORDS.
+# ===========================================================================
+
+class MethodIsTheEchs(Fixture):
+    """K1-K5. The viewport declaration stops being a precondition for a pass."""
+
+    def test_K1_a_record_carrying_no_declared_viewports_still_verifies(self):
+        """`<path> records no declared viewports` was a PRECONDITION. A run that
+
+        declared none now simply has none to show, and the look still counts.
+        """
+        record = self.drive(FIXED)
+        record["viewports"] = []
+        record["viewportsSource"] = "none declared"
+        self.write_record(record)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["exercised"]["screenshots"], 4)
+        self.assertEqual(accepted["exercised"]["viewports"], [])
+        # The re-check agrees — one rule, two callers.
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertEqual(summary["screenshots"], 4)
+
+    def test_K2_viewports_edited_after_the_record_no_longer_refuse_the_look(self):
+        """S464 refused when the work order's viewport NAMES changed under a
+
+        prepared record. The done-line DIGEST still refuses when the QUESTION
+        changed — that is an obligation and it stays — but renaming a viewport
+        does not change the question.
+        """
+        self.drive(FIXED)
+        self.write_run(viewports=[{"name": "handset", "width": 390, "height": 844},
+                                  {"name": "desk", "width": 1280, "height": 800}])
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["exercised"]["screenshots"], 4)
+        # MUST STILL FIRE: the done-line itself changing IS still a red.
+        self.write_run(done="Something else entirely happens.")
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("a question nobody is asking any more", str(caught.exception))
+
+    def test_K3_the_declared_viewports_are_still_PRINTED_so_he_can_look(self):
+        """*"Removing the grading must never become removing the showing."*"""
+        self.drive(FIXED)
+        self.verify("pass")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            DL["exercised"](self.evidence / "done-line.json")
+        printed = buffer.getvalue()
+        self.assertIn("viewports: phone 390x844, desktop 1280x800", printed)
+        self.assertIn("390x844", printed)
+
+    def test_K4_a_viewport_hint_that_cannot_be_read_is_named_not_refused(self):
+        run = self.run_record()
+        run["workOrder"]["fields"]["report"]["viewports"] = "desktop"
+        self.save(self.data / "autopilot.json", run)
+        views, source = DL["viewports"](self.run_record())
+        self.assertEqual(views, [{"name": "desktop", "width": 1280, "height": 800}])
+        self.assertIn("could not be read", source)
+
+    def test_K5_MUST_NOT_FIRE_none_of_the_kept_obligations_moved(self):
+        """THE WHOLE POINT OF THE SESSION, ASSERTED AS ONE BLOCK: the twelve
+
+        prescriptions are gone and THE OBLIGATIONS ARE NOT. Each of these is a
+        refusal S464 earned and S473 was told to leave alone.
+        """
+        kept = {
+            "no action sequence at all": (
+                "recorded as data or it did not happen",
+                lambda record: [row.__setitem__("actions", [])
+                                for row in record["clauses"]]),
+            "a screenshot nobody read": (
+                "A SCREENSHOT IS LOOKED AT, NOT MERELY PRODUCED",
+                lambda record: record["clauses"][0]["screenshots"][0].__setitem__(
+                    "observation", "  ")),
+            "a clause with no verdict": (
+                "an absence of evidence is a RED, not a pass",
+                lambda record: record["clauses"][1].__setitem__("verdict", None)),
+            "a step that names no clause": (
+                "EVERY STEP SAYS WHICH CLAUSE IT EXERCISED",
+                lambda record: [a.pop("clause", None)
+                                for a in record["clauses"][1]["actions"]]),
+        }
+        for name, (expected, break_it) in kept.items():
+            with self.subTest(obligation=name):
+                self.setUp()
+                record = self.drive(FIXED)
+                break_it(record)
+                self.write_record(record)
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify("pass")
+                self.assertIn(expected, str(caught.exception))
+
+
+class ProofSurface(unittest.TestCase):
+    """THE SUITE CANNOT GO GREEN WITHOUT EXERCISING WHAT IT CLAIMS TO PROVE.
+
+    S467 reported `OK (skipped=7)` and nobody read the word `skipped`; row 63's
+    answer is that an absent proof surface is a FAILURE THAT NAMES ITSELF, not
+    a quiet pass. These are the four facts S473's session doc declares as its
+    proof surface, and each is added to the ledger BY THE TEST THAT ESTABLISHED
+    IT — so deleting, renaming or skipping any of them reddens this.
+    """
+
+    REQUIRED = {
+        "a MIXED run's API clause reaches done on its exercised action sequence "
+        "alone",
+        "a UI clause with no declaration still cannot pass unexercised",
+        "a wrongly-silent no-picture claim is REFUSED, so the declaration can "
+        "never be a silent skip",
+        "the no-visual-surface decision ARRIVES on the real verb readout and on "
+        "the HTML the captain reads later",
+        # FIX ROUND 1 — the headline deliverable, which nothing proved.
+        "the PURE API-ONLY run — every clause excused, zero screenshots — "
+        "reaches done at the gate AND on the re-check",
+    }
+
+    def test_zzz_the_declared_proof_surface_was_exercised(self):
+        missing = sorted(self.REQUIRED - PROOF_SURFACE)
+        self.assertEqual(
+            missing, [],
+            "THIS SUITE WENT GREEN WITHOUT EXERCISING ITS OWN DECLARED PROOF "
+            "SURFACE. NOT EXERCISED: " + "; ".join(missing))
 
 
 if __name__ == "__main__":
