@@ -1,0 +1,32 @@
+{
+  "stage": "implement",
+  "humanSummary": "full-suite gate — environment fault, self-heal SKIPPED (no ticket to dispatch)\n\nThe test suite could not be re-run against a trustworthy dependency environment, so the harness cannot tell whether anything regressed — this is a TOOLCHAIN fault, not broken code, and no ticket is implicated. No worker was dispatched, because no edit to any ticket can clear a stale toolchain: repair the provisioning (`lcars update` reinstalls when a worktree's lockfile diverges from the shared install), then run the mission again. The full diagnosis is below.",
+  "escalationType": "environment",
+  "technicalDetail": "TICKET-SUITES REGRESSION GATE — a collateral test COULD NOT BE RUN (docs/spec/minesweeper-spec.md (it could not be compiled or parsed)) — an undeclared test in a scope a ticket changed did not get as far as an assertion: the runner could not start, could not resolve an import, or could not compile it. THIS IS NOT A REGRESSION AND NO TICKET IS AT FAULT — nothing is attributed and no reconcile worker is dispatched. For an unprovisioned environment, set `worktreeSetupCommand` in .git/lcars/config.json (see `lcars update`); for a resolution or compile failure, READ THE BRANCH TIP — an undeclared test that cannot load may be telling you something a declared one cannot. Command run: npm test -- ${LCARS_TESTS_DIR:+\"${LCARS_TESTS_DIR}\"}.\nFile(s) that could not be run:\ndocs/spec/minesweeper-spec.md (it could not be compiled or parsed)\nRunner said:\n--- docs/spec/minesweeper-spec.md (tier references; scope changed by ticket(s): t-001 t-002 t-003 t-004; exit 1) ---\n\n> test\n> node --test test/*.test.js /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md\n\nnode:internal/modules/esm/get_format:243\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension \".md\" for /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md\n    at Object.getFileProtocolModuleFormat [as file:] (node:internal/modules/esm/get_format:243:9)\n    at defaultGetFormat (node:internal/modules/esm/get_format:283:36)\n    at defaultLoadSync (node:internal/modules/esm/load:159:16)\nℹ pass 87\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 177.76625\n\n✖ failing tests:\n\ntest at docs/spec/minesweeper-spec.md:1:1\n✖ /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md (64.8165ms)\n  'test failed'",
+  "questions": [
+    "TICKET-SUITES REGRESSION GATE — a collateral test COULD NOT BE RUN (docs/spec/minesweeper-spec.md (it could not be compiled or parsed)) — an undeclared test in a scope a ticket changed did not get as far as an assertion: the runner could not start, could not resolve an import, or could not compile it. THIS IS NOT A REGRESSION AND NO TICKET IS AT FAULT — nothing is attributed and no reconcile worker is dispatched. For an unprovisioned environment, set `worktreeSetupCommand` in .git/lcars/config.json (see `lcars update`); for a resolution or compile failure, READ THE BRANCH TIP — an undeclared test that cannot load may be telling you something a declared one cannot. Command run: npm test -- ${LCARS_TESTS_DIR:+\"${LCARS_TESTS_DIR}\"}.",
+    "File(s) that could not be run:",
+    "docs/spec/minesweeper-spec.md (it could not be compiled or parsed)",
+    "Runner said:",
+    "--- docs/spec/minesweeper-spec.md (tier references; scope changed by ticket(s): t-001 t-002 t-003 t-004; exit 1) ---",
+    "> test",
+    "> node --test test/*.test.js /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md",
+    "node:internal/modules/esm/get_format:243",
+    "  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);",
+    "        ^",
+    "TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension \".md\" for /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md",
+    "    at Object.getFileProtocolModuleFormat [as file:] (node:internal/modules/esm/get_format:243:9)",
+    "    at defaultGetFormat (node:internal/modules/esm/get_format:283:36)",
+    "    at defaultLoadSync (node:internal/modules/esm/load:159:16)",
+    "ℹ pass 87",
+    "ℹ fail 1",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 177.76625",
+    "✖ failing tests:",
+    "test at docs/spec/minesweeper-spec.md:1:1",
+    "✖ /srv/capstone-minesweeper/.git/lcars/missions/lcars-20261228-002-424f/fullsuite-wt/all/docs/spec/minesweeper-spec.md (64.8165ms)",
+    "  'test failed'"
+  ]
+}

@@ -90,6 +90,7 @@
 100644 tests/lib/question-triage.test.py          exercised  question-triage — S457 per-question triage of a Validate bundle
 100755 tests/lib/ptyrun.py                          exercised  harness, lcars-ech
 100755 tests/lib/real-worker.sh                     exercised  real-worker-resolution
+100644 tests/lib/recorded-answer.test.py          exercised  recorded-answer — a re-running gate is answerable: the live captured pair, the positional timing-only normaliser, and the list/count/stage/ticket/length/order/consumed/budget controls
 100644 tests/lib/ruling-input.py                    exercised  ruling-input — ruling input boundaries
 100644 tests/lib/runway-behaviour.py                exercised  runway-behaviour — real Playwright, pnpm and dispatcher gate controls
 100644 tests/lib/runway-hygiene-mutations.py        exercised  runway-hygiene — default-on known-broken checkout, chain, and two-way load controls
