@@ -1164,6 +1164,78 @@ class SurfacesAgree(Harness):
         self.assertNotIn("NO VISUAL SURFACE DECLARED",
                          self.looked(self.cli("stalled")))
 
+    NOT_MINE = ("chunk M2 (the game engine) owns this clause; this initialization "
+                "chunk delivers the board only and nothing here could prove it")
+
+    def disowned(self, cid="d2"):
+        """`cid` is declared NOT THIS MISSION'S SLICE, with its reason.
+
+        Exactly the record `done-line.py verify` writes for it after S477: the
+        clause carries `owned: false` and `notOwnedReason`, keeps the `blocked`
+        verdict that is the only truthful one, and the run-wide `exercised`
+        summary carries the same receipt under `disowned`.
+        """
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        clause = next(c for c in record["clauses"] if c["id"] == cid)
+        clause["screenshots"] = []
+        clause["verdict"] = "blocked"
+        clause["reason"] = "not delivered by this chunk"
+        clause["owned"] = False
+        clause["notOwnedReason"] = self.NOT_MINE
+        record["exercised"]["verdicts"][cid] = "blocked"
+        record["exercised"]["disowned"] = {cid: self.NOT_MINE}
+        record["exercised"]["owned"] = [c["id"] for c in record["clauses"]
+                                       if c["id"] != cid]
+        path.write_text(json.dumps(record, indent=2))
+        return record
+
+    def test_a_clause_this_mission_DISOWNED_says_so_on_the_published_page(self):
+        """⚠ S477, AND IT IS ARRIVAL AGAIN ON THE SURFACE HE READS COLD.
+
+        The done-line is the WHOLE PRODUCT'S and read from one run-level field,
+        so a chunk may own only part of it; S477 lets a Mission declare the
+        clauses that are not its slice, with a receipt, and still pass on the
+        ones it owns. WITHOUT THIS THE PAGE RENDERED SUCH A CLAUSE AS A BARE
+        `blocked` AMONG THE GREENS, and a captain reading it after a merge he
+        delegated could not tell "nobody could prove this" from "nobody here
+        was ever meant to". The declaration is read off the record, never
+        inferred from the clause text.
+        """
+        self.board()
+        self.disowned("d2")
+        page = self.standup()
+        self.assertIn("NOT OWNED BY THIS MISSION", page)
+        self.assertIn(self.NOT_MINE, page)
+        # NEVER AS A PASS, and never as a bare blocked either.
+        self.assertIn("DISOWNED (recorded blocked)", page)
+        # THE CONTROL INSIDE THE SAME PAGE: d1 and d3 declared nothing, so
+        # exactly ONE clause carries the line and it is the disowned one.
+        self.assertEqual(page.count("NOT OWNED BY THIS MISSION"), 1)
+        self.assertEqual(page.count("DISOWNED (recorded"), 1)
+        # `data-verdict` still carries the RECORDED value, so nothing that keys
+        # off this page's attributes starts reading a label instead of a fact.
+        self.assertIn('data-clause="d2" data-verdict="blocked"', page)
+
+    def test_a_clause_with_NO_ownership_declaration_renders_exactly_as_before(self):
+        """MUST NOT FIRE. Every run recorded before S477 declares nothing, so
+
+        silence means OWNED and nothing about such a page may move — the new
+        line is not printed over every clause that merely went blocked.
+        """
+        self.board()
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        clause = next(c for c in record["clauses"] if c["id"] == "d2")
+        clause["verdict"] = "blocked"
+        clause["reason"] = "the store would not open"
+        record["exercised"]["verdicts"]["d2"] = "blocked"
+        path.write_text(json.dumps(record, indent=2))
+        page = self.standup()
+        self.assertNotIn("NOT OWNED BY THIS MISSION", page)
+        self.assertNotIn("DISOWNED", page)
+        self.assertIn('data-clause="d2" data-verdict="blocked"', page)
+
     def test_a_shot_keyed_to_no_declared_viewport_is_still_SHOWN_on_the_card(self):
         """⚠ S473'S OWN CONSEQUENCE: "NO SHOT" AT EVERY VIEWPORT, AND ONE SHOT
         RECORDED, TWO LINES APART.

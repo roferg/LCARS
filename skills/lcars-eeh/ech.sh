@@ -9587,9 +9587,21 @@ def looked_block(label, mid, record):
         if not isinstance(clause, dict):
             continue
         verdict = clause.get("verdict") or "NO VERDICT RECORDED"
+        # S477 — A DISOWNED CLAUSE IS LABELLED DISOWNED HERE, NOT `blocked`. He
+        # reads this page COLD, after a merge he may have delegated; `blocked`
+        # with a reason buried below reads as "something went wrong", and the
+        # truth is "no chunk was ever going to prove this one here". The
+        # declaration is read off the record and NEVER inferred from the text.
+        disowned = clause.get("owned") is False or clause.get("notOwnedReason")
+        shown = ("DISOWNED (recorded %s)" % verdict) if disowned else verdict
         bits = ['<strong class="%s">%s</strong> &mdash; %s' % (
-            "pass" if verdict == "pass" else "bugs" if verdict != "NO VERDICT RECORDED"
-            else "none", esc(verdict), esc(clause.get("text") or "clause text not recorded"))]
+            "pass" if verdict == "pass" and not disowned
+            else "bugs" if verdict != "NO VERDICT RECORDED" else "none",
+            esc(shown), esc(clause.get("text") or "clause text not recorded"))]
+        if disowned:
+            bits.append("<br>NOT OWNED BY THIS MISSION &mdash; %s" % esc(
+                clause.get("notOwnedReason")
+                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
         steps = [a for a in (clause.get("actions") or []) if isinstance(a, dict)]
         bits.append('<br>%d action(s) driven%s' % (
             len(steps), ": " + "; ".join(

@@ -265,8 +265,11 @@ details[data-scope]:has(.scope-list:empty)+.empty-watch{display:block}
 <section data-looked-mission="$mission"><p class="looked-mission"><strong>$mission</strong> — $summary</p><p class="looked-viewports">Viewports ($source): $viewports</p>$obligation<ol class="looked-clauses">$clauses</ol></section>
 <!-- /template:looked_at_mission -->
 <!-- template:looked_at_clause -->
-<li data-clause="$id" data-verdict="$verdict"><p class="looked-clause"><strong>$verdict</strong> &mdash; $text</p><p class="looked-drove">$drove</p>$routing$shots</li>
+<li data-clause="$id" data-verdict="$verdict"><p class="looked-clause"><strong>$shown</strong> &mdash; $text</p>$notowned<p class="looked-drove">$drove</p>$routing$shots</li>
 <!-- /template:looked_at_clause -->
+<!-- template:looked_at_not_owned -->
+<p class="looked-not-owned alarm"><span class="action-label">NOT OWNED BY THIS MISSION</span>$value</p>
+<!-- /template:looked_at_not_owned -->
 <!-- template:looked_at_routing -->
 <p class="looked-routing"><span class="action-label">ROUTED</span>$value</p>
 <!-- /template:looked_at_routing -->

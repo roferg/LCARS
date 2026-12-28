@@ -2133,6 +2133,387 @@ class MethodIsTheEchs(Fixture):
                 self.assertIn(expected, str(caught.exception))
 
 
+# ===========================================================================
+# S477 (L1-L10) — A MISSION ANSWERS FOR THE CLAUSES IT OWNS
+# ===========================================================================
+# MEASURED ON A LIVE RUN, 2026-12-27: IN A MULTI-CHUNK RUN NO INTERMEDIATE
+# CHUNK COULD EVER RECORD A LIVE-CHECK PASS, and three independent agents hit
+# it separately in one night. `done_line` reads ONE RUN-LEVEL FIELD — the whole
+# product's `done_when` — and every chunk's gate is judged against all of it.
+# The capstone's done-line is seven clauses of finished Minesweeper; the
+# INITIALIZATION chunk delivers none of them and its own PRD forbids them, so
+# `blocked` is the only truthful per-clause verdict for four of them, and
+# `pass` over a blocked clause is refused. `bugs` was refused by the ECH,
+# correctly — there are no bugs, and fabricated children block the parent from
+# acceptance (2026-11-18, in `DELEGATION.md`). `policy` then refuses a merge on
+# an empty verdict. THERE WAS NO HONEST ROUTE TO LAND.
+#
+# THE CURE IS `visualSurface`'s SHAPE: the Mission DECLARES which clauses are
+# not its slice, with a receipt, and `pass` means EVERY CLAUSE IT OWNS PASSED.
+# SO THE CONTROLS ARE THE WHOLE POINT, AND THEY RUN BOTH WAYS. A fix that lets
+# a Mission disown a clause it really owns, silently, is FAR WORSE than the
+# stall it cures, so: no reason is REFUSED (L2), an OWNED blocked clause still
+# refuses a pass (L3), a disowned clause carrying `pass` or `fail` is REFUSED
+# (L5), disowning everything is REFUSED (L8), a run with no disownership at all
+# behaves EXACTLY AS BEFORE (L4), and the declaration is RE-MEASURED by the
+# re-check that certifies the merge, not only by the component that wrote it
+# (L7).
+
+# ⚠ THE FIELD NAME IS READ WITH A FALLBACK **ON PURPOSE**, and it is the only
+# place in this suite that does. Ablated against the real pre-cure tree the
+# constant does not exist yet, and `DL["NOT_OWNED_REASON"]` would red every one
+# of these with a KeyError in the RIG — which proves only that the rig is new.
+# With the fallback, the ablation reds with THE DEFECT ITSELF: "you asked to
+# record PASS and the per-clause record does not say pass: d4 = blocked; ...",
+# which is the refusal measured on the live run of 2026-12-27.
+NOT_OWNED_REASON = DL.get("NOT_OWNED_REASON", "notOwnedReason")
+
+
+class MissionOwnsItsSlice(Fixture):
+    """L1-L10. Tonight's exact shape: seven clauses, three owned, four not."""
+
+    # The capstone's own seven, shortened. d1-d3 are what an initialization
+    # chunk really delivers; d4-d7 are finished-game behaviour its PRD's *Out
+    # of Scope* forbids it from touching.
+    SEVEN = [
+        {"id": "d1", "text": "Open Expert and the grid renders 30x16."},
+        {"id": "d2", "text": "A left click reveals a cell."},
+        {"id": "d3", "text": "The counter and the timer render at their start values."},
+        {"id": "d4", "text": "Chording a satisfied number opens its neighbours."},
+        {"id": "d5", "text": "Chording a wrong flag loses the game."},
+        {"id": "d6", "text": "Losing reveals every mine."},
+        {"id": "d7", "text": "New game resets the timer to 0 and the counter to 99."},
+    ]
+    NOT_MINE = ("chunk M2 (the game engine) owns this clause; this initialization "
+                "chunk delivers the board and its PRD's Out of Scope forbids chording, "
+                "loss and reset, so nothing here could prove it")
+
+    def seven_clause_run(self, rewrite=True):
+        """Prepare a 7-clause record and drive the 3 clauses this chunk owns.
+
+        `rewrite=False` for the real-verb test: `write_run` saves autopilot.json
+        WHOLESALE, so calling it after `live-check` has prepared its targets
+        wipes them and the verb refuses with "enumerate every prepared target".
+        """
+        if rewrite:
+            self.write_run(clauses=self.SEVEN)
+        self.runs = getattr(self, "runs", 0) + 1
+        record = self.prepare()
+        driver = Driver(self.product(FIXED), self.work / f"own{self.runs}",
+                        self.evidence, VIEWPORTS)
+        driver.workdir.mkdir(parents=True, exist_ok=True)
+        driver.clause(record, "d1", [(("add", "milk"), "added: milk")])
+        driver.clause(record, "d2", [(("list",), "- milk")])
+        driver.clause(record, "d3", [(("add", "bread"), "notes: 2")])
+        self.write_record(record)
+        return record
+
+    def disown(self, record, ids=("d4", "d5", "d6", "d7"), reason=None,
+               owned=False, verdict="blocked"):
+        for cid in ids:
+            row = next(r for r in record["clauses"] if r["id"] == cid)
+            row["owned"] = owned
+            if reason is not None:
+                row[NOT_OWNED_REASON] = reason
+            if verdict is not None:
+                row["verdict"] = verdict
+                row["reason"] = "not delivered by this chunk"
+        self.write_record(record)
+        return record
+
+    # -- L1. THE DEFECT ---------------------------------------------------
+
+    def test_L1_an_intermediate_chunk_passes_on_the_clauses_it_owns(self):
+        """TONIGHT'S EXACT SHAPE, AND IT IS THE ONE THAT WAS IMPOSSIBLE.
+
+        Seven clauses in the work order's `done_when`; this Mission owns three,
+        disowns four WITH RECEIPTS, and records `pass`. Before the cure this
+        raised "you asked to record PASS and the per-clause record does not say
+        pass: d4 = blocked; ...".
+        """
+        record = self.seven_clause_run()
+        self.disown(record, reason=self.NOT_MINE)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["verdict"], "pass")
+        summary = accepted["exercised"]
+        # THE RECORD NAMES THE FOUR AS DISOWNED, WITH WHY, AND NEVER AS PASSED.
+        self.assertEqual(sorted(summary["disowned"]), ["d4", "d5", "d6", "d7"])
+        self.assertEqual(set(summary["disowned"].values()), {self.NOT_MINE})
+        self.assertEqual(summary["owned"], ["d1", "d2", "d3"])
+        self.assertEqual(summary["ownedJudged"], ["d1", "d2", "d3"])
+        self.assertEqual(summary["verdicts"], {
+            "d1": "pass", "d2": "pass", "d3": "pass",
+            "d4": "blocked", "d5": "blocked", "d6": "blocked", "d7": "blocked"})
+        # A READER CAN TELL "3 OF THE 3 IT OWNS" FROM "7 CLAUSES PASSED".
+        self.assertEqual(summary["clauses"], 7)
+        self.assertEqual(len(summary["owned"]), 3)
+        for cid in ("d4", "d5", "d6", "d7"):
+            row = next(r for r in accepted["clauses"] if r["id"] == cid)
+            self.assertIs(row["owned"], False)
+            self.assertEqual(row[NOT_OWNED_REASON], self.NOT_MINE)
+            self.assertNotEqual(row["verdict"], "pass")
+        PROOF_SURFACE.add("an INTERMEDIATE CHUNK of a multi-chunk run records a "
+                          "live-check pass on the clauses it owns, with the four it "
+                          "disowns named and receipted")
+
+    # -- L2-L6, L8. THE CONTROLS, WHICH ARE WHY THIS IS NOT A HOLE ---------
+
+    def test_L2_MUST_NOT_FIRE_disowning_a_clause_with_no_reason_is_refused(self):
+        """THE CONTROL THAT MATTERS MOST. A Mission that could shrug off a
+
+        clause it really owns without a word is the exact fault the row exists
+        to stop, and it is refused by clause id — missing, empty and blank all.
+        """
+        for reason in ("", "   ", None):
+            with self.subTest(reason=reason):
+                self.setUp()
+                record = self.seven_clause_run()
+                if reason is None:
+                    for cid in ("d4", "d5", "d6", "d7"):
+                        row = next(r for r in record["clauses"] if r["id"] == cid)
+                        row.pop(NOT_OWNED_REASON, None)
+                    self.disown(record, reason=None)
+                else:
+                    self.disown(record, reason=reason)
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify("pass")
+                message = str(caught.exception)
+                self.assertIn("clause d4 is DISOWNED", message)
+                self.assertIn("AN UNRECORDED DECISION IS A SILENT SKIP", message)
+        PROOF_SURFACE.add("a disownership with NO RECEIPT is REFUSED, so the "
+                          "declaration can never be a silent skip")
+
+    def test_L3_MUST_NOT_FIRE_an_owned_blocked_clause_still_refuses_a_pass(self):
+        """THE OTHER HALF OF THE GOLD BAR. Disowning four does not buy a pass
+
+        on a fifth the Mission never disowned: `pass` still means every clause
+        it OWNS passed, and the refusal names the owned one, not the four.
+        """
+        record = self.seven_clause_run()
+        self.disown(record, reason=self.NOT_MINE)
+        d3 = next(r for r in record["clauses"] if r["id"] == "d3")
+        d3["verdict"] = "blocked"
+        d3["reason"] = "the store would not open"
+        self.write_record(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        message = str(caught.exception)
+        self.assertIn("the per-clause record does not say pass: d3 = blocked", message)
+        # AND IT SAYS WHICH ONES ARE NOT THE PROBLEM, so a seat is not sent
+        # hunting through the four it correctly disowned.
+        self.assertIn("d4, d5, d6, d7", message)
+        self.assertNotIn("d4 = blocked", message)
+        # A FAILING OWNED CLAUSE IS REFUSED THE SAME WAY.
+        self.setUp()
+        record = self.seven_clause_run()
+        self.disown(record, reason=self.NOT_MINE)
+        d2 = next(r for r in record["clauses"] if r["id"] == "d2")
+        d2["verdict"] = "fail"
+        self.write_record(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("d2 = fail", str(caught.exception))
+        PROOF_SURFACE.add("a clause this Mission OWNS, blocked or failing, still "
+                          "refuses a pass after four others are disowned")
+
+    def test_L4_MUST_NOT_FIRE_a_run_with_no_disownership_is_unchanged(self):
+        """THE REGRESSION CONTROL. Every existing run declares nothing, so
+
+        nothing about it may move: silence means OWNED, the summary says so,
+        and the readout does not grow a line about ownership it has no reason
+        to print.
+        """
+        record = self.drive(FIXED)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        summary = accepted["exercised"]
+        self.assertEqual(summary["disowned"], {})
+        self.assertEqual(summary["owned"], ["d1", "d2"])
+        for row in accepted["clauses"]:
+            self.assertIsNone(row.get("owned"))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            DL["exercised"](self.evidence / "done-line.json")
+        self.assertNotIn("DISOWNED", printed.getvalue())
+        self.assertNotIn("OWNED BY THIS MISSION", printed.getvalue())
+        # And the re-check that certifies the merge says the same.
+        _, recheck = DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertEqual(recheck["disowned"], {})
+        self.assertEqual(recheck["owned"], ["d1", "d2"])
+
+    def test_L5_MUST_NOT_FIRE_a_disowned_clause_cannot_carry_pass_or_fail(self):
+        """A claim about work the Mission has just said is not its slice. A
+
+        `pass` on a disowned clause is the overclaim this row exists to stop
+        wearing modesty; a `fail` routes a finding nobody here owns.
+        """
+        for decided in ("pass", "fail"):
+            with self.subTest(verdict=decided):
+                self.setUp()
+                record = self.seven_clause_run()
+                self.disown(record, ids=("d4",), reason=self.NOT_MINE,
+                            verdict=decided)
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify("pass")
+                message = str(caught.exception)
+                self.assertIn("clause d4 is DISOWNED", message)
+                self.assertIn(decided.upper(), message)
+
+    def test_L6_MUST_NOT_FIRE_an_owned_flag_that_is_not_a_yes_or_a_no(self):
+        record = self.seven_clause_run()
+        self.disown(record, ids=("d4",), reason=self.NOT_MINE, owned="no")
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("`owned` must be true or false", str(caught.exception))
+
+    def test_L8_MUST_NOT_FIRE_a_mission_that_disowns_everything_is_refused(self):
+        """A chunk that owns no clause of the done-line has no live-check to
+
+        pass, and must be told THAT rather than "silence is not a pass", which
+        would send it off to invent actions for clauses it correctly disowned.
+        """
+        record = self.seven_clause_run()
+        self.disown(record, ids=tuple(c["id"] for c in self.SEVEN),
+                    reason=self.NOT_MINE)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        self.assertIn("OWNS NONE", str(caught.exception))
+
+    # -- L7. THE RE-CHECK, WHICH IS WHAT CERTIFIES THE MERGE ---------------
+
+    def test_L7_the_recheck_agrees_with_the_gate_and_re_measures_the_receipt(self):
+        """FIX ROUND 1's RULE, HELD: the component that recorded the pass is
+
+        not the component that certifies it later. `policy` and `reconcile`
+        call `reverify`, so the declaration is re-measured there — a receipt
+        deleted out of the record AFTER the gate accepted it is a RED.
+        """
+        record = self.seven_clause_run()
+        self.disown(record, reason=self.NOT_MINE)
+        accepted, _ = self.verify("pass")
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertEqual(summary["verdict"], "pass")
+        self.assertEqual(sorted(summary["disowned"]), ["d4", "d5", "d6", "d7"])
+        self.assertEqual(summary["owned"], ["d1", "d2", "d3"])
+        self.assertEqual(summary["clauses"], ["d1", "d2", "d3"])
+        # NOW DELETE THE RECEIPT behind the gate's back, as a teardown or a
+        # hand-edit would, and the certifier goes red.
+        on_disk = self.record_on_disk()
+        next(r for r in on_disk["clauses"]
+             if r["id"] == "d5")[NOT_OWNED_REASON] = ""
+        self.write_record(on_disk)
+        with self.assertRaises(DL["Refused"]) as caught:
+            DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertIn("clause d5 is DISOWNED", str(caught.exception))
+        # And a `pass` pasted onto a disowned clause afterwards is red too.
+        on_disk = self.record_on_disk()
+        row = next(r for r in on_disk["clauses"] if r["id"] == "d5")
+        row[NOT_OWNED_REASON] = self.NOT_MINE
+        row["verdict"] = "pass"
+        self.write_record(on_disk)
+        with self.assertRaises(DL["Refused"]) as caught:
+            DL["reverify"](self.run_record(), MISSION, self.evidence)
+        self.assertIn("DISOWNED", str(caught.exception))
+        PROOF_SURFACE.add("the disownership is RE-MEASURED by the re-check that "
+                          "certifies the merge, not only by the component that "
+                          "wrote it")
+
+    # -- L9, L10. ARRIVAL ON THE SURFACES A READER ACTUALLY READS ----------
+
+    def test_L9_the_owned_disowned_split_reaches_the_readout(self):
+        record = self.seven_clause_run()
+        self.disown(record, reason=self.NOT_MINE)
+        self.verify("pass")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            DL["exercised"](self.evidence / "done-line.json")
+        out = printed.getvalue()
+        self.assertIn("3 of 3 clause(s) it owns recorded pass", out)
+        self.assertIn("DISOWNED: 4 of 7 clause(s)", out)
+        self.assertIn("d4: DISOWNED (recorded blocked)", out)
+        self.assertIn("NOT OWNED BY THIS MISSION: " + self.NOT_MINE, out)
+        # NEVER AS A PASS, on the line a reader scans.
+        self.assertNotIn("d4: pass", out)
+
+    def test_L10_the_declaration_REACHES_THE_READER_through_the_real_verbs(self):
+        """ARRIVAL, NOT COMPOSITION — S471's lesson, applied to this signal.
+
+        The real `live-check done` readout and the real `ech.sh report` HTML
+        the captain reads COLD, after a merge he may have delegated.
+        """
+        self.write_run(clauses=self.SEVEN)
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        self.fill_checks()
+        record = self.seven_clause_run(rewrite=False)
+        self.disown(record, reason=self.NOT_MINE)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("DISOWNED", done.stdout)
+        self.assertIn(self.NOT_MINE, done.stdout)
+        report = self.cli("report")
+        self.assertEqual(report.returncode, 0, report.stderr)
+        page = self.data / "autopilot/report.html"
+        self.assertTrue(page.is_file(), report.stdout)
+        html = page.read_text()
+        self.assertIn("NOT OWNED BY THIS MISSION", html, report.stdout)
+        self.assertIn(self.NOT_MINE, html)
+        self.assertIn("DISOWNED (recorded blocked)", html)
+        PROOF_SURFACE.add("the disownership ARRIVES on the real verb readout and on "
+                          "the HTML the captain reads later")
+
+    def test_L11_THE_HONEST_ROUTE_TO_LAND_EXISTS_END_TO_END(self):
+        """⚠ THE WHOLE POINT, THROUGH THE REAL VERBS AND NOTHING MOCKED.
+
+        Tonight the chain dead-ended three times: `pass` was refused by the
+        gate, `bugs` was refused by the ECH (correctly — fabricated children
+        block the parent from acceptance, 2026-11-18), and `policy` then
+        refused a merge on an empty verdict. So the cure is not proven by the
+        gate accepting a record; it is proven by `policy` — THE COMPONENT THAT
+        DID NOT WRITE THE RECORD — re-checking it and reaching a real merge
+        call with four clauses disowned.
+        """
+        self.write_run(clauses=self.SEVEN)
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        self.merge_order()
+        self.fill_checks()
+        record = self.seven_clause_run(rewrite=False)
+        self.disown(record, reason=self.NOT_MINE)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                          "--live-check", "pass")
+        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
+        self.assertIn("ACTION: merge", landed.stdout)
+        self.assertEqual([(r["mission"], r["status"])
+                          for r in DL["queue_rows"](self.data)],
+                         [(MISSION, "satisfied")])
+        # AND THE GATE IS STILL A GATE ON THE SAME RUN: delete the evidence
+        # behind the clauses this Mission OWNS and the certifier goes red, with
+        # the obligation re-opened. Disowning four bought nothing for the three.
+        removed = sorted(self.evidence.glob("*.png"))
+        self.assertEqual(len(removed), 6)
+        for shot in removed:
+            shot.unlink()
+        stale = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                         "--live-check", "pass")
+        self.assertNotEqual(stale.returncode, 0, stale.stdout)
+        self.assertNotIn("ACTION: merge", stale.stdout)
+        self.assertIn("An absence of evidence is a RED, not a pass", stale.stderr)
+        PROOF_SURFACE.add("`policy` — the component that did not write the record "
+                          "— re-checks it and reaches a REAL MERGE CALL with four "
+                          "clauses disowned, and still reds when the owned "
+                          "clauses' evidence is deleted")
+
+    merge_order = FixRoundOne.merge_order
+    fill_checks = PlantedDefect.fill_checks
+    remove_worktrees = PlantedDefect.remove_worktrees
+
+
 class ProofSurface(unittest.TestCase):
     """THE SUITE CANNOT GO GREEN WITHOUT EXERCISING WHAT IT CLAIMS TO PROVE.
 
@@ -2154,6 +2535,20 @@ class ProofSurface(unittest.TestCase):
         # FIX ROUND 1 — the headline deliverable, which nothing proved.
         "the PURE API-ONLY run — every clause excused, zero screenshots — "
         "reaches done at the gate AND on the re-check",
+        # S477 — the unplanned hotfix's own five.
+        "an INTERMEDIATE CHUNK of a multi-chunk run records a live-check pass on "
+        "the clauses it owns, with the four it disowns named and receipted",
+        "a disownership with NO RECEIPT is REFUSED, so the declaration can never "
+        "be a silent skip",
+        "a clause this Mission OWNS, blocked or failing, still refuses a pass "
+        "after four others are disowned",
+        "the disownership is RE-MEASURED by the re-check that certifies the "
+        "merge, not only by the component that wrote it",
+        "the disownership ARRIVES on the real verb readout and on the HTML the "
+        "captain reads later",
+        "`policy` — the component that did not write the record — re-checks it "
+        "and reaches a REAL MERGE CALL with four clauses disowned, and still "
+        "reds when the owned clauses' evidence is deleted",
     }
 
     def test_zzz_the_declared_proof_surface_was_exercised(self):

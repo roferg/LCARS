@@ -682,6 +682,82 @@ def visual_surface(row, clause):
     return False, reason.strip()
 
 
+# ---------------------------------------------------------------------------
+# S477 — A MISSION ANSWERS FOR THE CLAUSES IT OWNS, AND SAYS WHICH THOSE ARE
+#
+# MEASURED ON A LIVE RUN, 2026-12-27, AND IT BLOCKED THREE AGENTS SEPARATELY:
+# IN A MULTI-CHUNK RUN NO INTERMEDIATE CHUNK COULD EVER RECORD A LIVE-CHECK
+# PASS. `done_line` reads `workOrder.fields.done_when` — ONE RUN-LEVEL FIELD,
+# the whole product's acceptance criteria — and every chunk's gate is judged
+# against all of it. The capstone's done-line is d1-d7 (open Expert and click,
+# flag a mine, chord a satisfied number, chord a wrong flag and lose, see every
+# mine revealed, New game -> timer 0 / counter 99, R1-R6 tested). THE
+# INITIALIZATION CHUNK DELIVERS NONE OF THEM and its own PRD forbids them, so
+# the only truthful per-clause verdict for d4-d7 is `blocked` — and a `pass`
+# over a blocked clause is refused below. The ECH then refused to record `bugs`,
+# CORRECTLY: there are no bugs, and filing fabricated defects as logged children
+# blocks the parent from acceptance (the measured failure of 2026-11-18 that
+# `DELEGATION.md` documents). `policy` then refuses a merge on an empty verdict.
+# THERE WAS NO HONEST ROUTE TO LAND.
+#
+# ⚠ THE CURE IS NOT A BYPASS AND IT IS NOT A REFEREE. Two cures were rejected
+# before this one:
+#   - `missionType: initialization` as a magic skip. An initialization mission
+#     is NOT special; it simply OWNS FEWER CLAUSES. A fix keyed on the type
+#     would pass an initialization mission that genuinely failed its own work.
+#   - READING THE PRD's *Out of Scope* PROSE and deciding ownership from it.
+#     That is the infer-vs-record sin (S147, S156, S188 each burned rounds on
+#     it) AND the referee this module forbids.
+#
+# SO IT IS `visualSurface`'s SHAPE, EXACTLY: THE MISSION DECLARES, THE GATE
+# RECORDS. A clause this Mission does not answer for carries `owned: false`
+# plus `notOwnedReason`, and `pass` then means EVERY CLAUSE THIS MISSION OWNS
+# PASSED. The one thing refused is a declaration with no receipt, because
+# "not mine" with no reason recorded is the silent skip with a flag on it.
+#
+# ⚠⚠ AND THE HOLE THIS MUST NOT OPEN IS THE ONE THE WHOLE ROW EXISTS FOR: a
+# Mission disowning a clause it REALLY owns, silently, is far worse than the
+# stall. So the disownership is REFUSED WITHOUT A REASON, is RENDERED ON EVERY
+# SURFACE THAT RENDERS THE VERDICT as disowned and never as passed, is
+# ATTRIBUTED to the Mission that declared it, and CANNOT CARRY `pass` OR `fail`
+# — a finding against a clause you say you do not own is still a finding, and a
+# pass on one is a claim about work you just said was not yours. A disowned
+# clause still records a verdict (`blocked`) with its reason: AN ABSENCE OF
+# EVIDENCE REMAINS A RED, which is this row's defining rule and is not for sale.
+NOT_OWNED_REASON = "notOwnedReason"
+
+
+def ownership(row, clause):
+    """`(owned, reason)` — the Mission's own declaration of what it answers for.
+
+    Absent or `true` means ordinary: THIS MISSION OWNS THIS CLAUSE and must
+    prove it. SILENCE MEANS OWNED, deliberately — a Mission that says nothing
+    has disowned nothing, so the defect this closes cannot become a default.
+    `false` means the Mission states this clause is not its slice, and it must
+    say why.
+    """
+    declared = row.get("owned")
+    if declared is None or declared is True:
+        return True, ""
+    if declared is not False:
+        raise Refused(f"clause {clause['id']}: `owned` must be true or false; "
+                      f"got {declared!r}. It is the Mission's own declaration of "
+                      "whether this clause is its slice to prove, and a value nobody "
+                      "can read is not a declaration.")
+    reason = row.get(NOT_OWNED_REASON)
+    if not isinstance(reason, str) or not reason.strip():
+        raise Refused(
+            f"clause {clause['id']} is DISOWNED — this Mission declares the clause is "
+            f"not its slice — and says why nowhere: {clause['text']!r}. \"NOT MINE\" "
+            "IS A DECISION, AND AN UNRECORDED DECISION IS A SILENT SKIP; a Mission "
+            "that could disown a clause it really owns without a word is the exact "
+            f"fault this gate exists to stop. Record `{NOT_OWNED_REASON}` naming "
+            "which Mission or chunk DOES own it and why this one cannot prove it. "
+            "The declaration is TRUSTED; it leaves a receipt, and the receipt "
+            "reaches every surface that renders this verdict.")
+    return False, reason.strip()
+
+
 def clause_evidence(row, clause, views, base, pictures, decided):
     """ONE clause's artefacts, measured against DISK. `(actions, screenshots)`.
 
@@ -1466,9 +1542,24 @@ def reverify(run, mission, evdir, *, record=None):
     pictures = bool(record.get("pictures"))
     strict = decided_overall == "pass"
     cited, actions_seen, shots_seen, checked = {}, 0, 0, []
-    no_surface = {}
+    no_surface, disowned = {}, {}
     for clause in line["clauses"]:
         row = by_id.get(clause["id"])
+        # S477 — THE DISOWNERSHIP IS RE-MEASURED HERE, BEFORE THE `blocked`
+        # SKIP, BY THE SAME FUNCTION THE GATE CALLED. The record on disk is the
+        # claim under test: a reason deleted out of it after the gate accepted
+        # it, or an `owned: false` pasted in afterwards, is caught by `policy`
+        # and `reconcile` and not only by the component that wrote it.
+        if row is not None:
+            owned, not_owned_why = ownership(row, clause)
+            if not owned:
+                disowned[clause["id"]] = not_owned_why
+                if (row.get("verdict") or "") in ("pass", "fail"):
+                    raise Refused(
+                        f"clause {clause['id']} is DISOWNED ({not_owned_why}) and the "
+                        f"record holds {row.get('verdict')!r} — {clause['text']!r}. A "
+                        "record cannot say both that a clause is not this Mission's "
+                        "slice and that this Mission judged it.")
         if row is None or (row.get("verdict") or "") == "":
             if strict:
                 raise Refused(
@@ -1509,6 +1600,12 @@ def reverify(run, mission, evdir, *, record=None):
                     "clauses": checked, "actions": actions_seen,
                     "screenshots": shots_seen, "distinctFiles": len(cited),
                     "noVisualSurface": no_surface,
+                    # S477 — THE RE-CHECK CARRIES THE SAME RECEIPT, so a reader
+                    # of `policy`'s certification sees the same owned/disowned
+                    # split the gate recorded and not a bare clause count.
+                    "owned": [c["id"] for c in line["clauses"]
+                              if c["id"] not in disowned],
+                    "disowned": disowned,
                     "files": sorted(cited), "recheckedAt": stamp()}
 
 
@@ -1664,9 +1761,14 @@ def prepare(run, mission, evdir, branch=None, stage=None):
         # the same reason every other field here is: a seat compares a filled
         # record against a stated expectation, and a field nobody was shown is
         # a way out nobody can take.
+        # S477 — `owned` AND ITS RECEIPT ARE PREPARED TOO, and for the reason
+        # S473 gave for the one above it: a field nobody was shown is a way out
+        # nobody can take, and the chunk that most needs to say "d4-d7 are not
+        # my slice" is the one that has never seen the field exists.
         "clauses": [{**clause, "verdict": None, "screenshots": [], "actions": [],
                      "routing": None, "reason": "", "visualSurface": None,
-                     NO_SURFACE_REASON: ""} for clause in line["clauses"]],
+                     NO_SURFACE_REASON: "", "owned": None,
+                     NOT_OWNED_REASON: ""} for clause in line["clauses"]],
     }
     path = Path(evdir) / RECORD
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1801,9 +1903,16 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     # be told THAT, and not sent to fix the routing on a finding it did not
     # think it had. Collecting every clause's verdict first is also what makes
     # the refusal name EVERY disagreeing clause instead of the first one.
-    verdicts, unverified = {}, []
+    verdicts, unverified, disowned = {}, [], {}
     for clause in line["clauses"]:
         row = by_id.get(clause["id"])
+        # S477 — THE DECLARATION IS READ BEFORE THE VERDICT IT QUALIFIES, and
+        # for EVERY row including the blocked ones, because pass two skips
+        # `blocked` and a disownership with no receipt must never ride through
+        # on the back of a verdict that is never evidenced.
+        owned, not_owned_why = (True, "") if row is None else ownership(row, clause)
+        if not owned:
+            disowned[clause["id"]] = not_owned_why
         decided = (row or {}).get("verdict")
         if decided is None or decided == "":
             message = (
@@ -1822,14 +1931,38 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         if decided == "blocked" and not str(row.get("reason") or "").strip():
             raise Refused(f"clause {clause['id']} is blocked and says why nowhere. "
                           "A blocked clause names what blocked it.")
+        # S477 — A DISOWNED CLAUSE CANNOT CARRY `pass` OR `fail`. Both are
+        # claims about work the Mission has just said is not its slice: a
+        # `fail` would route a finding nobody here owns, and a `pass` would be
+        # the overclaim this row exists to stop, dressed as modesty.
+        if not owned and decided in ("pass", "fail"):
+            raise Refused(
+                f"clause {clause['id']} is DISOWNED ({not_owned_why}) and recorded "
+                f"{decided.upper()} — {clause['text']!r}. The two contradict each "
+                "other and the record cannot say both. A FINDING AGAINST A CLAUSE "
+                "YOU SAY YOU DO NOT OWN IS STILL A FINDING: own the clause and route "
+                "it, or record `blocked` with the reason it is not this Mission's to "
+                "prove. A PASS on a disowned clause is a claim about somebody else's "
+                "work.")
         verdicts[clause["id"]] = decided
     failing = sorted(i for i, v in verdicts.items() if v == "fail")
     blocked = sorted(i for i, v in verdicts.items() if v == "blocked")
-    if verdict == "pass" and (failing or blocked):
+    # S477 — `pass` MEANS "EVERY CLAUSE THIS MISSION OWNS PASSED", so the
+    # refusal is computed over the OWNED clauses only. `failing` needs no
+    # filter — a disowned `fail` is refused by name above and can never reach
+    # here — and it is left unfiltered on purpose so that if that refusal is
+    # ever softened, a disowned failure still blocks the pass rather than
+    # quietly stops counting.
+    blocked_owned = [i for i in blocked if i not in disowned]
+    if verdict == "pass" and (failing or blocked_owned):
         raise Refused(
             "you asked to record PASS and the per-clause record does not say pass: "
-            + "; ".join(f"{i} = {verdicts[i]}" for i in failing + blocked)
-            + ". Record `--verdict bugs` and route what you found.")
+            + "; ".join(f"{i} = {verdicts[i]}" for i in failing + blocked_owned)
+            + ". Record `--verdict bugs` and route what you found."
+            + (" (The clause(s) this Mission DISOWNED — "
+               + ", ".join(sorted(disowned)) + " — are not what is refusing this "
+               "pass; the clause(s) named above are ones it OWNS.)"
+               if disowned else ""))
     # A `bugs` verdict is contradicted ONLY by a record that says every clause
     # passes. A record that is silent about a clause does not contradict
     # anything — it is a gap, and it is named as one above.
@@ -1848,14 +1981,21 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     # `reverify`, which `policy` and `reconcile` call later against the same
     # files — so the gate and the re-check cannot answer differently.
     actions_seen = screenshots_seen = 0
-    cited, no_surface = {}, {}
+    cited, no_surface, judged = {}, {}, []
     for clause in line["clauses"]:
         if clause["id"] not in verdicts:
             continue
         row = by_id[clause["id"]]
         decided = verdicts[clause["id"]]
+        # S477 — THE DECLARATION IS NORMALISED ONTO THE ROW FOR EVERY DISOWNED
+        # CLAUSE, blocked ones included, because `blocked` leaves this loop one
+        # line below and the surfaces that render this record read the ROW.
+        if clause["id"] in disowned:
+            row["owned"] = False
+            row[NOT_OWNED_REASON] = disowned[clause["id"]]
         if decided == "blocked":
             continue
+        judged.append(clause["id"])
         actions, shots = clause_evidence(row, clause, views, base, pictures, decided)
         row["actions"] = actions
         actions_seen += len(actions)
@@ -1887,13 +2027,33 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
                     "double-filed two missions.")
 
     if verdict == "pass":
+        # S477 — A MISSION THAT OWNS NOTHING HAS PROVEN NOTHING. `actions_seen
+        # == 0` below already refuses this, but it refuses it as SILENCE, which
+        # would send a seat off to write down actions for clauses it has just
+        # correctly said are not its slice. The real answer is that a chunk with
+        # no clause of its own has no live-check to pass.
+        if disowned and not judged:
+            raise Refused(
+                "this record DISOWNS every done-line clause it carries a verdict for ("
+                + ", ".join(sorted(disowned)) + ") and OWNS NONE, so a PASS here would "
+                "mean this Mission proved nothing at all. A chunk that owns no clause "
+                "of the done-line has no live-check to pass: say which clauses are "
+                "its slice, or take the chunk to done without claiming one.")
         if actions_seen == 0:
             raise Refused("a PASS with no action recorded against any clause is "
                           "SILENCE, AND SILENCE IS NOT A PASS. Say what you drove.")
         # S473 — a run whose every clause HONESTLY DECLARED no visual surface is
         # the API-only case the captain named, and it is not a red. A pass that
         # showed nothing and declared nothing still is.
-        if pictures and screenshots_seen == 0 and len(no_surface) < len(verdicts):
+        # S477 — measured against the clauses whose EVIDENCE WAS ACTUALLY
+        # CHECKED (`judged`), not against every verdict in the record. A `pass`
+        # could not carry a `blocked` clause before this session, so `verdicts`
+        # and `judged` were the same set and this is not a softening; now that a
+        # DISOWNED clause may be blocked under a pass, counting it in the
+        # denominator would demand a screenshot from the clauses that remain to
+        # cover a clause nobody looked at. `reverify` has always compared
+        # against its own `checked` list, and the two now agree by construction.
+        if pictures and screenshots_seen == 0 and len(no_surface) < len(judged):
             raise Refused("report.pictures is true and this pass carries no evidence "
                           "anybody looked at all.")
 
@@ -1901,6 +2061,14 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         "clauses": len(line["clauses"]),
         "verdicts": verdicts,
         "unverified": unverified,
+        # S477 — WHICH CLAUSES THIS MISSION OWNED, AND WHICH IT DISOWNED AND
+        # WHY. The reader has to be able to tell "this Mission proved 3 of the 3
+        # it owns" from "this Mission passed 7 clauses", and a verdict map alone
+        # cannot: both read as three greens. `owned` is every clause MINUS the
+        # disowned ones, because silence means owned.
+        "owned": [c["id"] for c in line["clauses"] if c["id"] not in disowned],
+        "disowned": disowned,
+        "ownedJudged": judged,
         "actions": actions_seen,
         "screenshots": screenshots_seen,
         # S473 — BOTH NUMBERS, so "4 screenshots" can never quietly mean one
@@ -2163,6 +2331,18 @@ def brief(path):
         out.append("  report.pictures is FALSE for this run: screenshots are optional. The")
         out.append("  per-clause verdict and its action sequence are NOT.")
     out += [
+        "  THE DONE-LINE IS THE WHOLE PRODUCT'S, AND THIS CHUNK MAY NOT BE. A clause",
+        "  that is NOT THIS MISSION'S SLICE — a later chunk's screen, behaviour this",
+        "  chunk's PRD puts out of scope — SAYS SO ON THE CLAUSE, with its receipt,",
+        "  and still records `blocked` and what blocked it:",
+        '    "verdict": "blocked", "reason": "why nobody could prove it here",',
+        '    "owned": false,',
+        f'    "{NOT_OWNED_REASON}": "which chunk owns it and why this one cannot"',
+        "  `pass` then means EVERY CLAUSE THIS MISSION OWNS PASSED. A disowned clause",
+        "  is recorded and rendered AS DISOWNED, never as passed, and it is attributed",
+        "  to this Mission. SAYING NOTHING MEANS YOU OWN IT: a clause you own and",
+        "  cannot prove is still a RED, and a disowned clause with no reason, or one",
+        "  carrying `pass` or `fail`, is REFUSED.",
         "  Each clause ALSO needs the action sequence you drove, AS DATA: every step",
         "  carries `clause` (its own id), `step` (1..n, no gaps), `action`, `expect`",
         "  and `observed`. A step that does not name its clause proves nothing in",
@@ -2199,13 +2379,36 @@ def exercised(path):
           # S473 — BOTH NUMBERS. The reuse is no longer refused, so the reader
           # is told how many DISTINCT files back those shots.
           + (f" from {distinct} distinct file(s)" if distinct is not None else ""))
+    # S477 — THE OWNED/DISOWNED SPLIT, ON THE LINE ABOVE THE CLAUSE LIST. "3
+    # clause(s) passed" out of a seven-clause done-line is the sentence a reader
+    # cannot act on: it never says whether this Mission proved everything it
+    # owns or three sevenths of the product. Printed only when something was
+    # disowned, so a run with no disownership reads exactly as it did before.
+    disowned = summary.get("disowned") or {}
+    if disowned:
+        owned = summary.get("owned") or []
+        passed = [i for i in owned if (verdicts.get(i) or "") == "pass"]
+        print(f"    OWNED BY THIS MISSION: {len(passed)} of {len(owned)} clause(s) it "
+              f"owns recorded pass — {', '.join(owned) or 'none'}")
+        print(f"    DISOWNED: {len(disowned)} of {summary['clauses']} clause(s) "
+              "declared NOT THIS MISSION'S SLICE, each with its reason below. A "
+              "DISOWNED CLAUSE IS NOT A PASSED CLAUSE.")
     print("    viewports: " + ", ".join(summary.get("viewports") or ["none"])
           + f"  ({summary.get('viewportsSource')}; "
           + ("pictures required" if summary.get("pictures") else "pictures optional")
           + ")")
     for clause in record.get("clauses", []):
         mark = verdicts.get(clause["id"], "NOT CHECKED")
-        print(f"    {clause['id']}: {mark} — {clause['text']}")
+        print(f"    {clause['id']}: "
+              # S477 — THE MARK ITSELF SAYS IT. A reader scanning this column
+              # must never have to pair `blocked` with a line further down to
+              # learn that nobody here was ever going to prove it.
+              + ("DISOWNED (recorded " + str(mark) + ")"
+                 if clause["id"] in disowned else str(mark))
+              + f" — {clause['text']}")
+        if clause["id"] in disowned:
+            print("      NOT OWNED BY THIS MISSION: " + (
+                disowned[clause["id"]] or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
         why = (summary.get("noVisualSurface") or {}).get(clause["id"])
         if why:
             # S473 — THE RECEIPT, ON THE SURFACE A SEAT ACTUALLY READS. A

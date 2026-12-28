@@ -476,6 +476,18 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
                 or "NO REASON RECORDED, WHICH IS A SILENT SKIP"}
                if clause.get("visualSurface") is False
                or clause.get("noPictureReason") else {}),
+            # S477 — AND WHETHER THIS MISSION OWNED THE CLAUSE AT ALL. The
+            # done-line is the WHOLE PRODUCT'S and a chunk may own only part of
+            # it, so a chunk may now declare `owned: false` with a reason and
+            # still reach a pass on the clauses it does own. Without this the
+            # page rendered such a clause as a bare `blocked` among the greens,
+            # and the captain reading it cold could not tell "nobody could prove
+            # it" from "nobody here was ever meant to". Read off the record,
+            # never inferred.
+            **({"notOwned": clause.get("notOwnedReason")
+                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"}
+               if clause.get("owned") is False
+               or clause.get("notOwnedReason") else {}),
             **({"routedDown": routing.get("channel"),
                 "routedFiling": routing.get("filing"),
                 "routedMission": routing.get("mission")}
@@ -1742,9 +1754,19 @@ def render(document, output):
                            "FILING REFUSED, nothing is on disk"
                            if clause.get("routedFiling") == "refused" else
                            "NO FILED MISSION IS ON DISK FOR IT")))
+                # S477 — THE VERDICT COLUMN SAYS DISOWNED, and the receipt goes
+                # beside it. `data-verdict` keeps the RECORDED value so nothing
+                # that keys off this page's attributes starts reading a label.
+                not_owned = ""
+                if "notOwned" in clause:
+                    not_owned = fragment("looked_at_not_owned",
+                                         value=text(clause["notOwned"]))
                 clauses_html += fragment(
                     "looked_at_clause", id=text(clause["id"]),
                     verdict=text(clause["verdict"]),
+                    shown=text(f"DISOWNED (recorded {clause['verdict']})"
+                               if "notOwned" in clause else clause["verdict"]),
+                    notowned=not_owned,
                     text=text(clause["text"]), drove=drove, routing=routed,
                     shots=(fragment("looked_at_shots", shots=shots) if shots
                            else "<p>NO VISUAL SURFACE DECLARED: "
