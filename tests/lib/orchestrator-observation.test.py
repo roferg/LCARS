@@ -368,33 +368,31 @@ class Controls(Observed):
         # from nowhere else. Everything inside the document, including every
         # blank line between elements, is compared byte for byte.
         self.assertTrue(here_page.rstrip("\n").endswith("</html>"))
-        # ⚠ THE SECOND NORMALISATION, AND THE CAPTAIN AMENDED THE MANDATE TO
-        # ALLOW IT — DELIBERATELY, AND THIS IS WHY IT IS NOT A LOOPHOLE. This
-        # control exists so a run where the orchestrator looked at NOTHING shows
-        # him exactly what it shows today: no new line, no new field, nothing a
-        # reader sees. Round 3 adds ONE scoped rule to the declared stylesheet
-        # (`OBSERVED_ALARM_CSS`) so the observation card's markers are legible
-        # in a browser instead of merely present in the HTML. With no
-        # observation on disk there is no `[data-observer]` element on the page
-        # at all, so that rule renders NOTHING and changes NOTHING a reader
-        # sees — it changes bytes inside `<style>` and nowhere else. Honouring
-        # the letter of the mandate here would have protected byte-identity at
-        # the cost of the thing the mandate is FOR. So:
-        #   * the style block is compared as a block of its own, and it must
-        #     differ from HEAD's by EXACTLY that one pinned rule and nothing
-        #     else — a second rule, or a reformat, fails here;
-        #   * and with the style block normalised out, THE REST OF THE DOCUMENT
-        #     IS STILL COMPARED BYTE FOR BYTE, so the moment the amendment is
-        #     stretched into a new element, a new attribute or a new word in the
-        #     BODY, this assertion fails. That is the whole of the amendment.
-        here_style, there_style = style_block(here_page), style_block(there_page)
+        # ⚠ THERE IS NO SECOND NORMALISATION ANY MORE, AND DO NOT RE-ADD ONE.
+        # While round 3 was UNCOMMITTED this control subtracted its two scoped
+        # rules (`OBSERVED_ALARM_CSS`) from the working tree's stylesheet before
+        # comparing, because HEAD did not yet have them. S476 then COMMITTED, so
+        # those rules are in HEAD too and the subtraction removed from one side
+        # what is present on BOTH — the comparison could never succeed again and
+        # the control was stale by construction. The cure is to drop the
+        # subtraction, not to loosen anything: with both sides rendering from a
+        # tree that declares the rules, the stylesheet is simply EQUAL, and the
+        # control is now STRICTER than the amendment ever allowed.
+        #   * THE DECLARED STYLESHEET is compared as a block of its own and must
+        #     be byte-identical to HEAD's — one added rule, one dropped rule, or
+        #     a reformat fails HERE, with the stylesheet named, instead of being
+        #     buried in the whole-document diff below;
+        #   * THE WHOLE DOCUMENT — head, `<style>` contents and body alike — is
+        #     then compared byte for byte with NO substitution of any kind, so a
+        #     new element, a new attribute, a new word or a new blank line in the
+        #     empty case fails here;
+        #   * THE REPORT is compared byte for byte, unnormalised, as it always
+        #     was.
+        # The trailing-newline strip above remains the ONE and ONLY allowance.
         self.assertEqual(
-            here_style.replace(OBSERVED_ALARM_CSS, "", 1), there_style,
-            "the declared stylesheet differs from HEAD's by more than round 3's "
-            "one scoped rule")
-        self.assertEqual(
-            here_page.rstrip("\n").replace(here_style, there_style, 1),
-            there_page.rstrip("\n"))
+            style_block(here_page), style_block(there_page),
+            "the declared stylesheet is no longer byte-identical to HEAD's")
+        self.assertEqual(here_page.rstrip("\n"), there_page.rstrip("\n"))
         self.assertEqual(here_report, there_report)
         self.assertNotIn("ORCHESTRATOR", here_page)
         self.assertNotIn("observed-title", here_report)
