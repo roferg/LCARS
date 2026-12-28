@@ -1469,10 +1469,54 @@ when you get back to it."*
 Cron renders the standup and queues it. **Only you can publish it** — an
 artifact is a tool inside your turn, not an executable a driver can call. So:
 
+**FIRST, REGISTER: `publish-queue attend "<who>" [<pid>]`.** An `artifact`
+destination is deliverable ONLY while a live orchestrator is draining the queue,
+and whether one exists is a fact you know and nothing else can work out. **A run
+with no registered drainer DOWNGRADES to `file` and says so**, at `init` and on
+every render, rather than piling up rows nobody can discharge — the captain spent
+three sessions being told, every thirty minutes, that publishing had not
+happened. If you are standing down, `publish-queue leave`: a queue nobody drains
+is not a report.
+
+**THE REGISTRATION IS A LEASE AND IT EXPIRES.** Re-assert it with the same
+`attend` every cadence while you drain. An expired lease — or a named pid that
+is gone — reads as *no drainer*, and the `file` fallback comes back. That is
+deliberate: a dead orchestrator's promise once turned OFF the only delivery path
+that still worked, and seven cadences produced not one report of any kind. **The
+lease is twice this run's cadence**, so re-asserting once per cadence is enough
+on any cadence — a flat hour read a diligent drainer on a `4h` cadence as stale
+for three hours out of every four.
+
+**IF A CADENCE HAPPENED BEFORE YOU REGISTERED, THE DESTINATION IS ALREADY DOWN —
+PUT IT BACK.** An unattended cadence records `report.downgrade` and rewrites
+`report.destination` to `file`, and **registering afterwards does not lift it by
+itself**. Two sub-commands of this driver, in this order (`lcars-ech usage`
+prints their exact forms):
+
+```
+publish-queue attend "<who>" [<pid>]
+record report.destination artifact
+```
+
+The second one is refused unless the first really took, retires the downgrade
+record with the substitution it described, and is the whole recovery — **a
+re-`init` is not the cure, it discards the run**. Every surface that reports the
+downgrade now names those two commands. This is the night-watch shape: he asks
+for an artifact report, one unattended cadence happens first, and without this he
+quietly never gets one.
+
+**THE LISTING NAMES WHO IS ATTENDING** and how long they have held the lease,
+beside the count of rows published in that time. A lease proves a process
+exists, not that anybody is draining — nothing detects negligence, so that line
+is how it becomes visible. If it is you, and the number is zero, publish.
+
 These are `publish-queue` sub-commands of this driver; `lcars-ech usage` prints
 their exact forms.
 
-1. `publish-queue` — it names the ONE report this run owns.
+1. `publish-queue` — it names the ONE report this run owns. There is at most one
+   actionable row per run: every render but the newest is `superseded` the
+   moment it is queued, because a run updates ONE artifact in place. A
+   superseded render is **not a failure** and does not alarm.
 2. Publish with your own tool. **Update that same artifact in place**; a run
    whose report URL moves every cadence is one he cannot keep open in a tab.
    A different URL for the same run is refused, and so is a URL already
@@ -1481,6 +1525,18 @@ their exact forms.
    `publish-queue fail <id> "<reason>"`. **Never go quiet** — a failed row stays
    outstanding and keeps alarming; a silent one is how thirteen standups sat
    undelivered for twenty hours.
+
+   **A BACKLOG IS CLEARED WITH ONE COMMAND, NOT TWENTY.** `publish-queue
+   collapse` retires every older render into the newest of its own report, in
+   one go, and the survivors keep the age of the obligation they inherited. Use
+   it on any queue with more than one row per run; the listing tells you how
+   many it would retire.
+
+   `publish-queue supersede <id> "<reason>"` retires ONE render by hand, and it
+   is **refused unless a newer render of that same report is really on the
+   queue**. There is no verb that closes an obligation nothing met — a row with
+   nothing newer behind it is not superseded, it is undelivered, and the alarm
+   on it is correct.
 4. Then pick the work back up. One to three minutes is the whole cost.
 
 A row left unsent longer than one cadence turns the heartbeat's queue line into

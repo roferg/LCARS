@@ -461,9 +461,32 @@ EOF
 if [ -n "$VERB" ]; then
   case "$VERB" in
     standup)
+      # FIX ROUND 1, D10 — NO GREEN TICK FOR A DESTINATION NOTHING CAN DELIVER.
+      #
+      # `lcars-ech record report.destination` preflights the mid-run door and
+      # this one, a level up, had no deliverability check at all: `--standup
+      # artifact` printed a ✓ and the next run queued into the void. This is a
+      # repo DEFAULT, not a run's contract, so it is written (the captain is
+      # entitled to his preference, and a drainer may well be registered by the
+      # time a run starts) — but it is written with the truth beside it rather
+      # than a tick that says it will work. `init` is where the preflight
+      # binds; this is where it is foretold, out of the same one reader.
+      if standup_warning="$(python3 "$SCRIPT_DIR/../lcars-standup/publish.py" \
+             deliverable "$LCARS_DIR" "$VERB_STANDUP" 2>&1)"; then
+        standup_warning=""   # deliverable: nothing to say
+      fi
       lcars_config_set_or_add_string "$CONFIG" standup "$VERB_STANDUP" \
         || die "could not write standup in .git/lcars/config.json."
-      echo "  ✓ standup destination recorded: $VERB_STANDUP"
+      if [ -n "$standup_warning" ]; then
+        echo "  ⚠ standup destination recorded: $VERB_STANDUP — BUT IT IS NOT"
+        echo "    DELIVERABLE AS THINGS STAND, so a run started now reports to file:"
+        echo "    ${standup_warning#lcars publish-queue: }"
+        echo "    This is a recorded preference, not a working report. Register a"
+        echo "    drainer before the run (\`lcars-ech publish-queue attend \"<who>\"\`)"
+        echo "    or leave the destination at file."
+      else
+        echo "  ✓ standup destination recorded: $VERB_STANDUP"
+      fi
       exit 0
       ;;
     runner)

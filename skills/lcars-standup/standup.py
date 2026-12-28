@@ -20,8 +20,8 @@ import sys
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 import zlib
-from publish import (destination as standup_destination, publish, queue_entries,
-                     queue_lock, read_object, write_object)
+from publish import (effective_destination, publish, queue_entries,
+                     queue_lock, read_object, record_downgrade, write_object)
 
 
 HERE = Path(__file__).resolve().parent
@@ -2091,7 +2091,24 @@ def main():
     root = Path(result.stdout.strip()) / "lcars"
     if args.mission is not None and not (root / "missions" / args.mission / "state.json").is_file():
         parser.error("mission state not found; run lcars init / lcars file first")
-    publish_target = standup_destination(root)
+    # S475: what this run can ACTUALLY deliver, and the named reason it is not
+    # what the captain asked for. One reader, so the render, `init`, `record`
+    # and the clock cannot disagree about the same run.
+    publish_target, publish_downgrade = effective_destination(root)
+    if publish_downgrade:
+        # FIX ROUND 1, D7: EVERY PATH THAT DISCOVERS A MID-RUN LOSS RECORDS IT.
+        # Round 1 wrote `report.downgrade` in `prepare()` alone, so a render
+        # that found the destination undeliverable said so on its own stderr and
+        # left no trace on any surface the captain reads later. `record_downgrade`
+        # refuses to rewrite a REQUIRED report (S459's precedent): that one stays
+        # unmet instead of being quietly substituted.
+        try:
+            record_downgrade(root, publish_downgrade["requested"],
+                             publish_downgrade["reason"])
+        except (OSError, ValueError) as fault:
+            print(f"lcars standup: WARNING the report downgrade could not be recorded "
+                  f"on {root / 'autopilot.json'} — {fault}; it still applies to this "
+                  f"render.", file=sys.stderr)
     keep_snapshots = retention_limit(root)
     standups = root / "standups"
     standups.mkdir(exist_ok=True)
@@ -2117,7 +2134,8 @@ def main():
         index["latest"] = {"scope": report_scope, "snapshot": name}
         index.setdefault("snapshots", {})[index_key] = name
         write_object(index_path, index)
-        publish(root, args.mission or "run", directory, publish_target)
+        publish(root, args.mission or "run", directory, publish_target,
+                publish_downgrade)
         prune_snapshots(root, keep_snapshots)
     print(directory / "index.html")
     attention = doc["rightNow"]["humanWaits"]["value"]

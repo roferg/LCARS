@@ -304,6 +304,8 @@ usage() {
   progress-beat [delivered <id>]
                        due chat blocks; paste each, then record its delivery receipt
   publish-queue [list] | publish-queue record <id> <url> | publish-queue fail <id> <reason>
+  publish-queue supersede <id> <reason> | publish-queue collapse
+  publish-queue attend <who> [<pid>] | publish-queue leave
                        standups the driver could not publish (an artifact is YOUR
                        tool, not a binary): list them, publish each yourself, record
                        the URL back. Recording the same standup twice is a no-op.
@@ -4507,6 +4509,7 @@ PY
   # ONE RENDERER, shared with `heartbeat status` (fix round 1, A-3), so the two
   # surfaces cannot drift into two different accounts of the same record.
   hb_say_recorded_downgrade
+  say_report_downgrade
   if [ -n "$order_record" ]; then
     say "  merge_policy: $(ap_j workOrder.merge_policy)   ceiling_policy: $(ap_j workOrder.ceiling_policy)"
   fi
@@ -4702,6 +4705,60 @@ cmd_record() {
   case "$1" in
     workOrder|workOrder.*)
       die "record: work order permission is supplied only by init --work-order; it is never a repo default or a self-grant."
+      ;;
+    report.destination)
+      # S475 — THE MID-RUN DOOR INTO THE VOID, CLOSED.
+      #
+      # `init`'s preflight refuses (or downgrades) an undeliverable report
+      # destination; this verb had no preflight at all. The 2026-12-27 capstone
+      # shows exactly that in its own ledger: the run reports to `file`, then to
+      # `artifact` mid-run, and from there renders 24 standups that reached
+      # nobody. An orchestrator that CAN publish may still choose artifact — it
+      # registers itself first, which is a promise with a name on it.
+      case "${2-}" in
+        off|file|gist|artifact|viewscreen) : ;;
+        *) die "record: report.destination requires off, file, gist, artifact or viewscreen. Nothing was written." ;;
+      esac
+      if ! "$PY" "$SKILLS_DIR/lcars-standup/publish.py" deliverable "$LCARS_DIR" "${2-}"; then
+        say "  Nothing was written. An orchestrator that can publish registers itself with"
+        say "  \`$SELF_CMD publish-queue attend \"<who>\"\` and drains the queue every cadence;"
+        say "  otherwise leave report.destination at file. A queue nobody drains is not a report."
+        return 1
+      fi
+      # FIX ROUND 2, R1 AND R2 — THE RECORD IS RETIRED WITH THE SUBSTITUTION IT
+      # DESCRIBES, AND THIS VERB IS THE CURE.
+      #
+      # `report.downgrade` was cleared by NOTHING except `init`, so restoring the
+      # destination left a record claiming a substitution that had stopped, and
+      # every surface read it as current truth. It is retired here, by the one
+      # writer that ends the substitution — which is also what makes this verb a
+      # real recovery from an unattended cadence, instead of a re-`init` that
+      # would discard the whole run.
+      #
+      # The ORDER is the `cadence` branch's, immediately below: write the value
+      # the operator asked for, THEN retire the record it contradicts.
+      local dg_want dg_effective
+      dg_want="$(ap_j report.downgrade.requested)"
+      dg_effective="$(ap_j report.downgrade.effective)"
+      ap_set "$1" "${2-}" || die "record: could not write $1"
+      say "recorded $1"
+      #
+      # FIX ROUND 3, F1 — THE DESTINATION HE DELIBERATELY CHOSE IS STILL CALLED A
+      # SUBSTITUTION. Round 2 retired the record only when the new value differed
+      # from `effective`, so `record report.destination file` on a run downgraded
+      # artifact→file left the record standing: `file != file` is false. The
+      # captain had said `file`, with a verb, and it was accepted — `requested`
+      # was then a frozen memory of a contract he had replaced, and every surface
+      # went on telling him to "RESTORE artifact" indefinitely. A downgrade
+      # describes a SUBSTITUTION, and this verb is the captain naming the
+      # destination himself, so after it there is no substitution left to report
+      # whatever he named. Retired on ANY `record report.destination`.
+      if [ -n "$dg_want" ]; then
+        ap_set report.downgrade "" || die "record: could not retire the stale report.downgrade"
+        say "  the recorded REPORT DOWNGRADED record is retired with it: it described this run"
+        say "  delivering $dg_effective instead of the $dg_want it asked for, and this run now asks for ${2-}."
+      fi
+      return 0
       ;;
     chunking|chunking.*|chunkingLedger|chunkingLedger.*)
       die "record: the decision and its ledger have one writer: \`$SELF_CMD chunking --chunks <n> --trigger <axis|none> --why \"<reason>\"\`. Nothing was written."
@@ -6161,6 +6218,24 @@ cmd_waiter() {
 # driver can block on, so the driver queues and this verb closes the loop: list,
 # publish with your own tool, record the URL. Recording twice is a no-op.
 cmd_publish_queue() {
+  # FIX ROUND 2, R4 — THE REGISTRAR DERIVES THE LEASE FROM THE CADENCE.
+  #
+  # A drainer re-asserting once per cadence, exactly as the playbook instructs,
+  # was read as STALE for three hours out of every four on a `cadence: 4h` run:
+  # the lease was a flat 3600s, which is a judgement about ONE cadence. The
+  # cadence is a string and `standup-clock.py:cadence_seconds` is the ONE parser
+  # for it; `publish.py` cannot import that (circular), and a second parser is
+  # the sin this session already paid for. So THIS caller — which holds the run
+  # record the cadence lives on — asks that one parser and passes the seconds in.
+  # `LCARS_DRAINER_LEASE_SECONDS` still overrides everything, inside publish.py.
+  if [ "${1-}" = attend ] && [ -f "$APJSON" ]; then
+    local cadence_secs=""
+    cadence_secs="$("$PY" "$SELF_DIR/standup-clock.py" cadence-seconds "$LCARS_DIR" 2>/dev/null)" || cadence_secs=""
+    case "$cadence_secs" in
+      ''|*[!0-9]*) : ;;   # unreadable cadence: publish.py's own default stands
+      *) set -- "$@" --cadence-seconds "$cadence_secs" ;;
+    esac
+  fi
   "$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" "$@"
 }
 
@@ -7507,6 +7582,43 @@ hb_say_recorded_downgrade() {
   say "    Recorded at cadenceDowngrade in $APJSON; re-derived at every \`$SELF_CMD init\`."
 }
 
+# say_report_downgrade — the REPORT destination this run actually delivers.
+#
+# S475, and it is A-3's lesson applied to the other downgrade: a record nobody
+# renders is bookkeeping. Three sessions improved the bookkeeping of a report
+# that never arrived; the captain's words on finding it still broken were "I
+# keep getting told we're accounting for it. But it's still fucking broken."
+# This is the sentence that tells him AT THE START, in his own summary, that
+# the destination he asked for is one no unattended process can deliver.
+#
+# FIX ROUND 2, R1 — A DOWNGRADE THAT IS NO LONGER IN FORCE IS HISTORY, NOT TRUTH.
+# Measured on the captain's own surface: one cadence with no drainer records the
+# downgrade, a live orchestrator then registers and `record report.destination
+# artifact` restores the destination, and this line went on saying "this run
+# reports to artifact, not the artifact it asked for" — downgraded from artifact
+# to artifact, "NO DRAINER REGISTERED" beside a live lease on disk, about a
+# substitution that had stopped. A false alarm on the one surface built to make
+# this honest, and it costs him precisely the thing this row is about: worrying
+# about a run that is fine. A downgrade describes ONE substitution (asked for X,
+# delivering Y); once the run is not delivering Y, it says nothing.
+say_report_downgrade() {
+  [ -f "$APJSON" ] || return 0
+  local want; want="$(ap_j report.downgrade.requested)"
+  [ -n "$want" ] || return 0
+  local now_dest effective
+  now_dest="$(ap_j report.destination)"
+  effective="$(ap_j report.downgrade.effective)"
+  [ -n "$now_dest" ] && [ "$now_dest" = "$effective" ] && [ "$want" != "$now_dest" ] || return 0
+  say "  ⚠ REPORT DOWNGRADED: this run reports to $now_dest, not the $want it asked for."
+  say "    $(ap_j report.downgrade.reason)"
+  # R2: the way back, named. The downgrade used to be permanent and silent about
+  # its own cure, and this line pointed at a re-`init` — which discards the run.
+  say "    RESTORE $want: an orchestrator that can publish registers itself with"
+  say "    \`$SELF_CMD publish-queue attend \"<who>\" [<pid>]\` and re-asserts it each cadence,"
+  say "    then \`$SELF_CMD record report.destination $want\` puts the destination back and"
+  say "    RETIRES this record. Recorded at report.downgrade in $APJSON."
+}
+
 # hb_every <seconds> — an EXACT interval, never integer-divided into a lie.
 # FIX ROUND 1, item 8: `$((interval / 60)) minutes` printed "60 minutes" for a
 # 3601s clock and would have printed "1 minutes" for a 61s one.
@@ -7779,6 +7891,11 @@ cmd_heartbeat() {
         fi
       fi
       hb_say_recorded_downgrade
+      # FIX ROUND 1, D7: the REPORT downgrade renders on every surface the
+      # cadence downgrade does. Round 1 called this from `cmd_init` alone, so a
+      # run that lost deliverability mid-flight said so on one cadence's stderr
+      # and nowhere he would ever look again.
+      say_report_downgrade
       ;;
     *) die "heartbeat: install | remove | status" ;;
   esac

@@ -125,10 +125,38 @@ def prepare(order, config, root, engine):
             }[target]
             raise ValueError(f"required report destination {target!r} is not deliverable "
                              f"unattended: {error}. Cure: {cure}") from error
-    return {"cadence": value,
-            "report": {"destination": target, "pictures": pictures,
-                       "required": required, "viewports": views,
-                       "viewportsSource": source}}
+    # S475 — A DESTINATION NOBODY CAN DELIVER IS DOWNGRADED HERE, OUT LOUD.
+    #
+    # The `required` branch above has refused an undeliverable destination since
+    # S459. `required: false` — the natural setting for a run that must not hard
+    # fail on reporting — went straight through, and the measured result is the
+    # 2026-12-27 capstone: 24 standups rendered to `artifact`, 24 receipts
+    # reading `status=file`, 16 rows outstanding, and an alarm every thirty
+    # minutes saying publishing did not happen. That is not a reporting
+    # destination; it is a queue into the void.
+    #
+    # So the run RECORDS the destination it can actually deliver, with the one
+    # it asked for and the reason beside it, and `init` says so in the captain's
+    # own summary. Nothing here claims unattended artifact publishing works:
+    # that is the honest limit, and this is the sentence that states it early
+    # instead of thirty minutes at a time, for ever.
+    downgrade = None
+    if not required:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+        from publish import undeliverable
+        # A run does not exist yet, so by definition no drainer is registered
+        # for it: a registration belongs to ONE run (F15), and `init` is the
+        # moment before this one has an id.
+        reason = undeliverable(root, None, target)
+        if reason:
+            downgrade = {"requested": target, "effective": "file", "reason": reason}
+            target = "file"
+    settings = {"destination": target, "pictures": pictures,
+                "required": required, "viewports": views,
+                "viewportsSource": source}
+    if downgrade:
+        settings["downgrade"] = downgrade
+    return {"cadence": value, "report": settings}
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +190,13 @@ def apply_downgrade(reporting, record):
                                  if key in record}}
 
 
+def publish_module(root):
+    """`lcars-standup/publish.py`'s readers, imported the way `tick` imports them."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
+    import publish
+    return vars(publish)
+
+
 def unmet(root):
     beat = runpy.run_path(str(Path(__file__).with_name("progress-beat.py")))["unmet"](root)
     run = read(root / "autopilot.json")
@@ -170,6 +205,32 @@ def unmet(root):
         return beat
     target = report.get("destination", read(root / "config.json").get("standup", "file"))
     scope = "run:" + str(run["startedAt"])
+    # FIX ROUND 1, D4 — A REQUIRED CONTRACT IS NOT DISCHARGED BY A SUBSTITUTE.
+    #
+    # Round 1 read `required`, then SWAPPED `target` to "file" when the asked-for
+    # destination was undeliverable — so a `report: {destination: artifact,
+    # required: true}` contract (the capstone's own live state, right now) was
+    # satisfied by a `file` receipt: `unmet` empty, `due` empty, the run free to
+    # report done, with `autopilot.json` still saying `artifact` and no
+    # `report.downgrade` anywhere. That is the bookkeeping-instead-of-a-fix
+    # failure, inside the fix.
+    #
+    # S459 refuses an undeliverable REQUIRED destination at init. Honoured here
+    # too: the obligation stays unmet and names the cure. A NON-required report
+    # is downgraded on the record itself (`prepare`, `publish-queue leave`,
+    # `tick`) — so when a downgrade is legitimate, `target` is already "file"
+    # here because the run record says so, and no substitution is needed.
+    blocked = publish_module(root).get("undeliverable")(root, scope, target)
+    if blocked:
+        return "\n".join(filter(None, (
+            beat,
+            f"unmet reporting obligation: this run requires a published standup to "
+            f"{target}, and {target} is UNDELIVERABLE for this run: {blocked} This "
+            f"obligation is NOT discharged by the local file report — a required "
+            f"destination is a contract, and a substitute is not a delivery. Register a "
+            f"drainer that can publish it, or change the contract deliberately; nothing "
+            f"here will quietly change it for you.")))
+
     saved = read(root / "standups/destinations.json").get(scope, {}).get(target) or {}
     queue, fault = None, ""
     for path in (root / "standups").glob("*/publish.json"):
@@ -298,8 +359,19 @@ def _due(root):
     if target == "off":
         return ""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lcars-standup"))
-    from publish import run_destination, outstanding_for
+    from publish import run_destination, outstanding_for, undeliverable
     current = now()
+    # FIX ROUND 1, D5 — THE "ONE READER" CLAIM, MADE TRUE.
+    #
+    # Round 1 converted `init`, `record`, the render and `tick` to
+    # `undeliverable()` and left THIS path reading `reporting()` raw. Measured
+    # back-to-back at the same instant: `unmet` said "required published standup
+    # to file" while `due` said "to artifact ... 463 minutes past due" — two
+    # answers to one question, and the seat reading `next` was being told to
+    # publish an artifact nobody could. The cure is not another swap here (that
+    # is what produced the two answers); it is the same reader, and a sentence
+    # that NAMES the undeliverability instead of silently substituting for it.
+    blocked = undeliverable(root, scope, target)
     try:
         # F6: `outstanding_for` includes an `unscoped` orphan, because no other
         # run can ever act on one and the due-flag is the binding channel. A row
@@ -322,7 +394,15 @@ def _due(root):
                    else f"Publish ONE {target} report for this run")
                 + ", then `lcars-ech publish-queue record <id> <url>` — or "
                   "`lcars-ech publish-queue fail <id> \"<reason>\"` if your publisher "
-                  "refused. This takes a minute; take your turn, then pick the work back up.")
+                  "refused. This takes a minute; take your turn, then pick the work back up."
+                + (f" AND NOTE: {target} is undeliverable for this run right now — "
+                   f"{blocked} Until that is cured these rows cannot be drained by "
+                   f"anything; they are not going to clear on their own."
+                   if blocked else "")
+                + (f" {len(unsent)} rows for one run means older renders are still on "
+                   f"the queue: `lcars-ech publish-queue collapse` retires them into the "
+                   f"newest in one command, keeping this obligation's original age."
+                   if len(unsent) > 1 else ""))
     if not required:
         # Nothing is queued and no published report was contracted. A `file`
         # destination the driver itself can write is not an agent's obligation;
@@ -338,7 +418,21 @@ def _due(root):
         return (f"REPORT DUE: this run's recorded cadence is unusable ({fault}), so when "
                 f"its next report falls due cannot be told; repair `cadence` in "
                 f"{root / 'autopilot.json'}, then run `lcars standup --run`")
-    late = current - last_published(root, scope) - interval
+    delivered = last_published(root, scope)
+    started = timestamp(run_started(root, scope))
+    late = current - delivered - interval
+    if late >= 0 and blocked:
+        # D4/D5, said on the surface a seat actually reads for its next move,
+        # and said HERE rather than earlier: every read this function makes of
+        # a possibly-corrupt record must still be able to raise into `due()`'s
+        # named UNKNOWN (test_B1b), so an undeliverability notice never
+        # pre-empts "I cannot tell". Silently naming `file` is what told the
+        # seat to publish an artifact nobody could; naming the fault is
+        # actionable.
+        return (f"REPORT DUE: this run requires a published standup to {target}, and "
+                f"{target} is UNDELIVERABLE: {blocked} The obligation stands and a local "
+                f"file report does not discharge it. Register a drainer, or change the "
+                f"contract deliberately.")
     if late >= 0:
         # "required published standup to <target>" is the CONTRACT PHRASE this
         # obligation is named by everywhere else — in `unmet()`, in the work
@@ -347,10 +441,18 @@ def _due(root):
         # surface the reader is holding.
         return (f"REPORT DUE: the required published standup to {target} is unmet — this "
                 f"run's {cadence(run)} report is {int(late // 60)} "
-                f"minute{'s' if int(late // 60) != 1 else ''} past due (last delivered "
-                f"report for this run: {iso_clock(last_published(root, scope))}). Run "
-                f"`lcars standup --run`, then publish and record it. One to three minutes; "
-                f"the work you paused is still there.")
+                f"minute{'s' if int(late // 60) != 1 else ''} past due "
+                # FIX ROUND 1, D13: `last_published` falls back to the run's own
+                # start so the cadence has something to measure from, and round
+                # 1 printed that fallback as "last delivered report" — a
+                # delivery time for a report that never existed, on the one
+                # surface whose whole job is to say whether anything got out.
+                + (f"(last delivered report for this run: {iso_clock(delivered)})"
+                   if delivered > started else
+                   f"(NO report has yet been delivered for this run; the cadence runs "
+                   f"from its start, {iso_clock(started)})")
+                + ". Run `lcars standup --run`, then publish and record it. One to three "
+                f"minutes; the work you paused is still there.")
     return ""
 
 
@@ -460,11 +562,34 @@ def tick(root, skills):
                        timestamp(latest["collectedAt"]) if latest else 0)
         interval = cadence_seconds(cadence(run))
         sys.path.insert(0, str(skills / "lcars-standup"))
-        from publish import destination, publish, require_publisher, Unavailable, waiting
+        from publish import (effective_destination, publish, record_downgrade,
+                             require_publisher, Unavailable, waiting)
         if run.get("report", {}).get("destination",
                read(root / "config.json").get("standup", "file")) == "off":
             return
-        target = destination(root)
+        # S475: the destination this run can ACTUALLY deliver. A run with no
+        # registered drainer and no artifact publisher reports to file and says
+        # so, instead of rendering, failing and queueing every thirty minutes.
+        target, downgrade = effective_destination(root)
+        if downgrade:
+            # FIX ROUND 1, D7: THE CADENCE IS WHERE A MID-RUN LOSS IS DISCOVERED,
+            # SO IT IS WHERE IT GETS RECORDED. Round 1 wrote `report.downgrade`
+            # only at `init`, so a run that lost its drainer mid-flight produced
+            # no record and no ⚠ on any surface the captain reads later — only a
+            # line on one cadence's stderr. `record_downgrade` refuses to touch a
+            # REQUIRED report (S459's precedent): that one stays unmet instead.
+            try:
+                noted = record_downgrade(root, downgrade["requested"],
+                                         downgrade["reason"])
+            except (OSError, ValueError) as fault:
+                print(f"REPORT DOWNGRADE UNRECORDED: {root / 'autopilot.json'} could not "
+                      f"be updated ({fault}); the downgrade still applies to this "
+                      f"render.", flush=True)
+            else:
+                if noted:
+                    print(f"REPORT DOWNGRADED: {noted['requested']} is undeliverable for "
+                          f"this run, so it now reports to file; recorded at "
+                          f"report.downgrade in {root / 'autopilot.json'}.", flush=True)
         pending = (latest and timestamp(latest["collectedAt"]) >= timestamp(run["startedAt"])
                    and (receipt.get("status") != "published"
                         or receipt.get("destination") != target))
@@ -481,7 +606,8 @@ def tick(root, skills):
             if reachable:
                 print("UNPUBLISHED STANDUP: published standup obligation is unmet; "
                       "run `lcars standup --run`.", flush=True)
-                publish(root, "run", (root / "standups/latest").resolve(), target)
+                publish(root, "run", (root / "standups/latest").resolve(), target,
+                        downgrade)
         else:
             print(f"OVERDUE STANDUP: standup is {int((current - previous - interval) // 60)} "
                   "minutes overdue; run `lcars standup --run`.", flush=True)
@@ -531,6 +657,14 @@ if __name__ == "__main__":
                         f"a {root} cadence needs a clock that fires at least that often; "
                         f"the recorded clock fires every {interval}s")
             print(seconds)
+        elif command == "cadence-seconds":
+            # THIS RUN's cadence in seconds, defaults and all, through the one
+            # parser. S475 fix round 2, R4: the drainer lease must be derived
+            # from the cadence, and `publish.py` cannot parse "4h" — importing
+            # this module from there would be circular and a second parser is
+            # the sin this session already paid for. So the registrar asks here
+            # and passes the seconds in (`ech.sh:cmd_publish_queue`).
+            print(cadence_seconds(cadence(read(Path(root) / "autopilot.json"))))
         elif command == "downgrade":
             # <reporting-json> <downgrade-record.json> -> reporting with the
             # cadence the installed clock can actually keep.

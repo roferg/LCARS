@@ -111,6 +111,7 @@
 100644 tests/lib/standup-browser.cjs               exercised  lcars-standup — headless file/HTTP and phone measurements
 100644 tests/lib/standup-clock.test.py            exercised  lcars-standup — the reporting cadence and its queue
 100644 tests/lib/standup-publish-queue.test.py    exercised  lcars-standup-publish — queueing when the destination is unavailable
+100644 tests/lib/standup-drainer.test.py         exercised  S475 — the queue stops lying about the report: a run with no registered drainer downgrades at preflight instead of queueing into the void, a superseded render is not a failure, and the queue collapses to ONE actionable item per run
 100644 tests/lib/standup-outbox-relay.test.py     exercised  S458 — the outbox relay: due-flag, lifecycle, monitoring, one artifact in place, one voice
 100644 tests/lib/standup-publish.test.py           exercised  lcars-standup-publish — destination, public hop and default mutation controls
 100644 tests/lib/standup-run.test.py              exercised  lcars-standup — rendering a record into the page

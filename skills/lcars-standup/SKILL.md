@@ -83,6 +83,34 @@ therefore refuses unless an executable publisher is configured, on either
 engine. Choose `file` for a local report; `gist` remains an explicit,
 outward-facing choice, never a default.
 
+**A NON-REQUIRED `artifact` REPORT IS DOWNGRADED, NOT QUEUED INTO THE VOID.**
+Because nothing unattended can publish an artifact, the destination works only
+while a live orchestrator drains the queue. That orchestrator **registers
+itself** — `lcars-ech publish-queue attend "<who>" [<pid>]`, cleared with
+`publish-queue leave` — and that registration is a LEASE it must re-assert each
+cadence, so a killed orchestrator stops counting and the `file` fallback returns
+instead of a promise nobody checks silencing every report. With no live
+registration, `init` records
+`report.destination: file` plus `report.downgrade` (requested, effective,
+reason), says so in its own summary, and every render reports to file with
+`downgradedFrom` on its receipt and one loud line on stderr. `publish-queue
+list` repeats it. An executable `LCARS_ARTIFACT_BIN` satisfies the check on its
+own, with or without a drainer. This is the honest limit stated early, in place
+of a queue that grew one unpublishable row every cadence for twenty hours.
+
+**THE DOWNGRADE IS RECOVERABLE, AND EVERY SURFACE THAT REPORTS IT SAYS HOW.**
+An unattended cadence rewrites `report.destination` to `file` for the rest of the
+run, and a drainer registering afterwards does not lift that by itself. The cure
+is two commands — `lcars-ech publish-queue attend "<who>" [<pid>]`, then
+`lcars-ech record report.destination artifact` — and the second RETIRES the
+`report.downgrade` record along with the substitution it described, so no surface
+goes on reporting a downgrade that has stopped. A re-`init` is not the cure: it
+discards the run. The lease a drainer takes is **twice the run's cadence**,
+derived from the cadence itself, so a drainer re-asserting once per cadence is
+never read as stale; `LCARS_DRAINER_LEASE_SECONDS` overrides it. A `required:
+true` report is never downgraded at all — the contract stays, unmet, and
+`publish-queue leave` on such a run says exactly that.
+
 ### Human attention clock
 
 At every heartbeat, collect this same standup and inspect `rightNow.humanWaits`.
@@ -142,8 +170,16 @@ used on its own:
 - **artifact** requires an executable publisher, `LCARS_ARTIFACT_BIN`, not a
   particular orchestrator engine. Claude, Copilot and unrecorded orchestrators
   use the same executable seam. An unset publisher or a failed publish keeps
-  the file, says why, and **queues** it (see *Publish queue*). No URL is recorded
-  for a failed attempt.
+  the file, says why, and **queues** it for a registered drainer (see *Publish
+  queue*); with no LIVE drainer registered it downgrades to `file` and queues
+  nothing. No URL is recorded for a failed attempt. At most ONE queued row per
+  run is actionable: a newer render `supersede`s the older ones, which are not
+  failures and do not alarm, and the survivor inherits the oldest row's
+  `queuedAt` so the obligation never becomes young again. An existing backlog
+  collapses the same way in one command, `publish-queue collapse`, through the
+  same single retirement writer — and `publish-queue supersede <id>` by hand is
+  **refused unless a newer render of that report is really queued**, because a
+  row with nothing newer behind it is undelivered, not superseded.
 - **viewscreen** reuses the already-running local daemon, at
   the run-owned route above (or `/standup/latest/index.html` without a run).
   The daemon records its address in

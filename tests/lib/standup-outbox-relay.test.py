@@ -125,6 +125,23 @@ class Fixture(unittest.TestCase):
             "drivers": {}, "delegates": {}, "questions": {},
             "report": {"destination": destination, "required": required},
             "workOrder": order})
+        # S475: AN ARTIFACT DESTINATION WITH NO REGISTERED DRAINER NOW
+        # DOWNGRADES TO FILE AND QUEUES NOTHING. A queue nobody drains is the
+        # twenty-hour silence these suites' own fault reports measured, so it
+        # is no longer a configuration LCARS will carry. Every case here is
+        # about an ATTENDED run's outbox — the half that still exists and still
+        # works — so the run declares its drainer exactly as a live
+        # orchestrator does with `lcars-ech publish-queue attend <who>`.
+        self.save(self.data / "standups/drainer.json",
+                  {"who": "suite-orchestrator", "scope": "run:" + str(START),
+                   "registeredAt": iso(START),
+                   # S475 fix round 1, D3: a registration is a LEASE and an
+                   # expired one reads as NO drainer, so the working `file`
+                   # fallback comes back. These cases are about an attended
+                   # run's OUTBOX, not about the lease, so the suite's drainer
+                   # holds a deliberately long one. The lease itself is
+                   # measured in tests/lib/standup-drainer.test.py.
+                   "leaseSeconds": 3600, "expiresAt": "2099-01-01T00:00:00Z"})
 
     def mission(self, mid, stage="implement", **extra):
         self.save(self.missions / mid / "state.json",
@@ -315,7 +332,12 @@ class Outbox(Fixture):
         self.assertEqual(rows[0][1], CADENCE_SECONDS + 600)
         beat = self.heartbeat(late)
         self.assertIn("UNSENT STANDUPS OVERDUE:", beat)
-        self.assertIn("20261221T060000Z", beat)
+        # S475: the tick renders, and the new render SUPERSEDES this row — one
+        # actionable item per run, because every render but the newest is
+        # unpublishable the moment it is queued. What must survive the collapse
+        # is the OBLIGATION'S AGE: the alarm still names 06:00, the moment this
+        # run's report was first owed, not the minute of the newest render.
+        self.assertIn("queued 2026-12-21T06:00:00Z", beat)
         self.assertIn("older than one 30 minutes cadence", beat)
         self.assertIn("Rendering a standup is not delivering one", beat)
         self.assertIn("publish-queue fail", beat)
@@ -352,12 +374,19 @@ class Outbox(Fixture):
         self.mission("m-core")
         self.queue_row("20261221T060000Z", START)
         self.queue_row("20261221T070000Z", START + CADENCE_SECONDS * 2)
-        beat = self.heartbeat(START + CADENCE_SECONDS * 2 + 60)
-        # "1 of N", not "1 of 2": the tick itself renders and queues the
-        # standup this boundary has made due, so the total is the product's to
-        # decide and only the LATE count is this assertion's business.
-        self.assertRegex(beat, r"UNSENT STANDUPS OVERDUE: 1 of \d+ queued standup is older")
-        self.assertIn("oldest: 20261221T060000Z", beat)
+        beat = self.heartbeat(START + CADENCE_SECONDS * 2 + 1860)
+        # S475: the planted rows and the tick's own render are all renders of
+        # ONE run, so they collapse to one item and the denominator can never
+        # again exceed one for a single run — that collapse IS the cure (the
+        # reader must be able to tell "one report is waiting" from "sixteen
+        # things went wrong"). What this assertion still owns is unchanged:
+        # the headline names a FIXED MOMENT, the oldest outstanding queuedAt,
+        # never a duration that grows on every tick. `test_D8` holds the other
+        # half — another run's rows never inflate the count.
+        self.assertRegex(beat, r"UNSENT STANDUPS OVERDUE: 1 of 1 queued standup is older")
+        self.assertIn("queued 2026-12-21T07:00:00Z", beat)
+        self.assertNotIn("20261221T060000Z", beat,
+                         "a retired render is not the item the reader must act on")
 
     def test_10_the_report_obligation_is_never_routed_to_the_captain(self):
         """It is the AGENT's to discharge, and only the agent's.
@@ -518,7 +547,10 @@ class Outbox(Fixture):
         rows = PUBLISH["queue_entries"](self.data)
         own = [r for r in rows if r["scope"] == f"run:{START}"]
         self.assertEqual(len(rows), len(own) + 1, "one foreign row is planted")
-        self.assertRegex(beat, rf"UNSENT STANDUPS OVERDUE: 1 of {len(own)} queued")
+        # S475: the denominator counts this run's OUTSTANDING rows. Its own
+        # superseded renders are not work, and the foreign row is not its work.
+        owed = [r for r in own if r["status"] in PUBLISH["OUTSTANDING"]]
+        self.assertRegex(beat, rf"UNSENT STANDUPS OVERDUE: 1 of {len(owed)} queued")
         self.assertNotIn(f"of {len(rows)} queued", beat,
                          "another run's row must not inflate the denominator")
         self.assertNotIn("20261220T060000Z", beat)
@@ -823,7 +855,14 @@ class DueFlag(Fixture):
         for n in range(13):
             self.queue_row(f"20261220T{n:02d}0000Z", START - 86400 + n * CADENCE_SECONDS,
                            scope=f"run:{START - 86400}")
-        self.assertEqual(len(PUBLISH["waiting"](self.data)), 13)
+        # S475: F15's thirteen rows ARE the same thirteen renders of one run,
+        # so they collapse to the one that is still publishable — which is
+        # exactly the complaint ("sixteen things went wrong" vs "one report is
+        # waiting"). The obligation is unchanged: one row, carrying the oldest
+        # queuedAt, still owed by the run that queued it.
+        self.assertEqual(len(PUBLISH["waiting"](self.data)), 1)
+        self.assertEqual(len(PUBLISH["queue_entries"](self.data)), 13,
+                         "every render is still on the record")
         self.assertEqual(self.due(START + 60), "",
                          "the previous run's unsent rows are not this run's obligation")
         self.queue_row("20261221T060000Z", START)
