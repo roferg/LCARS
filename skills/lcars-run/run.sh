@@ -11925,7 +11925,35 @@ proof_is_test_path() { # relpath → 0 if test-classified
   case "$p" in
     */__tests__/*|__tests__/*)          return 0 ;;
     tests/*|*/tests/*|test/*|*/test/*)  return 0 ;;
-    spec/*|*/spec/*)                     return 0 ;;  # S145: ruby rspec layout
+  esac
+  # S145 ruby rspec layout — the `spec/` DIRECTORY arm, now GATED ON `.rb`.
+  #
+  # MEASURED 2026-12-27 on the capstone minesweeper run: a product SPECIFICATION
+  # at `docs/spec/minesweeper-spec.md` matched `*/spec/*`, was classified a test,
+  # and the collateral/regression machinery handed the markdown file to the
+  # repo's `node --test` runner — ERR_UNKNOWN_FILE_EXTENSION, reported as
+  # "it could not be compiled or parsed". That parked the mission at an
+  # environment-fault gate THREE times, once after the ticket had already passed
+  # every real gate (flip-flop PASS, green on tip, red on parent).
+  #
+  # `docs/spec/` is where product specs live; `spec/**/*.rb` is where rspec
+  # lives. Gating on the `.rb` extension is the SAME discipline the S147 dotnet
+  # arm below already applies: a DIRECTORY name is only evidence of a test when
+  # the file is of that stack's language. Ruby is byte-identical here —
+  # `spec/models/user_spec.rb`, `spec/spec_helper.rb`, `spec/support/*.rb` all
+  # still classify — and `*_spec.rb` / `*_test.rb` anywhere keep classifying via
+  # the basename arm below, which this does not touch.
+  #
+  # WHAT IT DELIBERATELY GIVES UP, stated plainly: a NON-ruby support file under
+  # `spec/` (a `spec/fixtures/*.yml` cassette, a jasmine `spec/helpers/*.js`) is
+  # no longer test-classified by the DIRECTORY alone. That only narrows a
+  # deliberate superset — the cost is that editing one need not be declared; it
+  # can never turn a red into a green, because nothing runs such a file as a
+  # test. Handing it to a runner, which is what the superset was doing, can and
+  # did manufacture a fault out of a healthy repo.
+  case "$p" in
+    *.rb)
+      case "$p" in spec/*|*/spec/*) return 0 ;; esac ;;
   esac
   case "$b" in
     *.test.*|*.spec.*)   return 0 ;;
