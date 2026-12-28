@@ -57,7 +57,9 @@ exercising the thing it exists to exercise is this row's central failure wearing
 a green tick (S467's suite reported `OK (skipped=7)` with both halves of its own
 proof surface skipped).
 """
+import base64
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -385,6 +387,18 @@ class Harness(unittest.TestCase):
             if collecting:
                 block.append(stripped)
         return " ".join(" ".join(line.split()) for line in block)
+
+    def published(self, root=None):
+        """The directory of the NEWEST published standup — page and `img/`.
+
+        S478 needs the copied bytes, not only the page text: "shown" means the
+        picture is beside the page AND inline in it, and a test that reads only
+        the HTML cannot tell an embedded picture from a mentioned one.
+        """
+        root = root or self.data
+        pages = sorted((root / "standups").glob("*/index.html"))
+        self.assertTrue(pages, "the standup published no page at all")
+        return max(pages, key=lambda path: path.parent.name).parent
 
     def standup(self, now=None, cwd=None):
         env = dict(self.env)
@@ -769,6 +783,100 @@ class Controls(Harness):
         page = self.standup()
         self.assertIn("carried as a path, not as an image", page)
         self.assertIn("resolves outside this Mission", page)
+
+    # =====================================================================
+    # S478 — THE RUN ROOT IS THE RUN'S OWN EVIDENCE AREA.
+    # =====================================================================
+    # HOLOGRAM-COMMAND-MODE.md:1149 tells the ECH to capture its pictures under
+    # `.git/lcars/` ("the RECORD goes to the run root; the PICTURE should as
+    # well"), and the ECH obeyed it exactly. `evidence_moment` then measured a
+    # Mission's recorded evidence against the MISSION DIRECTORY and RAISED, so
+    # on the 2026-12-28 capstone run the whole standup died with
+    #     missions/lcars-20261228-001-424f/live-check/checks.json:
+    #     evidence escapes the Mission
+    # Two separate faults, and the second is the worse one:
+    #   A. the scope was wrong — a Mission legitimately cites the orchestrator's
+    #      own run-root captures, which is precisely what the doc instructs, and
+    #      the orchestrator-observation card already reads those same files fine;
+    #   B. it RAISED. One unshowable picture destroyed the captain's entire
+    #      report. That is row 62's "the report does not reach him" class, and
+    #      no path this renderer takes may ever kill the page over one shot.
+    # Anything genuinely outside the run root is STILL refused — but it degrades
+    # into the shape a missing original already takes, with the reason and the
+    # path named on the page, because silently dropping evidence is worse than
+    # naming the problem.
+
+    def test_a_live_check_shot_under_the_run_root_is_shown_not_refused(self):
+        """FAULT A AND FAULT B TOGETHER, ON THE REAL PATH. Pre-cure this does
+        not render a degraded card — `standup.py --run` EXITS NON-ZERO and
+        there is no page at all. After the cure the run-root shot is not merely
+        named: it is copied beside the page and embedded in it."""
+        self.board()
+        shot = self.data / "shots/fnd-desktop.png"
+        noisy_png(shot, 1280, 800, 478)
+        checks = self.data / "missions/m-core/live-check/checks.json"
+        rows = json.loads(checks.read_text())
+        rows[0]["control"]["evidence"] = str(shot.resolve())
+        checks.write_text(json.dumps(rows, indent=2))
+        page = self.standup()
+        raw = shot.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        copied = self.published() / f"img/{digest}.png"
+        self.assertTrue(copied.is_file(),
+                        "the run-root shot was never copied beside the page")
+        self.assertEqual(copied.read_bytes(), raw,
+                         "the copy beside the page is not the recorded bytes")
+        self.assertIn(base64.b64encode(raw).decode()[:96], page,
+                      "the run-root shot is named on the page but not SHOWN in it")
+        self.assertNotIn("evidence not recorded", page)
+
+    def test_live_check_evidence_inside_the_mission_is_unchanged(self):
+        """CONTROL. The mission-directory case — every live check the fixture
+        records — keeps working exactly as it does today."""
+        self.board()
+        page = self.standup()
+        target = self.data / "missions/m-core/live-check/target.png"
+        raw = target.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        self.assertTrue((self.published() / f"img/{digest}.png").is_file())
+        self.assertIn(base64.b64encode(raw).decode()[:96], page)
+        self.assertIn("Live check c1", page)
+        self.assertNotIn("evidence not recorded", page)
+
+    def test_live_check_evidence_outside_the_run_root_degrades_not_dies(self):
+        """CONTROL, AND IT IS FAULT B'S OWN TEST. A shot in a scratch dir, in
+        `/tmp` or in the repo working tree is NOT the run's evidence and is
+        still refused — but refusing it must cost one card, not the report. The
+        page renders, the omission reuses the SAME degrade shape a missing
+        original takes, and it names WHICH file and WHY."""
+        self.board()
+        stray = self.base / "stray.png"
+        noisy_png(stray, 390, 844, 479)
+        checks = self.data / "missions/m-core/live-check/checks.json"
+        rows = json.loads(checks.read_text())
+        rows[0]["control"]["evidence"] = str(stray.resolve())
+        checks.write_text(json.dumps(rows, indent=2))
+        page = self.standup()
+        self.assertIn("evidence not recorded", page)
+        self.assertIn("outside this run", page)
+        self.assertIn(str(stray.resolve()), page,
+                      "the page must name WHICH file it would not show")
+        # the REST of the report still arrived
+        self.assertIn("Live check c1", page)
+        self.assertIn("What was looked at", page)
+        digest = hashlib.sha256(stray.read_bytes()).hexdigest()
+        self.assertFalse((self.published() / f"img/{digest}.png").is_file(),
+                         "a file outside the run root was copied beside the page")
+
+    def test_a_run_with_no_live_check_evidence_renders_as_today(self):
+        """CONTROL. Nothing on this path fires when no live check recorded any
+        evidence at all; the page is the one it has always been."""
+        self.board()
+        (self.data / "missions/m-core/live-check/checks.json").unlink()
+        page = self.standup()
+        self.assertNotIn("Live check", page)
+        self.assertNotIn("evidence not recorded", page)
+        self.assertIn("What was looked at", page)
 
     def test_a_declared_viewport_with_no_shot_says_so(self):
         """Silence is not a pass. A viewport the work order declared and nothing

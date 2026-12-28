@@ -269,8 +269,32 @@ def picture_mime(data):
 # does carry it is named too - never a silent degradation to a path.
 OUTSIDE_THE_MISSION = (
     "carried as a path, not as an image: the recorded screenshot resolves "
-    "outside this Mission's directory, and this page only embeds bytes it can "
-    "prove belong to the Mission it is reporting on")
+    "outside this Mission's directory AND outside this run's own evidence area "
+    "(.git/lcars), and this page only embeds bytes it can prove belong to the "
+    "run it is reporting on")
+
+# S478 — THE RUN ROOT IS THE RUN'S OWN EVIDENCE AREA, AND THIS IS THE ONLY
+# BOUNDARY LEFT. HOLOGRAM-COMMAND-MODE.md:1149 tells the ECH to capture its
+# pictures under `.git/lcars/` - "the RECORD goes to the run root; the PICTURE
+# should as well" - and the ECH obeys it. A Mission's `live-check/checks.json`
+# therefore legitimately cites run-root shots; `orchestrator_observations` has
+# always read those same files without complaint, because it reads its record
+# AT the run root rather than under a Mission. Measuring a Mission's evidence
+# against the MISSION DIRECTORY alone made the doc and the renderer disagree,
+# and the renderer won by killing the page:
+#     lcars standup: missions/lcars-20261228-001-424f/live-check/checks.json:
+#     evidence escapes the Mission
+# on the 2026-12-28 capstone run. What is still refused is what the run never
+# captured: a shot in /tmp, in the repo working tree, or anywhere else off the
+# run's own evidence area. Refused, and NAMED - never silently dropped, and
+# never fatal.
+OUTSIDE_THE_RUN_ROOT = (
+    "the recorded evidence resolves outside this run's own evidence area "
+    "(.git/lcars), so this page cannot prove it belongs to the run it is "
+    "reporting on and will not show it")
+UNRESOLVABLE_EVIDENCE = (
+    "the recorded evidence path could not be resolved on this filesystem, so "
+    "this page cannot show it")
 
 
 def clause_shot_lines(clause):
@@ -515,11 +539,19 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
             if original is not None and not original.is_absolute():
                 original = mission_dir / "live-check" / original
             if original is not None and not (
-                    original.resolve().is_relative_to(mission_dir.resolve())):
-                # NAMED, NOT DROPPED. `evidence_moment` RAISES on an escape, and
-                # a page that refuses to render is worth less to the captain than
-                # a page that renders and says this one shot could not be
-                # carried (S458's own ruling, applied to a picture).
+                    original.resolve().is_relative_to(mission_dir.resolve())
+                    # S478 — and the run root, the same boundary
+                    # `evidence_moment` now applies. A clause shot the ECH
+                    # captured to `.git/lcars/shots/` as instructed is the
+                    # run's own evidence: it is SHOWN, not named.
+                    or original.resolve().is_relative_to(root.resolve())):
+                # NAMED, NOT DROPPED. A page that refuses to render is worth
+                # less to the captain than a page that renders and says this
+                # one shot could not be carried (S458's own ruling, applied to
+                # a picture). S478: `evidence_moment` no longer RAISES on an
+                # escape either — it degrades the same way — so this is now the
+                # CLAUSE-CARD half of one shared rule rather than a guard in
+                # front of a fatal one.
                 feed_path = record.source(done_line_path,
                                           f"/clauses/{index}/screenshots/{position - 1}/path")
                 clauses[-1]["screenshots"][position - 1]["unavailable"] = OUTSIDE_THE_MISSION
@@ -854,13 +886,40 @@ def collect(root, mission):
 
     def evidence_moment(original, source, mission_dir, title, detail, path,
                         width=None, height=None):
+        # ⚠ S478 — THERE IS EXACTLY ONE DEGRADE PATH AND EVERY REFUSAL GOES
+        # DOWN IT. This used to `raise ValueError` on an out-of-scope path, two
+        # lines under a branch that already knew how to say "evidence not
+        # recorded" and carry on. So ONE unshowable picture destroyed the
+        # captain's ENTIRE report - row 62's "the report does not reach him"
+        # class, the thing this row exists to end - and he learned of it as a
+        # stack-free one-line exit from `lcars standup`. A renderer may decline
+        # to show a file; it may never decline to render the page. The reason
+        # is composed HERE and rendered WITH the card (a record nobody renders
+        # is bookkeeping), and it names WHICH file as well as why.
+        unshowable = None
         if original is None:
+            unshowable = ""
+        else:
+            try:
+                resolved = original.resolve()
+                # The Mission directory first, because that is the common case
+                # and the cheaper statement; the run root because the
+                # orchestrator's own captures live there BY INSTRUCTION.
+                inside = (resolved.is_relative_to(mission_dir.resolve())
+                          or resolved.is_relative_to(root.resolve()))
+            except OSError as fault:
+                unshowable = (f": {UNRESOLVABLE_EVIDENCE} — recorded path: "
+                              f"{path} ({fault.strerror})")
+            else:
+                if not inside:
+                    unshowable = (f": {OUTSIDE_THE_RUN_ROOT} — recorded path: "
+                                  f"{path}")
+        if unshowable is not None:
             feed.append({"record": {"kind": "screen_changed", "ts": None,
-                                   "title": title, "detail": detail + " — evidence not recorded",
+                                   "title": title,
+                                   "detail": detail + " — evidence not recorded" + unshowable,
                                    "pictures": []}, "sources": [source]})
             return
-        if not original.resolve().is_relative_to(mission_dir.resolve()):
-            raise ValueError(f"{source['path']}: evidence escapes the Mission")
         mime = mimetypes.guess_type(original.name)[0]
         pictures = []
         modified = None
