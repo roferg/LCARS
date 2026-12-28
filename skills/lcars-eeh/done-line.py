@@ -307,6 +307,123 @@ def split_clauses(text):
     return clauses or [flat]
 
 
+# ===========================================================================
+# S479 — A CLAUSE MAY DECLARE THE CHUNK THAT OWNS IT
+# ===========================================================================
+# MEASURED ON THE LIVE CAPSTONE, 2026-12-27. `done_when` was one prose blob
+# enumerated to d1-d7, every clause describing FINISHED-PRODUCT UI behaviour,
+# and the work order separately declared five chunks with their own spec
+# sources — WITH NOTHING TYING A CLAUSE TO A CHUNK. So every Mission reaching
+# verify was judged against all seven. The `board` chunk is an engine-only
+# slice with no UI: it honestly owns NONE of d1-d6, and d7 ("every rule R1-R6
+# has a test that fails if the rule is removed") needs all six rules to exist.
+# Its ECH disowned all seven with receipts naming the real owner of each, and
+# `owns-none` CORRECTLY REFUSED, in the words this session will not weaken:
+# *"A product chunk that owns none of the done-line has not found a gap in the
+# gate — it has a done-line nobody mapped to its slice."*
+#
+# ⚠ AND THE REAL COST WAS NOT THE STALL. A seat recorded d7 as OWNED AND
+# PASSED with a prose note saying it covered R1 only; the ECH corrected it to
+# disowned, because A RECORDED PASS ASSERTS THE WHOLE CLAUSE AND A PROSE CAVEAT
+# DOES NOT NARROW A MACHINE-READABLE PASS — the report would have rendered d7
+# PASSED while R2-R6 had no tests at all. CLAUSE OWNERSHIP BEING UNDECLARED IS
+# WHAT PUSHED A SEAT INTO CLAIMING A CLAUSE IT COULD NOT PROVE.
+#
+# SO THE OWNER IS A RECORD, EXACTLY LIKE `missionType` AND `visualSurface`:
+#   - It is read off `done_when.clauses[].chunk`, a field the CAPTAIN (or
+#     `lcars brief`) writes. NOTHING HERE READS A PRD, guesses from a chunk's
+#     spec source, or matches clause text against a chunk title. Those are the
+#     infer-vs-record sin (S147, S156, S188 each burned a round on it).
+#   - SILENCE STILL MEANS OWNED. A clause with no declared chunk behaves
+#     EXACTLY as it did before this field existed, which is what keeps every
+#     run briefed before tonight byte-identical.
+#   - IT CAN ONLY EVER DISOWN A CLAUSE DECLARED TO SOMEBODY ELSE. A mapping
+#     never turns a clause this Mission DOES own into one it does not, and the
+#     only route to disowning your own clause is still the seat's own
+#     `owned: false` + `notOwnedReason`, which is untouched.
+#   - `owns-none` IS NOT WEAKENED BY *THIS* CHANGE. A mapped product chunk with
+#     a visual surface now OWNS SOMETHING, which is why it no longer needs that
+#     route — not because the route opened.
+#
+# ⚠ THIS PARAGRAPH WAS WRITTEN BEFORE S479 (2) AND ONCE SAID `owns-none` "stays
+# reserved for `missionType: initialization`". THAT IS NO LONGER TRUE and the
+# sentence is corrected rather than deleted, because a stale reassurance about a
+# merge path is worse than none: the next reader would trust it. Mapping the
+# done-line is what EXPOSED the second route — it proved `board` and `reveal`
+# own zero clauses under any honest mapping, forever. See S479 (2) at
+# `headless_unmapped_chunk`, which opens a second route for a chunk the work
+# order declares has NO VISUAL SURFACE, and which closes the hole this mapping
+# would otherwise have left: that route additionally requires the done-line to
+# BE mapped, so it can never be reached by disowning.
+
+
+def declared_chunk_ids(fields):
+    """The chunk ids the WORK ORDER ITSELF declares, or `None` if unreadable.
+
+    `None` is not an empty set, for `run_chunk_units`' reason: a work order
+    that declares no chunks has nothing to check an owner against, and treating
+    that as "every owner is invented" would refuse an honest mapping.
+    """
+    chunks = (fields or {}).get("chunks")
+    if not isinstance(chunks, list):
+        return None
+    ids = {str(c.get("id")) for c in chunks
+           if isinstance(c, dict) and isinstance(c.get("id"), str) and c.get("id")}
+    return ids or None
+
+
+def clause_owner(item, fields):
+    """The chunk a declared clause says owns it, or `None`. A RECORD, NEVER A GUESS.
+
+    REFUSED, not silently dropped, when it names a chunk the work order does not
+    declare: a typo'd owner would disown that clause for EVERY chunk in the run
+    — nobody's id would ever match it — and the done-line would quietly belong
+    to nobody. That is the fault this field exists to close, wearing a flag.
+    """
+    if not isinstance(item, dict):
+        return None
+    owner = item.get("chunk")
+    if owner is None or owner == "":
+        return None
+    if not isinstance(owner, str) or not owner.strip():
+        raise Refused(
+            f"`done_when.clauses` carries `chunk: {owner!r}`, which is not a chunk "
+            "id. The owner of a clause is a RECORD — the id of a chunk this work "
+            "order declares — and a value nobody can read is not a record.")
+    owner = owner.strip()
+    known = declared_chunk_ids(fields)
+    if known is not None and owner not in known:
+        raise Refused(
+            f"`done_when.clauses` declares chunk {owner!r} owns a clause and this "
+            f"work order declares no such chunk (it declares {sorted(known)}). A "
+            "clause mapped to a chunk that does not exist is owned by NOBODY: no "
+            "Mission's id would ever match it, so every chunk in the run would "
+            "pre-seed it as somebody else's and the done-line would quietly belong "
+            "to no one. Fix the id in `workOrder.fields.done_when.clauses`.")
+    return owner
+
+
+def mission_chunk(run, mission):
+    """The chunk id THIS RUN's own record maps to this Mission. `None` if unmapped.
+
+    A RECORD, NOT AN INFERENCE, and it is the SAME mapping `label_for()` in
+    `ech.sh` walks: `autopilot.json`'s `missions` is `{unit: {"id": <mission>}}`,
+    written by `init` and filled in as each chunk is filed. Unit ids and mission
+    ids are two different id spaces and this is the recorded bridge between them.
+
+    `None` on ANYTHING UNCLEAR — no map, an unfiled Mission, or (defensively) a
+    Mission that two units both claim — and `None` means NOTHING IS PRE-SEEDED,
+    so the Mission owns every clause exactly as it did before. THAT IS THE SAFE
+    DIRECTION: owning too much reds, owning too little passes.
+    """
+    rows = run.get("missions") if isinstance(run, dict) else None
+    if not isinstance(rows, dict) or not mission:
+        return None
+    found = [str(unit) for unit, row in rows.items()
+             if isinstance(row, dict) and str(row.get("id") or "") == str(mission)]
+    return found[0] if len(found) == 1 else None
+
+
 def done_line(run):
     """`{text, source, digest, clauses:[{id,text,digest}]}` from the work order.
 
@@ -315,6 +432,11 @@ def done_line(run):
     `done_when.clauses` list is honoured as written — that is the enumerable
     done-line stated rather than derived, and a captain who numbered his own
     acceptance criteria should get his numbers back.
+
+    S479 — AND SUCH AN ENTRY MAY ALSO CARRY `chunk`, the id of the chunk that
+    OWNS that clause. It is carried onto the clause as `chunk` and is PRESENT
+    ONLY WHEN DECLARED; a clause that declares none is unmapped and SILENCE
+    MEANS OWNED, exactly as before. See `clause_owner`.
     """
     fields = ((run.get("workOrder") or {}).get("fields") or {})
     spec = fields.get("done_when")
@@ -348,17 +470,30 @@ def done_line(run):
             bodies.append(body)
         ids = [str((item.get("id") if isinstance(item, dict) else "") or f"d{n}")
                for n, item in enumerate(declared, 1)]
+        owners = [clause_owner(item, fields) for item in declared]
     else:
         bodies = split_clauses(text)
         if not bodies:
             raise Refused("the done-line could not be enumerated into clauses.")
         ids = [f"d{n}" for n in range(1, len(bodies) + 1)]
+        # S479 — A DERIVED CLAUSE HAS NO DECLARED OWNER, AND THAT IS NOT A GAP
+        # TO FILL BY GUESSING. Nothing in a prose blob says which chunk answers
+        # for which sentence, and matching clause text against a chunk title is
+        # the infer-vs-record sin this module refuses everywhere else. SILENCE
+        # MEANS OWNED, so a derived done-line behaves EXACTLY as it did before
+        # this field existed.
+        owners = [None] * len(bodies)
     if len(set(ids)) != len(ids):
         raise Refused(f"the done-line clause ids are not unique: {ids}")
     return {"text": normalise(text), "source": str(spec.get("source") or ""),
             "digest": digest(text),
-            "clauses": [{"id": i, "text": b, "digest": digest(b)}
-                        for i, b in zip(ids, bodies)]}
+            # S479 — `chunk` IS PRESENT ONLY WHEN IT WAS DECLARED. An unmapped
+            # done-line must produce the byte-identical clause list it produced
+            # before, because every run briefed before this session is unmapped
+            # and a `"chunk": null` on every row would rewrite all of them.
+            "clauses": [{"id": i, "text": b, "digest": digest(b),
+                         **({"chunk": o} if o else {})}
+                        for i, b, o in zip(ids, bodies, owners)]}
 
 
 # ===========================================================================
@@ -806,7 +941,105 @@ def mission_type(missions, mission):
     return kind if isinstance(kind, str) and kind.strip() else None
 
 
-def owns_none(missions, mission, line, disowned, judged, unverified=()):
+# ===========================================================================
+# S479 (2) — THE SECOND ROUTE: A CHUNK WITH NO VISUAL SURFACE AND NO CLAUSE
+# ===========================================================================
+# ⛔ THE FENCE THIS SESSION RE-CUT, AND IT IS A CORRECTION AND NOT A SOFTENING.
+#
+# S478's own comment said `owns-none` *"must never be a route a product chunk
+# may take"*. THAT WAS THE WRONG CUT, and the clause->chunk mapping above is
+# what exposed it. Measured on the live capstone: EVERY ONE of the captain's
+# `done_when` clauses d1-d6 is a person clicking and seeing, and d7 is the meta
+# clause over all six rules. So under ANY HONEST MAPPING every clause lands on a
+# chunk with a visual surface, and the `board` and `reveal` chunks own ZERO —
+# forever. Mapping d1 onto `board` to get it moving would be AN OVERCLAIM: it is
+# the exact fault corrected on d7 the same night, where a seat recorded a pass
+# over a clause it had proven one sixth of.
+#
+# THE HONEST STATEMENT OF THE FENCE IS:
+#
+#   `owns-none` must never be a route a chunk WITH A VISUAL SURFACE may take.
+#
+# WHAT THE ROUTE LETS A CHUNK SKIP IS THE PICTURE. The captain's own spec, § 4,
+# verbatim: *"R1 and R2 must be proven headless, with no screenshot at all —
+# they have no visual surface and the done-line should say so rather than
+# photograph one."* A chunk with no picture to take has nothing to skip. Its
+# proof obligation is THE HEADLESS SUITE, WHICH IT STILL OWES IN FULL — the
+# flip-flop proof, the declared-test-edits contract and the post-commit check
+# are untouched by this and are what such a chunk is actually judged on.
+#
+# ⚠ AND IT IS A RECORD, WITH STRONGER PROVENANCE THAN `missionType`. `ui` is
+# read ONLY from `workOrder.fields.chunks`, never from a Mission, a seat, or
+# anything a seat can write — verified in the source, not assumed:
+#   * `ui` enters at `ech.sh` cmd_init from the captain's own `lcars brief` work
+#     order, BEFORE ANY MISSION EXISTS;
+#   * `cmd_init` REFUSES when autopilot.json already exists, so it is one-shot
+#     (`--force` is the operator re-supplying a whole work order, the same door);
+#   * `cmd_record` refuses `workOrder` and `workOrder.*` outright — *"work order
+#     permission is supplied only by init --work-order; it is never a repo
+#     default or a self-grant"* — so no seat can flip this key mid-run;
+#   * `brief.sh` REQUIRES `chunk.ui` to be a bool AND `chunk.ui_source` to be
+#     non-empty text, so `ui: false` cannot be declared without quoting a source;
+#   * NOTHING in the whole skills tree ever ASSIGNS `ui` or `ui_source`; every
+#     other reference is a read.
+# `missionType`, by contrast, is per-Mission and is written AFTER init.
+#
+# ⚠⚠ AND THE THIRD CONDITION, WHICH THE ADDENDUM DID NOT NAME AND WHICH THIS
+# ROUTE IS UNSAFE WITHOUT: THE DONE-LINE MUST ACTUALLY BE MAPPED. "No clause
+# declares this chunk" is trivially true of an UNMAPPED done-line, where every
+# chunk owns everything by silence — so without it a `ui: false` chunk on any
+# pre-S479 work order could reach this route BY DISOWNING, which is exactly what
+# (b) exists not to be. With it, (b) is a PLANNING FACT: somebody mapped the
+# done-line, and mapped none of it here.
+
+
+def chunk_visual_surface(run, unit):
+    """`(ui, ui_source)` for a chunk, READ ONLY FROM THE WORK ORDER'S OWN CHUNKS.
+
+    `(None, "")` when it cannot be read as a bool — absent, misspelt, or the
+    string `"false"`, which is not a declaration. UNKNOWN IS NEVER `false`: this
+    answer only ever widens a merge path, so anything unclear leaves it shut.
+    """
+    if not isinstance(run, dict) or not unit:
+        return None, ""
+    fields = ((run.get("workOrder") or {}).get("fields") or {})
+    chunks = fields.get("chunks")
+    if not isinstance(chunks, list):
+        return None, ""
+    for chunk in chunks:
+        if not isinstance(chunk, dict) or str(chunk.get("id") or "") != str(unit):
+            continue
+        ui = chunk.get("ui")
+        if not isinstance(ui, bool):
+            return None, ""
+        source = chunk.get("ui_source")
+        return ui, (source.strip() if isinstance(source, str) else "")
+    return None, ""
+
+
+def headless_unmapped_chunk(run, mission, line):
+    """`(unit, ui_source)` when this Mission's chunk may honestly own nothing.
+
+    BOTH CONDITIONS, AND THE THIRD ONE ABOVE, OR `None`:
+      (a) the WORK ORDER declares the chunk `ui: false` — no visual surface, so
+          there is no picture for this route to let it skip; AND
+      (b) the mapped done-line maps ZERO clauses to it — a planning fact off the
+          work order, NEVER a seat's declaration, so the route cannot be reached
+          by disowning clauses the plan really did give this chunk.
+    """
+    unit = mission_chunk(run, mission)
+    if not unit:
+        return None
+    ui, source = chunk_visual_surface(run, unit)
+    if ui is not False:
+        return None
+    owners = [c.get("chunk") for c in line["clauses"] if c.get("chunk")]
+    if not owners or unit in owners:
+        return None
+    return unit, source
+
+
+def owns_none(missions, mission, line, disowned, judged, unverified=(), run=None):
     """REFUSE unless this record HONESTLY OWNS NONE of the done-line.
 
     ⚠ THIS IS THE NARROW GATE ON A MERGE PATH THAT PROVES NO PRODUCT CLAUSE, so
@@ -816,7 +1049,14 @@ def owns_none(missions, mission, line, disowned, judged, unverified=()):
     record that owns a clause, reds at `policy` and `reconcile` too.
     """
     kind = mission_type(missions, mission)
-    if kind != OWNS_NONE_TYPE:
+    # S479 (2) — THE SECOND ROUTE, ALONGSIDE THE FIRST AND NEVER INSTEAD OF IT.
+    # The refusal below is UNCHANGED, DOWN TO THE BYTE, for every chunk that
+    # takes neither: a chunk WITH a visual surface still reads exactly the
+    # sentence S478 wrote for it, and so does a chunk that tried to reach this
+    # route by DISOWNING clauses the plan gave it — `headless` is `None` there,
+    # because (b) is read off the work order and never off the record.
+    headless = headless_unmapped_chunk(run, mission, line)
+    if kind != OWNS_NONE_TYPE and headless is None:
         raise Refused(
             f"this record asks to be recorded {OWNS_NONE} and {mission} is "
             + (f"recorded `missionType: {kind!r}`" if kind
@@ -873,8 +1113,16 @@ def owns_none(missions, mission, line, disowned, judged, unverified=()):
             f"clause(s) {', '.join(blank)} are disowned with NO REASON RECORDED and "
             f"this record asks to be recorded {OWNS_NONE}. The disownership "
             "receipts are the only thing this outcome rests on.")
-    return {"missionType": kind, "disowned": dict(disowned),
-            "clauses": [c["id"] for c in line["clauses"]]}
+    receipt = {"missionType": kind, "disowned": dict(disowned),
+               "clauses": [c["id"] for c in line["clauses"]]}
+    # S479 (2) — THE SECOND ROUTE LEAVES ITS OWN RECEIPT, AND IT NAMES THE
+    # SOURCE THE `ui: false` WAS QUOTED FROM. The keys are added ONLY when it is
+    # the route taken, so an INITIALIZATION record's receipt stays byte-identical
+    # to the one S478 wrote.
+    if kind != OWNS_NONE_TYPE and headless:
+        receipt["headlessChunk"] = headless[0]
+        receipt["uiSource"] = headless[1]
+    return receipt
 
 
 def clause_evidence(row, clause, views, base, pictures, decided):
@@ -1729,7 +1977,7 @@ def reverify(run, mission, evdir, *, record=None, missions=None):
     owns_none_receipt = None
     if decided_overall == OWNS_NONE:
         owns_none_receipt = owns_none(missions, mission, line, disowned, checked,
-                                      unverified)
+                                      unverified, run=run)
     return record, {"mission": mission, "record": str(path), "verdict": decided_overall,
                     "clauses": checked, "actions": actions_seen,
                     "screenshots": shots_seen, "distinctFiles": len(cited),
@@ -1875,6 +2123,45 @@ def check_routing(routing, clause, computed, missions, parent, base):
 # PREPARE / VERIFY
 # ===========================================================================
 
+def seed_clause(clause, unit):
+    """One empty clause row, with its ownership PRE-SEEDED FROM THE DECLARATION.
+
+    S479 — THE WHOLE CURE IS HERE, AND IT IS THREE LINES WIDE ON PURPOSE.
+
+    A clause the work order declares belongs to ANOTHER chunk is seeded
+    `owned: false` WITH THE DECLARED OWNER AS ITS RECEIPT, so a chunk Mission is
+    judged against its own clauses instead of the whole product's — and so the
+    seat is never left to invent a reason for something the work order already
+    states. On the live run the invented reasons were the honest part; what
+    they could not do was stop the gate judging an engine-only slice against six
+    UI clauses.
+
+    EVERYTHING ELSE IS LEFT EXACTLY AS IT WAS:
+      * A clause with NO declared owner seeds `owned: None` — SILENCE MEANS
+        OWNED, and the row is byte-identical to the one this function's
+        predecessor wrote.
+      * A clause declared to THIS chunk also seeds `owned: None`. It is OWNED
+        AND MUST BE PROVEN; it can be disowned only the way it always could, by
+        the seat writing `owned: false` with a reason of its own.
+      * A verdict is NEVER pre-filled, not even `blocked`. The seat still
+        records one per clause with what blocked it, because AN ABSENCE OF
+        EVIDENCE IS A RED and a gate that answers its own question is not a
+        gate.
+    """
+    row = {**clause, "verdict": None, "screenshots": [], "actions": [],
+           "routing": None, "reason": "", "visualSurface": None,
+           NO_SURFACE_REASON: "", "owned": None, NOT_OWNED_REASON: ""}
+    owner = clause.get("chunk")
+    if owner and unit and owner != unit:
+        row["owned"] = False
+        row[NOT_OWNED_REASON] = (
+            f"chunk {owner} owns this clause — the work order's own done-line "
+            f"declares it — and this Mission is chunk {unit}. Pre-seeded from that "
+            "declaration, not inferred: nothing here read a PRD or guessed from a "
+            "spec source.")
+    return row
+
+
 def prepare(run, mission, evdir, branch=None, stage=None):
     """Write the empty per-clause record the look will fill in.
 
@@ -1887,6 +2174,9 @@ def prepare(run, mission, evdir, branch=None, stage=None):
     line = done_line(run)
     views, source = viewports(run)
     pictures = pictures_required(run)
+    # S479 — WHICH CHUNK IS THIS MISSION? Read off the run's own `missions` map,
+    # never guessed. `None` pre-seeds nothing at all.
+    unit = mission_chunk(run, mission)
     record = {
         "mission": mission, "branch": branch, "stage": stage,
         "doneLine": {k: line[k] for k in ("text", "source", "digest")},
@@ -1900,10 +2190,7 @@ def prepare(run, mission, evdir, branch=None, stage=None):
         # S473 gave for the one above it: a field nobody was shown is a way out
         # nobody can take, and the chunk that most needs to say "d4-d7 are not
         # my slice" is the one that has never seen the field exists.
-        "clauses": [{**clause, "verdict": None, "screenshots": [], "actions": [],
-                     "routing": None, "reason": "", "visualSurface": None,
-                     NO_SURFACE_REASON: "", "owned": None,
-                     NOT_OWNED_REASON: ""} for clause in line["clauses"]],
+        "clauses": [seed_clause(clause, unit) for clause in line["clauses"]],
     }
     path = Path(evdir) / RECORD
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -2211,7 +2498,8 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     # path, and nothing on the pass path can be reached from here.
     owns_none_receipt = None
     if verdict == OWNS_NONE:
-        owns_none_receipt = owns_none(missions, mission, line, disowned, judged)
+        owns_none_receipt = owns_none(missions, mission, line, disowned, judged,
+                                      run=run)
 
     exercised = {
         "clauses": len(line["clauses"]),
@@ -2474,6 +2762,21 @@ def brief(path):
            f'  "{record["doneLine"]["text"]}"']
     for clause in record["clauses"]:
         out.append(f"  CLAUSE {clause['id']}: {clause['text']}")
+        # S479 — THE DECLARED OWNER, ON THE LINE UNDER ITS OWN CLAUSE. A seat
+        # that is told nothing about the mapping is the seat that invents a
+        # reason for a clause the work order already assigned — or, worse,
+        # records a PASS with a prose caveat, which is the overclaim measured on
+        # 2026-12-27. Printed ONLY where an owner was declared, so an unmapped
+        # done-line reads exactly as it did before.
+        if clause.get("chunk"):
+            out.append(
+                f"    DECLARED OWNER: chunk {clause['chunk']}"
+                + (" — NOT THIS MISSION'S SLICE. Already seeded `owned: false` with"
+                   " that declaration as its receipt; record `blocked` and what"
+                   " blocked it."
+                   if clause.get("owned") is False else
+                   " — THIS MISSION'S OWN CLAUSE. Prove it; it is what your `pass`"
+                   " means."))
     if record.get("pictures"):
         out.append("  report.pictures is TRUE, so EVERY clause you record `pass` or")
         out.append("  `fail` needs EVIDENCE SOMEBODY LOOKED, with its observation. THE")
@@ -2507,6 +2810,16 @@ def brief(path):
         "  to this Mission. SAYING NOTHING MEANS YOU OWN IT: a clause you own and",
         "  cannot prove is still a RED, and a disowned clause with no reason, or one",
         "  carrying `pass` or `fail`, is REFUSED.",
+        # S479 — AND THE SEAT IS TOLD WHERE THE MAPPING COMES FROM, so a clause
+        # it believes is misassigned goes back to the ORCHESTRATOR'S WORK ORDER
+        # rather than being quietly re-claimed or quietly shrugged off. Printed
+        # ONLY on a mapped done-line: an unmapped one must read exactly as it
+        # did before this field existed, down to the line.
+        *(["  A CLAUSE'S DECLARED OWNER IS THE WORK ORDER'S, NOT YOURS. If the mapping",
+           "  is wrong, say so in a beat and the orchestrator repairs",
+           "  `done_when.clauses[].chunk`; disowning one of YOUR OWN clauses is still",
+           "  the `owned: false` + reason route above, and still needs that reason."]
+          if any(c.get("chunk") for c in record["clauses"]) else []),
         # S478 — AND THE SEAT IS TOLD THE FOURTH OUTCOME EXISTS, HERE, because a
         # route a seat cannot find is a route that does not exist. The capstone
         # spent a night on a refusal that named an exit with no implementation.
@@ -2517,6 +2830,21 @@ def brief(path):
         "  product clause, and it satisfies NO picture obligation. It is open ONLY to",
         f"  a Mission recorded `missionType: {OWNS_NONE_TYPE}` and is REFUSED to a",
         "  product chunk; owning even ONE clause sends it back to `pass`.",
+        # S479 (2) — THE RE-CUT, ON THE SURFACE THE SEAT READS, because a route
+        # a seat cannot find is a route that does not exist and that is literally
+        # what went wrong twice this week. Printed only on a MAPPED done-line:
+        # the route is unreachable without the mapping, and advertising an exit
+        # that is shut is how the last dead-end happened.
+        *(["  ⚠ WITH ONE CORRECTION, WHICH IS A RE-CUT OF THAT FENCE AND NOT A",
+           "  SOFTENING: it is ALSO open to a chunk the WORK ORDER declares",
+           "  `ui: false` that the mapped done-line gives NO CLAUSE. What this route",
+           "  lets a chunk skip is THE PICTURE, and a chunk with no visual surface",
+           "  has no picture to take. ITS PROOF IS THE HEADLESS SUITE AND IT STILL",
+           "  OWES THAT IN FULL. A chunk WITH a visual surface is still refused in",
+           "  those same words, and so is one that tries to reach this by DISOWNING",
+           "  clauses the plan gave it: the `ui` flag and the mapping are BOTH read",
+           "  off the work order, never off your record."]
+          if any(c.get("chunk") for c in record["clauses"]) else []),
         "  Each clause ALSO needs the action sequence you drove, AS DATA: every step",
         "  carries `clause` (its own id), `step` (1..n, no gaps), `action`, `expect`",
         "  and `observed`. A step that does not name its clause proves nothing in",
@@ -2565,13 +2893,28 @@ def exercised(path):
     # above the clause list, that NO PRODUCT CLAUSE WAS PROVEN HERE.
     if record.get("verdict") == OWNS_NONE:
         receipt = summary.get("ownsNone") or {}
-        print(f"    OWNS NONE (recorded blocked) — THIS MISSION OWNS NO DONE-LINE "
-              f"CLAUSE AND PROVED NO PRODUCT CLAUSE. Recorded `missionType: "
-              f"{receipt.get('missionType') or 'not recorded'}`, which delivers a "
-              "TEST SYSTEM and no product behaviour. THIS IS NOT A PASS and it "
-              "satisfies no picture obligation; every clause is disowned with its "
-              "reason below, and the clauses themselves are owed by the chunks "
-              "named there.")
+        # S479 (2) — THE READOUT NAMES THE ROUTE IT WAS ACTUALLY ELIGIBLE FOR. A
+        # headless chunk is not an initialization Mission, and printing "which
+        # delivers a TEST SYSTEM and no product behaviour" over it would be the
+        # readout telling the captain something untrue about his own run.
+        if receipt.get("headlessChunk"):
+            print(f"    OWNS NONE (recorded blocked) — THIS MISSION OWNS NO DONE-LINE "
+                  f"CLAUSE AND PROVED NO PRODUCT CLAUSE. Chunk "
+                  f"{receipt['headlessChunk']} is declared `ui: false` in the WORK "
+                  f"ORDER (source: {receipt.get('uiSource') or 'not recorded'}) and "
+                  "the mapped done-line gives it NO CLAUSE, so there was no picture "
+                  "here to take. THIS IS NOT A PASS and it satisfies no picture "
+                  "obligation; ITS PROOF IS THE HEADLESS SUITE, WHICH IT STILL OWES "
+                  "IN FULL. Every clause is disowned with its reason below, and the "
+                  "clauses themselves are owed by the chunks named there.")
+        else:
+            print(f"    OWNS NONE (recorded blocked) — THIS MISSION OWNS NO DONE-LINE "
+                  f"CLAUSE AND PROVED NO PRODUCT CLAUSE. Recorded `missionType: "
+                  f"{receipt.get('missionType') or 'not recorded'}`, which delivers a "
+                  "TEST SYSTEM and no product behaviour. THIS IS NOT A PASS and it "
+                  "satisfies no picture obligation; every clause is disowned with its "
+                  "reason below, and the clauses themselves are owed by the chunks "
+                  "named there.")
     if disowned:
         owned = summary.get("owned") or []
         passed = [i for i in owned if (verdicts.get(i) or "") == "pass"]

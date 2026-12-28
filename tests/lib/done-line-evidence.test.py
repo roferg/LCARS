@@ -358,7 +358,13 @@ class Fixture(unittest.TestCase):
         return json.loads((self.data / relative).read_text())
 
     def write_run(self, *, pictures=True, viewports=VIEWPORTS, done=DONE_LINE,
-                  ended=False, clauses=None, cadence=CADENCE):
+                  ended=False, clauses=None, cadence=CADENCE,
+                  chunks=None, missions=None):
+        # S479 — `chunks` and `missions` DEFAULT TO EXACTLY WHAT THIS FIXTURE
+        # ALWAYS WROTE, so every test above is byte-identical. A multi-chunk run
+        # overrides both: the chunk list is what `clause_owner` validates a
+        # declared owner against, and the missions map is the recorded bridge
+        # from a chunk id to the Mission filed for it.
         report = {"destination": "file", "required": True, "pictures": pictures}
         if viewports is not None:
             report["viewports"] = viewports
@@ -368,13 +374,16 @@ class Fixture(unittest.TestCase):
         order = {"id": "wo-s464", "schema": "lcars-work-order-v1",
                  "merge_policy": "wait", "ceiling_policy": "ask",
                  "fields": {"slice": "done means somebody looked", "cadence": cadence,
-                            "chunks": [{"id": "M0", "title": "notes", "depends_on": []}],
+                            "chunks": (chunks if chunks is not None else
+                                       [{"id": "M0", "title": "notes",
+                                         "depends_on": []}]),
                             "report": report, "done_when": done_when}}
         if ended:
             order["endedAt"] = iso(START + 3600)
+        rows = missions if missions is not None else {"M0": {"id": MISSION}}
         self.save(self.data / "autopilot.json", {
             "startedAt": START, "cadence": cadence, "engine": "claude",
-            "scope": ["M0"], "missions": {"M0": {"id": MISSION}},
+            "scope": list(rows), "missions": rows,
             "drivers": {}, "delegates": {}, "questions": {},
             "report": report, "workOrder": order})
 
@@ -2167,6 +2176,7 @@ class MethodIsTheEchs(Fixture):
 # record PASS and the per-clause record does not say pass: d4 = blocked; ...",
 # which is the refusal measured on the live run of 2026-12-27.
 NOT_OWNED_REASON = DL.get("NOT_OWNED_REASON", "notOwnedReason")
+NO_SURFACE_REASON = DL.get("NO_SURFACE_REASON", "noVisualSurfaceReason")
 # S478 — READ WITH A FALLBACK FOR EXACTLY THE SAME REASON. Against the pre-cure
 # tree the token does not exist, and `DL["OWNS_NONE"]` would red the new cases
 # with a KeyError in the RIG instead of with THE DEFECT: "verdict must be pass
@@ -2974,6 +2984,976 @@ class OwnsNoneOfIt(Fixture):
     remove_worktrees = PlantedDefect.remove_worktrees
 
 
+# ===========================================================================
+# S479 (N1-N11) — A DONE-LINE CLAUSE DECLARES THE CHUNK THAT OWNS IT
+# ===========================================================================
+# MEASURED ON THE LIVE CAPSTONE, 2026-12-27, AND THE FAULT IS THE
+# ORCHESTRATOR'S OWN SETUP ERROR. `done_when` was ONE PROSE BLOB enumerated to
+# d1-d7, every clause describing finished-product UI behaviour; the work order
+# separately declared five chunks with per-chunk spec sources; AND NOTHING TIED
+# A CLAUSE TO A CHUNK. So every Mission reaching verify was judged against all
+# seven. The `board` chunk is an engine-only slice with no UI — it honestly
+# owns none of d1-d6, and d7 needs all six rules to exist — so its ECH disowned
+# all seven with receipts naming the real owner of each, and `owns-none`
+# CORRECTLY REFUSED.
+#
+# ⚠ AND THE REFUSAL IS RIGHT AND IS NOT WEAKENED HERE (N3). *"A product chunk
+# that owns none of the done-line has not found a gap in the gate — it has a
+# done-line nobody mapped to its slice."* The cure is that a MAPPED chunk now
+# OWNS SOMETHING, never that the refusal goes away.
+#
+# ⚠⚠ THE COST WAS NOT THE STALL. A seat recorded d7 as OWNED AND PASSED with a
+# prose note saying it covered R1 only. The ECH corrected it to disowned,
+# because A RECORDED PASS ASSERTS THE WHOLE CLAUSE AND A PROSE CAVEAT DOES NOT
+# NARROW A MACHINE-READABLE PASS — the report would have rendered d7 PASSED
+# while R2-R6 had no tests at all. Then it had to clear the stale `pass` out of
+# `liveChecks`, because `policy` would have merged on the overclaim. CLAUSE
+# OWNERSHIP BEING UNDECLARED IS WHAT PUSHED A SEAT INTO CLAIMING A CLAUSE IT
+# COULD NOT PROVE, and that is the defect N1 reproduces.
+#
+# SO THE CONTROLS ARE AGAIN THE WHOLE POINT, AND THE FENCES ARE NAMED:
+#   N2   an UNMAPPED done-line is BYTE-IDENTICAL to what it was before
+#   N3   a product chunk that STILL owns nothing is STILL refused `owns-none`
+#   N4   a clause mapped to THIS chunk is OWNED and must be PROVEN
+#   N5   a seat disowning a clause it DOES own still needs a reason
+#   N6   the mapping can NEVER turn an owned clause into a disowned one
+#   N7   an owner naming a chunk the work order does not declare is REFUSED
+#   N8   a Mission this run's record cannot place owns EVERYTHING, as today
+#   N9   the brief TELLS the seat which clauses the work order gave it
+#   N10  the real verbs, end to end, from `live-check` to a `policy` merge call
+#   N11  the re-check that certifies the merge agrees with the gate
+
+# S479 — READ WITH A FALLBACK FOR THE REASON `NOT_OWNED_REASON` IS. Against the
+# real pre-cure tree these helpers do not exist, and `DL["seed_clause"]` would
+# red the new cases with a KeyError in the RIG — proving only that the rig is
+# new. With the fallback the ablation reds with THE DEFECT ITSELF: the board
+# Mission owns all seven clauses, so its pass is refused by
+# "you asked to record PASS and the per-clause record does not say pass".
+MISSION_CHUNK = DL.get("mission_chunk", lambda run, mission: None)
+
+
+class ClauseDeclaresItsOwner(Fixture):
+    """N1-N11. Tonight's shape, with the clauses finally mapped to chunks.
+
+    THE WORK ORDER'S FIVE CHUNKS, named as the live run named them:
+      M0  the board / engine slice  <- THE MISSION UNDER TEST (`m-notes`)
+      M1  ui-render                 <- a UI chunk
+      M2  ui-input                  <- a UI chunk
+      M3  final-integration         <- owns the rule-coverage clause
+
+    d1-d2 are the engine clauses a CORRECTLY MAPPED work order gives the board;
+    d3-d6 are the UI chunks' and d7 is the final-integration chunk's, which is
+    exactly the live mapping. ⚠ WITHOUT d1-d2 THE BOARD OWNS NOTHING, and that
+    is not a second defect to cure — it is N3, where the refusal stands.
+    """
+
+    CHUNKS = [{"id": "M0", "title": "board", "depends_on": []},
+              {"id": "M1", "title": "ui-render", "depends_on": ["M0"]},
+              {"id": "M2", "title": "ui-input", "depends_on": ["M0"]},
+              {"id": "M3", "title": "final-integration",
+               "depends_on": ["M0", "M1", "M2"]}]
+    # The recorded bridge from chunk id to Mission id. ONLY M0's is filed; the
+    # others are chunks this run has not reached, which is the ordinary state of
+    # a run at its first chunk's gate.
+    MISSIONS = {"M0": {"id": MISSION}, "M1": {"id": ""},
+                "M2": {"id": ""}, "M3": {"id": ""}}
+
+    MAPPED = [
+        {"id": "d1", "chunk": "M0",
+         "text": "The board generates 30x16 with 99 mines and no first-click mine."},
+        {"id": "d2", "chunk": "M0",
+         "text": "Revealing an empty cell floods its neighbours."},
+        {"id": "d3", "chunk": "M1",
+         "text": "Open Expert and the grid renders 30x16."},
+        {"id": "d4", "chunk": "M1",
+         "text": "The counter and the timer render at their start values."},
+        {"id": "d5", "chunk": "M2",
+         "text": "Chording a satisfied number opens its neighbours."},
+        {"id": "d6", "chunk": "M2",
+         "text": "Chording a wrong flag loses the game and reveals every mine."},
+        {"id": "d7", "chunk": "M3",
+         "text": "Every rule R1-R6 has a test that fails if the rule is removed."},
+    ]
+    # The SAME seven, with the board's own two handed to a UI chunk as well.
+    # This is the live work order: nothing in d1-d7 is the board's.
+    NONE_MINE = [dict(row, chunk="M1") if row["id"] in ("d1", "d2") else dict(row)
+                 for row in MAPPED]
+    UNMAPPED = [{k: v for k, v in row.items() if k != "chunk"} for row in MAPPED]
+
+    def mapped_run(self, clauses=None):
+        self.write_run(clauses=clauses if clauses is not None else self.MAPPED,
+                       chunks=self.CHUNKS, missions=self.MISSIONS)
+
+    def merge_order(self):
+        record = self.run_record()
+        record["workOrder"]["merge_policy"] = "merge"
+        self.save(self.data / "autopilot.json", record)
+
+    def remove_worktrees(self):
+        listed = subprocess.run(["git", "-C", str(self.repo), "worktree", "list",
+                                 "--porcelain"], capture_output=True, text=True)
+        for line in listed.stdout.splitlines():
+            if line.startswith("worktree ") and line.split(" ", 1)[1] != str(self.repo):
+                subprocess.run(["git", "-C", str(self.repo), "worktree", "remove",
+                                "--force", line.split(" ", 1)[1]],
+                               capture_output=True, text=True)
+
+    def fill_checks(self):
+        """Satisfy the PRE-EXISTING target/control machinery, untouched by S479."""
+        path = self.evidence / "checks.json"
+        rows = json.loads(path.read_text())
+        for row in rows:
+            for role in ("target", "control"):
+                name = self.evidence / f"{row['id'].replace(':', '-')}-{role}.txt"
+                name.write_text(f"{role} evidence for {row['id']}\n")
+                row[role]["verdict"] = "pass" if role == "target" else "fail"
+                row[role]["evidence"] = str(name)
+                row[role]["observation"] = f"looked at the {role}"
+            row["detector"] = "read the product's own stdout"
+        path.write_text(json.dumps(rows, indent=2))
+
+    def drive_own_two(self, record):
+        """Drive the two clauses the work order says are this chunk's."""
+        self.runs = getattr(self, "runs", 0) + 1
+        driver = Driver(self.product(FIXED), self.work / f"map{self.runs}",
+                        self.evidence, VIEWPORTS)
+        driver.workdir.mkdir(parents=True, exist_ok=True)
+        driver.clause(record, "d1", [(("add", "milk"), "added: milk")])
+        driver.clause(record, "d2", [(("list",), "- milk")])
+        return record
+
+    def block_the_rest(self, record, ids=("d3", "d4", "d5", "d6", "d7")):
+        """The seat records `blocked` on the clauses it was handed as not-its.
+
+        ⚠ THE VERDICT IS STILL THE SEAT'S TO WRITE. `prepare` seeds the
+        OWNERSHIP and its receipt and NEVER the verdict, not even `blocked`: an
+        absence of evidence is a RED, and a gate that answers its own question
+        is not a gate.
+        """
+        for cid in ids:
+            row = next(r for r in record["clauses"] if r["id"] == cid)
+            row["verdict"] = "blocked"
+            row["reason"] = "not delivered by this chunk; see its declared owner"
+        self.write_record(record)
+        return record
+
+    # -- N1. THE DEFECT ----------------------------------------------------
+
+    def test_N1_a_chunk_is_judged_against_ITS_OWN_clauses(self):
+        """⚠ TONIGHT'S EXACT SHAPE, AND IT IS THE ONE THAT WAS IMPOSSIBLE.
+
+        A seven-clause `done_when` whose clauses NAME THEIR OWNING CHUNK. The
+        `board` Mission is seeded with its own two clauses OWNED and the other
+        five PRE-SEEDED AS NOT-OWNED WITH THEIR DECLARED OWNER AS THE RECEIPT —
+        so it proves what it owns and records `pass`.
+
+        BEFORE THE CURE it owned all seven: every UI clause came back `owned:
+        None` (silence means owned), the only truthful verdict for them was
+        `blocked`, and the gate answered "you asked to record PASS and the
+        per-clause record does not say pass: d3 = blocked; d4 = blocked; ...".
+        Its only other move was to disown all seven and be refused `owns-none`.
+        """
+        self.mapped_run()
+        record = self.prepare()
+        # THE SEEDING ITSELF, BEFORE ANYTHING IS DRIVEN.
+        seeded = {row["id"]: row for row in record["clauses"]}
+        for cid in ("d1", "d2"):
+            self.assertIsNone(seeded[cid]["owned"], f"{cid} is this chunk's own")
+            self.assertEqual(seeded[cid][NOT_OWNED_REASON], "")
+        for cid, owner in (("d3", "M1"), ("d4", "M1"), ("d5", "M2"),
+                           ("d6", "M2"), ("d7", "M3")):
+            self.assertIs(seeded[cid]["owned"], False, cid)
+            # THE RECEIPT IS THE DECLARATION, so the seat invents nothing.
+            self.assertIn(f"chunk {owner} owns this clause",
+                          seeded[cid][NOT_OWNED_REASON])
+            self.assertIn("this Mission is chunk M0", seeded[cid][NOT_OWNED_REASON])
+        self.drive_own_two(record)
+        self.block_the_rest(record)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["verdict"], "pass")
+        summary = accepted["exercised"]
+        self.assertEqual(summary["owned"], ["d1", "d2"])
+        self.assertEqual(summary["ownedJudged"], ["d1", "d2"])
+        self.assertEqual(sorted(summary["disowned"]),
+                         ["d3", "d4", "d5", "d6", "d7"])
+        self.assertEqual(summary["verdicts"], {
+            "d1": "pass", "d2": "pass", "d3": "blocked", "d4": "blocked",
+            "d5": "blocked", "d6": "blocked", "d7": "blocked"})
+        # AND NO CLAUSE IT DOES NOT OWN IS EVER RENDERED AS PASSED.
+        for cid in ("d3", "d4", "d5", "d6", "d7"):
+            row = next(r for r in accepted["clauses"] if r["id"] == cid)
+            self.assertNotEqual(row["verdict"], "pass")
+        PROOF_SURFACE.add("a done-line clause DECLARES the chunk that owns it, and a "
+                          "chunk Mission is judged against ITS OWN clauses instead of "
+                          "the whole product's")
+
+    # -- N2. THE BACKWARD-COMPATIBILITY FENCE, WHICH IS NON-NEGOTIABLE -----
+
+    def test_N2_MUST_NOT_FIRE_an_unmapped_done_line_is_BYTE_IDENTICAL(self):
+        """EVERY RUN BRIEFED BEFORE TONIGHT IS UNMAPPED, so silence must still
+
+        mean owned and the prepared record must not gain a field. Asserted on
+        the BYTES — the keys, their order and their values — because "behaves
+        the same" is the claim and a reordered or extra key is a different file.
+        """
+        # (a) the suite's own two-clause prose done-line, untouched.
+        prose = DL["done_line"](self.run_record())
+        for clause in prose["clauses"]:
+            self.assertEqual(sorted(clause), ["digest", "id", "text"])
+            self.assertNotIn("chunk", clause)
+        before = json.dumps(self.prepare(), indent=2)
+        # (b) an EXPLICIT seven-clause enumeration that declares no owner, in a
+        # real four-chunk run — the mapping machinery is present and silent.
+        self.write_run(clauses=self.UNMAPPED, chunks=self.CHUNKS,
+                       missions=self.MISSIONS)
+        record = self.prepare()
+        for row in record["clauses"]:
+            self.assertNotIn("chunk", row)
+            self.assertIsNone(row["owned"])
+            self.assertEqual(row[NOT_OWNED_REASON], "")
+            self.assertEqual(list(row), ["id", "text", "digest", "verdict",
+                                         "screenshots", "actions", "routing",
+                                         "reason", "visualSurface",
+                                         NO_SURFACE_REASON, "owned",
+                                         NOT_OWNED_REASON])
+        # (c) and the ordinary two-clause pass still passes, unchanged.
+        self.write_run()
+        self.assertEqual(json.dumps(self.prepare(), indent=2), before)
+        self.drive(FIXED)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["verdict"], "pass")
+        self.assertEqual(accepted["exercised"]["disowned"], {})
+        self.assertEqual(accepted["exercised"]["owned"], ["d1", "d2"])
+        PROOF_SURFACE.add("an UNMAPPED done-line is byte-identical to what it was "
+                          "before the mapping existed — silence still means owned")
+
+    # -- N3. THE FENCE THE WHOLE DESIGN TURNS ON ---------------------------
+
+    def test_N3_MUST_NOT_FIRE_a_product_chunk_that_STILL_owns_nothing_is_REFUSED(self):
+        """⚠ `owns-none` IS NOT WEAKENED BY ONE WORD.
+
+        Same cure, same machinery, and the live work order: every one of the
+        seven declared to somebody else, so the board chunk owns none. The
+        answer is STILL the refusal, in the SAME WORDS, because a product chunk
+        that owns nothing has a done-line nobody mapped to its slice — which is
+        a fault in the WORK ORDER and not a route to a merge.
+        """
+        self.mapped_run(self.NONE_MINE)
+        record = self.prepare()
+        # The mapping seeded all seven as somebody else's, with receipts.
+        self.assertEqual([row["id"] for row in record["clauses"]
+                          if row["owned"] is False],
+                         ["d1", "d2", "d3", "d4", "d5", "d6", "d7"])
+        self.block_the_rest(record, ids=[c["id"] for c in self.MAPPED])
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify(OWNS_NONE)
+        message = str(caught.exception)
+        self.assertIn("OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK MAY TAKE", message)
+        self.assertIn("a done-line nobody mapped to its slice", message)
+        # And `pass` is refused too: it owns nothing it could have passed.
+        with self.assertRaises(DL["Refused"]):
+            self.verify("pass")
+        PROOF_SURFACE.add("a product chunk that STILL owns nothing after the mapping "
+                          "is STILL refused `owns-none` in the same words — the cure "
+                          "is that a mapped chunk owns something, not that the "
+                          "refusal goes away")
+
+    # -- N4-N6. THE FENCES ON THE MAPPING ITSELF ---------------------------
+
+    def test_N4_MUST_NOT_FIRE_a_clause_mapped_to_THIS_chunk_must_be_PROVEN(self):
+        """A mapping that handed a chunk a clause and then let it skip the
+
+        clause would be worse than the stall. d1 and d2 are declared M0's, and
+        M0 is this Mission: an unproven one refuses the pass BY NAME, and the
+        refusal says the disowned five are NOT what is refusing it.
+        """
+        self.mapped_run()
+        record = self.prepare()
+        self.drive_own_two(record)
+        row = next(r for r in record["clauses"] if r["id"] == "d2")
+        row["verdict"] = "blocked"
+        row["reason"] = "ran out of night"
+        self.block_the_rest(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify("pass")
+        message = str(caught.exception)
+        self.assertIn("d2 = blocked", message)
+        self.assertIn("are not what is refusing this pass", message)
+        for cid in ("d3", "d4", "d5", "d6", "d7"):
+            self.assertNotIn(f"{cid} = ", message)
+        PROOF_SURFACE.add("a clause the mapping gives THIS chunk is OWNED and must be "
+                          "proven — it cannot be silently skipped")
+
+    def test_N5_MUST_NOT_FIRE_disowning_a_clause_it_DOES_own_still_needs_a_reason(self):
+        """The seat's own `owned: false` route is UNTOUCHED, refusal included.
+
+        d1 is declared M0's — this Mission's. A seat that re-declares it not
+        mine WITHOUT A REASON is refused by clause id, exactly as before, and
+        the pre-seeded receipts on the other five do not cover for it.
+        """
+        self.mapped_run()
+        record = self.prepare()
+        self.drive_own_two(record)
+        self.block_the_rest(record)
+        for reason in ("", "   ", None):
+            with self.subTest(reason=reason):
+                row = next(r for r in record["clauses"] if r["id"] == "d1")
+                row["owned"] = False
+                row["verdict"] = "blocked"
+                row["reason"] = "nobody looked"
+                if reason is None:
+                    row.pop(NOT_OWNED_REASON, None)
+                else:
+                    row[NOT_OWNED_REASON] = reason
+                self.write_record(record)
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify("pass")
+                message = str(caught.exception)
+                self.assertIn("clause d1 is DISOWNED", message)
+                self.assertIn("AN UNRECORDED DECISION IS A SILENT SKIP", message)
+        PROOF_SURFACE.add("a seat disowning a clause the mapping says it DOES own "
+                          "still needs its own reason, and is still refused without "
+                          "one")
+
+    def test_N6_MUST_NOT_FIRE_the_mapping_NEVER_disowns_a_clause_this_chunk_owns(self):
+        """THE DIRECTION OF THE CURE, ASSERTED AS A PROPERTY.
+
+        Run the seeding for EVERY chunk in the work order and assert the
+        invariant: a clause is pre-seeded not-owned ONLY when its declared owner
+        is some OTHER chunk. A clause declared to the chunk being prepared, and
+        a clause declaring no owner at all, are never touched.
+        """
+        for unit, mission in (("M0", MISSION), ("M1", "m-ui-render"),
+                              ("M2", "m-ui-input"), ("M3", "m-final")):
+            with self.subTest(chunk=unit):
+                rows = {u: {"id": mission if u == unit else ""}
+                        for u in ("M0", "M1", "M2", "M3")}
+                self.write_run(clauses=self.MAPPED, chunks=self.CHUNKS,
+                               missions=rows)
+                self.write_mission(mid=mission)
+                record = DL["prepare"](self.run_record(), mission,
+                                       self.missions / mission / "live-check",
+                                       BRANCH, "verify")
+                for row in record["clauses"]:
+                    declared = next(c["chunk"] for c in self.MAPPED
+                                    if c["id"] == row["id"])
+                    if declared == unit:
+                        self.assertIsNone(row["owned"], f"{unit}/{row['id']}")
+                    else:
+                        self.assertIs(row["owned"], False, f"{unit}/{row['id']}")
+                # EVERY CHUNK OWNS SOMETHING, which is the point: a mapped
+                # work order leaves no chunk judged against the whole product.
+                self.assertTrue(any(row["owned"] is None
+                                    for row in record["clauses"]), unit)
+        PROOF_SURFACE.add("the mapping can only ever disown a clause declared to "
+                          "ANOTHER chunk — never one this Mission owns, and never an "
+                          "unmapped one")
+
+    # -- N7-N8. A DECLARATION NOBODY CAN READ IS NOT A DECLARATION ---------
+
+    def test_N7_MUST_NOT_FIRE_an_owner_naming_no_declared_chunk_is_REFUSED(self):
+        """A typo'd owner would disown that clause for EVERY chunk in the run —
+
+        nobody's id would ever match it — and the done-line would quietly belong
+        to nobody. That is the very fault this field closes, wearing a flag, so
+        it is REFUSED and named rather than dropped.
+        """
+        typo = [dict(row, chunk="M9") if row["id"] == "d7" else dict(row)
+                for row in self.MAPPED]
+        self.write_run(clauses=typo, chunks=self.CHUNKS, missions=self.MISSIONS)
+        with self.assertRaises(DL["Refused"]) as caught:
+            DL["done_line"](self.run_record())
+        message = str(caught.exception)
+        self.assertIn("'M9'", message)
+        self.assertIn("owned by NOBODY", message)
+        # And a value that is not a chunk id at all.
+        for bad in (7, True, [], {"id": "M1"}, "   "):
+            with self.subTest(chunk=bad):
+                rows = [dict(row, chunk=bad) if row["id"] == "d1" else dict(row)
+                        for row in self.MAPPED]
+                self.write_run(clauses=rows, chunks=self.CHUNKS,
+                               missions=self.MISSIONS)
+                with self.assertRaises(DL["Refused"]):
+                    DL["done_line"](self.run_record())
+        PROOF_SURFACE.add("an owner naming a chunk the work order does not declare is "
+                          "REFUSED by name, so a typo cannot leave the done-line "
+                          "owned by nobody")
+
+    def test_N8_MUST_NOT_FIRE_a_mission_this_run_cannot_place_owns_EVERYTHING(self):
+        """THE SAFE DIRECTION, STATED AS A TEST. Owning too much REDS; owning
+
+        too little PASSES. So a Mission the run's own record cannot place in a
+        chunk — unfiled, absent from the map, or claimed by two units — has
+        NOTHING pre-seeded and owns every clause exactly as it did before.
+        """
+        cases = {
+            "absent from the map": {"M1": {"id": "m-other"}},
+            "claimed by two units": {"M0": {"id": MISSION}, "M1": {"id": MISSION}},
+            "no map at all": None,
+        }
+        for why, rows in cases.items():
+            with self.subTest(case=why):
+                self.write_run(clauses=self.MAPPED, chunks=self.CHUNKS,
+                               missions=rows if rows is not None else {})
+                run = self.run_record()
+                if rows is None:
+                    run.pop("missions")
+                self.assertIsNone(MISSION_CHUNK(run, MISSION))
+                record = DL["prepare"](run, MISSION, self.evidence, BRANCH, "verify")
+                for row in record["clauses"]:
+                    self.assertIsNone(row["owned"], f"{why}/{row['id']}")
+                    self.assertEqual(row[NOT_OWNED_REASON], "")
+        PROOF_SURFACE.add("a Mission this run's own record cannot place in a chunk "
+                          "has nothing pre-seeded and owns every clause, as today — "
+                          "owning too much reds, owning too little passes")
+
+    # -- N9. THE DECLARATION REACHES THE SEAT ------------------------------
+
+    def test_N9_the_brief_TELLS_the_seat_which_clauses_are_its_own(self):
+        """A mapping the seat cannot see is a mapping that pushed it into
+
+        inventing a reason — or, on the live run, into recording a PASS with a
+        prose caveat. So the brief names each clause's DECLARED OWNER, says
+        which are this Mission's to prove, and says the mapping is the WORK
+        ORDER'S to repair.
+        """
+        self.mapped_run()
+        self.prepare()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            DL["brief"](self.evidence / "done-line.json")
+        page = out.getvalue()
+        self.assertIn("DECLARED OWNER: chunk M3", page)
+        self.assertIn("NOT THIS MISSION'S SLICE", page)
+        self.assertIn("THIS MISSION'S OWN CLAUSE", page)
+        self.assertIn("A CLAUSE'S DECLARED OWNER IS THE WORK ORDER'S, NOT YOURS",
+                      page)
+        # AND AN UNMAPPED RUN'S BRIEF IS UNCHANGED — not one of those lines.
+        self.write_run()
+        self.prepare()
+        plain = io.StringIO()
+        with contextlib.redirect_stdout(plain):
+            DL["brief"](self.evidence / "done-line.json")
+        self.assertNotIn("DECLARED OWNER", plain.getvalue())
+        PROOF_SURFACE.add("the brief TELLS the seat which clauses the work order "
+                          "declared as its own, and says the mapping is the work "
+                          "order's to repair")
+
+    # -- N10-N11. THROUGH THE REAL VERBS, AND RE-MEASURED BY THE CERTIFIER --
+
+    def test_N10_THE_HONEST_ROUTE_EXISTS_END_TO_END(self):
+        """THE WHOLE POINT, THROUGH THE REAL VERBS WITH NOTHING MOCKED.
+
+        `live-check` prepares the record from the mapped work order,
+        `live-check done --verdict pass` records it, and `policy` — THE
+        COMPONENT THAT DID NOT WRITE THE RECORD — re-measures it and reaches a
+        real merge call for a chunk that proved its own two clauses out of seven.
+        """
+        self.mapped_run()
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        # THE SEAT IS TOLD, ON THE SURFACE IT ACTUALLY READS.
+        self.assertIn("DECLARED OWNER: chunk M1", prepared.stdout)
+        self.merge_order()
+        self.fill_checks()
+        record = self.record_on_disk()
+        self.drive_own_two(record)
+        self.block_the_rest(record)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("DISOWNED", done.stdout)
+        self.assertIn("chunk M3 owns this clause", done.stdout)
+        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                          "--live-check", "pass")
+        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
+        self.assertIn("ACTION: merge", landed.stdout)
+        PROOF_SURFACE.add("the mapped chunk reaches a REAL MERGE CALL end to end — "
+                          "`live-check`, `live-check done --verdict pass` and "
+                          "`policy`, which did not write the record")
+
+    def test_N11_the_recheck_agrees_with_the_gate(self):
+        """THE CERTIFIER RE-MEASURES THE SAME DECLARATION BY THE SAME FUNCTION.
+
+        And a pre-seeded receipt DELETED out of the record after the gate
+        accepted it still reds there — the receipt is not believed because it
+        was once written, it is re-read.
+        """
+        self.mapped_run()
+        record = self.prepare()
+        self.drive_own_two(record)
+        self.block_the_rest(record)
+        accepted, _ = self.verify("pass")
+        self.write_record(accepted)
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence,
+                                    missions=self.missions)
+        self.assertEqual(summary["owned"], ["d1", "d2"])
+        self.assertEqual(sorted(summary["disowned"]),
+                         ["d3", "d4", "d5", "d6", "d7"])
+        self.assertEqual(summary["clauses"], ["d1", "d2"])
+        row = next(r for r in accepted["clauses"] if r["id"] == "d7")
+        row[NOT_OWNED_REASON] = ""
+        self.write_record(accepted)
+        with self.assertRaises(DL["Refused"]) as caught:
+            DL["reverify"](self.run_record(), MISSION, self.evidence,
+                           missions=self.missions)
+        self.assertIn("clause d7 is DISOWNED", str(caught.exception))
+        PROOF_SURFACE.add("the declared-owner receipt is RE-MEASURED by the re-check "
+                          "that certifies the merge, and a deleted one reds there")
+
+
+
+# ===========================================================================
+# S479 (2) (O1-O9) — THE SECOND `owns-none` ROUTE: NO VISUAL SURFACE, NO CLAUSE
+# ===========================================================================
+# ⛔ THE FENCE S478 CUT IN THE WRONG PLACE, RE-CUT — AND THE RE-CUT IS WHAT IS
+# UNDER TEST, NOT A SOFTENING.
+#
+# The mapping above unblocks `grid`, `chord` and `settings`. IT DOES NOT UNBLOCK
+# `board` OR `reveal`, AND `reveal` IS NEXT IN THE CHAIN. Every one of the
+# captain's `done_when` clauses d1-d6 is a person clicking and seeing, and d7 is
+# the meta-clause over all six rules — so under ANY HONEST MAPPING every clause
+# lands on a chunk with a visual surface and the two engine chunks own ZERO,
+# forever. Mapping d1 onto `board` to get it moving would be THE OVERCLAIM
+# CORRECTED THE SAME NIGHT on d7, where a seat recorded a pass over a clause it
+# had proven one sixth of.
+#
+# THE HONEST FENCE: `owns-none` must never be a route a chunk WITH A VISUAL
+# SURFACE may take. WHAT THE ROUTE LETS A CHUNK SKIP IS THE PICTURE, and the
+# captain's own spec § 4 says of R1/R2, verbatim: *"R1 and R2 must be proven
+# headless, with no screenshot at all — they have no visual surface and the
+# done-line should say so rather than photograph one."* A chunk with no picture
+# to take has nothing to skip; ITS PROOF IS THE HEADLESS SUITE, WHICH IT STILL
+# OWES IN FULL.
+#
+# SO THE CONTROLS ARE AGAIN WHERE THE WORK IS:
+#   O2  a ui:TRUE chunk with zero mapped clauses -> STILL REFUSED, and the
+#       message is asserted BYTE-FOR-BYTE against the one S478 wrote
+#   O3  a chunk WITH mapped clauses whose SEAT disowns them -> STILL REFUSED.
+#       (b) is a PLANNING FACT off the work order, never a seat's declaration,
+#       so this route is UNREACHABLE BY DISOWNING
+#   O4  the `missionType: initialization` route is UNCHANGED, receipt included
+#   O5  `ui: false` asserted ANYWHERE a seat can write it — the Mission's own
+#       state.json, the run record's top level, config.json, a chunk list
+#       outside the work order — leaves the route SHUT
+#   O6  an UNMAPPED done-line leaves it shut too, which is the third condition
+#       the addendum did not name and this route is unsafe without
+#   O7  `ui` that is not a bool (absent, `"false"`, null) leaves it shut
+HEADLESS_CHUNK = DL.get("headless_unmapped_chunk", lambda run, m, line: None)
+
+
+class HeadlessChunkOwnsNone(Fixture):
+    """O1-O9. The board chunk: `ui: false` in the work order, and no clause."""
+
+    CHUNKS = [
+        {"id": "M0", "title": "board", "depends_on": [],
+         "source": "product.md#engine", "ui": False,
+         "ui_source": "product.md#engine — generation and flood-fill are headless"},
+        {"id": "M1", "title": "grid", "depends_on": ["M0"],
+         "source": "product.md#grid", "ui": True, "ui_source": "product.md#grid"},
+        {"id": "M2", "title": "chord", "depends_on": ["M1"],
+         "source": "product.md#chord", "ui": True, "ui_source": "product.md#chord"},
+        {"id": "M3", "title": "final-integration", "depends_on": ["M0", "M1", "M2"],
+         "source": "product.md#rules", "ui": True, "ui_source": "product.md#rules"},
+    ]
+    MISSIONS = {"M0": {"id": MISSION}, "M1": {"id": ""},
+                "M2": {"id": ""}, "M3": {"id": ""}}
+
+    # ⚠ THE LIVE WORK ORDER, HONESTLY MAPPED: every clause is a person clicking
+    # and seeing, so every clause lands on a ui:true chunk and the board owns
+    # NONE. Nothing here is mapped to M0, and that is the point.
+    SEVEN = [
+        {"id": "d1", "chunk": "M1",
+         "text": "Open Expert and the grid renders 30x16."},
+        {"id": "d2", "chunk": "M1", "text": "A left click reveals a cell."},
+        {"id": "d3", "chunk": "M1",
+         "text": "The counter and the timer render at their start values."},
+        {"id": "d4", "chunk": "M2",
+         "text": "Chording a satisfied number opens its neighbours."},
+        {"id": "d5", "chunk": "M2", "text": "Chording a wrong flag loses the game."},
+        {"id": "d6", "chunk": "M2", "text": "Losing reveals every mine."},
+        {"id": "d7", "chunk": "M3",
+         "text": "Every rule R1-R6 has a test that fails if the rule is removed."},
+    ]
+
+    # THE REFUSAL S478 WROTE, EMBEDDED AS A LITERAL. O2 asserts EQUALITY, not a
+    # substring: *"message byte-identical to today's"* is the requirement, and a
+    # substring check would pass over an appended sentence.
+    REFUSAL = (
+        "this record asks to be recorded owns-none and m-notes is NOT RECORDED AS "
+        "ANY MISSION TYPE THIS COULD READ, not 'initialization'. OWNS-NONE IS NOT A "
+        "ROUTE A PRODUCT CHUNK MAY TAKE: it exists for the one Mission type that by "
+        "definition delivers a TEST SYSTEM and no product behaviour, so it has no "
+        "product clause to own. A product chunk that owns none of the done-line has "
+        "not found a gap in the gate — it has a done-line nobody mapped to its "
+        "slice, or it disowned work that is genuinely its own. Say which clauses are "
+        "its slice and prove them, or record `bugs` and route what you found. (The "
+        "type is read off the Mission's own state.json and is never inferred from a "
+        "PRD.)")
+
+    def board_run(self, clauses=None, chunks=None, missions=None):
+        self.write_run(clauses=clauses if clauses is not None else self.SEVEN,
+                       chunks=chunks if chunks is not None else self.CHUNKS,
+                       missions=missions if missions is not None else self.MISSIONS)
+
+    def merge_order(self):
+        record = self.run_record()
+        record["workOrder"]["merge_policy"] = "merge"
+        self.save(self.data / "autopilot.json", record)
+
+    def remove_worktrees(self):
+        listed = subprocess.run(["git", "-C", str(self.repo), "worktree", "list",
+                                 "--porcelain"], capture_output=True, text=True)
+        for line in listed.stdout.splitlines():
+            if line.startswith("worktree ") and line.split(" ", 1)[1] != str(self.repo):
+                subprocess.run(["git", "-C", str(self.repo), "worktree", "remove",
+                                "--force", line.split(" ", 1)[1]],
+                               capture_output=True, text=True)
+
+    def fill_checks(self):
+        path = self.evidence / "checks.json"
+        rows = json.loads(path.read_text())
+        for row in rows:
+            for role in ("target", "control"):
+                name = self.evidence / f"{row['id'].replace(':', '-')}-{role}.txt"
+                name.write_text(f"{role} evidence for {row['id']}\n")
+                row[role]["verdict"] = "pass" if role == "target" else "fail"
+                row[role]["evidence"] = str(name)
+                row[role]["observation"] = f"looked at the {role}"
+            row["detector"] = "read the product's own stdout"
+        path.write_text(json.dumps(rows, indent=2))
+
+    def blocked_record(self, record=None):
+        """Every clause `blocked` with its reason. NOTHING IS DRIVEN.
+
+        The ownership itself is NOT written here: on a mapped work order
+        `prepare` already seeded every clause as another chunk's, with the
+        declaration as its receipt. That is the whole shape under test.
+        """
+        record = record if record is not None else self.prepare()
+        for row in record["clauses"]:
+            row["verdict"] = "blocked"
+            row["reason"] = "not delivered by this chunk; see its declared owner"
+        self.write_record(record)
+        return record
+
+    # -- O1. THE DEFECT ----------------------------------------------------
+
+    def test_O1_a_headless_chunk_with_no_mapped_clause_reaches_owns_none(self):
+        """⚠ THE BOARD CHUNK. `ui: false` in the work order, zero clauses mapped
+
+        to it by an honest mapping, so NO PICTURE EXISTS FOR IT TO SKIP. Before
+        this it was refused forever: "OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK
+        MAY TAKE", with no honest alternative — `pass` needs a clause it owns,
+        `bugs` would need fabricated children, and mapping a UI clause onto it
+        would be the overclaim corrected on d7 the same night.
+        """
+        self.board_run()
+        self.assertEqual(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                        DL["done_line"](self.run_record()))[0], "M0")
+        self.blocked_record()
+        accepted, warnings = self.verify(OWNS_NONE)
+        self.assertEqual(warnings, [])
+        self.assertEqual(accepted["verdict"], OWNS_NONE)
+        summary = accepted["exercised"]
+        self.assertEqual(summary["owned"], [])
+        self.assertEqual(sorted(summary["disowned"]), [c["id"] for c in self.SEVEN])
+        self.assertEqual(summary["actions"], 0)
+        self.assertEqual(summary["screenshots"], 0)
+        # THE RECEIPT NAMES THE ROUTE AND THE SOURCE THE `ui: false` WAS QUOTED
+        # FROM, so a reader can check the planning fact this rests on.
+        receipt = summary["ownsNone"]
+        self.assertEqual(receipt["headlessChunk"], "M0")
+        self.assertIn("product.md#engine", receipt["uiSource"])
+        self.assertIsNone(receipt["missionType"])
+        # AND IT IS STILL NEVER A PASS.
+        self.assertNotEqual(accepted["verdict"], "pass")
+        self.assertEqual(set(summary["verdicts"].values()), {"blocked"})
+        PROOF_SURFACE.add("a chunk the WORK ORDER declares `ui: false` with zero "
+                          "clauses mapped to it reaches `owns-none` — it has no "
+                          "picture to take, so there is nothing for the route to let "
+                          "it skip")
+
+    def test_O1b_the_readout_says_HEADLESS_and_never_the_test_system_sentence(self):
+        """A readout that told the captain his board chunk "delivers a TEST
+
+        SYSTEM and no product behaviour" would be the report saying something
+        untrue about his own run. It names the chunk, the `ui: false`, its
+        source, and that THE HEADLESS SUITE IS STILL OWED IN FULL.
+        """
+        self.board_run()
+        self.blocked_record()
+        accepted, _ = self.verify(OWNS_NONE)
+        self.write_record(accepted)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            DL["exercised"](self.evidence / "done-line.json")
+        out = printed.getvalue()
+        self.assertIn("OWNS NONE (recorded blocked)", out)
+        self.assertIn("declared `ui: false` in the WORK ORDER", out)
+        self.assertIn("product.md#engine", out)
+        self.assertIn("THE HEADLESS SUITE, WHICH IT STILL OWES IN FULL", out)
+        self.assertNotIn("TEST SYSTEM and no product behaviour", out)
+        PROOF_SURFACE.add("the readout names the HEADLESS route, its `ui_source` and "
+                          "the suite still owed — never the test-system sentence that "
+                          "belongs to an initialization Mission")
+
+    # -- O2-O7. THE CONTROLS, WHICH ARE THE FENCE ---------------------------
+
+    def test_O2_MUST_NOT_FIRE_a_ui_TRUE_chunk_with_no_clause_is_STILL_REFUSED(self):
+        """⚠ THE CONTROL THE RE-CUT TURNS ON, AND THE MESSAGE IS ASSERTED
+
+        BYTE-FOR-BYTE. A chunk WITH a visual surface that owns no clause has a
+        picture it could have taken, so `owns-none` would be skipping it. The
+        answer is the refusal S478 wrote, unchanged to the character — because
+        what was wrong with that fence was WHERE IT WAS CUT, not what it says to
+        a chunk that really is on the wrong side of it.
+        """
+        # M1 is `ui: true` and the mapping gives it d1-d3; hand those to M2 so
+        # M1 owns nothing while keeping its visual surface.
+        clauses = [dict(row, chunk="M2") if row["chunk"] == "M1" else dict(row)
+                   for row in self.SEVEN]
+        self.board_run(clauses=clauses, missions={"M0": {"id": ""},
+                                                  "M1": {"id": MISSION},
+                                                  "M2": {"id": ""},
+                                                  "M3": {"id": ""}})
+        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                         DL["done_line"](self.run_record())))
+        self.blocked_record()
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify(OWNS_NONE)
+        self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("a chunk WITH a visual surface that owns no clause is STILL "
+                          "refused `owns-none`, in the byte-identical words S478 "
+                          "wrote — the fence moved, it did not soften")
+
+    def test_O3_MUST_NOT_FIRE_the_route_is_UNREACHABLE_BY_DISOWNING(self):
+        """⚠ (b) IS A PLANNING FACT, NEVER A SEAT'S DECLARATION.
+
+        The `grid` chunk is ui:true AND the mapping gives it three clauses. Its
+        seat disowns all seven with receipts — the one move that would turn
+        "owns clauses" into "owns none" on the RECORD — and it is still refused,
+        because the condition is read off `workOrder.fields.chunks` and the
+        mapped done-line and never off the record under test.
+        """
+        self.board_run(missions={"M0": {"id": ""}, "M1": {"id": MISSION},
+                                 "M2": {"id": ""}, "M3": {"id": ""}})
+        record = self.prepare()
+        for row in record["clauses"]:
+            row["owned"] = False
+            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
+            row["verdict"] = "blocked"
+            row["reason"] = "the seat did not prove it"
+        self.write_record(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify(OWNS_NONE)
+        self.assertEqual(str(caught.exception), self.REFUSAL)
+        # AND A HEADLESS CHUNK CANNOT BUY ITS WAY IN EITHER: M0 is ui:false but
+        # the SAME disowning on a work order that DOES map a clause to it is
+        # refused too.
+        self.setUp()
+        mapped_to_board = [dict(row, chunk="M0") if row["id"] == "d2" else dict(row)
+                           for row in self.SEVEN]
+        self.board_run(clauses=mapped_to_board)
+        record = self.prepare()
+        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                         DL["done_line"](self.run_record())))
+        for row in record["clauses"]:
+            row["owned"] = False
+            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
+            row["verdict"] = "blocked"
+            row["reason"] = "the seat did not prove it"
+        self.write_record(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify(OWNS_NONE)
+        self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("the headless route is UNREACHABLE BY DISOWNING — a chunk "
+                          "the plan gave clauses is refused even when its seat "
+                          "disowns every one of them, headless or not")
+
+    def test_O4_MUST_NOT_FIRE_the_initialization_route_is_UNCHANGED(self):
+        """The first route is ALONGSIDE the second, never replaced by it, and
+
+        its receipt is byte-identical to the one S478 wrote: no `headlessChunk`,
+        no `uiSource`, and the test-system sentence on the readout.
+        """
+        self.write_mission(missionType="initialization")
+        # A ui:TRUE chunk, so eligibility can ONLY be coming from the type.
+        self.board_run(missions={"M0": {"id": ""}, "M1": {"id": MISSION},
+                                 "M2": {"id": ""}, "M3": {"id": ""}})
+        record = self.prepare()
+        for row in record["clauses"]:
+            row["owned"] = False
+            row[NOT_OWNED_REASON] = "this chunk ships the TEST SYSTEM, not the product"
+            row["verdict"] = "blocked"
+            row["reason"] = "not delivered by this chunk"
+        self.write_record(record)
+        accepted, warnings = self.verify(OWNS_NONE)
+        self.assertEqual(warnings, [])
+        receipt = accepted["exercised"]["ownsNone"]
+        self.assertEqual(receipt["missionType"], "initialization")
+        self.assertNotIn("headlessChunk", receipt)
+        self.assertNotIn("uiSource", receipt)
+        self.write_record(accepted)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            DL["exercised"](self.evidence / "done-line.json")
+        self.assertIn("TEST SYSTEM and no product behaviour", printed.getvalue())
+        PROOF_SURFACE.add("the `missionType: initialization` route is unchanged by "
+                          "the re-cut — same eligibility, same receipt, same readout")
+
+    def test_O5_MUST_NOT_FIRE_ui_false_anywhere_a_SEAT_can_write_it_is_IGNORED(self):
+        """⚠ READ ONLY FROM `workOrder.fields.chunks`, AND NOWHERE ELSE.
+
+        That is what makes this a record rather than a self-grant: `cmd_record`
+        refuses `workOrder.*` outright, `cmd_init` is one-shot, and `brief.sh`
+        will not accept a `ui` without a quoted `ui_source`. So a `ui: false`
+        pasted into the Mission's own state.json, the run record's top level,
+        config.json, or a chunk list outside the work order buys NOTHING.
+        """
+        plain = [{"id": c["id"], "title": c["title"], "depends_on": c["depends_on"]}
+                 for c in self.CHUNKS]
+        for where in ("mission state.json", "run record top level", "config.json",
+                      "a chunks list outside the work order"):
+            with self.subTest(where=where):
+                self.setUp()
+                self.board_run(chunks=plain)
+                run = self.run_record()
+                if where == "mission state.json":
+                    self.write_mission(ui=False, ui_source="I say so")
+                elif where == "run record top level":
+                    run["ui"] = False
+                    run["chunks"] = self.CHUNKS
+                elif where == "config.json":
+                    config = self.read("config.json")
+                    config["chunks"] = self.CHUNKS
+                    self.save(self.data / "config.json", config)
+                else:
+                    run["workOrder"]["chunks"] = self.CHUNKS
+                self.save(self.data / "autopilot.json", run)
+                self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                                 DL["done_line"](self.run_record())))
+                self.blocked_record()
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify(OWNS_NONE)
+                self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("`ui: false` asserted anywhere other than "
+                          "`workOrder.fields.chunks` — a Mission's state.json, the "
+                          "run record, config.json — leaves the route SHUT")
+
+    def test_O6_MUST_NOT_FIRE_an_UNMAPPED_done_line_leaves_the_route_SHUT(self):
+        """⚠ THE THIRD CONDITION THE ADDENDUM DID NOT NAME, AND THE ROUTE IS
+
+        UNSAFE WITHOUT IT. "No clause declares this chunk" is TRIVIALLY TRUE of
+        an unmapped done-line, where every chunk owns everything by silence —
+        so without this, every `ui: false` chunk on every work order briefed
+        before tonight could reach the route BY DISOWNING, which is precisely
+        what (b) exists not to be.
+        """
+        unmapped = [{"id": c["id"], "text": c["text"]} for c in self.SEVEN]
+        self.board_run(clauses=unmapped)
+        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                         DL["done_line"](self.run_record())))
+        record = self.prepare()
+        for row in record["clauses"]:
+            self.assertIsNone(row["owned"])
+            row["owned"] = False
+            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
+            row["verdict"] = "blocked"
+            row["reason"] = "the seat did not prove it"
+        self.write_record(record)
+        with self.assertRaises(DL["Refused"]) as caught:
+            self.verify(OWNS_NONE)
+        self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("an UNMAPPED done-line leaves the headless route SHUT, so a "
+                          "pre-S479 work order cannot reach it by disowning")
+
+    def test_O7_MUST_NOT_FIRE_a_ui_flag_that_is_not_a_BOOL_leaves_it_SHUT(self):
+        """UNKNOWN IS NEVER `false`. This answer only ever widens a merge path,
+
+        so an absent `ui`, the STRING `"false"`, a null and a 0 all leave it
+        shut — a chunk nobody declared headless is not a headless chunk.
+        """
+        for value in (None, "false", "no", 0, [], {}, "FALSE"):
+            with self.subTest(ui=value):
+                self.setUp()
+                chunks = [dict(c) for c in self.CHUNKS]
+                if value is None:
+                    chunks[0].pop("ui")
+                else:
+                    chunks[0]["ui"] = value
+                self.board_run(chunks=chunks)
+                self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
+                                                 DL["done_line"](self.run_record())))
+                self.blocked_record()
+                with self.assertRaises(DL["Refused"]) as caught:
+                    self.verify(OWNS_NONE)
+                self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("a `ui` flag that is not a BOOL — absent, the string "
+                          "\"false\", null, 0 — leaves the headless route shut, "
+                          "because unknown is never false")
+
+    # -- O8-O9. THE CERTIFIER AND THE REAL VERBS ----------------------------
+
+    def test_O8_the_recheck_that_certifies_the_merge_AGREES(self):
+        """THE RE-CHECK RE-MEASURES THE SAME TWO CONDITIONS BY THE SAME
+
+        FUNCTION, off the work order on disk. And `ui` FLIPPED TO TRUE after the
+        gate accepted the record REDS THERE — the planning fact is re-read, not
+        believed because it was once true.
+        """
+        self.board_run()
+        self.blocked_record()
+        accepted, _ = self.verify(OWNS_NONE)
+        self.write_record(accepted)
+        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence,
+                                    missions=self.missions)
+        self.assertEqual(summary["owned"], [])
+        self.assertEqual(summary["ownsNone"]["headlessChunk"], "M0")
+        run = self.run_record()
+        run["workOrder"]["fields"]["chunks"][0]["ui"] = True
+        self.save(self.data / "autopilot.json", run)
+        with self.assertRaises(DL["Refused"]) as caught:
+            DL["reverify"](self.run_record(), MISSION, self.evidence,
+                           missions=self.missions)
+        self.assertEqual(str(caught.exception), self.REFUSAL)
+        PROOF_SURFACE.add("the headless eligibility is RE-MEASURED by the re-check "
+                          "that certifies the merge, and a `ui` flipped to true after "
+                          "the gate reds there")
+
+    def test_O9_THE_HONEST_ROUTE_EXISTS_END_TO_END(self):
+        """THROUGH THE REAL VERBS, WITH NOTHING MOCKED: `live-check`,
+
+        `live-check done --verdict owns-none`, and a `policy` merge call made by
+        the component that did not write the record. This is the board chunk's
+        whole night, and before tonight it had no end.
+        """
+        self.board_run()
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        self.merge_order()
+        self.fill_checks()
+        self.blocked_record(self.record_on_disk())
+        done = self.cli("live-check", "done", MISSION, "--verdict", OWNS_NONE)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("OWNS NONE (recorded blocked)", done.stdout)
+        self.assertIn("declared `ui: false` in the WORK ORDER", done.stdout)
+        self.assertIn("THE HEADLESS SUITE, WHICH IT STILL OWES IN FULL", done.stdout)
+        # THE PICTURE OBLIGATION STILL STAYS OUTSTANDING. Nothing here is a look.
+        self.assertIn("THE PICTURE OBLIGATION STAYS OUTSTANDING", done.stdout)
+        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                          "--live-check", OWNS_NONE)
+        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
+        self.assertIn("ACTION: merge", landed.stdout)
+        self.assertIn("PROVED NO PRODUCT CLAUSE", landed.stdout)
+        PROOF_SURFACE.add("the headless chunk reaches a REAL MERGE CALL end to end, "
+                          "and the picture obligation STILL stays outstanding — "
+                          "nothing about this route is a look")
+
+
 class ProofSurface(unittest.TestCase):
     """THE SUITE CANNOT GO GREEN WITHOUT EXERCISING WHAT IT CLAIMS TO PROVE.
 
@@ -3027,6 +4007,34 @@ class ProofSurface(unittest.TestCase):
         "`owns-none` SATISFIES NO PICTURE OBLIGATION, and it renders as OWNS "
         "NONE (recorded blocked) — never the pass token and never the pass CSS "
         "class — on the readout and the HTML the captain reads later",
+        # S479 — the clause->chunk mapping, and the fences on it.
+        "a done-line clause DECLARES the chunk that owns it, and a "
+        "chunk Mission is judged against ITS OWN clauses instead of the "
+        "whole product's",
+        "an UNMAPPED done-line is byte-identical to what it was before "
+        "the mapping existed — silence still means owned",
+        "a product chunk that STILL owns nothing after the mapping is "
+        "STILL refused `owns-none` in the same words — the cure is that "
+        "a mapped chunk owns something, not that the refusal goes away",
+        "a clause the mapping gives THIS chunk is OWNED and must be "
+        "proven — it cannot be silently skipped",
+        "a seat disowning a clause the mapping says it DOES own still "
+        "needs its own reason, and is still refused without one",
+        "the mapping can only ever disown a clause declared to ANOTHER "
+        "chunk — never one this Mission owns, and never an unmapped one",
+        "an owner naming a chunk the work order does not declare is "
+        "REFUSED by name, so a typo cannot leave the done-line owned by "
+        "nobody",
+        "a Mission this run's own record cannot place in a chunk has "
+        "nothing pre-seeded and owns every clause, as today — owning "
+        "too much reds, owning too little passes",
+        "the brief TELLS the seat which clauses the work order declared "
+        "as its own, and says the mapping is the work order's to repair",
+        "the mapped chunk reaches a REAL MERGE CALL end to end — "
+        "`live-check`, `live-check done --verdict pass` and `policy`, "
+        "which did not write the record",
+        "the declared-owner receipt is RE-MEASURED by the re-check that "
+        "certifies the merge, and a deleted one reds there",
     }
 
     def test_zzz_the_declared_proof_surface_was_exercised(self):
