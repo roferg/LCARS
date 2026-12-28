@@ -137,6 +137,7 @@ import runpy
 import struct
 import subprocess
 import sys
+import zlib
 
 
 _HERE = Path(__file__).resolve().parent
@@ -517,7 +518,7 @@ def check_screenshot(shot, index, clause, views, base):
     MEASURED one and says whether they agree, so the disagreement the gate no
     longer judges is still in front of a reader.
     """
-    where = f"clause {clause['id']} screenshot {index}"
+    where = clause.get("where") or f"clause {clause['id']} screenshot {index}"
     if not isinstance(shot, dict):
         shot = {}
     name = normalise(shot.get("viewport") or "")
@@ -566,21 +567,35 @@ def check_actions(rows, clause):
     clause is a transcript, and a transcript is the self-report this whole row
     refuses. The `clause` field is what keys the driving to the thing it
     claims to prove.
+
+    ⚠ S476 FIX ROUND 1 (D5) — THE WORDS ARE THE CALLER'S, THE RULES ARE NOT. An
+    ORCHESTRATOR OBSERVATION is keyed by a minted `obs-n` id and is NOT a
+    done-line clause, so four messages read out of here told a cold ECH that
+    "clause obs-6" would be "proven" and that every step must "say which CLAUSE
+    it exercised" — whose natural fix is to name a REAL clause, which is exactly
+    what is refused. Three optional keys let the caller supply the NOUN while
+    the rules stay one implementation: `stepPrefix`, `stepWord`, `keyedNote` and
+    `noSequence`. ABSENT THEM EVERY MESSAGE IS BYTE-IDENTICAL TO BEFORE, and
+    they are named so no done-line clause on any record can collide with them.
     """
+    prefix = clause.get("stepPrefix") or f"clause {clause['id']}"
+    step_word = clause.get("stepWord") or "action"
     if not isinstance(rows, list) or not rows:
-        raise Refused(f"clause {clause['id']}: no action sequence. A clause is proven "
+        raise Refused(clause.get("noSequence")
+                      or f"clause {clause['id']}: no action sequence. A clause is proven "
                       "by DRIVING the product, and the sequence that was driven is "
                       "recorded as data or it did not happen.")
     checked = []
     for position, row in enumerate(rows, 1):
-        where = f"clause {clause['id']} action {position}"
+        where = f"{prefix} {step_word} {position}"
         if not isinstance(row, dict):
             raise Refused(f"{where}: must be an object with clause, step, action, "
                           "expect and observed.")
         if row.get("clause") != clause["id"]:
             raise Refused(f"{where}: names clause {row.get('clause')!r}, not "
-                          f"{clause['id']!r}. EVERY STEP SAYS WHICH CLAUSE IT "
-                          "EXERCISED, or the sequence proves nothing in particular.")
+                          f"{clause['id']!r}. " + (clause.get("keyedNote")
+                          or "EVERY STEP SAYS WHICH CLAUSE IT "
+                          "EXERCISED, or the sequence proves nothing in particular."))
         if row.get("step") != position:
             raise Refused(f"{where}: step is {row.get('step')!r}; the sequence must be "
                           "numbered 1..n in the order it was driven, with no gaps — a "
@@ -723,6 +738,682 @@ def files_cited(cited, clause_id, shots):
     for index, shot in enumerate(shots, 1):
         cited.setdefault(os.path.realpath(str(shot["path"])), (clause_id, index))
     return cited
+
+
+# ===========================================================================
+# S476 — THE ORCHESTRATOR'S OWN EYES COUNT
+# ===========================================================================
+# THE CAPTAIN'S COMPLAINT IN ITS SHARPEST FORM, FILED 2026-12-27 ON HIS RULING.
+# On the capstone re-run a cold ECH DID drive the real product, unprompted: `/`
+# returned HTTP 200 with one `role=grid` and 81 covered `role=gridcell`, and
+# clicking `cell-4-4` left 80 covered / 1 revealed with `aria-label "Row 5,
+# column 5, revealed"`. THE STANDUP FOR THAT SAME RUN READS "0 of 7 done-line
+# clauses judged across 1 chunk(s); 0 action(s) driven and 0 screenshot(s)
+# recorded." Every word of it is true.
+#
+# EVERYTHING ABOVE THIS LINE HANGS OFF A CHUNK'S GATE. `verify` writes a record
+# when a chunk reaches `live-check done`; S471 renders what a chunk recorded. An
+# orchestrator verifying the product BETWEEN chunks, or verifying a chunk that
+# never reached its gate, writes NOTHING ANYWHERE — so a validating orchestrator
+# is INDISTINGUISHABLE IN THE REPORT from one that never looked. Row 62's outbox
+# shape a fourth time: the obligation exists, the evidence exists, and nothing
+# carries it to the person who asked.
+#
+# ⚠ AND THIS IS THE DANGEROUS ONE. A channel that lets the orchestrator write its
+# own verdicts is a channel that can MANUFACTURE THE APPEARANCE OF LOOKING. The
+# reasoning at lines 122-127 — TRUST WITH A RECEIPT, NOT A REFEREE — is right
+# where it stands, and the reason it is right is that a chunk's gate CAN STALL A
+# RUN: a referee there is Number One, who was a disaster. THAT REASON DOES NOT
+# REACH HERE. An orchestrator observation is a DETECTOR, NEVER A TARGET (S467's
+# rule for progress): it gates nothing, it satisfies no done-line, no merge waits
+# on it, and refusing to RECORD one cannot stall anything. A channel with no
+# power to stall can afford to MEASURE rather than trust, and this one does:
+#
+#   * a screenshot's pixel dimensions are READ OFF THE FILE and a file whose
+#     header will not parse is REFUSED here, where `check_screenshot` (correctly,
+#     post-S473) records it as unmeasured for a chunk;
+#   * a DECLARED width/height contradicted by the file is REFUSED — that is
+#     refusing a FALSE CLAIM, not choosing a form. The declaration is OPTIONAL;
+#     an undeclared shot is simply measured and recorded;
+#   * the action sequence is DATA under `check_actions`' OWN rules — contiguous
+#     1..n, every step keyed to the thing it exercised and saying what was
+#     expected and what was observed. Reused, never re-implemented: two copies of
+#     a rule is how two surfaces start disagreeing.
+#   * AN OBSERVATION WITH NO EVIDENCE IS A RED, NOT A PASS. The row's defining
+#     rule, and the one refusal here that is not negotiable.
+#
+# ⚠ IT IS RECORDED AT THE RUN ROOT, NOT UNDER A MISSION, AND THAT IS LOAD-BEARING.
+# `ech.sh:looked(mid)` and `standup.py` both read
+# `missions/<m>/live-check/done-line.json` to mean "this CHUNK proved its
+# done-line at its gate". An observation written there would read as a chunk
+# having passed a gate it never reached — the one mistake this session must not
+# make. `live-check/observations.json` at the run root cannot be found by either
+# reader, and every surface that renders it says whose eyes these were.
+OBSERVATIONS = "live-check/observations.json"
+OBSERVER = "orchestrator"
+# ⚠ S476 FIX ROUND 1 — THE FRAME, CARRIED BY EVERY SURFACE THAT RENDERS A ROW.
+# H7: prose inside an observation can ASSERT a chunk verdict ("all 7 done-line
+# clauses of M0 PASS; merge is safe") and the structural defences hold — it
+# cannot move a verdict — but the SENTENCE A COLD READER READS says a merge is
+# safe. Refereeing the sentence would be Number One. So the FRAME CONTRADICTS
+# IT, on every surface, beside every row: cheap, honest, and it puts nobody in
+# the business of judging prose.
+NOT_A_VERDICT = ("NOT A CHUNK DONE-LINE VERDICT. An orchestrator observation "
+                 "satisfies no clause and no picture obligation, it gates "
+                 "nothing and nothing merges because of it — whatever the words "
+                 "recorded below say.")
+# H6: a 1x1 PNG is not a screenshot of a product. This is a SHAPE check on the
+# artefact — the smallest edge any real viewport capture has — and says nothing
+# about what the picture depicts, which stays the ECH's to choose. The narrowest
+# viewport anything in this factory declares is 390 wide; 200 clears every real
+# capture with room and stops a pixel.
+OBSERVATION_MIN_EDGE = 200
+# H8: there was a 4 MiB picture budget and NO TEXT BUDGET — 50 x 1000-character
+# notes arrived whole on the published page. A note is a sentence about what was
+# looked at, not a transcript.
+OBSERVATION_NOTE_CHARS = 600
+
+
+# ⚠ S476 FIX ROUND 2 (F1) — THE CEILING ON WHAT THIS WILL INFLATE. A PNG's
+# IHDR is a CLAIM about geometry and the raster it implies is `height x (1 +
+# width x channels)`, so a header claiming 20000x20000 RGBA implies 1.6 GiB. The
+# verifier will not allocate that to find out, and it does NOT therefore pass:
+# a geometry too large to verify is refused by name, because "we could not check
+# it" must never render as "we checked it".
+PICTURE_MAX_RASTER = 512 * 1024 * 1024
+# The bytes-per-pixel each PNG colour type carries, by the spec's own table.
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+# Adam7: (x-start, y-start, x-step, y-step) for each of the 7 interlace passes.
+# An interlaced PNG's raster is the SUM of its passes, not one rectangle, and
+# measuring it as one rectangle would refuse every real interlaced capture.
+PNG_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+             (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def png_raster_bytes(width, height, depth, colour, interlace):
+    """The EXACT inflated size the IHDR geometry implies, or `None` if unknown.
+
+    One filter byte per scanline plus the packed pixels, which is the whole of
+    the PNG spec's raster layout. `None` means this module does not know the
+    layout (a colour type or bit depth outside the spec's table, or an interlace
+    method that is not 0 or 1) — and `None` is NOT a pass: the caller refuses it
+    by name rather than waving it through.
+    """
+    channels = PNG_CHANNELS.get(colour)
+    if channels is None or depth not in (1, 2, 4, 8, 16):
+        return None
+    if (colour in (2, 4, 6) and depth not in (8, 16)) or (
+            colour == 3 and depth == 16):
+        return None
+
+    def scanlines(pass_width, pass_height):
+        if pass_width <= 0 or pass_height <= 0:
+            return 0
+        return pass_height * (1 + (pass_width * channels * depth + 7) // 8)
+
+    if interlace == 0:
+        return scanlines(width, height)
+    if interlace != 1:
+        return None
+    return sum(scanlines((width - x0 + xs - 1) // xs, (height - y0 + ys - 1) // ys)
+               for x0, y0, xs, ys in PNG_ADAM7)
+
+
+def picture_is_whole(path):
+    """`(problem, verified)` — WHY the file is not a whole picture, and the
+    geometry that its own PIXEL DATA proves rather than merely declares.
+
+    `problem` is `None` when the file carries a complete image, else the
+    sentence saying what is wrong with it. `verified` is `(width, height)` ONLY
+    where this module has DECODED the picture and the pixels agree with the
+    header; it is `None` wherever the guarantee is structural, and the caller
+    must then say so rather than present a claim as a measurement.
+
+    ⚠ WHICH FORMATS GET WHICH GUARANTEE, STATED HERE BECAUSE A SILENT WEAKER
+    GUARANTEE IS THE DEFECT:
+
+      * **PNG — DECODED.** Every `IDAT` payload is concatenated and INFLATED,
+        and the inflated length must equal `height x (1 + width x channels)`
+        exactly, for the geometry the IHDR declares (Adam7 summed across its
+        seven passes when interlaced). A stream that inflates short, long, or
+        not at all is refused, and a geometry too large to inflate is refused
+        rather than passed. `verified` is returned.
+      * **JPEG — STRUCTURAL ONLY.** SOI, a frame header, a start-of-scan with
+        entropy-coded bytes behind it, and EOI at the very end. The scan data is
+        NOT Huffman-decoded and its length has no fixed relation to the frame
+        geometry, so a JPEG's dimensions remain a CLAIM. `verified` is `None`.
+      * **GIF — STRUCTURAL ONLY.** Header, a non-zero logical screen, at least
+        one image descriptor, and the trailer. The LZW stream is not decoded.
+        `verified` is `None`.
+      * **WEBP — STRUCTURAL ONLY.** A RIFF length inside the file and a known
+        frame chunk. The VP8/VP8L bitstream is not decoded. `verified` is
+        `None`.
+
+    ⚠ S476 FIX ROUND 1 (D4) — A HEADER IS NOT A PICTURE. `head -c 60 board.png`
+    keeps the signature and the IHDR, so `image_size` measures it 1280x800 and
+    this channel recorded and embedded 60 bytes as a measured desk screenshot
+    while macOS's own decoder refused it. AND IT IS AN ACCIDENT BEFORE IT IS AN
+    ATTACK: a capture killed mid-write produces exactly this file.
+
+    ⚠ S476 FIX ROUND 2 (F1) — AND A COMPLETE CHUNK TABLE IS NOT A PICTURE
+    EITHER. Round 1 asked only *does an `IDAT` appear* and *is there an `IEND`*,
+    which nine appended bytes satisfy: a 60-byte header plus `IDAT`/`IEND` was
+    ACCEPTED and rendered `desk measured 1280x800`. Worse, a 69-byte file whose
+    `IDAT` is a VALID zlib stream of 64 bytes passed the standup's own decoder
+    too and was base64-embedded with no tell on either surface. Asking whether
+    the bytes INFLATE TO THE GEOMETRY is the difference between a chunk table
+    and a picture, and it is the only question that cannot be answered by
+    appending nine bytes.
+
+    It is deliberately NOT folded into `image_size`, which the CHUNK gate shares
+    and which must keep refusing nothing (S473). This runs only where refusing
+    stalls no work.
+    """
+    blob = Path(path).read_bytes()
+    if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        if len(blob) < 33 or blob[12:16] != b"IHDR":
+            return ("it claims to be a PNG and carries no readable IHDR", None)
+        width = int.from_bytes(blob[16:20], "big")
+        height = int.from_bytes(blob[20:24], "big")
+        depth, colour, _compression, _filter, interlace = blob[24:29]
+        want = png_raster_bytes(width, height, depth, colour, interlace)
+        if want is None:
+            return (f"its IHDR declares a PNG layout this module cannot verify "
+                    f"(bit depth {depth}, colour type {colour}, interlace "
+                    f"{interlace}), so its pixels cannot be checked against its "
+                    "geometry", None)
+        if want > PICTURE_MAX_RASTER:
+            return (f"its IHDR claims {width}x{height}, whose raster would be "
+                    f"{want} bytes — beyond the {PICTURE_MAX_RASTER}-byte ceiling "
+                    "this module will inflate to verify it. A geometry too large "
+                    "to check is not a geometry this channel will report as "
+                    "measured", None)
+        offset, compressed, carries_data = 8, bytearray(), False
+        while offset + 12 <= len(blob):
+            end = offset + 12 + int.from_bytes(blob[offset:offset + 4], "big")
+            kind = blob[offset + 4:offset + 8]
+            if end > len(blob):
+                return ("its PNG chunk table runs off the end of the file", None)
+            if kind == b"IDAT":
+                carries_data = True
+                compressed.extend(blob[offset + 8:end - 4])
+            if kind == b"IEND":
+                if not carries_data:
+                    return ("it carries no PNG image data at all", None)
+                try:
+                    engine = zlib.decompressobj()
+                    raster = engine.decompress(bytes(compressed), want + 1)
+                except zlib.error as error:
+                    return (f"its PNG image data is not a readable compressed "
+                            f"stream ({error}) — the chunk table is complete and "
+                            "there is no picture behind it", None)
+                if engine.unconsumed_tail or not engine.eof:
+                    return (f"its PNG image data inflates to MORE than the "
+                            f"{want} bytes its {width}x{height} header implies — "
+                            "the pixels and the geometry are different pictures",
+                            None)
+                if len(raster) != want:
+                    return (f"its PNG image data inflates to {len(raster)} bytes "
+                            f"and its {width}x{height} header implies {want} — "
+                            "the header is a claim the pixels do not support, "
+                            "which is what a truncated or hand-built file looks "
+                            "like", None)
+                return (None, (width, height))
+            offset = end
+        return ("it has no PNG IEND chunk — the file stops before the picture "
+                "does, which is what a capture killed mid-write leaves behind",
+                None)
+    if blob.startswith(b"\xff\xd8"):
+        # STRUCTURAL. The scan must exist and carry bytes; its length tells us
+        # nothing about the frame geometry, which therefore stays a claim.
+        if not blob.endswith(b"\xff\xd9"):
+            return ("it has no JPEG end-of-image marker — the file is truncated",
+                    None)
+        scan = blob.find(b"\xff\xda")
+        if scan < 0:
+            return ("it has no JPEG start-of-scan marker — there is a header and "
+                    "no picture behind it", None)
+        if len(blob) - scan < 16:
+            return ("its JPEG scan carries no entropy-coded data — the markers "
+                    "are there and the picture is not", None)
+        return (None, None)
+    if blob[:6] in (b"GIF87a", b"GIF89a"):
+        # STRUCTURAL, for the same reason: the LZW stream is not decoded here.
+        if not blob.endswith(b"\x3b"):
+            return ("it has no GIF trailer — the file is truncated", None)
+        if b"\x2c" not in blob[13:]:
+            return ("it carries no GIF image descriptor — there is a screen "
+                    "declaration and no image in it", None)
+        return (None, None)
+    if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP":
+        # STRUCTURAL: the VP8 bitstream is not decoded here.
+        if int.from_bytes(blob[4:8], "little") + 8 > len(blob):
+            return ("its RIFF length is longer than the file — it is truncated",
+                    None)
+        if blob[12:16] not in (b"VP8 ", b"VP8L", b"VP8X"):
+            return ("it is a RIFF/WEBP container with no VP8 frame chunk in it",
+                    None)
+        return (None, None)
+    return (None, None)
+
+
+# ⚠ S476 FIX ROUND 2 (F3) — A CHUNK ID IS A LOOKUP, NOT A MATTER OF WORDING.
+# The drop rule is `not steps and not measured`, so a hand-written row with NO
+# FILES AT ALL and a well-formed invented step list renders — and what it then
+# claimed on the captain's page was `obs-1 — opened chunk M0 — every done-line
+# clause of mission m-core`, beside the sentence "all 7 done-line clauses PASS
+# and the merge is safe to take". The NOT_A_VERDICT frame renders next to it on
+# both surfaces and refereeing the prose would be Number One — but naming a
+# CHUNK THIS RUN DOES NOT HAVE is a structural falsehood, checkable against the
+# run's own record, and that part is not a matter of wording.
+#
+# ⚠ WHAT THIS DOES NOT COVER, SAID PLAINLY: a chunk id has the factory's own
+# fixed shape (`M` + digits) and can be looked up. A MISSION id has no fixed
+# shape, so an invented `mission m-core` in the prose is NOT detected here —
+# there is nothing to match it against. The frame is still the answer to that.
+CHUNK_TOKEN = re.compile(r"\bM\d+\b")
+
+
+def run_chunk_units(root):
+    """The chunk ids THIS RUN's own record contains, or `None` if unknowable.
+
+    `None` is not an empty set: a run root with no readable `autopilot.json` has
+    no chunk ids to check against, and treating that as "every chunk is
+    invented" would mark every honest observation in a run this module cannot
+    read. Absence of the record is not evidence of a falsehood.
+    """
+    try:
+        run = read_object(Path(root) / "autopilot.json")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(run, dict):
+        return None
+    scope = run.get("scope")
+    missions = run.get("missions")
+    units = set()
+    if isinstance(scope, list):
+        units.update(str(unit) for unit in scope if isinstance(unit, str))
+    if isinstance(missions, dict):
+        units.update(str(unit) for unit in missions if isinstance(unit, str))
+    return units or None
+
+
+def chunks_not_in_this_run(target, root):
+    """The chunk ids `opened` names that this run's record does not contain."""
+    units = run_chunk_units(root)
+    if units is None:
+        return []
+    named = CHUNK_TOKEN.findall(target or "")
+    return sorted({token for token in named if token not in units})
+
+
+def check_observation_shot(shot, index, where, base):
+    """One piece of ORCHESTRATOR evidence. MEASURED, and the claim is checked.
+
+    `check_screenshot` carries the floor every look in this file shares — the
+    row names a file, the file is there, the file is not empty, and SOMEBODY
+    SAID WHAT THEY SAW. Two things are added, and only because this channel
+    gates nothing and so cannot stall a run by refusing:
+
+      * THE DIMENSIONS MUST BE READABLE. A chunk's shot whose header will not
+        parse is recorded as unmeasured (S473, deliberately — a screen recording
+        or a captured response is still something he can look at, and a gate
+        that threw it out would be choosing his form for him). Here there is no
+        work to stall, and "a screenshot is an IMAGE whose pixel dimensions are
+        read off the file" is the whole shape this channel is checked on.
+      * A DECLARATION MUST SURVIVE THE FILE. `width`/`height` are the
+        orchestrator's own statement about what it captured. Stating 1280x800
+        and citing a 390x844 file is a FALSE CLAIM, not a different form, and
+        refusing it is not Number One: the statement is optional, and an
+        undeclared shot is measured and recorded without complaint.
+    """
+    row = check_screenshot(
+        shot, index, {"id": where, "where": f"{where} picture {index}"}, (), base)
+    if "measured" not in row:
+        raise Refused(
+            f"{where} screenshot {index}: {row['path']} is cited as a picture and "
+            "ITS DIMENSIONS CANNOT BE READ OFF THE FILE "
+            f"({row.get('dimensions')}). An orchestrator observation records a "
+            "picture as an IMAGE whose size this module measures, never a path "
+            "and never a sentence; this channel gates nothing, so refusing it "
+            "stalls no work. Cite the image itself.")
+    want = {key: shot.get(key) for key in ("width", "height")}
+    if not row.get("measured"):
+        return row
+    broken, verified = picture_is_whole(row["path"])
+    if broken is not None:
+        raise Refused(
+            f"{where} screenshot {index}: {row['path']} measures "
+            f"{row['measured']['width']}x{row['measured']['height']} OUT OF ITS "
+            f"HEADER AND IS NOT A WHOLE PICTURE — {broken}. A header is not a "
+            "screenshot: reporting those bytes as a measured picture of the "
+            "product would be reporting a size nothing was ever drawn at. "
+            "Re-take the capture.")
+    # ⚠ S476 FIX ROUND 2 (F1) — THE FLOOR IS APPLIED TO THE VERIFIED GEOMETRY.
+    # Round 1 measured the shortest edge off the numbers in the IHDR, which is
+    # the very thing a hand-built file forges, so a 69-byte "1280x800" walked
+    # straight through a 200px floor. Where `picture_is_whole` DECODED the
+    # picture (PNG), the geometry its pixels prove is what the floor is applied
+    # to; where the guarantee is only structural, the record says so out loud
+    # beside the figure rather than presenting a claim as a measurement.
+    if verified is not None:
+        row["measured"]["width"], row["measured"]["height"] = verified
+        row["measured"]["geometry"] = "decoded"
+    else:
+        row["measured"]["geometry"] = (
+            "claimed (read out of the file's own header; this format gets a "
+            "structural wholeness check, not a decoded one)")
+    edge = min(row["measured"]["width"], row["measured"]["height"])
+    if edge < OBSERVATION_MIN_EDGE:
+        raise Refused(
+            f"{where} screenshot {index}: {row['path']} measures "
+            f"{row['measured']['width']}x{row['measured']['height']} — its "
+            f"shortest edge is {edge}px and A SINGLE PIXEL IS NOT A SCREENSHOT "
+            f"OF A PRODUCT. A picture recorded here must be at least "
+            f"{OBSERVATION_MIN_EDGE}px on its shortest edge. This is a check on "
+            "the SHAPE of the artefact and says nothing about what it depicts.")
+    if want["width"] is None and want["height"] is None:
+        row["measured"]["declared"] = None
+        row["measured"]["matchesDeclared"] = None
+        return row
+    if type(want["width"]) is not int or type(want["height"]) is not int:
+        raise Refused(
+            f"{where} screenshot {index}: `width` and `height` are the size you "
+            f"say you captured and must be whole numbers; got {want!r}. Leave "
+            "both out and the file is simply measured.")
+    row["measured"]["declared"] = f"{want['width']}x{want['height']}"
+    got = f"{row['measured']['width']}x{row['measured']['height']}"
+    row["measured"]["matchesDeclared"] = (got == row["measured"]["declared"])
+    if not row["measured"]["matchesDeclared"]:
+        raise Refused(
+            f"{where} screenshot {index}: declared {row['measured']['declared']} "
+            f"and the file measures {got} — {row['path']}. A DECLARATION THE FILE "
+            "CONTRADICTS IS A FALSE CLAIM, not a different form of evidence. "
+            "Either cite the shot you declared, or leave `width`/`height` out and "
+            "let the file be measured.")
+    return row
+
+
+def check_observation_steps(rows, obs_id, target):
+    """The driven sequence, under `check_actions`' own rules, keyed to the look.
+
+    `check_actions` demands every step NAME the thing it exercised, because a
+    run of steps floating free of any claim is a transcript and a transcript is
+    the self-report this row refuses. An observation is that claim here, and its
+    id is minted by this module — so an absent `clause` is filled in with the id
+    rather than demanded of a writer who cannot know it yet. A step that names a
+    DIFFERENT thing is still refused, unchanged.
+
+    ⚠ S476 FIX ROUND 1 (D5) — AND IT SAYS "OBSERVATION", NOT "CLAUSE". Four
+    messages read out of `check_actions` called `obs-6` a clause; one promised a
+    cold ECH that its clause would be "proven" (flatly contradicting this
+    channel's own "it satisfies no clause") and one told it every step must name
+    the clause it exercised, whose natural fix is to name a real done-line
+    clause — precisely what the next line refuses. The RULES are unchanged and
+    still one implementation; only the noun is this caller's.
+    """
+    if isinstance(rows, list):
+        rows = [dict(row, clause=obs_id)
+                if isinstance(row, dict) and row.get("clause") is None else row
+                for row in rows]
+    return check_actions(rows, {
+        "id": obs_id, "text": target,
+        "stepPrefix": f"observation {obs_id}", "stepWord": "step",
+        "noSequence": (f"observation {obs_id}: no action sequence. An "
+                       "observation is made by DRIVING the product, and the "
+                       "sequence that was driven is recorded as data or it did "
+                       "not happen. It proves no clause either way."),
+        "keyedNote": (f"{obs_id!r} is an id THIS MODULE MINTED for this "
+                      "observation — it is not a done-line clause and naming a "
+                      "real clause here is refused, because an observation "
+                      "satisfies none. Leave `clause` out and it is filled in.")})
+
+def check_observation(payload, obs_id, base):
+    """One orchestrator observation, measured against disk. Raises `Refused`."""
+    if not isinstance(payload, dict):
+        raise Refused("an observation must be an object with `opened`, `actions` "
+                      "and `screenshots`.")
+    target = payload.get("opened")
+    if not isinstance(target, str) or not target.strip():
+        raise Refused(
+            f"{obs_id} MUST NAME WHAT WAS OPENED — the URL, the command, the "
+            "screen. An observation that does not say what it looked at cannot "
+            "be checked against anything, and an unverifiable look is the "
+            "self-report this row exists to refuse.")
+    target = target.strip()
+    strangers = chunks_not_in_this_run(target, Path(base).parent)
+    if strangers:
+        raise Refused(
+            f"{obs_id} says it opened {', '.join(strangers)} and THIS RUN'S "
+            f"RECORD HAS NO SUCH CHUNK — its scope is "
+            f"{sorted(run_chunk_units(Path(base).parent) or [])}. Naming a chunk "
+            "that is not in this run is a structural falsehood, not a turn of "
+            "phrase: a reader cannot tell it from a look at a chunk that really "
+            "exists. Say what you actually opened.")
+    shots = payload.get("screenshots") or []
+    if not isinstance(shots, list):
+        raise Refused(f"{obs_id}: screenshots must be a list.")
+    looked = [check_observation_shot(shot, index, obs_id, base)
+              for index, shot in enumerate(shots, 1)]
+    actions = (check_observation_steps(payload["actions"], obs_id, target)
+               if payload.get("actions") else [])
+    # ⚠ THE ROW'S DEFINING RULE, AND THE ONE REFUSAL HERE THAT IS NOT
+    # NEGOTIABLE. Driven actions OR a measured picture — either is evidence, and
+    # demanding a picture of an orchestrator that read 81 gridcells out of the
+    # DOM would be the pixel gate S473 removed, re-grown in a new place. Neither
+    # is a SENTENCE, and a sentence is what 52.8% of incomplete agent runs
+    # offered while explicitly claiming completion.
+    if not actions and not looked:
+        raise Refused(
+            f"{obs_id} records no driven action and no measured picture — "
+            f"{target!r}. AN OBSERVATION WITH NO EVIDENCE IS A RED, NOT A PASS. "
+            "Record the sequence you drove (each step with what you expected and "
+            "what you observed) or a picture this module can measure. A note "
+            "saying it worked is the self-report, not the look.")
+    row = {"id": obs_id, "by": OBSERVER, "opened": target,
+           "actions": actions, "screenshots": looked}
+    note = payload.get("note")
+    if isinstance(note, str) and note.strip():
+        # H8 — A TEXT BUDGET, BECAUSE THERE WAS ONLY A PICTURE ONE. Fifty
+        # 1000-character blocks reached the published page whole. A note says
+        # what was looked at; a transcript belongs in the driven steps, which
+        # are data and are checked.
+        if len(note.strip()) > OBSERVATION_NOTE_CHARS:
+            raise Refused(
+                f"{obs_id}: the note is {len(note.strip())} characters and the "
+                f"budget is {OBSERVATION_NOTE_CHARS}. There is a 4 MiB budget on "
+                "the pictures and this is the one on the words. Say what you "
+                "looked at; the sequence you drove is recorded as DATA in "
+                "`actions`, where it is checked.")
+        row["note"] = note.strip()
+    return row
+
+
+def observe(root, payload):
+    """RECORD one orchestrator observation at the RUN root. Returns the row.
+
+    INFER-VS-RECORD: `at` is written HERE, by the producer, off the same
+    `stamp()` clock every other reading in this run is taken against — not
+    worked out later from a file's mtime by a reader. The id is minted from the
+    rows already on disk for the same reason.
+
+    ⚠ S476 FIX ROUND 1 — THE WRITE IS PINNED TO THE RUN ROOT. `observe
+    missions/<id> …` was ACCEPTED and wrote `missions/<id>/live-check/
+    observations.json`, inert only because no reader looks there. "Inert because
+    nobody reads it" is the weakest guarantee in the factory: the next reader
+    added makes it a mission's own record claiming an orchestrator's look, which
+    is the one mistake this channel must not make. A root inside a `missions`
+    tree is now refused by name.
+    """
+    root = Path(root)
+    if "missions" in Path(os.path.abspath(root)).parts:
+        raise Refused(
+            f"{root} is inside a `missions` tree. AN ORCHESTRATOR OBSERVATION IS "
+            "RECORDED AT THE RUN ROOT, never under a Mission: "
+            "`missions/<id>/live-check/` is where a CHUNK records that it proved "
+            "its done-line at its gate, and an observation written there would "
+            "read as a gate that was never reached. Pass the run root (the "
+            "`.git/lcars` directory).")
+    path = root / OBSERVATIONS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book = read_object(path)
+    rows = book.get("observations")
+    rows = rows if isinstance(rows, list) else []
+    row = check_observation(payload, f"obs-{len(rows) + 1}", path.parent)
+    row["at"] = stamp()
+    rows.append(row)
+    write_object(path, {"observations": rows})
+    return row
+
+
+# ===========================================================================
+# S476 FIX ROUND 1 — THE READERS RE-MEASURE. THE WRITER'S WORD IS NOT EVIDENCE.
+# ===========================================================================
+# THE CORE DEFECT THE ADVERSARY BROKE THE CHANNEL ON, in one sentence: THE
+# VALIDATOR WAS AT THE WRITE DOOR AND THE READERS RE-CHECKED NOTHING. Hand-write
+# `live-check/observations.json`, never call `observe`, and EVERY REFUSAL ABOVE
+# IS VOID. Measured on the real surfaces: 50 rows citing 50 files that have
+# never existed rendered as "50 action(s) driven and 50 picture(s) measured";
+# a row with no evidence at all rendered beside the note "I validated the whole
+# product and it all worked" — the exact sentence this row exists to refuse,
+# counted as an observation on the captain's published page; `{"by": "captain"}`
+# rendered "the captain reviewed this himself and signed it off"; and a GENUINE
+# 1280x800 shot recorded through the real door, then swapped for a text file or
+# deleted outright, still rendered "desk measured 1280x800".
+#
+# ⚠ AND THE CURE WAS ALREADY IN THIS FILE, FOR THE OTHER CHANNEL. `reverify`
+# below: *"IT TRUSTS NOTHING THE RECORD SAYS ABOUT ITSELF except which files it
+# cited."* That is the S473 defect's cure, and S476 re-grew the defect in a new
+# place — the only component that ever asked whether the evidence existed was
+# the one that had just written it down.
+#
+# ⚠ WHY REFUSING AT READ TIME IS SAFE HERE, in this channel's own words: THE
+# CHANNEL GATES NOTHING, SO A READER THAT REFUSES A ROW STALLS NOTHING. The same
+# argument that lets the write door MEASURE rather than trust lets every reader
+# do it again.
+#
+# ⚠ ABSENT STAYS ABSENT; INVALID BECOMES DROPPED OR MARKED. The renderers' own
+# leniency rationale — *"an empty block would read as 'nothing was found', which
+# is a claim; absence is the truth"* — argues for rendering NOTHING on a bad
+# record. It never argued for rendering a fabrication as a measured picture.
+# A missing, empty or corrupt file still returns `[]` and renders nothing.
+#
+# ⚠ ONE IMPLEMENTATION, TWO READERS. `standup.py` and `ech.sh report` both call
+# THIS function, for the reason `clause_evidence` is called by three components:
+# two copies of a rule is how two surfaces start disagreeing, and a second
+# checker that was fractionally more generous would be the hole.
+def revalidate_observation(row, index, base):
+    """ONE recorded row, re-measured against disk NOW. `None` if it must be dropped.
+
+    WHAT IS RE-DERIVED AND NEVER BELIEVED:
+      * `id` — minted from the row's POSITION, so `{"id": "M0 done-line"}`
+        cannot make a reader's prose name a chunk;
+      * `by`  — forced to `OBSERVER`, so `{"by": "captain"}` cannot make a page
+        say the captain reviewed it himself and signed it off.
+
+    WHAT IS RE-MEASURED: every cited picture, through `check_observation_shot` —
+    the SAME function the write door calls. The recorded `measured` block is fed
+    back in as the DECLARATION, so a file that has been swapped, truncated,
+    shrunk or deleted since it was recorded now contradicts the record and is
+    marked unavailable rather than reported as a measured picture.
+
+    WHAT IS RE-CHECKED: the step sequence, through `check_observation_steps` —
+    contiguous 1..n, every step keyed to this observation and saying what was
+    expected and what was observed.
+
+    WHAT CANNOT BE RE-DERIVED, AND IS THEREFORE NOT TRUSTED AS A MEASUREMENT:
+    `at`. It is the producer's own clock reading and no reader can check it, so
+    every surface renders it as what the RECORD SAYS, never as a measured fact.
+    """
+    if not isinstance(row, dict):
+        return None
+    target = row.get("opened")
+    if not isinstance(target, str) or not target.strip():
+        return None
+    obs_id = f"obs-{index}"
+    problems = []
+    # ⚠ S476 FIX ROUND 2 (F3) — AND THE READER ASKS IT AGAIN, because the write
+    # door is the one thing a hand-written record never went through. A row is
+    # not dropped for this: it may carry real driven steps and a real picture,
+    # and the falsehood is in what it says it opened. It is MARKED, which puts
+    # it under the re-measurement heading on both surfaces.
+    for stranger in chunks_not_in_this_run(target.strip(), Path(base).parent):
+        problems.append(
+            f"it says it opened {stranger} and THIS RUN'S RECORD HAS NO SUCH "
+            "CHUNK — whatever was opened, it was not that")
+    try:
+        steps = (check_observation_steps(row.get("actions"), obs_id, target.strip())
+                 if row.get("actions") else [])
+    except Refused as error:
+        steps, _ = [], problems.append(
+            f"the recorded action sequence no longer stands up: {error}")
+    shots = []
+    for position, shot in enumerate(row.get("screenshots") or [], 1):
+        if not isinstance(shot, dict):
+            problems.append(f"picture {position} is not a record at all and was dropped")
+            continue
+        claim = shot.get("measured") if isinstance(shot.get("measured"), dict) else {}
+        try:
+            fresh = check_observation_shot(
+                {"path": shot.get("path"), "viewport": shot.get("viewport"),
+                 "observation": shot.get("observation"),
+                 "width": claim.get("width"), "height": claim.get("height")},
+                position, obs_id, base)
+        except Refused as error:
+            problems.append(str(error))
+            shots.append({"viewport": shot.get("viewport"),
+                          "path": shot.get("path") if isinstance(shot.get("path"), str) else "",
+                          "observation": shot.get("observation"),
+                          "unavailable": str(error)})
+            continue
+        shots.append(fresh)
+    measured = [shot for shot in shots if not shot.get("unavailable")]
+    # ⚠ THE ROW'S DEFINING RULE, RE-APPLIED BY THE READER. An observation with
+    # no driven action and no measured picture is a RED, NOT A PASS — and after
+    # re-measurement a hand-written fabrication has neither, so it is not
+    # rendered at all. It is DROPPED and not marked, because a marked row is
+    # still a row: the captain's page would carry an id, a sentence and a
+    # headline count for a look that never happened.
+    if not steps and not measured:
+        return None
+    note = row.get("note") if isinstance(row.get("note"), str) else None
+    if note is not None and len(note) > OBSERVATION_NOTE_CHARS:
+        note = (note[:OBSERVATION_NOTE_CHARS]
+                + f" […truncated at the {OBSERVATION_NOTE_CHARS}-character note budget]")
+        problems.append("the note was over the note budget and was truncated")
+    out = {"id": obs_id, "by": OBSERVER, "opened": target.strip(),
+           "at": row.get("at") if isinstance(row.get("at"), str) else None,
+           "actions": steps, "screenshots": shots,
+           "notAVerdict": NOT_A_VERDICT}
+    if note:
+        out["note"] = note
+    if problems:
+        out["problems"] = problems
+    return out
+
+
+def revalidate_observations(root):
+    """Every recorded observation, RE-MEASURED. `[]` when there is nothing good."""
+    root = Path(root)
+    path = root / OBSERVATIONS
+    if not path.is_file():
+        return []
+    try:
+        book = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    rows = book.get("observations") if isinstance(book, dict) else None
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for index, row in enumerate(rows, 1):
+        try:
+            fresh = revalidate_observation(row, index, path.parent)
+        except (OSError, ValueError, TypeError, KeyError):
+            fresh = None
+        if fresh is not None:
+            out.append(fresh)
+    return out
 
 
 def reverify(run, mission, evdir, *, record=None):
@@ -1620,6 +2311,36 @@ def main(argv):
             print(json.dumps(landed_state(repo, branch, main_branch, stage,
                                           os.environ.get("LCARS_GIT_BIN", "git")),
                              indent=2))
+            return 0
+        if verb == "observe":
+            # S476 — THE ORCHESTRATOR'S OWN EYES. `observe <lcars-dir>
+            # <payload.json>`. Exit 1 on a refusal, which stalls NOTHING: no
+            # gate, no merge and no chunk verdict reads this record.
+            root, spec = rest[0], rest[1]
+            row = observe(root, json.loads(Path(spec).read_text()))
+            print(f"  ORCHESTRATOR OBSERVATION {row['id']} recorded — "
+                  f"{row['opened']}")
+            print(f"    {len(row['actions'])} action(s) driven, "
+                  f"{len(row['screenshots'])} picture(s) measured")
+            for shot in row["screenshots"]:
+                # A shot with no `measured` block cannot be recorded by
+                # `check_observation_shot` — but the RECEIPT must not be the
+                # thing that decides that. A printer that raises on a row the
+                # recorder accepted would turn a successful write into a
+                # non-zero exit with the record already on disk, which is the
+                # worst of both answers.
+                size = shot.get("measured") or {}
+                print(f"    picture {Path(shot['path']).name} "
+                      + (f"{size['width']}x{size['height']} {size['format']}"
+                         if size else "dimensions not recorded")
+                      + (f" (declared {size['declared']})" if size.get("declared")
+                         else "")
+                      + f": {shot['observation']}")
+            for step in row["actions"]:
+                print(f"    drove {step['step']}. {step['action']} -> "
+                      f"{step['observed']}")
+            print("    THIS IS NOT A CHUNK DONE-LINE VERDICT. It satisfies no "
+                  "clause and no picture obligation.")
             return 0
         if verb == "exercised":
             exercised(rest[0])

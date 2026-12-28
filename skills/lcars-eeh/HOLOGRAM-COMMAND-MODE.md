@@ -1030,6 +1030,11 @@ to look at, nothing seeded, stubs that made the seam untestable.
 
 ### 6.0 The done-line, enumerated — DONE MEANS SOMEBODY LOOKED
 
+> **Everything in § 6.0 hangs off a CHUNK's gate.** If what you looked at was
+> the running product between chunks, or a chunk that has not reached its gate,
+> none of it applies — go to **§ 6.0.1** and record the look there, or the
+> report will say nobody looked.
+
 **The captain asked directly whether this factory had been validating and taking
 pictures and including that in the reports, and the answer was no** — not the
 sub-ECHs, not the main ECH. Nothing was opening the product and trying it. His
@@ -1096,6 +1101,110 @@ so a refused look cannot be dropped by failing once. A chunk that reaches
 unsatisfied look older than one cadence raises `pictures-due` on **`next`'s own
 plan**, above the work — the surface S458 measured is the only one that actually
 reaches a seat.
+
+### 6.0.1 When YOU look BETWEEN the gates — record it, or the report says nobody did
+
+> **This is the one section in chapter 6 that is NOT about a chunk's gate.** It
+> applies the moment you open the running product yourself — between chunks,
+> while a chunk is still being built, or on a chunk that has not reached its
+> gate. If you have just looked at the product and no chunk is at `live-check
+> done`, you are in the right place and § 6.0 does not apply to you.
+
+§ 6.0 is the CHUNK's gate. Everything it records is written when a chunk reaches
+`live-check done`. **When you open the running product yourself — between
+chunks, or on a chunk that has not reached its gate — none of it applies, and
+until S476 your look reached no surface at all.** The 2026-12-27 capstone
+re-run is the proof: a cold ECH drove the real product unprompted (HTTP 200, one
+`role=grid`, 81 covered `role=gridcell`, a click leaving 80 covered / 1
+revealed) and **the standup for that same run read "0 of 7 done-line clauses
+judged, 0 action(s) driven and 0 screenshot(s) recorded."** Every word of it was
+true. A validating orchestrator looked identical to one that never looked.
+
+**So record it.** Write what you drove as JSON and hand it to **this form,
+which always works** — `done-line.py` sits in **the same directory as this
+playbook**, and you were handed this file by its absolute path, so take that
+path, replace `HOLOGRAM-COMMAND-MODE.md` with `done-line.py`, and call it
+directly:
+
+```
+python3 /abs/path/to/skills/lcars-eeh/done-line.py observe .git/lcars <observation.json>
+```
+
+There is a shorter form **only if `$SKILLS_DIR` is already set in your shell**:
+
+```
+python3 "$SKILLS_DIR/lcars-eeh/done-line.py" observe .git/lcars <observation.json>
+```
+
+**Do not guess at `$SKILLS_DIR`.** `ech.sh` exports it into the seats it
+SPAWNS; the top ECH *calls* `ech.sh` and is therefore not its child, so in that
+shell it is usually unset and the shorter form fails with `can't open file
+'/lcars-eeh/done-line.py'`. The absolute-path form above never has that
+problem — use it unless you have checked.
+
+`.git/lcars` is the **run root** and is not negotiable: an observation written
+under `missions/<id>/live-check/` would read as a chunk having passed a gate it
+never reached, and that path is refused by name.
+
+> ⚠ **CAPTURE THE PICTURES UNDER `.git/lcars/` TOO — e.g. `.git/lcars/shots/`.**
+> The RECORD goes to the run root; the PICTURE should as well. A shot captured
+> to a scratch dir, `/tmp` or the repo working tree is still measured and still
+> rendered, but it has to be copied beside the published standup from wherever
+> it is, and a file that moves or is cleaned up between the look and the render
+> is named rather than shown. Capturing under the run root is what keeps the
+> picture and its record on the same lifetime.
+
+```json
+{
+  "opened": "http://127.0.0.1:4173/ (the running product)",
+  "note": "between M1 and M2, before handing M2 its brief",
+  "actions": [
+    {"step": 1, "action": "GET /", "expect": "HTTP 200 with a rendered board",
+     "observed": "HTTP 200, title: Minesweeper, 1 role=grid, 81 role=gridcell, all covered"},
+    {"step": 2, "action": "click cell-4-4", "expect": "that cell reveals",
+     "observed": "80 covered / 1 revealed, aria-label \"Row 5, column 5, revealed\""}
+  ],
+  "screenshots": [
+    {"path": ".git/lcars/shots/board.png", "viewport": "desk",
+     "width": 1280, "height": 800,
+     "observation": "81 covered cells, none revealed"}
+  ]
+}
+```
+
+It renders on the published standup and in `ech.sh report`, in its own section,
+**attributed to you and never to a chunk** — it satisfies no clause, no picture
+obligation and no merge, so it can never be mistaken for a chunk having passed
+its gate. Read it as a DETECTOR, NEVER A TARGET: it exists so somebody can see
+that you looked, not so a gate can be cleared by looking.
+
+**What it refuses, and only this:**
+
+- **an observation with no driven action and no measured picture** — a note
+  saying it worked is the self-report, not the look. Driven actions alone are
+  enough; nothing here demands a picture of a DOM reading.
+- **a picture whose dimensions cannot be read off the file.** A chunk's shot
+  that will not parse is recorded as unmeasured on purpose (S473: the form of
+  the evidence is yours). This channel gates nothing, so refusing it stalls
+  nothing, and "a picture this module can measure" is the whole shape it is
+  checked on.
+- **a PNG whose PIXELS DO NOT MATCH ITS HEADER.** The `IDAT` data is inflated
+  and must come to exactly the raster its `IHDR` geometry implies. A header plus
+  an `IDAT`/`IEND` pair is a complete chunk table and not a picture: a 60-byte
+  and a 69-byte "1280x800" both reached the captain's page before this check
+  existed. **PNG is the only format that gets a DECODED guarantee** — for JPEG,
+  GIF and WEBP the check is structural (markers, scan data, trailers) and the
+  bitstream is not decoded, so those dimensions are rendered as the file's own
+  CLAIM and are labelled that way beside the picture.
+- **an `opened` that names a chunk THIS RUN DOES NOT HAVE** (`M0` in a run whose
+  scope is `M1, M2`). That is a structural falsehood checkable against the run's
+  own record, not a turn of phrase. A mission id has no fixed shape and is not
+  checked; the NOT-A-VERDICT frame is still the answer to invented prose.
+- **a declared `width`/`height` the file contradicts** — that is a false claim,
+  not a different form. `width`/`height` are OPTIONAL; leave them out and the
+  file is simply measured.
+- **a step sequence with a gap**, under exactly the rules § 6.0's `actions`
+  already follow.
 
 ### 6.1 Set it up with one command, then do the looking
 

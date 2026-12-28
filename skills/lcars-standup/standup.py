@@ -199,6 +199,25 @@ def recorded_string(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def measured_figure(measured):
+    """`WxH`, and WHETHER THAT FIGURE WAS DECODED OR ONLY CLAIMED.
+
+    ⚠ S476 FIX ROUND 2 (F1). A picture's dimensions come out of its own header,
+    which is a CLAIM. For PNG `done-line.py:picture_is_whole` inflates the pixel
+    data and refuses a header its pixels do not support, so the figure is a
+    measurement. For JPEG, GIF and WEBP the wholeness check is structural only,
+    the bitstream is not decoded, and the figure stays a claim — which this page
+    says beside it rather than leaving the reader to assume otherwise. A named
+    weaker guarantee is honest; a silent one is the defect.
+    """
+    figure = f"{measured.get('width')}x{measured.get('height')}"
+    if measured.get("geometry") == "decoded":
+        return figure
+    if measured.get("geometry"):
+        return f"{figure} (claimed by the file's header, not decoded)"
+    return figure
+
+
 def picture_mime(data):
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         offset, compressed = 8, bytearray()
@@ -276,6 +295,147 @@ def clause_shot_lines(clause):
                       "observation": shot.get("observation") or "observation not recorded",
                       "path": shot.get("path")})
     return lines
+
+
+# ===========================================================================
+# S476 — WHAT THE ORCHESTRATOR ITSELF LOOKED AT
+# ===========================================================================
+# `looked_at` below renders a CHUNK's done-line record, written at that chunk's
+# gate. On the 2026-12-27 capstone re-run a cold ECH drove the real product —
+# 81 covered gridcells, a click revealing one — NO CHUNK REACHED ITS GATE, and
+# this page therefore rendered the orchestrator's look nowhere at all. Row 62's
+# outbox shape a fourth time.
+#
+# ⚠ IT IS A SEPARATE CARD, NOT A ROW IN THE CHUNK CARD, AND THAT IS THE POINT.
+# "It renders beside the chunk verdicts, CLEARLY ATTRIBUTED TO THE ORCHESTRATOR
+# rather than to a chunk, so it can never be mistaken for a chunk having passed
+# its gate." A chunk's card is keyed `data-looked-mission`; this one is keyed
+# `data-observer="orchestrator"` and says in words that it is not a done-line
+# verdict. The record it reads lives at the RUN root for the same reason — see
+# `done-line.py:OBSERVATIONS`.
+#
+# ⚠ AND IT IS LENIENT, for the reason `mission_done_line` is: an OPTIONAL reading
+# that is absent, empty or corrupt must render exactly as today, with no new
+# line. An empty block would read as "nothing was found", which is a claim;
+# absence is the truth.
+# ⚠⚠ S476 FIX ROUND 1 — THIS READER RE-MEASURES. IT BELIEVED EVERYTHING BEFORE.
+# At the pre-cure code this function filtered on `isinstance(row, dict)` and
+# `recorded_string(row.get("opened"))` AND NOTHING ELSE. Hand-write
+# `live-check/observations.json`, never call `observe`, and every refusal at the
+# write door was void: 50 rows citing 50 files that have never existed rendered
+# "50 action(s) driven and 50 picture(s) measured"; `{"by": "captain", "id": "M0
+# done-line"}` rendered "recorded … by the captain"; a row with NO EVIDENCE AT
+# ALL rendered beside "I validated the whole product and it all worked" — the
+# exact sentence this row exists to refuse, counted as an observation on the
+# captain's published page.
+#
+# THE CURE IS `done-line.py:revalidate_observations`, CALLED HERE AND BY
+# `ech.sh report`, because two copies of a rule is how two surfaces start
+# disagreeing. ABSENT STILL MEANS ABSENT — a missing, empty or corrupt record
+# returns `[]` and renders nothing, which is what the rationale above argues
+# for. INVALID NOW MEANS DROPPED OR MARKED, which is what it never argued for.
+OBSERVATIONS_PATH = "live-check/observations.json"
+_DONE_LINE, _DONE_LINE_TRIED = None, False
+
+
+def done_line(name):
+    """One symbol out of `done-line.py`, or `None` — loaded the way `beat` is."""
+    global _DONE_LINE, _DONE_LINE_TRIED
+    if not _DONE_LINE_TRIED:
+        _DONE_LINE_TRIED = True
+        path = HERE.parent / "lcars-eeh" / "done-line.py"
+        if path.is_file():
+            try:
+                _DONE_LINE = runpy.run_path(str(path))
+            except Exception:                                 # noqa: BLE001
+                _DONE_LINE = None
+    return (_DONE_LINE or {}).get(name)
+
+
+def orchestrator_observations(record, root):
+    """The run-root observation rows, RE-MEASURED AGAINST DISK, or `[]`.
+
+    ⚠ NOT ONE FIGURE HERE IS TAKEN ON THE RECORD'S WORD. `id` and `by` are
+    re-derived, every cited picture is re-measured against the file that is on
+    disk right now, the step sequence is re-checked, and a row left with no
+    driven action and no measured picture is DROPPED — an observation with no
+    evidence is a red, not a pass, and a reader that refuses a row stalls
+    nothing because this channel gates nothing.
+
+    `at` is the one thing no reader can re-derive: it is the producer's own
+    clock reading. It is carried through and every surface renders it as what
+    the RECORD SAYS, never as something this module measured.
+    """
+    if not (root / OBSERVATIONS_PATH).is_file():
+        return []
+    revalidate = done_line("revalidate_observations")
+    if revalidate is None:
+        # The re-validator is the only thing that makes this record believable,
+        # so without it the honest page says NOTHING. Absence is the truth; a
+        # card rendered on an unchecked record is the defect.
+        return []
+    try:
+        record.source(OBSERVATIONS_PATH)
+        rows = revalidate(root)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for row in rows:
+        shots = row.get("screenshots") or []
+        steps = row.get("actions") or []
+        # ⚠ S476 FIX ROUND 2 (F1) — THIS PAGE'S OWN DECODER IS NOW CONSULTED BY
+        # THE CAPTION, THE FIGURE AND THE HEADLINE. `picture_mime` already
+        # refused a 60-byte header-plus-`IDAT` ("image unavailable, not
+        # recorded: invalid or unsupported image") — and it was asked ONLY at
+        # the moment of embedding, so the caption beside that span still read
+        # `desk measured 1280x800`, `picturesMeasured` still counted it and the
+        # headline still said "1 picture(s) measured". A decoder whose answer
+        # reaches one `<span>` and none of the figures is not a check. It is
+        # asked HERE, once, where the count is computed, so a file this page
+        # cannot decode is DROPPED rather than captioned.
+        for shot in shots:
+            if shot.get("unavailable") or not shot.get("path"):
+                continue
+            try:
+                blob = Path(shot["path"]).read_bytes()
+            except OSError as fault:
+                shot["unavailable"] = (
+                    f"{shot['path']} could not be read when this page was "
+                    f"rendered ({fault}), so nothing here is a measurement")
+                continue
+            if picture_mime(blob) is None:
+                shot["unavailable"] = (
+                    f"{shot['path']} is not an image THIS PAGE CAN DECODE — its "
+                    "header parses and its pixels do not come back. It is not "
+                    "counted, not captioned with a size and not shown, because a "
+                    "size beside a picture that will not decode is a measurement "
+                    "of nothing")
+        out.append({
+            "id": row["id"],
+            "by": row["by"],
+            "opened": row["opened"],
+            "at": row.get("at") or "not recorded",
+            "note": row.get("note"),
+            "notAVerdict": row["notAVerdict"],
+            "problems": row.get("problems") or [],
+            "actionsDriven": len(steps),
+            "picturesMeasured": sum(1 for shot in shots if not shot.get("unavailable")),
+            "steps": [{"step": step.get("step"),
+                       "action": step.get("action") or "not recorded",
+                       "expect": step.get("expect") or "not recorded",
+                       "observed": step.get("observed") or "not recorded"}
+                      for step in steps],
+            "screenshots": [
+                {"viewport": shot.get("viewport") or "viewport not recorded",
+                 "measured": (measured_figure(shot["measured"])
+                              if shot.get("measured") and not shot.get("unavailable")
+                              else "dimensions not recorded"),
+                 "path": shot.get("path") or "",
+                 "observation": shot.get("observation") or "not recorded",
+                 **({"unavailable": shot["unavailable"]} if shot.get("unavailable") else {})}
+                for shot in shots],
+        })
+    return out
 
 
 def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
@@ -1108,6 +1268,68 @@ def collect(root, mission):
                    [record.source(f"missions/{m['mission']}/live-check/done-line.json")
                     for m in looked_missions]),
         }
+    observed = orchestrator_observations(record, root)
+    if observed:
+        # ⚠ S476 FIX ROUND 1 (D1) — PICTURES IN THE REPORT MEANS PICTURES, NOT
+        # PATHS, AND ON THIS PAGE IT MEANT NEITHER. Measured on the real
+        # rendered page: `<img>` tags in the observation card = 0, occurrences
+        # of the filename = 0, `href=` in the card = []. The path survived into
+        # `standup.json` and was dropped on the way into the HTML, so the
+        # picture was NOT REACHABLE FROM THAT PAGE BY ANY MEANS — he could not
+        # click it, see it, or learn the file's name. `ech.sh report` embedded
+        # it correctly, which is the contrast: one surface had the picture and
+        # the one he reads had a sentence. So every re-measured picture is
+        # copied beside the page here, exactly as a chunk's is, and carries the
+        # `img/<sha>` target the renderer embeds or links.
+        for entry in observed:
+            for shot in entry["screenshots"]:
+                if shot.get("unavailable") or not shot["path"]:
+                    continue
+                original = Path(shot["path"])
+                suffix = original.suffix.lower()
+                try:
+                    digest = hashlib.sha256(original.read_bytes()).hexdigest()
+                    inside = original.resolve().relative_to(root.resolve()).as_posix()
+                except OSError as fault:
+                    shot["pictureUnavailable"] = (
+                        f"not copied beside this page: {fault}")
+                    continue
+                except ValueError:
+                    # Outside the run root (a symlink or an absolute path to a
+                    # real file elsewhere) is NOT a hole — it resolves to the
+                    # target's real path and was measured there. It simply
+                    # cannot be copied beside the page, so it is NAMED, the way
+                    # S458 ruled a shot that cannot be carried must be.
+                    # ⚠ S476 FIX ROUND 2 (D1 RESIDUAL) — A PICTURE OUTSIDE THE
+                    # RUN ROOT IS STILL CARRIED. § 6.0.1's own example is
+                    # `"path": "/abs/path/board.png"`, so an ECH that captures
+                    # to a scratch dir, `/tmp` or the repo working tree followed
+                    # the doc exactly and got a path on the one surface he
+                    # reads while `ech.sh report` embedded it fine. The file was
+                    # just read above to digest it, so it can be copied; the
+                    # asset source is simply recorded ABSOLUTE and
+                    # `shutil.copyfile` resolves it the same way. Only a file
+                    # that cannot be read at all is named instead of shown, and
+                    # the reason is RENDERED (round 1 computed it and no surface
+                    # ever read it, which is bookkeeping nobody renders).
+                    inside = original.resolve().as_posix()
+                shot["src"] = f"img/{digest}{suffix}"
+                shot["file"] = original.name
+                assets[shot["src"]] = inside
+        # S476 — ABSENT, NOT EMPTY (S471's rule, same reason).
+        right_now["observedByOrchestrator"] = {
+            "label": "What the ORCHESTRATOR itself looked at, between the chunk gates",
+            **fact({"count": len(observed),
+                    "actionsDriven": sum(o["actionsDriven"] for o in observed),
+                    # ⚠ THE HEADLINE COUNTS WHAT RE-MEASURED, NOT WHAT WAS
+                    # CLAIMED. Pre-cure this was `len(o["screenshots"])`, which
+                    # is how a file that has never existed became "1 picture(s)
+                    # measured" and `"screenshotsRecorded": 1` in standup.json.
+                    "screenshotsRecorded": sum(o["picturesMeasured"] for o in observed),
+                    "picturesClaimed": sum(len(o["screenshots"]) for o in observed),
+                    "observations": observed},
+                   [record.source(OBSERVATIONS_PATH)]),
+        }
     if state.get("awaitingHuman") is True and not question_sources:
         right_now["questionStatus"] = {
             "label": "Question status", **fact("waiting, details not recorded",
@@ -1580,6 +1802,145 @@ def render(document, output):
                 + pictures),
             missions=missions_html)
 
+    # =====================================================================
+    # S476 — WHAT THE ORCHESTRATOR ITSELF LOOKED AT, IN ITS OWN CARD.
+    # =====================================================================
+    # ONE BUILDER, RENDERED IN BOTH SCOPES — S471's own measured defect was a
+    # card composed inside the run-scope branch while its key was excluded from
+    # the generic reading renderer that DOES run in Mission scope, so the
+    # Mission page composed the whole thing and rendered the words zero times.
+    # The observation is RUN-WIDE, so both scopes render the same card from the
+    # same builder.
+    def observed_card_html():
+        item = doc["rightNow"].get("observedByOrchestrator")
+        if item is None:
+            return ""
+        value = item["value"]
+        rows = ""
+        # ⚠ S476 FIX ROUND 1 (D1/D2) — THE PICTURE IS ON THE PAGE, AND IT TAKES
+        # WHAT THE CHUNKS LEFT. `used` above is the chunk feed's spend against
+        # the SAME 4 MiB; this detector is served last on purpose. D2's measured
+        # shape on `ech.sh report` was the reverse — the ungated detector was
+        # served first and DEMOTED A CHUNK'S GATING SCREENSHOT from a picture to
+        # a path. The gating evidence wins the budget; the detector takes the
+        # remainder, and what the remainder cannot carry is still REACHABLE as a
+        # link to the copy sitting beside this page.
+        spent = [used]
+        def observed_picture(shot, alt):
+            if not shot.get("src"):
+                # ⚠ S476 FIX ROUND 2 — THE REASON IS RENDERED. Round 1 computed
+                # `pictureUnavailable` and no surface read it, so the captain
+                # saw an unexplained "Local path (will not open remotely)".
+                return ("<span>not shown here: "
+                        + text(shot.get("pictureUnavailable")
+                               or "no copy of this picture was placed beside this page")
+                        + " &mdash; " + text(shot["path"]) + "</span>")
+            asset = document.parent / shot["src"]
+            try:
+                data = asset.read_bytes()
+            except OSError:
+                return "<span>image unavailable, not recorded</span>"
+            mime = picture_mime(data)
+            if mime is None:
+                return ("<span>image unavailable, not recorded: invalid or "
+                        "unsupported image</span>")
+            prefix = f"data:{mime};base64,"
+            cost = len(prefix) + 4 * ((len(data) + 2) // 3)
+            if spent[0] + cost > IMAGE_BUDGET_BYTES:
+                return fragment("observed_shot_link", src=text(shot["src"]), alt=alt)
+            spent[0] += cost
+            # ⚠ THE TAG IS BUILT HERE, NOT IN THE TEMPLATE, FOR ONE REASON:
+            # `standup.test.py`'s `eager-pictures` mutation control requires
+            # `loading="lazy"` to appear EXACTLY ONCE in `template.html` so it
+            # can mutate it, and a second copy silently disarms that control.
+            # The attribute is still on the tag.
+            return ('<img loading="lazy" src="'
+                    + prefix + base64.b64encode(data).decode()
+                    + '" alt="' + alt + '">')
+        for entry in value["observations"]:
+            shots = ""
+            for shot in entry["screenshots"]:
+                if shot.get("unavailable"):
+                    shots += fragment(
+                        "observed_shot_dropped",
+                        viewport=text(shot["viewport"]),
+                        unavailable=text(shot["unavailable"]))
+                    continue
+                alt = f"{entry['id']} {shot.get('file') or shot['path']}"
+                shots += fragment(
+                    "observed_shot", viewport=text(shot["viewport"]),
+                    measured=text(shot["measured"]),
+                    observation=text(shot["observation"]),
+                    file=text(shot.get("file") or shot["path"]),
+                    picture=observed_picture(shot, text(alt)))
+            steps = "".join(fragment(
+                "observed_step", step=text(step["step"]), action=text(step["action"]),
+                expect=text(step["expect"]), observed=text(step["observed"]))
+                for step in entry["steps"])
+            rows += fragment(
+                "observed_row", id=text(entry["id"]), opened=text(entry["opened"]),
+                # ⚠ S476 FIX ROUND 2 (F2) — AND IT IS LABELLED, THE WAY
+                # `ech.sh report` has always labelled it. Round 1 published
+                # `<small>recorded teatime, probably</small>` and
+                # `<small>recorded 01 Jan 2099 · 00:00:00 UTC</small>` as plain
+                # fact on the surface HE RECEIVES, while the report beside it
+                # said the record only STAMPS it and no reader can re-measure
+                # it. Two surfaces disagreeing about how much a figure is worth
+                # is how the weaker one gets believed. Same wording, both pages.
+                at=text("observed by the %s — the record stamps it %s, which is "
+                        "the one figure no reader can re-measure"
+                        % (entry["by"], entry["at"])),
+                # ⚠ H7, AND THE FRAME CARRIES IT BESIDE EVERY SINGLE ROW. A note
+                # reading "all 7 done-line clauses of M0 PASS; merge is safe" is
+                # rendered verbatim and cannot move a verdict — but a cold reader
+                # reads the sentence. Refereeing prose would be Number One. So
+                # the frame contradicts it, here, next to the words.
+                # ⚠ S476 FIX ROUND 2 (F4) — THE FRAME IS NOT A FAILURE. Round 1
+                # rendered the NOT_A_VERDICT frame under the heading "RE-MEASURED
+                # AND DID NOT STAND UP" on rows whose `problems` array is empty,
+                # which brands an intact row as a failed one AND drains that
+                # label of meaning for the rows that genuinely did fail
+                # re-measurement. Two different statements, two headings.
+                note=(fragment("observed_frame", value=text(entry["notAVerdict"]))
+                      + (fragment("observed_note", value=text(entry["note"]))
+                         if recorded_string(entry.get("note")) else "")
+                      + ("".join(fragment("observed_problems", value=text(problem))
+                                 for problem in entry.get("problems") or []))),
+                drove=(plural(entry["actionsDriven"], "action") + " driven, "
+                       + plural(entry["picturesMeasured"], "picture")
+                       + " re-measured on this page"
+                       + (f" ({len(entry['screenshots'])} claimed by the record)"
+                          if len(entry["screenshots"]) != entry["picturesMeasured"]
+                          else "")),
+                steps=(fragment("observed_steps", steps=steps) if steps else ""),
+                shots=(fragment("looked_at_shots", shots=shots) if shots
+                       else "<p>no picture recorded against this observation</p>"))
+        return fragment(
+            "observed_card", count=str(value["count"]),
+            headline=text(
+                f"{value['count']} orchestrator observation(s) against the running "
+                f"product; {value['actionsDriven']} action(s) driven and "
+                f"{value['screenshotsRecorded']} picture(s) measured"),
+            # ⚠ THE ONE SENTENCE THIS CARD MUST CARRY. It is the orchestrator's
+            # OWN look, recorded between the chunk gates — it satisfies no
+            # clause, no picture obligation and no merge, and a reader who took
+            # it for a chunk verdict would be reading a pass that nobody gave.
+            caution=text(
+                "the ORCHESTRATOR's own look, recorded between the chunk gates. "
+                "This is NOT a chunk done-line verdict: it satisfies no clause "
+                "and no picture obligation, and nothing merges because of it. "
+                "Every figure above was RE-MEASURED off the files on disk when "
+                "this page was rendered, never taken on the record's word; a "
+                "picture that no longer measures what the record claims is "
+                "dropped and said so, and an observation left with no driven "
+                "action and no measured picture is not shown at all. The "
+                "recorded time is the only thing no reader can re-derive."),
+            rows=rows)
+
+    observed_card = observed_card_html()
+    values_observed = observed_card and section(
+        label("observedByOrchestrator"), observed_card, anchor="observed")
+
     looked_card = looked_at_card_html()
     # The per-Mission page renders the SAME card from the SAME builder. It is
     # substituted as a VALUE, never spliced into the template, because a clause's
@@ -1623,7 +1984,9 @@ def render(document, output):
         "right_now": "".join(fragment("reading", key=reading_key(key), label=label(key),
                                       value=text(item["value"]))
                              for key, item in doc["rightNow"].items()
-                             if "label" in item and key not in ("needsYou", "lookedAt")),
+                             if "label" in item
+                             and key not in ("needsYou", "lookedAt",
+                                             "observedByOrchestrator")),
         "links": "".join(
             "<p>Local path (will not open remotely): " + text(link["label"]) + "</p>"
             if str(link.get("href", "")).startswith("file:") else
@@ -1636,6 +1999,9 @@ def render(document, output):
         # Mission scope renders the looked-at card here; run scope rewrites
         # `<main>` entirely and puts the same card in `$run_now`.
         "looked_at": values_looked_at or "",
+        # S476 renders the SAME run-wide card here; run scope rewrites `<main>`
+        # and puts it in `$run_now` beside the chunk verdicts.
+        "observed": values_observed or "",
         "suites": rows(doc["suites"], ("command", "outcome", "durationSeconds", "timeoutSeconds")),
         "questions": "".join(fragment("question", value=text(q["value"]))
                              for q in doc["questions"]),
@@ -1909,6 +2275,9 @@ def render(document, output):
             run_now += section(label("needsYou"), body, anchor="needs-you")
         if looked_card:
             run_now += section(label("lookedAt"), looked_card, anchor="looked-at")
+        if observed_card:
+            run_now += section(label("observedByOrchestrator"), observed_card,
+                               anchor="observed")
         if waiting:
             wait_rows = []
             for row in sorted(waiting, key=lambda row: (
@@ -1940,7 +2309,8 @@ def render(document, output):
             fragment("run_reading", key=reading_key(key), label=label(key), value=text(item["value"]))
             for key, item in doc["rightNow"].items()
             if "label" in item
-            and key not in ("humanWaits", "needsYou", "lookedAt", "scope")) + "</ul>"
+            and key not in ("humanWaits", "needsYou", "lookedAt",
+                            "observedByOrchestrator", "scope")) + "</ul>"
         run_now += fragment("scope", count=text(len(doc["scope"])),
                             ids="".join("<li>" + text(mid) + "</li>" for mid in doc["scope"]))
         # S452 noise fix: "Captain, no Missions recorded for this watch."

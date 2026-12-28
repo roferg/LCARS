@@ -95,6 +95,14 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$SELF_DIR/$(basename "${BASH_SOURCE[0]}")"
 SKILLS_DIR="$(cd "$SELF_DIR/.." && pwd)"
+# S476 FIX ROUND 1 (D3) — EXPORTED, BECAUSE THE PLAYBOOK TELLS AN ECH TO USE IT.
+# `$SKILLS_DIR` was set here and never exported, so § 6.0.1's command — the ONE
+# documented way into the observation channel — failed verbatim for a cold ECH
+# with `can't open file '/lcars-eeh/done-line.py'`. A channel its only user
+# cannot invoke is a channel with no entrance, and it would have rendered zeros
+# again on the next capstone, which is the exact failure this session was filed
+# to end. `$SELF_DIR` goes with it so the playbook can name either.
+export SKILLS_DIR SELF_DIR
 
 # ==========================================================================
 # THE NAME THIS DRIVER CALLS ITSELF IN ITS OWN OUTPUT (S277)
@@ -8203,6 +8211,16 @@ PY
     "$PY" "$SELF_DIR/done-line.py" brief "$evdir/done-line.json"
     say ""
   fi
+  # S476 FIX ROUND 1 (D3) — THE ENTRANCE, PRINTED WITH THE PATH ALREADY
+  # EXPANDED, at the moment the ECH is being told to look. Everywhere else in
+  # this driver prints such paths resolved at runtime; the playbook was the one
+  # place a literal `$SKILLS_DIR` survived unresolved, and a cold ECH ran it
+  # verbatim and got `can't open file '/lcars-eeh/done-line.py'`.
+  say "IF YOU LOOK AT THE PRODUCT YOURSELF — between chunks, or before a gate —"
+  say "  RECORD IT or the report says nobody looked (playbook § 6.0.1):"
+  say "  $PY $SELF_DIR/done-line.py observe $LCARS_DIR <observation.json>"
+  say "  It satisfies no clause and gates nothing; it is how somebody can SEE that you looked."
+  say ""
   say "PAIRED EVIDENCE: $evdir/checks.json"
   say "  Fill EVERY row: same detector on target and known-fail control, distinct evidence"
   say "  and observations. Render/open BOTH for visual checks; a login wall is not the product."
@@ -9401,6 +9419,12 @@ cmd_report() {
     || die "report: could not check PR/Mission consistency."
   [ -z "$merge_health" ] || printf '%s\n' "$merge_health"
   mkdir -p "$(dirname "$out")"
+  # S476 FIX ROUND 1 — the report RE-MEASURES the orchestrator's observations
+  # before it renders them, through `done-line.py:revalidate_observations`, the
+  # same function `standup.py` calls. The directory is handed over explicitly
+  # rather than guessed at, because a reader that cannot find the re-validator
+  # must render NOTHING, not render an unchecked record.
+  LCARS_EEH_DIR="$SELF_DIR" \
   "$PY" - "$APJSON" "$MISSIONS" "$LCARS_DIR/autopilot-overrides.jsonl" "$out" \
         "$LCARS_DIR/lcars-feedback.jsonl" "$merge_health" <<'PY'
 import json, os, sys
@@ -9605,6 +9629,139 @@ def looked_block(label, mid, record):
     parts.append("<ol>%s</ol>" % "".join(items))
     return "".join(parts)
 
+# ==== S476 — AND WHAT THE ORCHESTRATOR ITSELF LOOKED AT ==================
+# `looked_block` above renders a CHUNK's done-line record, written at that
+# chunk's gate. On the 2026-12-27 capstone re-run a cold ECH drove the real
+# product — HTTP 200, one `role=grid`, 81 covered `role=gridcell`, a click
+# leaving 80 covered / 1 revealed — and NO CHUNK REACHED ITS GATE, so this page
+# said "nothing has been looked at" about a run somebody had looked at closely.
+#
+# ⚠ ITS OWN SECTION, NEVER A ROW IN `looked_block`. The captain delegates the
+# merge and reads this page COLD; a run-wide observation rendered among the
+# per-chunk verdicts would read as a chunk having passed a gate it never
+# reached. So it is keyed `data-observer="orchestrator"`, it says in words that
+# it is not a done-line verdict, and it reads a record at the RUN root that
+# `looked(mid)` cannot find (`done-line.py:OBSERVATIONS`).
+#
+# NOTHING HERE READS A CLOCK, so a re-render stays byte-identical: an
+# observation's `at` is a RECORDED fact, written by its producer.
+# ⚠⚠ S476 FIX ROUND 1 — THIS READER RE-MEASURES. IT BELIEVED EVERYTHING BEFORE.
+# Pre-cure it filtered on `isinstance(row, dict) and row.get("opened")` and
+# nothing else, so a hand-written `observations.json` voided every refusal at
+# the write door: a text file swapped in behind a genuine 1280x800 record was
+# base64-embedded as an image under `figcaption desk measured 1280x800`, and
+# deleting the file entirely changed the caption not at all. The cure is
+# `done-line.py:revalidate_observations` — ONE implementation, called by this
+# surface and by `standup.py`, because two copies of a rule is how two surfaces
+# start disagreeing. The channel gates nothing, so a reader that refuses a row
+# stalls nothing.
+def observations():
+    eeh = os.environ.get("LCARS_EEH_DIR") or ""
+    module = os.path.join(eeh, "done-line.py")
+    if not eeh or not os.path.isfile(module):
+        return []
+    try:
+        import runpy
+        revalidate = runpy.run_path(module)["revalidate_observations"]
+        return revalidate(os.path.dirname(missions_dir))
+    except Exception:
+        # Absence is the truth. A card rendered on an UNCHECKED record is the
+        # defect this fix exists to remove, so a re-validator that will not
+        # load renders nothing rather than everything.
+        return []
+
+def observation_src(path):
+    """(src, note) — the picture's own bytes, under the shared 4 MiB budget."""
+    href = os.path.relpath(os.path.abspath(path), OUT_DIR)
+    mime = SHOT_MIME.get(os.path.splitext(path)[1].lower())
+    if mime is None:
+        return href, "not embedded: unsupported picture format"
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return href, "not embedded: could not be read"
+    cost = len(mime) + 20 + 4 * ((len(data) + 2) // 3)
+    if _embedded["used"] + cost > SHOT_BUDGET_BYTES:
+        return href, ("not embedded: beyond the 4 MiB embedded-image budget — "
+                      "this one needs the file beside the report")
+    _embedded["used"] += cost
+    import base64
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode()), ""
+
+def observation_block(row):
+    oid = row.get("id") or "id not recorded"
+    parts = ['<h3 data-observation="%s" data-observer="orchestrator">%s &mdash; '
+             'opened %s</h3>' % (esc(oid), esc(oid), esc(row["opened"]))]
+    # ⚠ `by` AND `id` ARE RE-DERIVED BY THE RE-VALIDATOR, NEVER READ OUT OF THE
+    # FILE. Pre-cure `{"by": "captain", "id": "M0 done-line"}` rendered
+    # "recorded ... by the captain" in the prose while `data-observer` stayed
+    # honest — and the sentence is what a human reads. `at` is the one figure no
+    # reader can re-derive (it is the producer's own clock reading), so it is
+    # rendered as WHAT THE RECORD SAYS and labelled that way.
+    parts.append('<p class="none">observed by the %s &mdash; the record stamps '
+                 'it %s, which is the one figure no reader can re-measure</p>' % (
+                     esc(row.get("by") or "observer not recorded"),
+                     esc(row.get("at") or "no time recorded")))
+    # ⚠ H7 — THE FRAME CONTRADICTS THE PROSE, BESIDE EVERY ROW. A note reading
+    # "all 7 done-line clauses of M0 PASS; merge is safe" is rendered verbatim
+    # and cannot move a verdict; a cold reader still reads the sentence.
+    # Refereeing prose would be Number One, so the frame answers it instead.
+    parts.append('<p class="none"><strong>%s</strong></p>' % esc(
+        row.get("notAVerdict") or "NOT A CHUNK DONE-LINE VERDICT."))
+    if row.get("note"):
+        parts.append("<p>%s</p>" % esc(row["note"]))
+    for problem in row.get("problems") or []:
+        parts.append('<p class="none"><strong>RE-MEASURED AND DID NOT STAND UP:'
+                     '</strong> %s</p>' % esc(problem))
+    steps = [a for a in (row.get("actions") or []) if isinstance(a, dict)]
+    if steps:
+        parts.append("<p>%d action(s) driven:</p><ol>%s</ol>" % (len(steps), "".join(
+            "<li>%s &mdash; expected %s; observed %s</li>" % (
+                esc(a.get("action")), esc(a.get("expect")), esc(a.get("observed")))
+            for a in steps)))
+    else:
+        parts.append("<p>no action recorded against this observation</p>")
+    shots = [sh for sh in (row.get("screenshots") or []) if isinstance(sh, dict)
+             and sh.get("path")]
+    dropped = [sh for sh in shots if sh.get("unavailable")]
+    shots = [sh for sh in shots if not sh.get("unavailable")]
+    for shot in dropped:
+        # NAMED, NOT SILENTLY GONE, and NOT EMBEDDED: the bytes behind it are
+        # no longer the picture the record described, so showing them under the
+        # recorded caption is the fabrication.
+        parts.append('<p class="none"><strong>PICTURE DROPPED, NOT BELIEVED:'
+                     '</strong> %s</p>' % esc(shot["unavailable"]))
+    if shots:
+        figures = []
+        for shot in shots:
+            size = shot.get("measured") or {}
+            # ⚠ S476 FIX ROUND 2 (F1) — DECODED OR ONLY CLAIMED, SAID BESIDE THE
+            # FIGURE. For PNG the pixel data is inflated and checked against the
+            # header, so the size is a measurement. For JPEG/GIF/WEBP the
+            # wholeness check is structural and the bitstream is not decoded, so
+            # the size stays the file's own claim. A named weaker guarantee is
+            # honest; presenting a claim as a measurement is not.
+            caption = "%s measured %sx%s%s &mdash; %s" % (
+                esc(shot.get("viewport") or "viewport not recorded"),
+                esc(size.get("width")), esc(size.get("height")),
+                ("" if size.get("geometry") == "decoded"
+                 else " (claimed by the file's header, not decoded)"
+                      if size.get("geometry") else ""),
+                esc(shot.get("observation")))
+            src, note = observation_src(str(shot["path"]))
+            figures.append(
+                '<li><figure><img loading="lazy" src="%s" alt="%s %s"><figcaption>'
+                '%s%s</figcaption></figure></li>' % (
+                    esc(src), esc(oid),
+                    esc(os.path.basename(str(shot["path"]))), caption,
+                    " &mdash; " + esc(note) if note else ""))
+        parts.append('<ul id="observed-shots-%s" class="shots-grid">%s</ul>'
+                     % (esc(oid), "".join(figures)))
+    else:
+        parts.append("<p>no picture recorded against this observation</p>")
+    return "".join(parts)
+
 rows, shot_items, bug_items, looked_items = [], [], [], []
 for label in scope:
     mid = (ms.get(label) or {}).get("id") or ""
@@ -9664,6 +9821,24 @@ for label in scope:
                          % (esc(label), esc(cid), esc(title), esc(cstage)))
     if dl is not None:
         looked_items.append(looked_block(label, mid, dl))
+
+# ==== S476 FIX ROUND 1 (D2) — THE GATING PICTURE WINS THE BUDGET ==========
+# THIS LINE USED TO SIT ABOVE THE LOOP, and that single ordering was a defect:
+# the observation blocks and the chunk blocks draw on the SAME 4 MiB
+# `_embedded` budget, so THE UNGATED DETECTOR WAS SERVED FIRST. Measured, same
+# tree and same chunk rendered twice: with no observations the chunk's
+# `chunk-board.png` embedded; with two ordinary observation pictures ahead of
+# it, the SAME chunk screenshot came out as "not embedded: beyond the 4 MiB
+# embedded-image budget". A picture before, a path after — and the one demoted
+# was the GATING evidence the captain's ruling is actually about, pushed out by
+# a detector that gates nothing. It is not an exotic case: a few
+# ordinary-sized shots do it, which is exactly what an orchestrator that looks
+# between every chunk produces.
+#
+# So it is computed AFTER the chunk loop. Nothing else changes: the chunks
+# spend first, the detector takes the remainder, and what the remainder cannot
+# carry still names the file beside the report.
+observed_items = [observation_block(row) for row in observations()]
 
 ov_items = []
 if os.path.exists(ovl):
@@ -9753,7 +9928,7 @@ html = """<!doctype html>
 were driven, the screenshots with the dimensions they MEASURED, and the channel
 each finding was routed down. A clause with no verdict is a red, never a pass.</p>
 %(looked)s
-<h2 id="shots-title">Screenshots</h2>
+%(observed)s<h2 id="shots-title">Screenshots</h2>
 %(shots)s
 <h2 id="bugs-title">Bugs filed</h2>
 %(bugs)s
@@ -9777,6 +9952,20 @@ separate list because it feeds a different fix.</p>
     "started": esc(started_str(d.get("startedAt"))),
     "rows": "\n".join(rows) if rows else '<tr><td colspan="8">nothing in scope yet</td></tr>',
     "shots": ul("shots", shot_items),
+    "observed": ("""<h2 id="observed-title">What the ORCHESTRATOR itself looked at</h2>
+<p class="none">The orchestrator&rsquo;s OWN look at the running product, read
+straight off <code>live-check/observations.json</code> at the run root: what it
+opened, what it drove, and the pictures with the dimensions measured off the
+files. This is <strong>NOT a chunk done-line verdict</strong> &mdash; it
+satisfies no clause and no picture obligation, and nothing merges because of it.
+An observation with no evidence is refused, not recorded &mdash; and every
+figure below was RE-MEASURED off the files on disk as this report was written,
+never taken on the record&rsquo;s word. A picture that no longer measures what
+the record claims is dropped and said so; a row left with no driven action and
+no measured picture is not shown at all. The chunk gates&rsquo; own screenshots
+are offered the embedded-image budget FIRST &mdash; the gating evidence wins it,
+and this detector takes what is left.</p>
+""" + "\n".join(observed_items)) if observed_items else "",
     "looked": ("\n".join(looked_items) if looked_items else
                '<p id="looked" class="none">No done-line record on disk for any chunk '
                'in scope &mdash; nothing has been looked at, or nothing recorded it. '
