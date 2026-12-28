@@ -488,11 +488,20 @@ def assemble(data):
         raise ValueError("gist accepts text only, but this work order requires pictures")
     if report.get("pictures", True) is not True or report.get("required", True) is not True:
         raise ValueError("this work order requires a published standup with pictures")
-# ⚰ `pictures` and `required` are INERT SINCE S481 (2026-12-28): they are
-# written here and read back by NOTHING. The picture obligation was removed
-# on the captain's ruling. They survive only because ~60 assertions across
-# 20 test files still reference them. DO NOT re-implement an obligation for
-# them — that is how a reminder became a gate and cost two capstone runs.
+    # ⚰ `pictures` / `required` — PARTLY DEAD, AND THE LIVE PART CONTRADICTS S481.
+    #    DOWNSTREAM they are dead: written here, seeded onto the done-line record
+    #    by `done-line.py:pictures_required`, and READ BACK BY NOTHING since S481
+    #    removed the picture obligation on the captain's ruling (2026-12-28).
+    #    ⛔ BUT THE REFUSAL ABOVE IS LIVE: it rejects a work order that sets
+    #    `pictures: false`, and the `gist` arm rejects that destination "because
+    #    this work order requires pictures". So `lcars brief` still ENFORCES the
+    #    requirement the rest of the factory stopped enforcing — a work order
+    #    cannot currently be briefed with pictures off. Ledgered in roadmap.md
+    #    under DEAD LOGIC AWAITING CLEANUP; see the note there before touching it.
+    #    ⛔ DO NOT give these fields a job. The hazard is never the dead field —
+    #    it is the next session noticing it is unused and "fixing" that. S464 is
+    #    how that goes: "remind the agent to check its work" became a mandatory
+    #    gate that killed two capstone runs.
     data["report"] = {"destination": target, "pictures": True, "required": True}
     data["cadence"] = cadence
     engines = data.get("engines")

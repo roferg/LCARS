@@ -1728,6 +1728,10 @@ def prepare(run, mission, evdir, branch=None, stage=None):
     record = {
         "mission": mission, "branch": branch, "stage": stage,
         "doneLine": {k: line[k] for k in ("text", "source", "digest")},
+        # ⚰ `pictures` is seeded here and READ BACK BY NOTHING (dead since S481,
+        # 2026-12-28). Kept only because ~60 assertions across 20 test files
+        # reference it, twelve of them Number One's own `lcars-xo-*` suites.
+        # ⛔ Do not give it a job: that is how S464 became a mandatory gate.
         "pictures": pictures, "viewports": views, "viewportsSource": source,
         "preparedAt": stamp(),
         "clauses": [seed_clause(clause) for clause in line["clauses"]],
