@@ -116,16 +116,17 @@ refuse. He may delegate the merge; he cannot delegate being able to go back
 and look, so the record is an AUDIT SURFACE and not a gate he stands at.
 
 THE MIXED RUN, WHICH HE RAISED HIMSELF: *"what about cases that are API-based,
-where the UI didn't change at all?"* `report.pictures` was run-wide with no
-per-clause opt-out, so a work order with UI screens AND an API enhancement
-demanded a screenshot of the API clause too. The obligation is now PER CLAUSE,
-and the way out is a DECLARATION WITH A RECEIPT: `visualSurface: false` plus
-`noPictureReason`, recorded on the clause, carried on the `exercised` summary
-and rendered on every surface that reads this record. The ECH declares it; the
-gate records the declaration and makes it visible. TRUST WITH A RECEIPT, NOT A
-REFEREE — a validator that decided for itself whether a clause "really" has a
-UI would be Number One again. The one thing refused is a declaration with no
-receipt, because that is the silent skip with a flag on it.
+where the UI didn't change at all?"* The answer is now the simplest one: THERE
+IS NO PICTURE OBLIGATION AT ALL, so there is nothing to opt out of and no
+declaration to make. S481 removed it on his ruling of 2026-12-28.
+
+⚠ THIS PARAGRAPH USED TO SAY the opposite — that the obligation was PER CLAUSE
+and the way out was a declaration with a receipt (`visualSurface: false` plus
+`noPictureReason`). That machinery is GONE from the code, and the sentence is
+corrected rather than deleted because a stale instruction is worse than none:
+an ECH reading it would do work that no longer exists and, worse, would come
+away believing pictures are still required. If there is something to look at,
+show it, because a person shows another person — that is the whole of it.
 
 ===========================================================================
 S481 — CHECKING THE WORK IS A REMINDER, NOT A GATE
@@ -422,6 +423,22 @@ def report_fields(run):
 
 
 def pictures_required(run):
+    """⚰ INERT SINCE S481 (2026-12-28). READ THIS BEFORE YOU "FIX" IT.
+
+    This returns the recorded `report.pictures` flag and seeds it onto the
+    record, AND NOTHING READS IT BACK. That is deliberate, not an oversight:
+    S481 removed the picture obligation on the captain's ruling, and this field
+    is the last inert trace of it. It is kept only because ~60 assertions across
+    20 test files — including twelve `lcars-xo-*` suites, i.e. NUMBER ONE's own
+    surfaces, which he keeps switched OFF — still reference it, and churning
+    those to delete a field that changes no behaviour is a worse trade.
+
+    ⛔ DO NOT RE-IMPLEMENT AN OBLIGATION FOR IT. A field named `pictures` beside
+    one named `required` is an invitation, and taking it is exactly how S464
+    turned "remind the agent to check its work" into a mandatory certification
+    gate that killed two capstone runs. If there is something to look at, show
+    it, because a person shows another person. That is the whole of the rule.
+    """
     value = report_fields(run).get("pictures", False)
     if type(value) is not bool:
         raise Refused("report.pictures must be a boolean; "

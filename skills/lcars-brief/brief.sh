@@ -488,6 +488,11 @@ def assemble(data):
         raise ValueError("gist accepts text only, but this work order requires pictures")
     if report.get("pictures", True) is not True or report.get("required", True) is not True:
         raise ValueError("this work order requires a published standup with pictures")
+# ⚰ `pictures` and `required` are INERT SINCE S481 (2026-12-28): they are
+# written here and read back by NOTHING. The picture obligation was removed
+# on the captain's ruling. They survive only because ~60 assertions across
+# 20 test files still reference them. DO NOT re-implement an obligation for
+# them — that is how a reminder became a gate and cost two capstone runs.
     data["report"] = {"destination": target, "pictures": True, "required": True}
     data["cadence"] = cadence
     engines = data.get("engines")

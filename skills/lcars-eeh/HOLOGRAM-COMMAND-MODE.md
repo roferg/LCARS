@@ -2046,8 +2046,14 @@ said>"`, and keep working while you wait.
 - **One crisp, plain-English paragraph** on request: what is done, what is
   blocked, the next step and its owner. Say what "works" and "blocked" mean
   concretely.
-- **Pictures for every milestone**, including CLI ones. Keep ONE report page and
-  republish it in place; send key screenshots to his phone proactively.
+- **Show what there is to show.** If a milestone has something to look at, put a
+  picture of it in the report — because a person shows another person, and that
+  is the only reason. **There is NO picture requirement**, and that is his ruling
+  of 2026-12-28, not a loosening: a milestone with nothing to look at — engine
+  logic, an API, a CLI with no output worth seeing — owes no picture, needs no
+  declaration saying so, and says in words what it exercised instead. Keep ONE
+  report page and republish it in place; send key screenshots to his phone
+  proactively.
 - He dictates by voice: read "our cars" / "Elcar" / "El cars" as LCARS, "corks"
   as quirks, and expect "do"/"don't" to flip occasionally — confirm when it
   matters.
