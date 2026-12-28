@@ -45,11 +45,11 @@
 #   ech.sh push-gated
 #   ech.sh worktree <mission> | worktree --branch <branch>
 #   ech.sh live-check <mission> --type cli|web|workflow[,…]
-#   ech.sh live-check done <mission> --verdict pass|bugs
+#   ech.sh live-check done <mission> --verdict pass|bugs|owns-none
 #   ech.sh workflow-run <mission> <workflow.yml> [--evidence-dir <dir>]
 #   ech.sh file-bug --parent <mission> --prd <bug-prd.md>
 #   ech.sh policy --verdict high|medium|low [--reason product|infrastructure]
-#                       --live-check pass|bugs [--mission <m>] [--evidence <path>]
+#                       --live-check pass|bugs|owns-none [--mission <m>] [--evidence <path>]
 #   ech.sh report [--out <path>]
 #   ech.sh ledger feedback|overrides|decisions '<json>'
 #   ech.sh heartbeat install|remove|status
@@ -336,7 +336,7 @@ usage() {
   live-check <mission> --type cli|web|workflow[,…]
                        the detached worktree + throwaway HOME + the evidence dir, and the
                        CHECKLIST(S) to follow. The MODEL does the looking.
-  live-check done <mission> --verdict pass|bugs
+  live-check done <mission> --verdict pass|bugs|owns-none
                        record the outcome (there is no default — an unrecorded live
                        check would read later as one that passed)
   workflow-run <mission> <workflow.yml>
@@ -345,7 +345,7 @@ usage() {
   file-bug --parent <m> --prd <f>
                        validate the evidence-first template (AC #1 = `Observed live:`),
                        then file it through `lcars log`. Refuses a filing it cannot see.
-  policy --verdict <v> [--reason product|infrastructure] --live-check <pass|bugs>
+  policy --verdict <v> [--reason product|infrastructure] --live-check <pass|bugs|owns-none>
                        print the ONE action from the merge table; `--table` prints the
                        whole table; an override is recorded WITH its evidence path
   report [--out <p>]   render the progress page from the ledgers (nothing from a clock)
@@ -8241,13 +8241,13 @@ PY
     cat "$LIVE_CHECK_LOCAL/$t.md"
     say ""
   done
-  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs   # reads checks.json"
+  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs|owns-none   # reads checks.json"
   say "A BUG:      $SELF file-bug --parent $m --prd <bug-prd.md>   (template: $BUG_PRD_LOCAL)"
 }
 
 cmd_live_check_done() {
   local m="${1:-}"
-  [ -n "$m" ] || die "live-check done: <mission> --verdict pass|bugs"
+  [ -n "$m" ] || die "live-check done: <mission> --verdict pass|bugs|owns-none"
   shift
   local verdict="" note=""
   while [ $# -gt 0 ]; do
@@ -8263,10 +8263,19 @@ cmd_live_check_done() {
   mexists "$m" || die "live-check done: no mission $m in $MISSIONS"
   # S365: a sub-ECH records the verdict of ITS OWN look, on its own chunk.
   subech_scope_or_die "live-check done" "$m"
+  # S478 — A FOURTH RECORDABLE OUTCOME, AND IT IS NOT A PASS WITH A FLAG ON IT.
+  # An INITIALIZATION Mission delivers a TEST SYSTEM and no product behaviour,
+  # so it owns NONE of the product's done-line and has no clause to pass. Its
+  # only honest outcomes were a `pass` the gate refuses and a `bugs` against
+  # correct work; both were fakes and the capstone's ECH refused both, all
+  # night. `owns-none` is the honest one. It is a SEPARATE TOKEN so no reader
+  # has to know a rule to avoid reading it green, and `done-line.py` refuses it
+  # to anything that owns a clause or is not recorded `missionType:
+  # initialization` — A PRODUCT CHUNK CANNOT TAKE THIS ROUTE.
   case "$verdict" in
-    pass|bugs) ;;
-    "") die "live-check done: --verdict is required (pass | bugs). There is no default: an unrecorded live check would read later as one that passed." ;;
-    *)  die "live-check done: '$verdict' is not a verdict — use pass or bugs." ;;
+    pass|bugs|owns-none) ;;
+    "") die "live-check done: --verdict is required (pass | bugs | owns-none). There is no default: an unrecorded live check would read later as one that passed." ;;
+    *)  die "live-check done: '$verdict' is not a verdict — use pass, bugs, or owns-none (an INITIALIZATION Mission that owns NO done-line clause; it is never a pass and it is refused to a product chunk)." ;;
   esac
   local evdir; evdir="$(ap_j "liveChecks.$m.evidence")"
   [ -n "$evdir" ] || evdir="$MISSIONS/$m/live-check"
@@ -8285,7 +8294,12 @@ except (OSError, ValueError) as e:
     refuse("cannot read paired evidence: %s" % e)
 if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
     refuse("checks.json must be a list of target/control pairs")
-if verdict == "pass":
+# S478 — `owns-none` IS HELD TO THE SAME PAIRED-CHECKLIST BAR AS `pass`, never
+# a lower one. It is a merge path, so being STRICTER here costs nothing (the
+# capstone run cleared this block under `--verdict pass`; what refused it was
+# the done-line gate further down) and being laxer would open a second lane.
+strict = verdict in ("pass", "owns-none")
+if strict:
     ids = [r.get("id") for r in rows]
     if (not expected or any(not isinstance(i, str) for i in ids)
             or len(ids) != len(expected) or set(ids) != set(expected)):
@@ -8294,7 +8308,7 @@ for row in rows:
     for role in ("target", "control"):
         if role in row and not isinstance(row[role], dict):
             refuse("%s: %s must be a verdict/evidence/observation object" % (row.get("id"), role))
-    if verdict != "pass" and (row.get("target") or {}).get("verdict") != "pass":
+    if not strict and (row.get("target") or {}).get("verdict") != "pass":
         continue
     if not isinstance(row.get("detector"), str) or not row["detector"].strip():
         refuse("%s: name the same detector used on BOTH cases" % row.get("id"))
@@ -8373,7 +8387,17 @@ PY
     # what keeps `pictures-due` on `next`'s plan until somebody has actually
     # looked at every clause. (S458's rule: an obligation that stops being
     # counted is how one disappears without anyone deciding to drop it.)
-    if [ -n "$dl_record" ] && [ -f "$dl_record" ] \
+    # ⚠ S478 — `owns-none` NEVER SATISFIES THE PICTURE OBLIGATION. Every clause
+    # on such a record is `blocked`, so `unverified` is empty and this block
+    # would have settled it `satisfied` — marking a chunk LOOKED AT when nobody
+    # looked at a single product clause, which is the one claim this whole row
+    # exists to stop. The row stays outstanding, `next` keeps asking, and the
+    # clauses stay owed by the chunks the receipts name.
+    if [ "$verdict" = owns-none ]; then
+      say "  THE PICTURE OBLIGATION STAYS OUTSTANDING: this Mission owns no done-line"
+      say "  clause, so NOBODY LOOKED AT ONE. \`owns-none\` satisfies no obligation and"
+      say "  is not a look — the clauses are owed by the chunks the receipts name."
+    elif [ -n "$dl_record" ] && [ -f "$dl_record" ] \
        && [ "$("$PY" -c 'import json,sys; print(len((json.load(open(sys.argv[1])).get("exercised") or {}).get("unverified") or []))' "$dl_record" 2>/dev/null || echo 1)" = 0 ]; then
       "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$m" satisfied \
         "$verdict, per-clause record at $dl_record" >/dev/null 2>&1 || true
@@ -8428,6 +8452,9 @@ PY
   [ -n "$label" ] && say "  milestone $label updated"
   if [ "$verdict" = bugs ]; then
     say "  NEXT: file each one with \`$SELF file-bug --parent $m --prd <bug-prd.md>\`, then resolve-logs."
+  elif [ "$verdict" = owns-none ]; then
+    say "  OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN HERE."
+    say "  NEXT: \`$SELF policy --mission $m --live-check owns-none\` for the merge call."
   else
     say "  NEXT: \`$SELF policy --mission $m --live-check pass\` for the merge call."
   fi
@@ -9129,10 +9156,32 @@ cmd_policy() {
     *) die "policy: '$verdict' is not a Number One verdict — high, medium or low (or off when recorded OFF)." ;;
   esac
   case "$live" in
-    pass|bugs) ;;
-    "") die "policy: --live-check <pass|bugs> is required — it is half the table, and on the modelled weekend it decided every merge." ;;
-    *)  die "policy: '$live' is not a live-check verdict — pass or bugs." ;;
+    pass|bugs|owns-none) ;;
+    "") die "policy: --live-check <pass|bugs|owns-none> is required — it is half the table, and on the modelled weekend it decided every merge." ;;
+    *)  die "policy: '$live' is not a live-check verdict — pass, bugs, or owns-none." ;;
   esac
+  # ==========================================================================
+  # S478 — THE OWNS-NONE ROW, AND WHY IT IS SAFE TO HAVE ONE
+  # ==========================================================================
+  # A Mission that owns NO done-line clause had no path to done at all: `pass`
+  # was refused by the gate, `bugs` would have been fabricated defects against
+  # correct work, and this verb refuses a merge on an empty verdict. So there
+  # is one more row, and `owns-none` flows through EXACTLY THE SAME Number One
+  # branches as `pass` — deliberately, because a bare "owns-none -> merge" row
+  # would have merged over a LOW/product verdict. What it rests on is the
+  # per-clause disownership receipts plus the Mission's own ticket-level gates,
+  # which passed independently; what it never rests on is a proven product
+  # clause, AND THE WHY SAYS SO IN EVERY BRANCH rather than saying "the live
+  # check passed" about a check that proved nothing.
+  #
+  # ⚠ A PRODUCT CHUNK CANNOT REACH THIS ROW. `liveChecks.<m>.verdict` is only
+  # ever written by `live-check done`, which routes `owns-none` through
+  # `done-line.py`'s own gate: a recorded `missionType: initialization`, every
+  # clause disowned WITH a receipt, and no owned clause. This verb then refuses
+  # a flag that disagrees with the record, and RE-MEASURES it below through
+  # `recheck` — the component that did not write it.
+  local live_said="the live check passed"
+  [ "$live" = owns-none ] && live_said="the live check recorded OWNS NONE (recorded blocked) — this Mission disowned EVERY done-line clause with a receipt and PROVED NO PRODUCT CLAUSE, so this rests on those receipts and on its own ticket-level gates, never on a product clause"
 
   # ==========================================================================
   # S353 — `--live-check` IS A REPORT, AND A REPORT IS NOT A VERDICT
@@ -9215,15 +9264,15 @@ cmd_policy() {
     [ "$verdict" != off ] || why="Number One is OFF and the recorded live check found bugs."
   elif [ "$verdict" = off ]; then
     action="merge"
-    why="Number One is OFF by the recorded ruling; the recorded live check passed. No Number One verdict was invented."
+    why="Number One is OFF by the recorded ruling; $live_said. No Number One verdict was invented."
   elif [ "$rec" = merge ] || [ "$rec" = merge-with-follow-ups ] || [ "$rec" = send-back ]; then
     action="$(printf '%s' "$rec" | sed 's/merge-with-follow-ups/merge+follow-ups/')"
     local recwhy; recwhy="$(jfile "$MISSIONS/$mission/xo/verdict.json" recommendationWhy)"
     why="Number One recommended $rec off its own ledger${recwhy:+ — $recwhy}"
   else
     case "$verdict" in
-      high)   action="merge";            why="Number One says high and the live check passed." ;;
-      medium) action="merge+follow-ups"; why="Number One says medium and the live check passed — merge, and file the gaps it named as follow-ups." ;;
+      high)   action="merge";            why="Number One says high and $live_said." ;;
+      medium) action="merge+follow-ups"; why="Number One says medium and $live_said — merge, and file the gaps it named as follow-ups." ;;
       low)
         case "$reason" in
           product)        action="send-back"; why="low for a PRODUCT reason — the work is not done, so it goes back." ;;
@@ -9232,6 +9281,18 @@ cmd_policy() {
           *)  die "policy: '$reason' is not a reason — product or infrastructure." ;;
         esac
         ;;
+    esac
+  fi
+
+  # S478 — AND NO BRANCH MAY ANSWER WITHOUT SAYING IT. Number One's own
+  # recommendation branch and the low/product branch compose their WHY from
+  # other records, so the phrase is asserted here rather than hoped for: a
+  # merge-shaped answer that does not say NO PRODUCT CLAUSE WAS PROVEN is the
+  # false green this row exists to stop.
+  if [ "$live" = owns-none ]; then
+    case "$why" in
+      *"OWNS NONE"*) ;;
+      *) why="OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN. $why" ;;
     esac
   fi
 
@@ -9276,12 +9337,18 @@ cmd_policy() {
   # first fix round. It is said out loud and the action still stands.
   case "$action" in
     merge|merge+follow-ups|override)
-      if [ -n "$mission" ] && [ "$live" = pass ] && [ -n "$(ap_j workOrder.id)" ]; then
+      # S478 — `owns-none` IS RE-MEASURED HERE TOO, by the same certifier and
+      # for the same reason: a recorded verdict is a record of a PAST check. The
+      # missions root goes with it, because `recheck` re-reads the Mission's own
+      # `missionType` — an `owns-none` pasted onto a product chunk's record, or
+      # onto one that owns a clause, REDS HERE and never reaches a merge.
+      if [ -n "$mission" ] && { [ "$live" = pass ] || [ "$live" = owns-none ]; } \
+         && [ -n "$(ap_j workOrder.id)" ]; then
         local rc_evdir rc_out rc_rc=0
         rc_evdir="$(ap_j "liveChecks.$mission.evidence")"
         [ -n "$rc_evdir" ] || rc_evdir="$MISSIONS/$mission/live-check"
         rc_out="$("$PY" "$SELF_DIR/done-line.py" recheck "$APJSON" "$mission" \
-                    "$rc_evdir" 2>&1 >/dev/null)" || rc_rc=$?
+                    "$rc_evdir" "$MISSIONS" 2>&1 >/dev/null)" || rc_rc=$?
         if [ "$rc_rc" = 3 ]; then
           say "⚠ NO DONE-LINE WAS ENFORCED for $mission, so nothing here re-measured"
           say "  the evidence behind the recorded pass. Cure: re-brief with \`lcars brief\`."
@@ -9389,7 +9456,16 @@ policy_table() {
   printf '  %-26s %-12s %s\n' 'medium'                   'pass' 'merge+follow-ups'
   printf '  %-26s %-12s %s\n' 'low (product reason)'     'pass' 'send-back'
   printf '  %-26s %-12s %s\n' 'low (infrastructure only)' 'pass' 'override (recorded)'
+  # S478 — THE ONE ROW FOR A MISSION THAT OWNS NO CLAUSE OF THE DONE-LINE.
+  printf '  %-26s %-12s %s\n' 'as for pass, every row'   'owns-none' 'merge (NO PRODUCT CLAUSE PROVEN)'
   say ""
+  say "  OWNS-NONE IS NOT A PASS. An INITIALIZATION Mission delivers a TEST SYSTEM and"
+  say "  no product behaviour, so it owns none of the product's done-line and has no"
+  say "  clause to pass. It reads every Number One row exactly as \`pass\` does — a"
+  say "  low/product verdict still sends it back — and it rests on the per-clause"
+  say "  disownership receipts and the Mission's own ticket gates, NEVER on a proven"
+  say "  product clause. It is refused to a product chunk and satisfies no picture"
+  say "  obligation."
   say "  The live check decides: Number One scored every CLI or integration milestone"
   say "  low for reasons it could not reach, so a \`bugs\` live check sends back a high."
   say "  THE MERGE IS THE HOLOGRAM'S CALL — this is the recommendation, and every"
@@ -9572,8 +9648,14 @@ def looked_block(label, mid, record):
         "%s %sx%s" % (v.get("name"), v.get("width"), v.get("height"))
         for v in views if isinstance(v, dict)) if isinstance(views, list) else ""
     parts = ['<h3>%s &mdash; %s</h3>' % (esc(label), esc(mid))]
+    # S478 — A MISSION THAT OWNS NO CLAUSE SAYS SO IN WORDS, NOT IN A TOKEN. He
+    # reads this page COLD; `verdict owns-none` beside seven clause rows is a
+    # word he has to have been taught. `OWNS NONE (recorded blocked)` is not.
+    overall = record.get("verdict") or "NO VERDICT RECORDED"
+    if overall == "owns-none":
+        overall = "OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN HERE"
     parts.append('<p>verdict %s &middot; viewports (%s): %s</p>' % (
-        esc(record.get("verdict") or "NO VERDICT RECORDED"),
+        esc(overall),
         esc(record.get("viewportsSource") or "source not recorded"),
         esc(declared or "none declared")))
     owed = obligation(mid)
@@ -9796,8 +9878,14 @@ for label in scope:
                 "%sx%s" % (size.get("width"), size.get("height"))
                 if size.get("width") and size.get("height") else "(dimensions not recorded)")
     vcell = "<td>%s</td>" % esc(v) if v else '<td class="none">-</td>'
-    if lc:
-        lcell = '<td class="%s">%s</td>' % (esc(lc), esc(lc))
+    if lc == "owns-none":
+        # S478 — NEVER THE PASS TOKEN AND NEVER THE PASS CLASS. `data-verdict`
+        # keeps the RECORDED value so nothing keying off the attribute starts
+        # reading a label (S477's rule, and the same reason).
+        lcell = ('<td class="owns-none" data-verdict="owns-none">'
+                 'OWNS NONE (recorded blocked)</td>')
+    elif lc:
+        lcell = '<td class="%s" data-verdict="%s">%s</td>' % (esc(lc), esc(lc), esc(lc))
     else:
         lcell = '<td class="none">-</td>'
     rows.append(
@@ -9916,6 +10004,9 @@ html = """<!doctype html>
   table { border-collapse: collapse; width: 100%%; }
   td, th { border-bottom: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
   .pass { color: #0a7a2f; } .bugs { color: #c0392b; } .none { color: #888; }
+  /* S478 — owns-none is NOT green. It is not a failure either; it is a chunk
+     that proved no product clause, and it reads as the open question it is. */
+  .owns-none { color: #8a6d00; font-weight: 600; }
   ul { padding-left: 1.2rem; }
   #shots { list-style: none; padding-left: 0; display: grid; gap: 1rem;
            grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }

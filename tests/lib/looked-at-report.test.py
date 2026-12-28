@@ -1190,6 +1190,76 @@ class SurfacesAgree(Harness):
         path.write_text(json.dumps(record, indent=2))
         return record
 
+    def owns_none(self):
+        """The record `live-check done --verdict owns-none` writes (S478).
+
+        EVERY clause disowned with its own receipt, a `blocked` verdict on each,
+        and the run-level verdict `owns-none` — the shape an INITIALIZATION
+        Mission produces, because it delivers a TEST SYSTEM and owns NONE of the
+        product's done-line.
+        """
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        receipts = {}
+        for clause in record["clauses"]:
+            clause["screenshots"] = []
+            clause["actions"] = []
+            clause["verdict"] = "blocked"
+            clause["reason"] = "not delivered by this chunk"
+            clause["owned"] = False
+            clause["notOwnedReason"] = f"{self.NOT_MINE} (clause {clause['id']})"
+            receipts[clause["id"]] = clause["notOwnedReason"]
+            record["exercised"]["verdicts"][clause["id"]] = "blocked"
+        record["verdict"] = "owns-none"
+        record["exercised"]["disowned"] = receipts
+        record["exercised"]["owned"] = []
+        record["exercised"]["ownedJudged"] = []
+        record["exercised"]["ownsNone"] = {"missionType": "initialization",
+                                           "disowned": receipts}
+        path.write_text(json.dumps(record, indent=2))
+        return record
+
+    def test_a_mission_that_OWNS_NONE_says_so_on_the_published_page(self):
+        """⚠ S478. S477 assumed every Mission owns at least one clause, and an
+
+        INITIALIZATION Mission owns ZERO — it delivers a TEST SYSTEM, not
+        product behaviour. `owns-none` is the recorded outcome for that, and on
+        the page the captain reads COLD it must never be scanned as green: it
+        says OWNS NONE (recorded blocked) and NO PRODUCT CLAUSE WAS PROVEN, in
+        words, not as a token he would have to have been taught.
+        """
+        self.board()
+        self.owns_none()
+        page = self.standup()
+        self.assertIn("OWNS NONE (recorded blocked)", page)
+        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN", page)
+        # EVERY clause carries its own receipt, and none reads as a pass.
+        self.assertIn("NOT OWNED BY THIS MISSION", page)
+        self.assertIn("(clause d2)", page)
+        self.assertNotIn("verdict owns-none", page)
+        self.assertNotIn('data-verdict="pass"', page)
+        self.assertNotIn('data-verdict="owns-none"', page)
+        # `data-verdict` still carries each clause's RECORDED value.
+        self.assertIn('data-clause="d2" data-verdict="blocked"', page)
+        # AND THE PER-MISSION PAGE SAYS IT TOO — a surface that omitted it is
+        # where a reader who drilled in would have lost the only warning.
+        mission_page = self.standup_mission()
+        self.assertIn("OWNS NONE (recorded blocked)", mission_page)
+        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN", mission_page)
+
+    def test_a_record_with_an_ordinary_verdict_renders_exactly_as_before(self):
+        """MUST NOT FIRE. Every run recorded before S478 carries `pass` or
+
+        `bugs`, and nothing about such a page may move: the OWNS NONE line is
+        not printed over a record that merely disowned a clause or two.
+        """
+        self.board()
+        self.disowned("d2")
+        page = self.standup()
+        self.assertNotIn("OWNS NONE", page)
+        self.assertNotIn("NO PRODUCT CLAUSE WAS PROVEN", page)
+        self.assertIn("verdict pass", page)
+
     def test_a_clause_this_mission_DISOWNED_says_so_on_the_published_page(self):
         """⚠ S477, AND IT IS ARRIVAL AGAIN ON THE SURFACE HE READS COLD.
 

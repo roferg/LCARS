@@ -175,6 +175,37 @@ QUEUE = f"standups/{QUEUE_NAME}.json"
 
 RECORD = "done-line.json"
 VERDICTS = ("pass", "fail", "blocked")
+# ---------------------------------------------------------------------------
+# S478 — THE FOURTH OUTCOME, AND IT IS NOT A PASS
+# ---------------------------------------------------------------------------
+# S477 let a Mission disown the clauses that are not its slice, and that was
+# right as far as it went. It assumed a false premise: that every Mission owns
+# AT LEAST ONE clause. The capstone's ECH went clause by clause and proved
+# otherwise — an INITIALIZATION Mission delivers A TEST SYSTEM, not game
+# behaviour, so of the seven done-line clauses it owns ZERO. S477's own
+# `OWNS NONE` refusal then named a route that did not exist ("or take the chunk
+# to done without claiming one"), and the only two moves left were to invent
+# ownership of features that do not exist or to record `bugs` against correct
+# work. Both are fakes, and the ECH refused both, correctly, all night.
+#
+# SO THERE IS A FOURTH RECORDABLE OUTCOME. It is a SEPARATE TOKEN, never `pass`
+# with a flag on it, because a reader scanning a column must not have to know a
+# rule to avoid reading it as green: it renders as `OWNS NONE (recorded
+# blocked)` everywhere, it never takes the pass CSS class, and it SATISFIES NO
+# PICTURE OBLIGATION — nobody looked at a product clause, and saying otherwise
+# is the one thing this whole row exists to stop.
+OWNS_NONE = "owns-none"
+OVERALL_VERDICTS = ("pass", "bugs", OWNS_NONE)
+# The one Mission type that can own none of a product's done-line, read as a
+# RECORD off the Mission's own state.json (`file.sh` and `establish-vision.sh`
+# stamp it; `approve.sh` and `ech.sh` already read it) and NEVER inferred from
+# the PRD's prose. ⚠ THIS IS ELIGIBILITY, NOT A BYPASS: it excuses no owned
+# clause and no failed gate. Keying the PASS on a mission type would let an
+# initialization Mission pass work it genuinely failed; keying OWNS-NONE
+# ELIGIBILITY on it recognises only that a type which by definition delivers no
+# product behaviour has no product clause to own. A PRODUCT CHUNK MUST NEVER
+# REACH THIS ROUTE.
+OWNS_NONE_TYPE = "initialization"
 # The two channels, named once. `logged` folds into the parent and is retested
 # before anything lands; `mission` is a fresh bug Mission for work that already
 # merged and has nothing to fold into.
@@ -756,6 +787,94 @@ def ownership(row, clause):
             "The declaration is TRUSTED; it leaves a receipt, and the receipt "
             "reaches every surface that renders this verdict.")
     return False, reason.strip()
+
+
+def mission_type(missions, mission):
+    """The Mission's OWN RECORDED type, off its own `state.json`. `None` if unread.
+
+    A RECORD, NOT AN INFERENCE. `file.sh` stamps `missionType: "initialization"`
+    and `establish-vision.sh` stamps it for the vision mission; `approve.sh` and
+    `ech.sh` already read exactly this key. Nothing here opens a PRD.
+    """
+    if not missions or not mission:
+        return None
+    try:
+        state = read_object(Path(missions) / str(mission) / "state.json")
+    except (OSError, ValueError, TypeError):
+        return None
+    kind = state.get("missionType") if isinstance(state, dict) else None
+    return kind if isinstance(kind, str) and kind.strip() else None
+
+
+def owns_none(missions, mission, line, disowned, judged, unverified=()):
+    """REFUSE unless this record HONESTLY OWNS NONE of the done-line.
+
+    ⚠ THIS IS THE NARROW GATE ON A MERGE PATH THAT PROVES NO PRODUCT CLAUSE, so
+    every one of its conditions is a fence and not a formality. Called by the
+    gate (`verify`) AND by the certifier (`reverify`) — THE SAME FUNCTION, so a
+    receipt deleted after the gate accepted it, or an `owns-none` pasted onto a
+    record that owns a clause, reds at `policy` and `reconcile` too.
+    """
+    kind = mission_type(missions, mission)
+    if kind != OWNS_NONE_TYPE:
+        raise Refused(
+            f"this record asks to be recorded {OWNS_NONE} and {mission} is "
+            + (f"recorded `missionType: {kind!r}`" if kind
+               else "NOT RECORDED AS ANY MISSION TYPE THIS COULD READ")
+            + f", not {OWNS_NONE_TYPE!r}. OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK MAY "
+            "TAKE: it exists for the one Mission type that by definition delivers a "
+            "TEST SYSTEM and no product behaviour, so it has no product clause to "
+            "own. A product chunk that owns none of the done-line has not found a "
+            "gap in the gate — it has a done-line nobody mapped to its slice, or it "
+            "disowned work that is genuinely its own. Say which clauses are its "
+            "slice and prove them, or record `bugs` and route what you found. "
+            "(The type is read off the Mission's own state.json and is never "
+            "inferred from a PRD.)")
+    owned = [c["id"] for c in line["clauses"] if c["id"] not in disowned]
+    if owned:
+        raise Refused(
+            f"this record asks to be recorded {OWNS_NONE} and it OWNS "
+            f"{len(owned)} clause(s) — {', '.join(owned)}. OWNS-NONE MEANS OWNS "
+            "NONE, and a record that owns even one clause has a clause to prove: "
+            "that is the ORDINARY path, and `--verdict pass` is what it records "
+            "once every clause it owns has passed. Nothing here is a shortcut "
+            "around proving an owned clause.")
+    if judged:
+        raise Refused(
+            f"this record asks to be recorded {OWNS_NONE} and it carries a judged "
+            f"verdict for {', '.join(judged)}. A clause this Mission judged is a "
+            "clause it acted on, and this outcome is for a Mission that proved NO "
+            "product clause at all.")
+    if not disowned:
+        raise Refused(
+            f"this record asks to be recorded {OWNS_NONE} and DISOWNS NOTHING, so "
+            "it says nowhere which clauses are not its slice or why. The whole "
+            "receipt for this outcome is the per-clause disownership: every clause "
+            "carries `owned: false` with a reason naming the Mission or chunk that "
+            "DOES own it.")
+    # EVERY REASON IS ALREADY NON-BLANK: `disowned` is populated only by
+    # `ownership`, which refuses a disownership with no receipt by clause id.
+    # Re-asserted here rather than assumed, because this is the one outcome
+    # whose ENTIRE justification is those reasons.
+    if unverified:
+        # S478 — AND THE RECORD MUST STILL BE COMPLETE AT THE CERTIFIER. The
+        # gate refuses an absent verdict outright (`strict`), so this can only
+        # be reached by a verdict DELETED out of the record after the gate
+        # accepted it. An absence of evidence is a RED, not a pass, and it is
+        # not an owns-none either.
+        raise Refused(
+            f"clause(s) {', '.join(sorted(unverified))} carry NO VERDICT in a record "
+            f"that claims {OWNS_NONE}. Every clause on such a record is disowned AND "
+            "records `blocked` with what blocked it; a clause with no verdict at all "
+            "is a clause nobody wrote down, and AN ABSENCE OF EVIDENCE IS A RED.")
+    blank = sorted(i for i, why in disowned.items() if not str(why or "").strip())
+    if blank:
+        raise Refused(
+            f"clause(s) {', '.join(blank)} are disowned with NO REASON RECORDED and "
+            f"this record asks to be recorded {OWNS_NONE}. The disownership "
+            "receipts are the only thing this outcome rests on.")
+    return {"missionType": kind, "disowned": dict(disowned),
+            "clauses": [c["id"] for c in line["clauses"]]}
 
 
 def clause_evidence(row, clause, views, base, pictures, decided):
@@ -1492,7 +1611,7 @@ def revalidate_observations(root):
     return out
 
 
-def reverify(run, mission, evdir, *, record=None):
+def reverify(run, mission, evdir, *, record=None, missions=None):
     """RE-CHECK AN ALREADY-RECORDED LOOK AGAINST WHAT IS ON DISK RIGHT NOW.
 
     `(record, summary)`. Raises `NoDoneLine` when the work order states no
@@ -1516,7 +1635,7 @@ def reverify(run, mission, evdir, *, record=None):
                 "an absence of evidence is a RED, not a pass.")
         record = read_object(path)
     decided_overall = record.get("verdict")
-    if decided_overall not in ("pass", "bugs"):
+    if decided_overall not in OVERALL_VERDICTS:
         raise Refused(
             f"{path} carries no recorded verdict ({decided_overall!r}), so there is "
             "nothing to re-check: the record was prepared and never verified.")
@@ -1542,7 +1661,7 @@ def reverify(run, mission, evdir, *, record=None):
     pictures = bool(record.get("pictures"))
     strict = decided_overall == "pass"
     cited, actions_seen, shots_seen, checked = {}, 0, 0, []
-    no_surface, disowned = {}, {}
+    no_surface, disowned, unverified = {}, {}, []
     for clause in line["clauses"]:
         row = by_id.get(clause["id"])
         # S477 — THE DISOWNERSHIP IS RE-MEASURED HERE, BEFORE THE `blocked`
@@ -1565,6 +1684,11 @@ def reverify(run, mission, evdir, *, record=None):
                 raise Refused(
                     f"clause {clause['id']} has NO VERDICT in a record that claims "
                     f"PASS — {clause['text']!r}. An absence of evidence is a RED.")
+            # S478 — COLLECTED, not swallowed: `owns-none` is judged on the
+            # complete set below and a verdict deleted after the gate is a RED
+            # there. A `bugs` record is unaffected — a gap in one is NAMED as a
+            # gap and was never a claim.
+            unverified.append(clause["id"])
             continue
         if row.get("digest") != clause["digest"]:
             raise Refused(
@@ -1596,6 +1720,16 @@ def reverify(run, mission, evdir, *, record=None):
     if strict and actions_seen == 0:
         raise Refused("a PASS with no action recorded against any clause is SILENCE, "
                       "AND SILENCE IS NOT A PASS.")
+    # S478 — THE FOURTH OUTCOME IS RE-MEASURED BY THE SAME FUNCTION THE GATE
+    # CALLED, and for the same reason the disownership is: the record on disk is
+    # the claim under test. An `owns-none` pasted onto a record that owns a
+    # clause, a receipt deleted out of one after the gate accepted it, or a
+    # Mission whose recorded type is not `initialization`, all RED HERE — which
+    # is `policy` and `reconcile`, not the component that wrote the record.
+    owns_none_receipt = None
+    if decided_overall == OWNS_NONE:
+        owns_none_receipt = owns_none(missions, mission, line, disowned, checked,
+                                      unverified)
     return record, {"mission": mission, "record": str(path), "verdict": decided_overall,
                     "clauses": checked, "actions": actions_seen,
                     "screenshots": shots_seen, "distinctFiles": len(cited),
@@ -1606,6 +1740,7 @@ def reverify(run, mission, evdir, *, record=None):
                     "owned": [c["id"] for c in line["clauses"]
                               if c["id"] not in disowned],
                     "disowned": disowned,
+                    **({"ownsNone": owns_none_receipt} if owns_none_receipt else {}),
                     "files": sorted(cited), "recheckedAt": stamp()}
 
 
@@ -1784,8 +1919,9 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     reported done with nothing behind it; a refusal that says only "evidence
     missing" would send a seat looking through four artefacts for which one.
     """
-    if verdict not in ("pass", "bugs"):
-        raise Refused(f"verdict must be pass or bugs; got {verdict!r}.")
+    if verdict not in OVERALL_VERDICTS:
+        raise Refused("verdict must be pass, bugs or "
+                      f"{OWNS_NONE}; got {verdict!r}.")
     # ==================================================================
     # FIX ROUND 1 — THE GATE IS A GATE ON `pass`, AND THAT IS NOT A SOFTENING.
     # ==================================================================
@@ -1807,7 +1943,12 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
     # fill in a verdict for every other clause first. A session that made
     # finding a bug expensive would have failed, and round 1 of this one did
     # exactly that.
-    strict = verdict == "pass"
+    # S478 — `owns-none` IS AS STRICT AS `pass`, NOT LESS. It is a merge path,
+    # so a record behind it must be COMPLETE: every clause present, every digest
+    # current, every clause carrying a verdict. The one thing it does not ask
+    # for is evidence of a look, because there is nothing this Mission owns to
+    # have looked at — and that is exactly why it is not a pass.
+    strict = verdict in ("pass", OWNS_NONE)
     # THE QUESTION BEFORE THE ANSWER. `done_line` raises NoDoneLine when the
     # work order states no done-line, and that fact outranks whether a record
     # exists: on a run with no done-line there is nothing a record could be an
@@ -2038,7 +2179,15 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
                 + ", ".join(sorted(disowned)) + ") and OWNS NONE, so a PASS here would "
                 "mean this Mission proved nothing at all. A chunk that owns no clause "
                 "of the done-line has no live-check to pass: say which clauses are "
-                "its slice, or take the chunk to done without claiming one.")
+                # S478 — AND THE SECOND ROUTE IS NOW A REAL ONE. This sentence
+                # used to end "or take the chunk to done without claiming one",
+                # which named no implementation anywhere — the refusal offered
+                # an exit that did not exist and the capstone dead-ended on it
+                # for a night. `owns-none` IS that exit, and it is a RECORDED
+                # OUTCOME that can never be read as a pass.
+                f"its slice, or record `--verdict {OWNS_NONE}` — the outcome for a "
+                f"Mission that genuinely owns none, open only to a recorded "
+                f"`missionType: {OWNS_NONE_TYPE}` and never a pass.")
         if actions_seen == 0:
             raise Refused("a PASS with no action recorded against any clause is "
                           "SILENCE, AND SILENCE IS NOT A PASS. Say what you drove.")
@@ -2057,6 +2206,13 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
             raise Refused("report.pictures is true and this pass carries no evidence "
                           "anybody looked at all.")
 
+    # S478 — THE FOURTH OUTCOME'S OWN GATE. Deliberately a SEPARATE BRANCH from
+    # `pass` above: nothing in this block can relax a condition on the pass
+    # path, and nothing on the pass path can be reached from here.
+    owns_none_receipt = None
+    if verdict == OWNS_NONE:
+        owns_none_receipt = owns_none(missions, mission, line, disowned, judged)
+
     exercised = {
         "clauses": len(line["clauses"]),
         "verdicts": verdicts,
@@ -2069,6 +2225,10 @@ def verify(run, mission, evdir, verdict, *, repo=None, missions=None,
         "owned": [c["id"] for c in line["clauses"] if c["id"] not in disowned],
         "disowned": disowned,
         "ownedJudged": judged,
+        # S478 — AND WHETHER THIS MISSION OWNED ANY CLAUSE AT ALL, with the
+        # recorded mission type that made the outcome eligible. Present ONLY on
+        # an owns-none record, so every other record reads exactly as before.
+        **({"ownsNone": owns_none_receipt} if owns_none_receipt else {}),
         "actions": actions_seen,
         "screenshots": screenshots_seen,
         # S473 — BOTH NUMBERS, so "4 screenshots" can never quietly mean one
@@ -2181,7 +2341,11 @@ def reconcile(root, run=None, gate="verify"):
             if not (Path(evdir) / RECORD).is_file():
                 continue
             try:
-                reverify(run, mid, evdir)
+                # S478 — THE MISSIONS ROOT IS HANDED OVER, not guessed at
+                # inside: `owns-none` eligibility is read off the Mission's own
+                # state.json, and a certifier that could not find it must RED
+                # rather than wave the record through.
+                reverify(run, mid, evdir, missions=root / "missions")
             except NoDoneLine:
                 continue
             except (Refused, OSError, ValueError, KeyError, TypeError) as error:
@@ -2343,6 +2507,16 @@ def brief(path):
         "  to this Mission. SAYING NOTHING MEANS YOU OWN IT: a clause you own and",
         "  cannot prove is still a RED, and a disowned clause with no reason, or one",
         "  carrying `pass` or `fail`, is REFUSED.",
+        # S478 — AND THE SEAT IS TOLD THE FOURTH OUTCOME EXISTS, HERE, because a
+        # route a seat cannot find is a route that does not exist. The capstone
+        # spent a night on a refusal that named an exit with no implementation.
+        "  AND IF IT OWNS NONE OF THEM — an INITIALIZATION Mission delivers a TEST",
+        f"  SYSTEM, not product behaviour — record `--verdict {OWNS_NONE}`, with every",
+        "  clause disowned and receipted. It is a RECORDED OUTCOME AND NEVER A PASS:",
+        "  it renders as OWNS NONE (recorded blocked) on every surface, it proves no",
+        "  product clause, and it satisfies NO picture obligation. It is open ONLY to",
+        f"  a Mission recorded `missionType: {OWNS_NONE_TYPE}` and is REFUSED to a",
+        "  product chunk; owning even ONE clause sends it back to `pass`.",
         "  Each clause ALSO needs the action sequence you drove, AS DATA: every step",
         "  carries `clause` (its own id), `step` (1..n, no gaps), `action`, `expect`",
         "  and `observed`. A step that does not name its clause proves nothing in",
@@ -2385,6 +2559,19 @@ def exercised(path):
     # owns or three sevenths of the product. Printed only when something was
     # disowned, so a run with no disownership reads exactly as it did before.
     disowned = summary.get("disowned") or {}
+    # S478 — AND WHEN IT OWNS NONE, THAT IS THE HEADLINE AND IT SAYS SO IN THE
+    # WORDS THE REFUSAL USED. `0 of 0 clause(s) it owns recorded pass` below is
+    # true and unreadable; a reader scanning for green must be told, on the line
+    # above the clause list, that NO PRODUCT CLAUSE WAS PROVEN HERE.
+    if record.get("verdict") == OWNS_NONE:
+        receipt = summary.get("ownsNone") or {}
+        print(f"    OWNS NONE (recorded blocked) — THIS MISSION OWNS NO DONE-LINE "
+              f"CLAUSE AND PROVED NO PRODUCT CLAUSE. Recorded `missionType: "
+              f"{receipt.get('missionType') or 'not recorded'}`, which delivers a "
+              "TEST SYSTEM and no product behaviour. THIS IS NOT A PASS and it "
+              "satisfies no picture obligation; every clause is disowned with its "
+              "reason below, and the clauses themselves are owed by the chunks "
+              "named there.")
     if disowned:
         owned = summary.get("owned") or []
         passed = [i for i in owned if (verdicts.get(i) or "") == "pass"]
@@ -2500,8 +2687,14 @@ def main(argv):
             # it may answer merge; the component that recorded the pass is not
             # the component that certifies it later.
             apjson, mission_id, evdir = rest[0], rest[1], rest[2]
+            # S478 — `recheck <apjson> <mission> <evdir> [missions]`. The
+            # missions root is OPTIONAL so every existing caller keeps working;
+            # without it an `owns-none` record cannot be certified and REDS,
+            # which is the safe direction.
+            missions_dir = (rest[3] if len(rest) > 3 else None) or None
             try:
-                _, summary = reverify(_run(apjson), mission_id, evdir)
+                _, summary = reverify(_run(apjson), mission_id, evdir,
+                                      missions=missions_dir)
             except NoDoneLine as error:
                 sys.stderr.write(f"done-line recheck: UNENFORCED: {error}\n")
                 return 3

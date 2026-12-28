@@ -335,6 +335,12 @@ def clause_shot_lines(clause):
 # returns `[]` and renders nothing, which is what the rationale above argues
 # for. INVALID NOW MEANS DROPPED OR MARKED, which is what it never argued for.
 OBSERVATIONS_PATH = "live-check/observations.json"
+# S478 — THE FOURTH OUTCOME, AS THIS PAGE SAYS IT. `owns-none` is a recorded
+# verdict for an INITIALIZATION Mission that owns NONE of the product's
+# done-line, so there was no product clause for anybody to look at. It is NOT a
+# pass, it never takes the pass styling, and it is spelled out rather than
+# printed as its token — the captain reads this page cold.
+OWNS_NONE_SHOWN = "OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN"
 _DONE_LINE, _DONE_LINE_TRIED = None, False
 
 
@@ -1784,7 +1790,13 @@ def render(document, output):
             missions_html += fragment(
                 "looked_at_mission", mission=text(entry["mission"]),
                 summary=text(
-                    f"verdict {entry['verdict']} — {entry['clausesJudged']} of "
+                    # S478 — A MISSION THAT OWNS NO CLAUSE OF THE DONE-LINE
+                    # renders as what it is, never as its token. `owns-none` is
+                    # a word the captain would have to have been taught; "OWNS
+                    # NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN"
+                    # is not, and it can never be scanned as green.
+                    f"verdict {OWNS_NONE_SHOWN if entry['verdict'] == 'owns-none' else entry['verdict']}"
+                    f" — {entry['clausesJudged']} of "
                     f"{entry['clausesTotal']} clauses judged, "
                     f"{entry['actionsDriven']} action(s) driven, "
                     f"{entry['screenshotsRecorded']} screenshot(s) recorded "
