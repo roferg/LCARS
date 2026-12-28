@@ -860,9 +860,23 @@ ech "$R9" file-bug --parent m-mine --prd "$PRD_GOOD" >/dev/null 2>&1
 # the three screens this session did not touch stay byte-for-byte, and
 # `delegates` keeps the half that is a real guarantee — every line the shipped
 # screen printed is still printed, unchanged — while remaining free to add.
+# ⚠ S481 — THE CHECK-YOUR-WORK REMINDER IS STRIPPED FROM THE NEW SIDE, the way
+# `delegates` is already allowed to add a line. `next` gained a three-line block
+# on the captain's ruling of 2026-12-28 (the reminder is a CADENCE, re-delivered
+# on the loop's own verb, because the 2026-12-27 run lost the instruction rather
+# than lacking it), and `status` calls `cmd_next`. Exactly those three lines come
+# out, matched on the FIRST of them and counted — a per-line pattern could hide a
+# fourth line this session never meant to add — and every other byte is still
+# compared.
+strip_s481() {
+  awk '/^CHECK YOUR WORK THE WAY A HUMAN WOULD/ {skip = 3}
+       skip > 0 {skip--; next}
+       {print}' "$@"
+}
 for v in status stalled next; do
   ech_at "$BASE_SCRIPT" "$R9" "$v" >"$TMPROOT/before.$v" 2>&1 || true
-  ech_at "$SCRIPT"      "$R9" "$v" >"$TMPROOT/after.$v"  2>&1 || true
+  ech_at "$SCRIPT"      "$R9" "$v" >"$TMPROOT/after.$v.raw"  2>&1 || true
+  strip_s481 "$TMPROOT/after.$v.raw" >"$TMPROOT/after.$v"
   sed -i.bak "s#$BASE_DIR/##g"  "$TMPROOT/before.$v" 2>/dev/null || true
   sed -i.bak "s#$REPO_ROOT/##g" "$TMPROOT/after.$v"  2>/dev/null || true
   check "9b.$v. \`$v\` is BYTE-IDENTICAL on a single-chunk repo with no validator" \

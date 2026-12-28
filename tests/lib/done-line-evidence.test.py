@@ -78,6 +78,39 @@ its exercised action sequence alone; a UI clause with no declaration still
 cannot; and `"this needs no picture"` is a RECORDED, VISIBLE DECISION — refused
 when it leaves no receipt, and asserted to ARRIVE on the real verb readout and
 on the HTML the captain reads later. TRUST WITH A RECEIPT, NOT A REFEREE.
+
+===========================================================================
+S481 — CHECKING THE WORK IS A REMINDER, NOT A GATE
+===========================================================================
+
+⛔ EVERY PARAGRAPH ABOVE DESCRIBES A GATE THAT NO LONGER EXISTS. It is kept as
+the record of how this suite got here; what is TRUE NOW is only what follows.
+
+THE CAPTAIN'S RULING, 2026-12-28: *"The issue wasn't that when it checked it
+wasn't thoroughly checking it and finding bugs and filing them. IT FORGOT."* The
+ECH drove an empty repo with no test system, pure logic and a live API before
+`done-line.py` existed at all. A mandatory certification record cures the wrong
+failure -- and it could not be satisfied unattended, because there is no recorder
+verb, so an agent had to hand-author the record certifying its own work.
+
+SO 78 TESTS WERE DELETED AND 8 WERE ADDED, and the deletions are the point. Gone
+with the machinery they measured: the whole picture-obligation lifecycle (E), the
+per-clause `visualSurface` declaration (J), the per-clause `owned` declaration
+(L), the `owns-none` verdict and both routes (M, O), the clause->chunk mapping
+(N), the `policy`/`reconcile` re-check (H4-H7), and the individual refusals for
+a missing clause, a missing verdict, a missing or unread screenshot, a malformed
+action sequence, a silent pass and a stale digest (A4-A6b, B1, B5-B10, B12, C2,
+C4, C7, D9, F1, F6, G5, G6, K5).
+
+WHAT `NotAGateAReminder` ASSERTS IS THE OPPOSITE OF WHAT THEY DID. An ABSENT or
+PARTIAL record reaches done and merges and the report says NOBODY CHECKED; a
+chunk with no visual surface needs no declaration, no reason and no route; a run
+where somebody DID check is unchanged; an `observe` claiming an unreadable image
+is STILL refused; and the reminder arrives at EVERY stage transition and on the
+beat -- MEASURED BY DRIVING A MULTI-STAGE MISSION AND COUNTING DELIVERIES, never
+by reading the source, because "the reminder exists in the code" was true on
+2026-12-27 while the run forgot anyway. The cadence is ABLATED out of a
+disposable copy of the real driver and the long run loses it.
 """
 import contextlib
 from datetime import datetime, timezone
@@ -511,49 +544,9 @@ class Enumerable(Fixture):
             DL["done_line"](self.run_record())
         self.assertIn("no `done_when` object", str(caught.exception))
 
-    def test_A4_a_missing_clause_is_a_red_and_is_named(self):
-        record = self.drive(FIXED)
-        record["clauses"] = [r for r in record["clauses"] if r["id"] != "d2"]
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("no verdict for d2", message)
-        self.assertIn("A MISSING CLAUSE IS A RED, NEVER A PASS", message)
-        self.assertIn("The list shows every note after a restart.", message)
-        # FIX ROUND 1: on `bugs` the same gap is NAMED rather than refused, and
-        # the clause is carried out as UNVERIFIED — `bugs` cannot reach a merge,
-        # and refusing it would have made finding a bug expensive.
-        record = self.drive(DEFECT)
-        record["clauses"] = [r for r in record["clauses"] if r["id"] != "d1"]
-        self.route(record, "d2", "logged-bug")
-        accepted, warnings = self.verify("bugs")
-        self.assertEqual(accepted["exercised"]["unverified"], ["d1"])
-        self.assertTrue(any("no verdict for d1" in w for w in warnings), warnings)
 
-    def test_A5_a_clause_with_no_verdict_is_refused_by_its_own_id(self):
-        record = self.drive(FIXED)
-        next(r for r in record["clauses"] if r["id"] == "d2")["verdict"] = None
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("clause d2 has NO VERDICT", str(caught.exception))
-        self.assertIn("an absence of evidence is a RED, not a pass",
-                      str(caught.exception))
 
-    def test_A6_a_done_line_edited_after_the_look_is_a_red(self):
-        self.drive(FIXED)
-        self.verify("pass")                       # green while the question stands
-        self.write_run(done=DONE_LINE + " And it survives a reinstall.")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("DIFFERENT done-line", str(caught.exception))
 
-    def test_A6b_no_prepared_record_at_all_is_a_red_not_a_pass(self):
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("no per-clause record", str(caught.exception))
-        self.assertIn("An absence of evidence is a RED", str(caught.exception))
 
 
 # ===========================================================================
@@ -571,18 +564,6 @@ class Shape(Fixture):
         row = next(r for r in self.record["clauses"] if r["id"] == cid)
         return next(s for s in row["screenshots"] if s["viewport"] == viewport)
 
-    def test_B1_a_verdict_with_no_screenshot_is_refused(self):
-        next(r for r in self.record["clauses"] if r["id"] == "d2")["screenshots"] = []
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
-                      message)
-        self.assertIn("A VERDICT WITH NO ARTEFACT IS REFUSED", message)
-        # S473 — AND THE WAY OUT IS NAMED, because an obligation with no way to
-        # discharge it honestly is the rigidity this session removes.
-        self.assertIn("visualSurface", message)
 
     def test_B1b_S473_one_picture_at_one_viewport_satisfies_the_obligation(self):
         """THE OBLIGATION IS "SOMEBODY LOOKED", NOT "AT THESE PIXEL SIZES".
@@ -616,7 +597,12 @@ class Shape(Fixture):
         # THE RECORD SAYS SO OUT LOUD: the declared size is beside the measured
         # one, so a reader can see the disagreement the gate no longer judges.
         self.assertEqual(measured["declared"], "390x844")
-        self.assertIs(measured["matchesDeclared"], False)
+        # S481 — `matchesDeclared` IS GONE AND THE TWO NUMBERS ARE NOT. The
+        # verdict-shaped field was the last trace of the pixel gate: a reader
+        # who can see `declared 390x844` beside `measured 1280x800` does not
+        # need this module to score it for them, and a boolean named "matches"
+        # is exactly how a measurement grows back into a grade.
+        self.assertNotIn("matchesDeclared", measured)
         self.assertEqual(warnings, [])
 
     def test_B3_S473_the_measured_dimensions_are_recorded_and_never_graded(self):
@@ -665,70 +651,11 @@ class Shape(Fixture):
         self.assertNotIn("backed by nothing", kept["dimensions"])
         self.assertIn("RECORDED AS UNMEASURED, not refused", kept["dimensions"])
 
-    def test_B5_an_empty_or_absent_screenshot_file_is_refused(self):
-        shot = self.shot("d1", "phone")
-        path = self.evidence / shot["path"]
-        path.write_bytes(b"")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("is empty", str(caught.exception))
-        path.unlink()
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("is not a file", str(caught.exception))
 
-    def test_B6_a_screenshot_nobody_read_is_refused(self):
-        self.shot("d1", "phone")["observation"] = "   "
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("A SCREENSHOT IS LOOKED AT, NOT MERELY PRODUCED",
-                      str(caught.exception))
 
-    def test_B7_a_clause_with_no_action_sequence_is_refused(self):
-        next(r for r in self.record["clauses"] if r["id"] == "d2")["actions"] = []
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("clause d2: no action sequence", str(caught.exception))
 
-    def test_B8_an_action_sequence_that_never_names_the_clause_is_refused(self):
-        row = next(r for r in self.record["clauses"] if r["id"] == "d2")
-        for action in row["actions"]:
-            del action["clause"]
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("EVERY STEP SAYS WHICH CLAUSE IT EXERCISED",
-                      str(caught.exception))
-        # And a sequence keyed to the WRONG clause is the same fault, not a pass.
-        for action in row["actions"]:
-            action["clause"] = "d1"
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("names clause 'd1', not 'd2'", str(caught.exception))
 
-    def test_B9_a_gap_in_the_driven_sequence_is_refused(self):
-        row = next(r for r in self.record["clauses"] if r["id"] == "d1")
-        row["actions"][1]["step"] = 3
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("numbered 1..n", str(caught.exception))
 
-    def test_B10_an_action_missing_what_it_observed_is_refused(self):
-        row = next(r for r in self.record["clauses"] if r["id"] == "d1")
-        for key in ("action", "expect", "observed"):
-            with self.subTest(key=key):
-                kept = row["actions"][0][key]
-                row["actions"][0][key] = ""
-                self.write_record(self.record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                self.assertIn(f"needs a non-empty '{key}'", str(caught.exception))
-                row["actions"][0][key] = kept
-                self.write_record(self.record)
 
     def test_B11_S473_a_screenshot_naming_an_undeclared_viewport_is_recorded(self):
         """A viewport nobody declared is a FACT ABOUT THE LOOK, not an offence.
@@ -748,15 +675,6 @@ class Shape(Fixture):
         self.assertIsNone(kept["measured"]["declared"])
         self.assertEqual(warnings, [])
 
-    def test_B12_a_pass_that_drove_nothing_at_all_is_silence_not_a_pass(self):
-        # Every clause verdict present, every screenshot present and correctly
-        # sized — and nothing driven. THE ROW'S OWN RULE: silence is not a pass.
-        for row in self.record["clauses"]:
-            row["actions"] = []
-        self.write_record(self.record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("no action sequence", str(caught.exception))
 
 
 # ===========================================================================
@@ -795,12 +713,6 @@ class PlantedDefect(Fixture):
         failing = next(r for r in record["clauses"] if r["id"] == "d2")
         self.assertIn("notes: 1", failing["actions"][-1]["observed"])
 
-    def test_C2_a_pass_is_refused_while_the_defect_stands(self):
-        self.drive(DEFECT)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("you asked to record PASS", str(caught.exception))
-        self.assertIn("d2 = fail", str(caught.exception))
 
     def test_C3_bugs_is_refused_until_the_finding_is_routed(self):
         record = self.drive(DEFECT)
@@ -816,34 +728,6 @@ class PlantedDefect(Fixture):
         self.assertEqual(accepted["clauses"][1]["routing"]["channel"], "logged-bug")
         self.assertTrue(any("S469" in w for w in warnings), warnings)
 
-    def test_C4_the_whole_gate_through_the_real_verb_refuses_and_records_nothing(self):
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.assertIn("DONE-LINE:", prepared.stdout)
-        self.assertIn("CLAUSE d1:", prepared.stdout)
-        self.assertIn("CLAUSE d2:", prepared.stdout)
-        self.assertIn("390x844", prepared.stdout)
-        self.addCleanup(self.remove_worktrees)
-        self.fill_checks()
-        self.drive(DEFECT)
-
-        refused = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("THE DONE-LINE IS NOT SATISFIED", refused.stderr)
-        self.assertIn("d2 = fail", refused.stderr)
-        # NOTHING WAS RECORDED, so `policy` cannot reach a merge call: the
-        # chunk is refused, which is the whole point.
-        self.assertIn(self.run_record().get("liveChecks", {})
-                      .get(MISSION, {}).get("verdict"), ("", None))
-        decision = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                            "--live-check", "pass")
-        self.assertNotEqual(decision.returncode, 0)
-        self.assertIn("NO live check is recorded", decision.stderr)
-        # AND THE OBLIGATION IS `failed` AND STILL OUTSTANDING (S458's rule).
-        rows = DL["queue_rows"](self.data)
-        self.assertEqual([(r["mission"], r["status"]) for r in rows],
-                         [(MISSION, "failed")])
-        self.assertEqual([r["mission"] for r in DL["outstanding"](self.data)], [MISSION])
 
     def test_C5_bugs_lands_through_the_real_verb_once_it_is_routed(self):
         prepared = self.cli("live-check", MISSION, "--type", "cli")
@@ -864,9 +748,6 @@ class PlantedDefect(Fixture):
         self.assertIn("routed logged-bug", done.stdout)
         # And the broken verb is named rather than discovered.
         self.assertIn("S469", done.stderr)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "satisfied")])
 
     # ---- the control that matters most ---------------------------------
 
@@ -887,23 +768,11 @@ class PlantedDefect(Fixture):
                          ["phone 390x844", "desktop 1280x800"])
         self.assertEqual(exercised["viewportsSource"], "work order")
         self.assertEqual(done.stderr, "", done.stderr)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "satisfied")])
+        # S481 — AND THE RUN SAYS NOTHING ABOUT NOBODY CHECKING, because
+        # somebody did. The control runs BOTH ways: the banner must be absent
+        # here exactly as loudly as it is present on an unchecked chunk.
+        self.assertNotIn("NOBODY CHECKED", done.stdout)
 
-    def test_C7_CONTROL_evidence_deleted_after_the_fact_goes_RED(self):
-        self.drive(FIXED)
-        record, _ = self.verify("pass")
-        self.assertEqual(record["exercised"]["screenshots"], 4)
-        # The record still says pass, every clause still carries its verdict and
-        # its observation — and the artefacts are gone. IT MUST GO RED.
-        for shot in self.evidence.glob("*.png"):
-            shot.unlink()
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("is not a file", str(caught.exception))
-        self.assertIn("An absence of evidence is a RED, not a pass",
-                      str(caught.exception))
 
     # ---- helpers for the end-to-end path ---------------------------------
 
@@ -1054,137 +923,7 @@ class Routing(Fixture):
         self.save(self.data / "config.json", config)
         self.assertEqual(DL["resolve_main"](self.repo), "trunk")
 
-    def test_D9_a_bugs_verdict_the_record_CONTRADICTS_is_refused(self):
-        """An all-pass record and a `bugs` verdict cannot both be right."""
-        self.drive(FIXED)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("bugs")
-        message = str(caught.exception)
-        self.assertIn("the record says every done-line clause PASSES", message)
-        self.assertIn("d1=pass, d2=pass", message)
 
-
-# ===========================================================================
-# E. `report.pictures: true` AS AN OBLIGATION WITH A LIFECYCLE
-# ===========================================================================
-
-class Obligation(Fixture):
-    """E1-E8. S458's lifecycle, on the look. And the must-NOT-fire direction."""
-
-    def test_E1_a_chunk_at_verify_owes_a_look_and_it_is_on_the_plan(self):
-        kinds, result = self.plan_kinds()
-        self.assertIn("pictures-due", kinds, result.stdout)
-        self.assertIn("report.pictures is true", result.stdout)
-        self.assertIn(MISSION, result.stdout)
-        rows = DL["queue_rows"](self.data)
-        self.assertEqual([(r["mission"], r["status"]) for r in rows],
-                         [(MISSION, "unsatisfied")])
-        self.assertEqual(rows[0]["queuedAt"], iso(START))
-
-    def test_E2_MUST_NOT_FIRE_a_run_that_owes_nothing_raises_nothing(self):
-        """The must-not-fire direction, which is the one that matters."""
-        cases = {
-            "pictures off": lambda: self.write_run(pictures=False),
-            "nothing at verify": lambda: self.write_mission(stage="implement"),
-            "already done": lambda: self.write_mission(stage="done"),
-            "work order ended": lambda: self.write_run(ended=True),
-        }
-        for name, apply in cases.items():
-            with self.subTest(case=name):
-                self.setUp()
-                apply()
-                self.assertEqual(DL["due"](self.data), "")
-                kinds, result = self.plan_kinds()
-                self.assertNotIn("pictures-due", kinds, result.stdout)
-                self.assertEqual(DL["queue_rows"](self.data), [])
-
-    def test_E3_a_refused_look_fails_the_row_and_it_STAYS_outstanding(self):
-        DL["reconcile"](self.data)
-        DL["settle"](self.data, MISSION, "failed", "the gate refused it")
-        rows = DL["queue_rows"](self.data)
-        self.assertEqual(rows[0]["status"], "failed")
-        self.assertEqual([r["mission"] for r in DL["outstanding"](self.data)], [MISSION])
-        self.assertIn("pictures-due", self.plan_kinds()[0])
-        # Only a satisfied row leaves the outstanding set.
-        DL["settle"](self.data, MISSION, "satisfied", "recorded")
-        self.assertEqual(DL["outstanding"](self.data), [])
-        self.assertEqual(DL["due"](self.data), "")
-        self.assertNotIn("pictures-due", self.plan_kinds()[0])
-
-    def test_E4_an_unsatisfied_look_older_than_one_cadence_alarms(self):
-        DL["reconcile"](self.data)
-        # Inside one cadence: owed, but not late.
-        early = DL["due"](self.data, now=START + CADENCE_SECONDS - 1)
-        self.assertNotIn("OVERDUE", early)
-        late = DL["due"](self.data, now=START + CADENCE_SECONDS + 60)
-        self.assertIn("PICTURE OBLIGATION OVERDUE", late)
-        self.assertIn(MISSION, late)
-        self.assertIn(iso(START), late)
-        self.assertIn("age 1860s", late)
-        # On the channel that reaches the agent: the plan line, not a question.
-        kinds, result = self.plan_kinds(now=START + CADENCE_SECONDS + 60)
-        self.assertIn("pictures-due", kinds)
-        self.assertIn("PICTURE OBLIGATION OVERDUE", result.stdout)
-
-    def test_E5_a_failed_row_still_ages_out_and_says_it_was_refused(self):
-        DL["reconcile"](self.data)
-        DL["settle"](self.data, MISSION, "failed", "refused once")
-        late = DL["due"](self.data, now=START + CADENCE_SECONDS + 60)
-        self.assertIn("PICTURE OBLIGATION OVERDUE", late)
-        self.assertIn("refused once already: " + MISSION, late)
-
-    def test_E6_a_row_whose_age_cannot_be_told_is_OVERDUE_not_fine(self):
-        DL["reconcile"](self.data)
-        rows = DL["queue_rows"](self.data)
-        rows[0]["queuedAt"] = "sometime last night"
-        DL["save_rows"](self.data, rows)
-        late = DL["due"](self.data, now=START + 10)
-        self.assertIn("PICTURE OBLIGATION OVERDUE", late)
-        self.assertIn("age CANNOT BE TOLD, which is overdue, not fine", late)
-
-    def test_E7_the_alarm_is_a_print_and_never_a_captain_question(self):
-        before = self.run_record()
-        kinds, result = self.plan_kinds(now=START + CADENCE_SECONDS + 60)
-        self.assertIn("pictures-due", kinds)
-        after = self.run_record()
-        self.assertEqual(after.get("questions"), before.get("questions"))
-        self.assertNotIn("awaiting", result.stdout.lower())
-        # Liveness and progress stay separate by construction (S458's rule): the
-        # obligation never becomes a result record on a milestone.
-        self.assertEqual(after.get("missions"), before.get("missions"))
-
-    def test_E8_the_obligation_only_exists_where_pictures_were_asked_for(self):
-        self.write_run(pictures=False)
-        self.assertEqual(DL["reconcile"](self.data), [])
-        self.write_run(pictures=True)
-        self.assertEqual([r["mission"] for r in DL["reconcile"](self.data)], [MISSION])
-        # Reconciling twice does not open a second row for the same chunk.
-        self.assertEqual(DL["reconcile"](self.data), [])
-        self.assertEqual(len(DL["queue_rows"](self.data)), 1)
-
-    def test_E9_the_picture_obligation_shares_S458s_lock_and_clock(self):
-        """One implementation, not two — the extension this session was told to make.
-
-        Asserted by IDENTITY inside the module, not by reading the source: every
-        primitive the obligation ages and locks with IS the object S458's
-        publish.py exported, so there is no second clock to disagree with the
-        first (which is exactly how S458's own fix round 1 bit)."""
-        for name in ("stamp", "entry_age", "overdue_rows", "queue_lock",
-                     "read_object", "write_object"):
-            with self.subTest(primitive=name):
-                self.assertIs(DL[name], DL["PUBLISH"][name])
-        # And publish.py still exports the names S458's own suites bind to.
-        for name in ("stamp", "entry_age", "overdue_rows", "queue_lock",
-                     "overdue_entries", "queue_entries", "enqueue"):
-            self.assertIn(name, PUBLISH)
-        # S458's own callers are unaffected by the generalisation.
-        with PUBLISH["queue_lock"](self.data):
-            self.assertTrue((self.data / "standups/.publish-queue.lock").is_file())
-        with DL["queue_lock"](self.data, DL["QUEUE_NAME"]):
-            self.assertTrue((self.data / "standups/.picture-obligations.lock").is_file())
-        # And a held obligation lock does not take `next` down with it.
-        with DL["queue_lock"](self.data, DL["QUEUE_NAME"]):
-            self.assertEqual(DL["due"](self.data), "")
 
 
 # ===========================================================================
@@ -1194,41 +933,6 @@ class Obligation(Fixture):
 class Viewports(Fixture):
     """F1-F5. `report.pictures` is one of the seventeen keys S463 rescued."""
 
-    def test_F1_a_run_that_declares_no_viewport_still_has_dimensions_asserted(self):
-        self.write_run(viewports=None)
-        views, source = DL["viewports"](self.run_record())
-        self.assertEqual(source, "default")
-        self.assertEqual(views, [{"name": "desktop", "width": 1280, "height": 800}])
-        record = self.prepare()
-        self.assertEqual(record["viewportsSource"], "default")
-        # A default is RECORDED as a default; it is never passed off as a
-        # declaration, and the dimensions are still checked.
-        for number, row in enumerate(record["clauses"], 1):
-            cid = row["id"]
-            row["verdict"] = "pass"
-            row["actions"] = [{"clause": cid, "step": 1, "action": "notes.py list",
-                               "expect": "notes", "observed": "notes: 1"}]
-            shot = self.evidence / f"{cid}.png"
-            # d1's shot is PHONE-SIZED and labelled `desktop`: a real screenshot,
-            # of the wrong viewport. d2's is the declared size, so the refusal
-            # below can only be the dimension check and nothing else.
-            shot.write_bytes(png(390, 844, "wrong") if number == 1
-                             else png(1280, 800, "right"))
-            row["screenshots"] = [{"viewport": "desktop", "path": shot.name,
-                                   "observation": "looked"}]
-        self.write_record(record)
-        # S473 — THE DIMENSIONS ARE STILL MEASURED AND STILL SHOWN. d1's shot is
-        # phone-sized and labelled `desktop`; that disagreement is now a
-        # RECORDED FACT the captain can look at, not a refusal.
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        d1 = next(r for r in accepted["clauses"] if r["id"] == "d1")
-        self.assertEqual(d1["screenshots"][0]["measured"],
-                         {"width": 390, "height": 844, "format": "png",
-                          "declared": "1280x800", "matchesDeclared": False,
-                          "scale": None})
-        d2 = next(r for r in accepted["clauses"] if r["id"] == "d2")
-        self.assertIs(d2["screenshots"][0]["measured"]["matchesDeclared"], True)
 
     def test_F2_S473_a_malformed_viewport_no_longer_blocks_the_whole_run(self):
         """S464 refused `lcars-ech init` outright for a viewport it could not
@@ -1301,20 +1005,6 @@ class Viewports(Fixture):
             DL["pictures_required"](self.run_record())
         self.assertIn("must be a boolean", str(caught.exception))
 
-    def test_F6_a_blocked_clause_says_what_blocked_it_and_is_never_a_pass(self):
-        record = self.drive(FIXED)
-        row = next(r for r in record["clauses"] if r["id"] == "d2")
-        row["verdict"] = "blocked"
-        row["reason"] = ""
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("blocked and says why nowhere", str(caught.exception))
-        row["reason"] = "the fixture store is read-only in this environment"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("d2 = blocked", str(caught.exception))
 
 
 # ===========================================================================
@@ -1385,62 +1075,22 @@ class Cheap(Fixture):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertEqual(self.run_record()["liveChecks"][MISSION]["verdict"], "bugs")
         self.assertIn("NO DONE-LINE WAS ENFORCED", done.stdout)
-        # AND THE OBLIGATION IS NOT CLAIMED AS DISCHARGED. Nothing settled a row
-        # at all, so the next `reconcile` opens it `unsatisfied` and `next` goes
-        # on asking — which is right: a run with no done-line has had nothing
-        # checked against one.
-        self.assertEqual(DL["queue_rows"](self.data), [])
-        DL["reconcile"](self.data)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "unsatisfied")])
 
     def test_G4_bugs_with_no_record_at_all_is_recorded_and_NAMED(self):
         record, warnings = self.verify("bugs")
         self.assertIsNone(record)
         self.assertEqual(len(warnings), 1)
-        self.assertIn("EVERY CLAUSE UNVERIFIED", warnings[0])
-        # ...while `pass` on the same absence is still a hard red.
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("no per-clause record", str(caught.exception))
+        self.assertIn("NOBODY CHECKED THIS", warnings[0])
+        # S481 — AND `pass` ON THE SAME ABSENCE IS NOW THE SAME ANSWER. It used
+        # to be a hard red ("no per-clause record"), which is the refusal two
+        # capstone runs died on. Both verdicts now RECORD the absence and name
+        # it; neither stops a merge.
+        record, warnings = self.verify("pass")
+        self.assertIsNone(record)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("NOBODY CHECKED THIS", warnings[0])
 
-    def test_G5_bugs_still_refuses_what_it_can_PROVE_wrong(self):
-        """The softening must not have opened the hole it was softening around."""
-        record = self.drive(DEFECT)
-        self.route(record, "d2", "logged-bug")
-        # (a) a clause claiming PASS with no artefact behind it
-        row = next(r for r in record["clauses"] if r["id"] == "d1")
-        row["screenshots"] = []
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("bugs")
-        self.assertIn("clause d1 is recorded PASS with no evidence anybody looked",
-                      str(caught.exception))
-        # (b) a failing clause routed down the wrong channel
-        record = self.drive(DEFECT)
-        self.route(record, "d2", "bug-mission")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("bugs")
-        self.assertIn("NEVER BY THE AGENT'S PREFERENCE", str(caught.exception))
-        # (c) a failing clause with no routing at all
-        record = self.drive(DEFECT)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("bugs")
-        self.assertIn("clause d2 routing", str(caught.exception))
 
-    def test_G6_a_partly_filled_record_keeps_the_obligation_OUTSTANDING(self):
-        record = self.drive(DEFECT)
-        next(r for r in record["clauses"] if r["id"] == "d1")["verdict"] = None
-        self.route(record, "d2", "logged-bug")
-        accepted, warnings = self.verify("bugs")
-        self.assertEqual(accepted["exercised"]["unverified"], ["d1"])
-        self.assertEqual(accepted["exercised"]["verdicts"], {"d2": "fail"})
-        self.assertTrue(any("clause d1 has NO VERDICT" in w for w in warnings), warnings)
-        # The run still owes a look at d1, so `next` must keep asking.
-        DL["reconcile"](self.data)
-        self.assertEqual([r["mission"] for r in DL["outstanding"](self.data)], [MISSION])
-        self.assertIn("pictures-due", self.plan_kinds()[0])
 
     def test_G7_PASS_is_unchanged_by_the_fix(self):
         """The control: everything round 1 got right is still exactly as strict."""
@@ -1449,11 +1099,16 @@ class Cheap(Fixture):
         self.assertEqual(record["exercised"]["verdicts"], {"d1": "pass", "d2": "pass"})
         self.assertEqual(record["exercised"]["unverified"], [])
         self.assertEqual(warnings, [])
+        # S481 — AND THE FOUR BREAKAGES ARE NOW RECORDED, NOT REFUSED. Each of
+        # them used to raise by clause id, and that family of refusals is the
+        # gate this session deletes: a seat that drove what it could and left a
+        # gap could not record anything at all. The gap is still NAMED — which is
+        # what the report carries — and the look still lands.
         for breakage, expected in (
                 ("no-verdict", "clause d2 has NO VERDICT"),
-                ("no-shot", "A VERDICT WITH NO ARTEFACT IS REFUSED"),
-                ("no-actions", "no action sequence"),
-                ("wrong-clause", "EVERY STEP SAYS WHICH CLAUSE IT EXERCISED")):
+                ("no-shot", None),
+                ("no-actions", None),
+                ("wrong-clause", "could not be read as data")):
             with self.subTest(breakage=breakage):
                 record = self.drive(FIXED)
                 row = next(r for r in record["clauses"] if r["id"] == "d2")
@@ -1467,9 +1122,10 @@ class Cheap(Fixture):
                     for action in row["actions"]:
                         action["clause"] = "d1"
                 self.write_record(record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                self.assertIn(expected, str(caught.exception))
+                landed, warnings = self.verify("pass")
+                self.assertEqual(landed["verdict"], "pass")
+                if expected is not None:
+                    self.assertTrue(any(expected in w for w in warnings), warnings)
 
     # ---- helpers, shared with PlantedDefect ------------------------------
 
@@ -1597,137 +1253,9 @@ class FixRoundOne(Fixture):
 
     # -- DEFECT A: the evidence is re-measured at the merge call -----------
 
-    def test_H4_policy_cannot_answer_merge_off_a_pass_whose_evidence_has_gone(self):
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.merge_order()
-        self.fill_checks()
-        self.drive(FIXED)
-        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        # CONTROL FIRST, AND IT IS THE HALF THAT MATTERS: with the evidence
-        # present this reaches a real merge call. A gate that refused
-        # everything would pass the test below and close nothing.
-        clean = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                         "--live-check", "pass")
-        self.assertEqual(clean.returncode, 0, clean.stderr + clean.stdout)
-        self.assertIn("ACTION: merge", clean.stdout)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "satisfied")])
-        # Now delete the artefacts and CHANGE NOTHING ELSE. The recorded
-        # verdict still says pass; the pictures it rests on are gone.
-        removed = sorted(self.evidence.glob("*.png"))
-        self.assertEqual(len(removed), 4)
-        for shot in removed:
-            shot.unlink()
-        stale = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                         "--live-check", "pass")
-        self.assertNotEqual(stale.returncode, 0, stale.stdout)
-        self.assertNotIn("ACTION: merge", stale.stdout)
-        self.assertIn("NO LONGER STANDS UP", stale.stderr)
-        # By clause id, from the one checker — not a second, vaguer one.
-        self.assertIn("clause d1 screenshot 1", stale.stderr)
-        self.assertIn("An absence of evidence is a RED, not a pass", stale.stderr)
-        # AND THE OBLIGATION RE-OPENS, so `next` keeps asking.
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "failed")])
-        self.assertIn("pictures-due", self.plan_kinds()[0])
 
-    def test_H5_reconcile_re_opens_a_satisfied_row_whose_artefacts_have_gone(self):
-        self.drive(FIXED)
-        self.verify("pass")
-        DL["settle"](self.data, MISSION, "satisfied", "recorded")
-        # MUST NOT FIRE: with the evidence intact a re-check leaves the row
-        # alone and `next` stays quiet. This is the direction row 62 paid for.
-        self.assertEqual(DL["reconcile"](self.data), [])
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "satisfied")])
-        self.assertEqual(DL["due"](self.data), "")
-        self.assertNotIn("pictures-due", self.plan_kinds()[0])
-        # Delete the artefacts. The row still SAYS satisfied; it is re-measured
-        # against disk and RE-OPENS, by a component that did not write it.
-        for shot in self.evidence.glob("*.png"):
-            shot.unlink()
-        reopened = DL["reconcile"](self.data)
-        self.assertEqual([r["mission"] for r in reopened], [MISSION])
-        rows = DL["queue_rows"](self.data)
-        self.assertEqual([(r["mission"], r["status"]) for r in rows],
-                         [(MISSION, "failed")])
-        self.assertIn("RE-OPENED", rows[0]["detail"])
-        self.assertIn("is not a file", rows[0]["detail"])
-        # `failed` is OUTSTANDING: it ages, it alarms and it is on the plan.
-        self.assertEqual([r["mission"] for r in DL["outstanding"](self.data)],
-                         [MISSION])
-        self.assertIn("report.pictures is true", DL["due"](self.data))
-        self.assertIn("pictures-due", self.plan_kinds()[0])
 
-    def test_H6_the_gate_and_the_re_check_refuse_the_SAME_things(self):
-        """Two checkers is how the two drift apart — so this measures BEHAVIOUR.
 
-        An earlier draft of this test asserted that `reverify` resolved
-        `clause_evidence` out of the module's own globals, and an ablation that
-        gave `reverify` its own second checker WALKED STRAIGHT PAST IT. An
-        identity assertion proves a name is bound, not that the code calls it,
-        and a re-check that was fractionally more generous than the gate is
-        exactly the hole this fix exists to close. So the gate and the re-check
-        are pointed at the SAME broken records and are required to refuse each
-        one, with the same named reason.
-        """
-        cases = {
-            "the file is gone": ("is not a file", lambda path: path.unlink()),
-            "the file is empty": ("is empty", lambda path: path.write_bytes(b"")),
-        }
-        for name, (expected, break_it) in cases.items():
-            with self.subTest(case=name):
-                self.setUp()
-                self.drive(FIXED)
-                # THE CONTROL, EVERY TIME: both accept the intact record. A
-                # re-check that refused everything would pass the half below
-                # and close nothing.
-                accepted, _ = self.verify("pass")
-                self.assertEqual(accepted["exercised"]["screenshots"], 4)
-                _, summary = DL["reverify"](self.run_record(), MISSION,
-                                            self.evidence)
-                self.assertEqual(summary["screenshots"], 4)
-                self.assertEqual(len(summary["files"]), 4)
-                break_it(self.evidence / "d1-phone.png")
-                with self.assertRaises(DL["Refused"]) as gate:
-                    self.verify("pass")
-                with self.assertRaises(DL["Refused"]) as recheck:
-                    DL["reverify"](self.run_record(), MISSION, self.evidence)
-                self.assertIn(expected, str(gate.exception))
-                # NOT MERELY "both refused" — THE SAME REFUSAL, WORD FOR WORD.
-                # A re-check that refused for a different reason, or in a
-                # different voice, is a second checker whatever it is called,
-                # and the drift would start at the first message that only one
-                # of them knew how to produce.
-                self.assertEqual(str(gate.exception), str(recheck.exception))
-                self.assertIn("d1-phone.png", str(recheck.exception))
-
-    def test_H7_an_unenforced_done_line_is_still_not_a_refusal_on_the_re_check(self):
-        """The fact that earned this file's FIRST fix round, re-asserted here.
-
-        A work order that states no done-line has nothing for the re-check to
-        measure. That is a different fact from "the answer is missing", it gets
-        its own exception and its own exit status, and `policy` says it out loud
-        instead of refusing — because refusing every repo briefed before S464 is
-        how round 1 was earned.
-        """
-        record = self.run_record()
-        del record["workOrder"]["fields"]["done_when"]
-        self.save(self.data / "autopilot.json", record)
-        with self.assertRaises(DL["NoDoneLine"]):
-            DL["reverify"](self.run_record(), MISSION, self.evidence)
-        done_line = subprocess.run(
-            ["python3", str(SOURCE / "skills/lcars-eeh/done-line.py"), "recheck",
-             str(self.data / "autopilot.json"), MISSION, str(self.evidence)],
-            capture_output=True, text=True, env=self.env, cwd=self.repo)
-        self.assertEqual(done_line.returncode, 3, done_line.stderr)
-        self.assertIn("UNENFORCED", done_line.stderr)
 
     def test_H8_MUST_NOT_FIRE_policy_still_merges_a_run_with_no_done_line(self):
         """The direction that matters: the re-check must not block every repo
@@ -1751,299 +1279,14 @@ class FixRoundOne(Fixture):
         answered = self.cli("policy", "--mission", MISSION, "--verdict", "high",
                             "--live-check", "pass")
         self.assertEqual(answered.returncode, 0, answered.stderr + answered.stdout)
-        # THE ACTION STILL STANDS, and the gap is NAMED rather than discovered.
+        # THE ACTION STILL STANDS. S481 — the `policy` re-check that used to
+        # print its own "NO DONE-LINE WAS ENFORCED" caveat here is deleted with
+        # the gate it certified, so the naming now happens once, at the gate
+        # above, where the record is actually written.
         self.assertIn("ACTION: merge", answered.stdout)
-        self.assertIn("NO DONE-LINE WAS ENFORCED", answered.stdout)
         self.assertNotIn("NO LONGER STANDS UP", answered.stderr)
 
 
-# ===========================================================================
-# J. S473 — THE OBLIGATION IS PER CLAUSE, AND "NO PICTURE" IS A RECORDED
-#    DECISION, NEVER A SILENT SKIP
-# ===========================================================================
-#
-# THE CAPTAIN RAISED THE GAP HIMSELF: *"what about cases that are API-based,
-# where the UI didn't change at all? My worry is this creates a situation where
-# the thing always expects some level of UI."* MEASURED, AND HE WAS RIGHT:
-# `report.pictures` is read from `report_fields(run)` — RUN-LEVEL, with no
-# per-clause opt-out anywhere in the file. An API-only run is fine (the default
-# is false), but a MIXED run — UI screens and an API enhancement under one work
-# order with pictures on — demanded a screenshot of the API clause too.
-#
-# ⚠ AND THE HOLE IT OPENS IS THE ONE THAT MATTERS: a clause must not dodge the
-# requirement by CLAIMING no visual surface when it has one. So the declaration
-# is TRUSTED AND LEAVES A RECEIPT — the ECH declares it, the gate records the
-# declaration with its reason and makes it visible on the surfaces the captain
-# reads. A validator that decided for itself whether a clause "really" has a UI
-# would be Number One again, and Number One was a disaster.
-
-class PerClauseSurface(Fixture):
-    """J1-J8. The mixed run passes; the silent skip does not exist."""
-
-    API_REASON = ("this clause is an HTTP API enhancement with no visual surface; "
-                  "exercised with `notes.py list` and its stdout is recorded above")
-
-    def api_clause(self, record, cid="d2", reason=None, surface=False, shots=None):
-        row = next(r for r in record["clauses"] if r["id"] == cid)
-        row["visualSurface"] = surface
-        if reason is not None:
-            row["noPictureReason"] = reason
-        for view in VIEWPORTS:
-            shot = self.evidence / f"{cid}-{view['name']}.png"
-            if shot.exists():
-                shot.unlink()
-        row["screenshots"] = shots if shots is not None else []
-        self.write_record(record)
-        return row
-
-    def test_J1_a_clause_with_no_visual_surface_passes_on_what_it_drove(self):
-        """THE MIXED RUN, WHICH IS WHY THIS SESSION RUNS BEFORE THE CAPSTONE.
-
-        d1 is a UI clause with its pictures; d2 is the API clause. One work
-        order, `report.pictures: true`, and the API clause reaches done on its
-        exercised action sequence ALONE.
-        """
-        record = self.drive(FIXED)
-        self.api_clause(record, reason=self.API_REASON)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["exercised"]["verdicts"],
-                         {"d1": "pass", "d2": "pass"})
-        # TWO shots, not four, and the record says WHY the other two are absent.
-        self.assertEqual(accepted["exercised"]["screenshots"], 2)
-        self.assertEqual(accepted["exercised"]["noVisualSurface"],
-                         {"d2": self.API_REASON})
-        # And d1 — the UI clause in the same record — is untouched by it.
-        d1 = next(r for r in accepted["clauses"] if r["id"] == "d1")
-        self.assertEqual(len(d1["screenshots"]), 2)
-        self.assertIsNone(d1.get("visualSurface"))
-        PROOF_SURFACE.add("a MIXED run's API clause reaches done on its "
-                          "exercised action sequence alone")
-
-    def test_J2_MUST_NOT_FIRE_a_ui_clause_still_cannot_pass_unexercised(self):
-        """THE CONTROL THAT MATTERS. Removing the prescription must not remove
-
-        the obligation: a clause that declares NOTHING and shows NOTHING is
-        still refused, by its own id, exactly as S464 refused it.
-        """
-        record = self.drive(FIXED)
-        self.api_clause(record, surface=None, reason="")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
-                      message)
-        self.assertIn("A VERDICT WITH NO ARTEFACT IS REFUSED", message)
-        # Declaring the clause DOES have a visual surface is the same refusal —
-        # saying "yes it has a UI" is not a way out of showing it.
-        self.api_clause(record, surface=True, reason=self.API_REASON)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("clause d2 is recorded PASS with no evidence anybody looked",
-                      str(caught.exception))
-        PROOF_SURFACE.add("a UI clause with no declaration still cannot pass "
-                          "unexercised")
-
-    def test_J3_THE_SILENT_SKIP_a_no_picture_claim_with_no_reason_is_refused(self):
-        """*"This needs no picture" must be a RECORDED, VISIBLE DECISION that
-
-        reaches the report, NEVER A SILENT SKIP.* The declaration is trusted —
-        and it is refused when it leaves no receipt, which is the only thing
-        standing between "trust with a receipt" and "a flag that turns the gate
-        off".
-        """
-        record = self.drive(FIXED)
-        for empty in (None, "", "   "):
-            with self.subTest(reason=empty):
-                self.api_clause(record, reason="" if empty is None else empty)
-                if empty is None:
-                    row = next(r for r in record["clauses"] if r["id"] == "d2")
-                    row.pop("noPictureReason", None)
-                    self.write_record(record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                message = str(caught.exception)
-                self.assertIn("clause d2 declares it has NO VISUAL SURFACE", message)
-                self.assertIn("IS A SILENT SKIP", message)
-                self.assertIn("noPictureReason", message)
-        PROOF_SURFACE.add("a wrongly-silent no-picture claim is REFUSED, so the "
-                          "declaration can never be a silent skip")
-
-    def test_J4_the_declaration_REACHES_THE_READER_through_the_real_verbs(self):
-        """ARRIVAL, NOT COMPOSITION. A signal composed and dropped at render is
-
-        the defect wearing a hat (S471 did exactly that), so this drives the
-        REAL surfaces — `live-check done`'s own readout and `ech.sh report`'s
-        looked-at block — and asserts the decision ARRIVES on both.
-        """
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.fill_checks()
-        record = self.drive(FIXED)
-        self.api_clause(record, reason=self.API_REASON)
-        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        # READER ONE: the verb's own readout, which is what a seat sees.
-        self.assertIn("NO VISUAL SURFACE DECLARED", done.stdout)
-        self.assertIn(self.API_REASON, done.stdout)
-        # READER TWO: the HTML the captain reads later, cold, after a merge he
-        # may have delegated — *"if I go back and look at it later on, I want
-        # to make sure I can be convinced too."*
-        report = self.cli("report")
-        self.assertEqual(report.returncode, 0, report.stderr)
-        page = self.data / "autopilot/report.html"
-        self.assertTrue(page.is_file(), report.stdout)
-        html = page.read_text()
-        self.assertIn("NO VISUAL SURFACE DECLARED", html, report.stdout)
-        self.assertIn(self.API_REASON, html)
-        PROOF_SURFACE.add("the no-visual-surface decision ARRIVES on the real "
-                          "verb readout and on the HTML the captain reads later")
-
-    fill_checks = PlantedDefect.fill_checks
-    remove_worktrees = PlantedDefect.remove_worktrees
-
-    def test_J5_a_visualSurface_that_is_not_a_yes_or_a_no_is_refused(self):
-        record = self.drive(FIXED)
-        self.api_clause(record, surface="no", reason=self.API_REASON)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("`visualSurface` must be true or false", str(caught.exception))
-
-    def test_J6_the_RE_CHECK_applies_the_same_per_clause_rule(self):
-        """One checker, called twice — S464's own fix-round-1 rule, kept.
-
-        `policy` and `reconcile` re-run `clause_evidence` later; a re-check that
-        did not know about the declaration would re-open an obligation the gate
-        had correctly discharged, and the run would never be able to finish.
-        """
-        record = self.drive(FIXED)
-        self.api_clause(record, reason=self.API_REASON)
-        self.verify("pass")
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(summary["screenshots"], 2)
-        self.assertEqual(summary["clauses"], ["d1", "d2"])
-        # AND THE RE-CHECK CARRIES THE RECEIPT TOO. `recheck` is what `policy`
-        # runs before a merge, and its JSON is the audit record of that
-        # certification — a re-check that certified the chunk without saying
-        # which clause was excused is the silent skip at the merge gate.
-        # (MEASURED: ablating this field reddened NOTHING until this line
-        # existed, and a guard whose ablation reddens nothing is not a guard.)
-        self.assertEqual(summary["noVisualSurface"], {"d2": self.API_REASON})
-        # And the silent skip is refused on the re-check too, in the same words.
-        row = next(r for r in self.record_on_disk()["clauses"] if r["id"] == "d2")
-        broken = self.record_on_disk()
-        next(r for r in broken["clauses"] if r["id"] == "d2")["noPictureReason"] = ""
-        self.write_record(broken)
-        with self.assertRaises(DL["Refused"]) as recheck:
-            DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertIn("IS A SILENT SKIP", str(recheck.exception))
-        self.assertEqual(row["noPictureReason"], self.API_REASON)
-
-    def test_J7_the_brief_TELLS_the_seat_the_declaration_exists(self):
-        """A way out nobody is told about is not a way out — it is a stall.
-
-        S472's fix moved a circle one surface over; the cure is that the
-        surface which states the obligation also states how to discharge it.
-        """
-        self.prepare()
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            DL["brief"](self.evidence / "done-line.json")
-        printed = buffer.getvalue()
-        self.assertIn("visualSurface", printed)
-        self.assertIn("noPictureReason", printed)
-        self.assertIn("no visual surface", printed.lower())
-
-    def test_J8_a_FAILING_clause_is_routed_with_EVIDENCE_not_an_assertion(self):
-        """THE THIRTEENTH REFUSAL, SOFTENED AND NOT DELETED. The substance is
-
-        his standard — a bug is routed with EVIDENCE, never an assertion — and
-        it stays. The word *picture* was the prescription and it goes.
-        """
-        record = self.drive(DEFECT)
-        row = next(r for r in record["clauses"] if r["id"] == "d2")
-        self.assertEqual(row["verdict"], "fail")
-        self.api_clause(record, surface=None, reason="")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("bugs")
-        message = str(caught.exception)
-        self.assertIn("clause d2 is recorded FAIL with no evidence anybody looked",
-                      message)
-        self.assertIn("NEVER WITH AN ASSERTION", message)
-        self.assertNotIn("with the picture that shows it", message)
-        # AND THE WAY OUT IS THE SAME ONE: an API clause that failed is routed
-        # on what it drove, with the decision recorded.
-        self.api_clause(record, reason=self.API_REASON)
-        self.route(record, "d2", "logged-bug")
-        accepted, _ = self.verify("bugs")
-        self.assertEqual(accepted["exercised"]["noVisualSurface"],
-                         {"d2": self.API_REASON})
-
-    CLI_REASON = ("this whole chunk is the `notes.py` HTTP/CLI surface and has no "
-                  "screen at all; exercised end to end and its stdout is recorded "
-                  "against every step above")
-
-    def test_J9_the_PURE_API_RUN_every_clause_excused_reaches_done(self):
-        """⚠ THE CAPTAIN'S OWN NAMED CASE, AND THE SESSION'S HEADLINE DELIVERABLE.
-
-        *"What about cases that are API-based, where the UI didn't change at
-        all?"* — a run where EVERY clause honestly declares no visual surface
-        and NOT ONE screenshot exists. J1 only ever covered one excused clause
-        inside a MIXED run, so the run-wide allowance that makes the pure case
-        possible was carried by nothing: FIX ROUND 1 MEASURED IT, and reverting
-        BOTH halves of it (`len(no_surface) < len(verdicts)` in `verify` and
-        `len(no_surface) < len(checked)` in `reverify`) back to HEAD's
-        strictness left all 81 tests green. A future session could reintroduce
-        his stall and this suite would have said nothing.
-
-        Both halves are asserted here, because `policy` runs the re-check
-        before a merge: a gate that passes the API-only run and a re-check that
-        re-opens it is the stall moved one surface over (S472's own defect).
-        """
-        record = self.drive(FIXED)
-        for cid in ("d1", "d2"):
-            self.api_clause(record, cid=cid, reason=self.CLI_REASON)
-        for row in self.record_on_disk()["clauses"]:
-            self.assertEqual(row["screenshots"], [], row["id"])
-
-        # HALF ONE — THE GATE. `report.pictures` is TRUE and there is not one
-        # picture in the run, and that is a PASS, not the red it was at HEAD.
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], "pass")
-        self.assertEqual(accepted["exercised"]["screenshots"], 0)
-        self.assertTrue(accepted["exercised"]["pictures"],
-                        "the run must still be one that ASKED for pictures, or "
-                        "this proves nothing about the allowance")
-        self.assertEqual(accepted["exercised"]["verdicts"],
-                         {"d1": "pass", "d2": "pass"})
-        # THE RECEIPT IS ON EVERY CLAUSE — the whole point is that a run with no
-        # pictures is readable, not that it is quiet.
-        self.assertEqual(accepted["exercised"]["noVisualSurface"],
-                         {"d1": self.CLI_REASON, "d2": self.CLI_REASON})
-
-        # HALF TWO — THE RE-CHECK, which is what `policy` certifies a merge on.
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(summary["screenshots"], 0)
-        self.assertEqual(summary["clauses"], ["d1", "d2"])
-        self.assertEqual(summary["noVisualSurface"],
-                         {"d1": self.CLI_REASON, "d2": self.CLI_REASON})
-
-        # AND IT IS NOT A HOLE. One clause dropping its declaration puts the
-        # run straight back to the run-wide red, so "every clause excused" is
-        # an allowance for the honest case and not an off switch.
-        broken = self.record_on_disk()
-        row = next(r for r in broken["clauses"] if r["id"] == "d1")
-        row.pop("visualSurface", None)
-        row.pop("noPictureReason", None)
-        self.write_record(broken)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("no evidence anybody looked", str(caught.exception))
-        PROOF_SURFACE.add("the PURE API-ONLY run — every clause excused, zero "
-                          "screenshots — reaches done at the gate AND on the "
-                          "re-check")
 
 
 # ===========================================================================
@@ -2066,9 +1309,6 @@ class MethodIsTheEchs(Fixture):
         self.assertEqual(warnings, [])
         self.assertEqual(accepted["exercised"]["screenshots"], 4)
         self.assertEqual(accepted["exercised"]["viewports"], [])
-        # The re-check agrees — one rule, two callers.
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(summary["screenshots"], 4)
 
     def test_K2_viewports_edited_after_the_record_no_longer_refuse_the_look(self):
         """S464 refused when the work order's viewport NAMES changed under a
@@ -2083,11 +1323,18 @@ class MethodIsTheEchs(Fixture):
         accepted, warnings = self.verify("pass")
         self.assertEqual(warnings, [])
         self.assertEqual(accepted["exercised"]["screenshots"], 4)
-        # MUST STILL FIRE: the done-line itself changing IS still a red.
-        self.write_run(done="Something else entirely happens.")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("a question nobody is asking any more", str(caught.exception))
+        # S481 — THE DONE-LINE CHANGING IS STILL SAID, AND IT NO LONGER REFUSES.
+        # The evidence genuinely answers the old question, and that is worth
+        # telling a reader; what it is not worth is stopping a merge, which is
+        # the family of refusals this session removes. Measured through the same
+        # drive, with the same record, so only the answer moved.
+        self.write_run(done="Create a note and reload it offline. "
+                            "Something else entirely happens.")
+        landed, warnings = self.verify("pass")
+        self.assertEqual(landed["verdict"], "pass")
+        self.assertTrue(
+            any("a question nobody is asking any more" in w for w in warnings),
+            warnings)
 
     def test_K3_the_declared_viewports_are_still_PRINTED_so_he_can_look(self):
         """*"Removing the grading must never become removing the showing."*"""
@@ -2108,38 +1355,6 @@ class MethodIsTheEchs(Fixture):
         self.assertEqual(views, [{"name": "desktop", "width": 1280, "height": 800}])
         self.assertIn("could not be read", source)
 
-    def test_K5_MUST_NOT_FIRE_none_of_the_kept_obligations_moved(self):
-        """THE WHOLE POINT OF THE SESSION, ASSERTED AS ONE BLOCK: the twelve
-
-        prescriptions are gone and THE OBLIGATIONS ARE NOT. Each of these is a
-        refusal S464 earned and S473 was told to leave alone.
-        """
-        kept = {
-            "no action sequence at all": (
-                "recorded as data or it did not happen",
-                lambda record: [row.__setitem__("actions", [])
-                                for row in record["clauses"]]),
-            "a screenshot nobody read": (
-                "A SCREENSHOT IS LOOKED AT, NOT MERELY PRODUCED",
-                lambda record: record["clauses"][0]["screenshots"][0].__setitem__(
-                    "observation", "  ")),
-            "a clause with no verdict": (
-                "an absence of evidence is a RED, not a pass",
-                lambda record: record["clauses"][1].__setitem__("verdict", None)),
-            "a step that names no clause": (
-                "EVERY STEP SAYS WHICH CLAUSE IT EXERCISED",
-                lambda record: [a.pop("clause", None)
-                                for a in record["clauses"][1]["actions"]]),
-        }
-        for name, (expected, break_it) in kept.items():
-            with self.subTest(obligation=name):
-                self.setUp()
-                record = self.drive(FIXED)
-                break_it(record)
-                self.write_record(record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                self.assertIn(expected, str(caught.exception))
 
 
 # ===========================================================================
@@ -2185,803 +1400,6 @@ NO_SURFACE_REASON = DL.get("NO_SURFACE_REASON", "noVisualSurfaceReason")
 OWNS_NONE = DL.get("OWNS_NONE", "owns-none")
 
 
-class MissionOwnsItsSlice(Fixture):
-    """L1-L10. Tonight's exact shape: seven clauses, three owned, four not."""
-
-    # The capstone's own seven, shortened. d1-d3 are what an initialization
-    # chunk really delivers; d4-d7 are finished-game behaviour its PRD's *Out
-    # of Scope* forbids it from touching.
-    SEVEN = [
-        {"id": "d1", "text": "Open Expert and the grid renders 30x16."},
-        {"id": "d2", "text": "A left click reveals a cell."},
-        {"id": "d3", "text": "The counter and the timer render at their start values."},
-        {"id": "d4", "text": "Chording a satisfied number opens its neighbours."},
-        {"id": "d5", "text": "Chording a wrong flag loses the game."},
-        {"id": "d6", "text": "Losing reveals every mine."},
-        {"id": "d7", "text": "New game resets the timer to 0 and the counter to 99."},
-    ]
-    NOT_MINE = ("chunk M2 (the game engine) owns this clause; this initialization "
-                "chunk delivers the board and its PRD's Out of Scope forbids chording, "
-                "loss and reset, so nothing here could prove it")
-
-    def seven_clause_run(self, rewrite=True):
-        """Prepare a 7-clause record and drive the 3 clauses this chunk owns.
-
-        `rewrite=False` for the real-verb test: `write_run` saves autopilot.json
-        WHOLESALE, so calling it after `live-check` has prepared its targets
-        wipes them and the verb refuses with "enumerate every prepared target".
-        """
-        if rewrite:
-            self.write_run(clauses=self.SEVEN)
-        self.runs = getattr(self, "runs", 0) + 1
-        record = self.prepare()
-        driver = Driver(self.product(FIXED), self.work / f"own{self.runs}",
-                        self.evidence, VIEWPORTS)
-        driver.workdir.mkdir(parents=True, exist_ok=True)
-        driver.clause(record, "d1", [(("add", "milk"), "added: milk")])
-        driver.clause(record, "d2", [(("list",), "- milk")])
-        driver.clause(record, "d3", [(("add", "bread"), "notes: 2")])
-        self.write_record(record)
-        return record
-
-    def disown(self, record, ids=("d4", "d5", "d6", "d7"), reason=None,
-               owned=False, verdict="blocked"):
-        for cid in ids:
-            row = next(r for r in record["clauses"] if r["id"] == cid)
-            row["owned"] = owned
-            if reason is not None:
-                row[NOT_OWNED_REASON] = reason
-            if verdict is not None:
-                row["verdict"] = verdict
-                row["reason"] = "not delivered by this chunk"
-        self.write_record(record)
-        return record
-
-    # -- L1. THE DEFECT ---------------------------------------------------
-
-    def test_L1_an_intermediate_chunk_passes_on_the_clauses_it_owns(self):
-        """TONIGHT'S EXACT SHAPE, AND IT IS THE ONE THAT WAS IMPOSSIBLE.
-
-        Seven clauses in the work order's `done_when`; this Mission owns three,
-        disowns four WITH RECEIPTS, and records `pass`. Before the cure this
-        raised "you asked to record PASS and the per-clause record does not say
-        pass: d4 = blocked; ...".
-        """
-        record = self.seven_clause_run()
-        self.disown(record, reason=self.NOT_MINE)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], "pass")
-        summary = accepted["exercised"]
-        # THE RECORD NAMES THE FOUR AS DISOWNED, WITH WHY, AND NEVER AS PASSED.
-        self.assertEqual(sorted(summary["disowned"]), ["d4", "d5", "d6", "d7"])
-        self.assertEqual(set(summary["disowned"].values()), {self.NOT_MINE})
-        self.assertEqual(summary["owned"], ["d1", "d2", "d3"])
-        self.assertEqual(summary["ownedJudged"], ["d1", "d2", "d3"])
-        self.assertEqual(summary["verdicts"], {
-            "d1": "pass", "d2": "pass", "d3": "pass",
-            "d4": "blocked", "d5": "blocked", "d6": "blocked", "d7": "blocked"})
-        # A READER CAN TELL "3 OF THE 3 IT OWNS" FROM "7 CLAUSES PASSED".
-        self.assertEqual(summary["clauses"], 7)
-        self.assertEqual(len(summary["owned"]), 3)
-        for cid in ("d4", "d5", "d6", "d7"):
-            row = next(r for r in accepted["clauses"] if r["id"] == cid)
-            self.assertIs(row["owned"], False)
-            self.assertEqual(row[NOT_OWNED_REASON], self.NOT_MINE)
-            self.assertNotEqual(row["verdict"], "pass")
-        PROOF_SURFACE.add("an INTERMEDIATE CHUNK of a multi-chunk run records a "
-                          "live-check pass on the clauses it owns, with the four it "
-                          "disowns named and receipted")
-
-    # -- L2-L6, L8. THE CONTROLS, WHICH ARE WHY THIS IS NOT A HOLE ---------
-
-    def test_L2_MUST_NOT_FIRE_disowning_a_clause_with_no_reason_is_refused(self):
-        """THE CONTROL THAT MATTERS MOST. A Mission that could shrug off a
-
-        clause it really owns without a word is the exact fault the row exists
-        to stop, and it is refused by clause id — missing, empty and blank all.
-        """
-        for reason in ("", "   ", None):
-            with self.subTest(reason=reason):
-                self.setUp()
-                record = self.seven_clause_run()
-                if reason is None:
-                    for cid in ("d4", "d5", "d6", "d7"):
-                        row = next(r for r in record["clauses"] if r["id"] == cid)
-                        row.pop(NOT_OWNED_REASON, None)
-                    self.disown(record, reason=None)
-                else:
-                    self.disown(record, reason=reason)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                message = str(caught.exception)
-                self.assertIn("clause d4 is DISOWNED", message)
-                self.assertIn("AN UNRECORDED DECISION IS A SILENT SKIP", message)
-        PROOF_SURFACE.add("a disownership with NO RECEIPT is REFUSED, so the "
-                          "declaration can never be a silent skip")
-
-    def test_L3_MUST_NOT_FIRE_an_owned_blocked_clause_still_refuses_a_pass(self):
-        """THE OTHER HALF OF THE GOLD BAR. Disowning four does not buy a pass
-
-        on a fifth the Mission never disowned: `pass` still means every clause
-        it OWNS passed, and the refusal names the owned one, not the four.
-        """
-        record = self.seven_clause_run()
-        self.disown(record, reason=self.NOT_MINE)
-        d3 = next(r for r in record["clauses"] if r["id"] == "d3")
-        d3["verdict"] = "blocked"
-        d3["reason"] = "the store would not open"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("the per-clause record does not say pass: d3 = blocked", message)
-        # AND IT SAYS WHICH ONES ARE NOT THE PROBLEM, so a seat is not sent
-        # hunting through the four it correctly disowned.
-        self.assertIn("d4, d5, d6, d7", message)
-        self.assertNotIn("d4 = blocked", message)
-        # A FAILING OWNED CLAUSE IS REFUSED THE SAME WAY.
-        self.setUp()
-        record = self.seven_clause_run()
-        self.disown(record, reason=self.NOT_MINE)
-        d2 = next(r for r in record["clauses"] if r["id"] == "d2")
-        d2["verdict"] = "fail"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("d2 = fail", str(caught.exception))
-        PROOF_SURFACE.add("a clause this Mission OWNS, blocked or failing, still "
-                          "refuses a pass after four others are disowned")
-
-    def test_L4_MUST_NOT_FIRE_a_run_with_no_disownership_is_unchanged(self):
-        """THE REGRESSION CONTROL. Every existing run declares nothing, so
-
-        nothing about it may move: silence means OWNED, the summary says so,
-        and the readout does not grow a line about ownership it has no reason
-        to print.
-        """
-        record = self.drive(FIXED)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        summary = accepted["exercised"]
-        self.assertEqual(summary["disowned"], {})
-        self.assertEqual(summary["owned"], ["d1", "d2"])
-        for row in accepted["clauses"]:
-            self.assertIsNone(row.get("owned"))
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        self.assertNotIn("DISOWNED", printed.getvalue())
-        self.assertNotIn("OWNED BY THIS MISSION", printed.getvalue())
-        # And the re-check that certifies the merge says the same.
-        _, recheck = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(recheck["disowned"], {})
-        self.assertEqual(recheck["owned"], ["d1", "d2"])
-
-    def test_L5_MUST_NOT_FIRE_a_disowned_clause_cannot_carry_pass_or_fail(self):
-        """A claim about work the Mission has just said is not its slice. A
-
-        `pass` on a disowned clause is the overclaim this row exists to stop
-        wearing modesty; a `fail` routes a finding nobody here owns.
-        """
-        for decided in ("pass", "fail"):
-            with self.subTest(verdict=decided):
-                self.setUp()
-                record = self.seven_clause_run()
-                self.disown(record, ids=("d4",), reason=self.NOT_MINE,
-                            verdict=decided)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                message = str(caught.exception)
-                self.assertIn("clause d4 is DISOWNED", message)
-                self.assertIn(decided.upper(), message)
-
-    def test_L6_MUST_NOT_FIRE_an_owned_flag_that_is_not_a_yes_or_a_no(self):
-        record = self.seven_clause_run()
-        self.disown(record, ids=("d4",), reason=self.NOT_MINE, owned="no")
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("`owned` must be true or false", str(caught.exception))
-
-    def test_L8_MUST_NOT_FIRE_a_mission_that_disowns_everything_is_refused(self):
-        """A chunk that owns no clause of the done-line has no live-check to
-
-        pass, and must be told THAT rather than "silence is not a pass", which
-        would send it off to invent actions for clauses it correctly disowned.
-        """
-        record = self.seven_clause_run()
-        self.disown(record, ids=tuple(c["id"] for c in self.SEVEN),
-                    reason=self.NOT_MINE)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("OWNS NONE", str(caught.exception))
-
-    # -- L7. THE RE-CHECK, WHICH IS WHAT CERTIFIES THE MERGE ---------------
-
-    def test_L7_the_recheck_agrees_with_the_gate_and_re_measures_the_receipt(self):
-        """FIX ROUND 1's RULE, HELD: the component that recorded the pass is
-
-        not the component that certifies it later. `policy` and `reconcile`
-        call `reverify`, so the declaration is re-measured there — a receipt
-        deleted out of the record AFTER the gate accepted it is a RED.
-        """
-        record = self.seven_clause_run()
-        self.disown(record, reason=self.NOT_MINE)
-        accepted, _ = self.verify("pass")
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(summary["verdict"], "pass")
-        self.assertEqual(sorted(summary["disowned"]), ["d4", "d5", "d6", "d7"])
-        self.assertEqual(summary["owned"], ["d1", "d2", "d3"])
-        self.assertEqual(summary["clauses"], ["d1", "d2", "d3"])
-        # NOW DELETE THE RECEIPT behind the gate's back, as a teardown or a
-        # hand-edit would, and the certifier goes red.
-        on_disk = self.record_on_disk()
-        next(r for r in on_disk["clauses"]
-             if r["id"] == "d5")[NOT_OWNED_REASON] = ""
-        self.write_record(on_disk)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertIn("clause d5 is DISOWNED", str(caught.exception))
-        # And a `pass` pasted onto a disowned clause afterwards is red too.
-        on_disk = self.record_on_disk()
-        row = next(r for r in on_disk["clauses"] if r["id"] == "d5")
-        row[NOT_OWNED_REASON] = self.NOT_MINE
-        row["verdict"] = "pass"
-        self.write_record(on_disk)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertIn("DISOWNED", str(caught.exception))
-        PROOF_SURFACE.add("the disownership is RE-MEASURED by the re-check that "
-                          "certifies the merge, not only by the component that "
-                          "wrote it")
-
-    # -- L9, L10. ARRIVAL ON THE SURFACES A READER ACTUALLY READS ----------
-
-    def test_L9_the_owned_disowned_split_reaches_the_readout(self):
-        record = self.seven_clause_run()
-        self.disown(record, reason=self.NOT_MINE)
-        self.verify("pass")
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        out = printed.getvalue()
-        self.assertIn("3 of 3 clause(s) it owns recorded pass", out)
-        self.assertIn("DISOWNED: 4 of 7 clause(s)", out)
-        self.assertIn("d4: DISOWNED (recorded blocked)", out)
-        self.assertIn("NOT OWNED BY THIS MISSION: " + self.NOT_MINE, out)
-        # NEVER AS A PASS, on the line a reader scans.
-        self.assertNotIn("d4: pass", out)
-
-    def test_L10_the_declaration_REACHES_THE_READER_through_the_real_verbs(self):
-        """ARRIVAL, NOT COMPOSITION — S471's lesson, applied to this signal.
-
-        The real `live-check done` readout and the real `ech.sh report` HTML
-        the captain reads COLD, after a merge he may have delegated.
-        """
-        self.write_run(clauses=self.SEVEN)
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.fill_checks()
-        record = self.seven_clause_run(rewrite=False)
-        self.disown(record, reason=self.NOT_MINE)
-        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("DISOWNED", done.stdout)
-        self.assertIn(self.NOT_MINE, done.stdout)
-        report = self.cli("report")
-        self.assertEqual(report.returncode, 0, report.stderr)
-        page = self.data / "autopilot/report.html"
-        self.assertTrue(page.is_file(), report.stdout)
-        html = page.read_text()
-        self.assertIn("NOT OWNED BY THIS MISSION", html, report.stdout)
-        self.assertIn(self.NOT_MINE, html)
-        self.assertIn("DISOWNED (recorded blocked)", html)
-        PROOF_SURFACE.add("the disownership ARRIVES on the real verb readout and on "
-                          "the HTML the captain reads later")
-
-    def test_L11_THE_HONEST_ROUTE_TO_LAND_EXISTS_END_TO_END(self):
-        """⚠ THE WHOLE POINT, THROUGH THE REAL VERBS AND NOTHING MOCKED.
-
-        Tonight the chain dead-ended three times: `pass` was refused by the
-        gate, `bugs` was refused by the ECH (correctly — fabricated children
-        block the parent from acceptance, 2026-11-18), and `policy` then
-        refused a merge on an empty verdict. So the cure is not proven by the
-        gate accepting a record; it is proven by `policy` — THE COMPONENT THAT
-        DID NOT WRITE THE RECORD — re-checking it and reaching a real merge
-        call with four clauses disowned.
-        """
-        self.write_run(clauses=self.SEVEN)
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.merge_order()
-        self.fill_checks()
-        record = self.seven_clause_run(rewrite=False)
-        self.disown(record, reason=self.NOT_MINE)
-        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                          "--live-check", "pass")
-        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
-        self.assertIn("ACTION: merge", landed.stdout)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "satisfied")])
-        # AND THE GATE IS STILL A GATE ON THE SAME RUN: delete the evidence
-        # behind the clauses this Mission OWNS and the certifier goes red, with
-        # the obligation re-opened. Disowning four bought nothing for the three.
-        removed = sorted(self.evidence.glob("*.png"))
-        self.assertEqual(len(removed), 6)
-        for shot in removed:
-            shot.unlink()
-        stale = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                         "--live-check", "pass")
-        self.assertNotEqual(stale.returncode, 0, stale.stdout)
-        self.assertNotIn("ACTION: merge", stale.stdout)
-        self.assertIn("An absence of evidence is a RED, not a pass", stale.stderr)
-        PROOF_SURFACE.add("`policy` — the component that did not write the record "
-                          "— re-checks it and reaches a REAL MERGE CALL with four "
-                          "clauses disowned, and still reds when the owned "
-                          "clauses' evidence is deleted")
-
-    merge_order = FixRoundOne.merge_order
-    fill_checks = PlantedDefect.fill_checks
-    remove_worktrees = PlantedDefect.remove_worktrees
-
-
-# ===========================================================================
-# M. S478 — A MISSION THAT OWNS NONE OF THE DONE-LINE
-# ===========================================================================
-# S477 (class L above) assumed a FALSE PREMISE: that every Mission owns AT
-# LEAST ONE clause. The capstone's ECH disproved it clause by clause on the
-# night of 2026-12-27 — an INITIALIZATION Mission delivers A TEST SYSTEM, not
-# game behaviour, so of the seven done-line clauses it owns ZERO: every clause
-# needs board, grid, chord or settings behaviour, and d7 needs all five chunks.
-# It disowned all seven with a reason naming the real owner for each, and S477's
-# own refusal then told it to "say which clauses are its slice, OR TAKE THE
-# CHUNK TO DONE WITHOUT CLAIMING ONE" — a route with NO IMPLEMENTATION
-# ANYWHERE. The only two moves left were to invent ownership of features that do
-# not exist, or to record `bugs` against provably correct work. BOTH ARE FAKES,
-# and the ECH refused both, correctly, all night.
-#
-# SO THE CURE IS A FOURTH RECORDABLE OUTCOME AND ONE MERGE-TABLE ROW. And
-# because it opens a merge path that PROVES NO PRODUCT CLAUSE, the controls are
-# the point of this class and not a formality:
-#   M2  a PRODUCT chunk disowning all seven -> REFUSED, by name
-#   M3  one clause OWNED plus `owns-none`   -> REFUSED
-#   M4  a disowned clause with NO REASON    -> still REFUSED
-#   M5  `owns-none` pasted onto a record with an owned clause, AFTER the gate
-#       -> REDS AT THE RE-CHECK, which is `policy` and `reconcile`
-#   M6  a run with NO disownership at all   -> behaves exactly as today
-#   M7  it satisfies NO picture obligation and is NEVER a pass on any surface
-# and L3 above — "disowning four buys nothing for the three" — stays green and
-# untouched, which is the other half of the gold bar.
-
-class OwnsNoneOfIt(Fixture):
-    """M1-M9. Tonight's other exact shape: seven clauses, and it owns NONE.
-
-    ⚠ `Fixture`, NOT `MissionOwnsItsSlice`: subclassing the class above would
-    re-run L1-L11 a second time under a new name, which inflates the count and
-    makes a failure read as two. The equipment it needs is borrowed by name at
-    the bottom of the class, the way the classes above already borrow theirs.
-    """
-
-    SEVEN = MissionOwnsItsSlice.SEVEN
-
-    # Each of the capstone's own seven, with the real owner named — which is
-    # what the whole outcome rests on. A reason per clause, never one reason
-    # pasted seven times, because the receipt is the justification.
-    OWNERS = {
-        "d1": "chunk M1 (the board) owns the grid render; this chunk builds the "
-              "TEST SYSTEM and ships no board",
-        "d2": "chunk M2 (the game engine) owns reveal-on-click",
-        "d3": "chunk M4 (the chrome) owns the counter and the timer",
-        "d4": "chunk M2 (the game engine) owns chording",
-        "d5": "chunk M2 (the game engine) owns loss on a wrong flag",
-        "d6": "chunk M3 (the reveal) owns the mine reveal",
-        "d7": "d7 needs ALL FIVE chunks and is owed by the final integration "
-              "Mission; nothing here could prove it",
-    }
-
-    def initialization_mission(self):
-        """The Mission's OWN RECORDED TYPE — `file.sh` stamps exactly this key."""
-        self.write_mission(missionType="initialization")
-
-    def owns_nothing(self, rewrite=True, reasons=None, verdict="blocked"):
-        """Prepare a 7-clause record and disown EVERY clause, with receipts.
-
-        NOTHING IS DRIVEN, because there is nothing this Mission owns to drive —
-        and that is precisely why this cannot be, and is not, a pass.
-        """
-        if rewrite:
-            self.write_run(clauses=self.SEVEN)
-        record = self.prepare()
-        for clause in self.SEVEN:
-            row = next(r for r in record["clauses"] if r["id"] == clause["id"])
-            row["owned"] = False
-            why = (reasons or self.OWNERS).get(clause["id"])
-            if why is not None:
-                row[NOT_OWNED_REASON] = why
-            if verdict is not None:
-                row["verdict"] = verdict
-                row["reason"] = "not delivered by this chunk, see the owner above"
-        self.write_record(record)
-        return record
-
-    # -- M1. THE DEFECT, AND THE ROUTE THAT DID NOT EXIST ------------------
-
-    def test_M1_A_MISSION_THAT_OWNS_NOTHING_HAS_AN_HONEST_ROUTE_TO_DONE(self):
-        """⚠ TONIGHT'S EXACT SHAPE. `missionType: initialization`, a 7-clause
-
-        `done_when`, all seven disowned with a receipt naming the real owner.
-        Before the cure the gate answered "verdict must be pass or bugs" to
-        `owns-none` and, to `pass`, the OWNS NONE refusal that named a route
-        with no implementation. There was no third move that was not a fake.
-        """
-        self.initialization_mission()
-        self.owns_nothing()
-        accepted, warnings = self.verify(OWNS_NONE)
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], OWNS_NONE)
-        summary = accepted["exercised"]
-        # IT OWNS NONE, IT PROVED NONE, AND THE RECORD SAYS BOTH.
-        self.assertEqual(summary["owned"], [])
-        self.assertEqual(summary["ownedJudged"], [])
-        self.assertEqual(sorted(summary["disowned"]), [c["id"] for c in self.SEVEN])
-        self.assertEqual(summary["actions"], 0)
-        self.assertEqual(summary["screenshots"], 0)
-        # THE ELIGIBILITY IS A RECORD, NOT AN INFERENCE, and the receipt says so.
-        self.assertEqual(summary["ownsNone"]["missionType"], "initialization")
-        self.assertEqual(summary["ownsNone"]["disowned"], dict(self.OWNERS))
-        # AND IT IS NOT A PASS, ANYWHERE IN THE RECORD.
-        self.assertNotEqual(accepted["verdict"], "pass")
-        self.assertEqual(set(summary["verdicts"].values()), {"blocked"})
-        PROOF_SURFACE.add("a Mission that genuinely owns NONE of the done-line "
-                          "records `owns-none` with a receipt per clause, and it is "
-                          "never a pass")
-
-    def test_M1b_POLICY_REACHES_A_MERGE_CALL_ON_IT_END_TO_END(self):
-        """THE WHOLE POINT, THROUGH THE REAL VERBS WITH NOTHING MOCKED.
-
-        The cure is not proven by the gate accepting a record — it is proven by
-        `policy`, THE COMPONENT THAT DID NOT WRITE THE RECORD, re-measuring it
-        and reaching a real merge call. And the answer must never read as a
-        pass: it says OWNS NONE and it says NO PRODUCT CLAUSE WAS PROVEN.
-        """
-        self.initialization_mission()
-        self.write_run(clauses=self.SEVEN)
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.merge_order()
-        self.fill_checks()
-        self.owns_nothing(rewrite=False)
-        done = self.cli("live-check", "done", MISSION, "--verdict", OWNS_NONE)
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("OWNS NONE (recorded blocked)", done.stdout)
-        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN", done.stdout)
-        self.assertIn(self.OWNERS["d7"], done.stdout)
-        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                          "--live-check", OWNS_NONE)
-        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
-        self.assertIn("ACTION: merge", landed.stdout)
-        self.assertIn("OWNS NONE (recorded blocked)", landed.stdout)
-        self.assertIn("PROVED NO PRODUCT CLAUSE", landed.stdout)
-        PROOF_SURFACE.add("`policy` reaches a REAL MERGE CALL on an `owns-none` "
-                          "record it did not write, and says NO PRODUCT CLAUSE WAS "
-                          "PROVEN while doing it")
-
-    # -- M2-M6. THE FENCES. THIS IS A MERGE PATH THAT PROVES NOTHING. ------
-
-    def test_M2_MUST_NOT_FIRE_a_PRODUCT_chunk_that_owns_none_is_REFUSED(self):
-        """⚠ THE CONTROL THE WHOLE DESIGN TURNS ON. A product chunk that owns
-
-        none of the done-line has NOT found a gap in the gate — it has a
-        done-line nobody mapped to its slice, or it disowned work that is
-        genuinely its own. Both at `missionType` ABSENT (the ordinary feature
-        Mission the fixture writes) and at an explicitly recorded other type.
-        """
-        for kind in (None, "feature", "bookkeeping", "large-scale-change"):
-            with self.subTest(missionType=kind):
-                self.setUp()
-                if kind is not None:
-                    self.write_mission(missionType=kind)
-                self.owns_nothing()
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify(OWNS_NONE)
-                message = str(caught.exception)
-                self.assertIn("OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK MAY TAKE",
-                              message)
-                self.assertIn("initialization", message)
-                if kind is not None:
-                    self.assertIn(repr(kind), message)
-                # AND THE PASS PATH IS NOT AN ALTERNATIVE FOR IT EITHER.
-                with self.assertRaises(DL["Refused"]) as refused_pass:
-                    self.verify("pass")
-                self.assertIn("OWNS NONE", str(refused_pass.exception))
-        PROOF_SURFACE.add("a PRODUCT chunk disowning every done-line clause is "
-                          "REFUSED `owns-none` BY NAME, so the route a game chunk "
-                          "could take does not exist")
-
-    def test_M3_MUST_NOT_FIRE_owning_even_one_clause_refuses_owns_none(self):
-        """OWNS-NONE MEANS OWNS NONE. A record that owns even one clause has a
-
-        clause to prove, and that is the ORDINARY path — this is no shortcut
-        around proving an owned clause. The refusal NAMES the owned clause and
-        sends it back to `pass`.
-        """
-        self.initialization_mission()
-        for owned in ("d1", "d7"):
-            with self.subTest(owned=owned):
-                record = self.owns_nothing()
-                row = next(r for r in record["clauses"] if r["id"] == owned)
-                row["owned"] = True
-                row.pop(NOT_OWNED_REASON, None)
-                self.write_record(record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify(OWNS_NONE)
-                message = str(caught.exception)
-                self.assertIn("OWNS-NONE MEANS OWNS NONE", message)
-                self.assertIn(owned, message)
-                self.assertIn("`--verdict pass`", message)
-        PROOF_SURFACE.add("a record that OWNS EVEN ONE CLAUSE is refused "
-                          "`owns-none` and sent back to the ordinary pass path")
-
-    def test_M4_MUST_NOT_FIRE_a_disowned_clause_with_no_reason_is_refused(self):
-        """SILENCE IS STILL REFUSED, PER CLAUSE ID — by the SAME `ownership`
-
-        the pass path uses. The entire justification for this outcome is the
-        per-clause receipts, so a disownership with none is the silent skip
-        with a flag on it, and `owns-none` buys no exemption from it.
-        """
-        for reason in ("", "   ", None):
-            with self.subTest(reason=reason):
-                self.setUp()
-                self.initialization_mission()
-                # EVERY OTHER CLAUSE KEEPS ITS RECEIPT, so the refusal has to
-                # name d4 and not merely the first disowned clause it meets.
-                reasons = dict(self.OWNERS)
-                if reason is None:
-                    del reasons["d4"]
-                else:
-                    reasons["d4"] = reason
-                self.owns_nothing(reasons=reasons)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify(OWNS_NONE)
-                message = str(caught.exception)
-                self.assertIn("clause d4 is DISOWNED", message)
-                self.assertIn("AN UNRECORDED DECISION IS A SILENT SKIP", message)
-        PROOF_SURFACE.add("a disownership with NO RECEIPT is still REFUSED under "
-                          "`owns-none`, by clause id")
-
-    def test_M5_owns_none_PASTED_ON_AFTER_THE_GATE_REDS_AT_THE_RECHECK(self):
-        """FIX ROUND 1's RULE, HELD FOR THE FOURTH OUTCOME: the component that
-
-        recorded it is not the component that certifies it later. `policy` and
-        `reconcile` call `reverify`, which re-measures `owns-none` WITH THE
-        SAME FUNCTION — so an `owns-none` pasted onto a record that owns a
-        clause, a receipt deleted out of one after the gate accepted it, and a
-        Mission whose recorded type is not `initialization`, ALL RED THERE.
-        """
-        self.initialization_mission()
-        self.owns_nothing()
-        self.verify(OWNS_NONE)
-        # The honest record re-checks clean, and the receipt travels with it.
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence,
-                                    missions=self.missions)
-        self.assertEqual(summary["verdict"], OWNS_NONE)
-        self.assertEqual(summary["owned"], [])
-        self.assertEqual(summary["clauses"], [])
-        self.assertEqual(summary["ownsNone"]["missionType"], "initialization")
-
-        # (a) AN OWNED CLAUSE PASTED IN UNDER AN ALREADY-ACCEPTED `owns-none`.
-        on_disk = self.record_on_disk()
-        row = next(r for r in on_disk["clauses"] if r["id"] == "d2")
-        row["owned"] = True
-        row.pop(NOT_OWNED_REASON, None)
-        self.write_record(on_disk)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertIn("OWNS-NONE MEANS OWNS NONE", str(caught.exception))
-
-        # (b) A RECEIPT DELETED OUT OF THE RECORD BEHIND THE GATE'S BACK.
-        on_disk = self.record_on_disk()
-        next(r for r in on_disk["clauses"]
-             if r["id"] == "d6")[NOT_OWNED_REASON] = ""
-        self.write_record(on_disk)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertIn("clause d6 is DISOWNED", str(caught.exception))
-
-        # (c) A VERDICT DELETED OUT OF THE RECORD AFTER THE GATE ACCEPTED IT.
-        # The gate refuses an absent verdict outright, so this is reachable
-        # only by a later edit — and an absence of evidence is a RED.
-        self.owns_nothing()
-        self.verify(OWNS_NONE)
-        on_disk = self.record_on_disk()
-        next(r for r in on_disk["clauses"] if r["id"] == "d5").pop("verdict")
-        self.write_record(on_disk)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertIn("carry NO VERDICT in a record that claims", str(caught.exception))
-        self.assertIn("d5", str(caught.exception))
-
-        # (d) THE MISSION TYPE REWRITTEN AFTER THE FACT — or a certifier that
-        # cannot read it at all. An unread type is NOT a licence.
-        self.owns_nothing()
-        self.verify(OWNS_NONE)
-        self.write_mission(missionType="feature")
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertIn("OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK MAY TAKE",
-                      str(caught.exception))
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertIn("NOT RECORDED AS ANY MISSION TYPE THIS COULD READ",
-                      str(caught.exception))
-        PROOF_SURFACE.add("`owns-none` is RE-MEASURED by the re-check that "
-                          "certifies the merge — a pasted-on token, a deleted "
-                          "receipt and a rewritten mission type all RED there")
-
-    def test_M5b_POLICY_ITSELF_REDS_ON_A_TAMPERED_owns_none(self):
-        """AND THROUGH THE REAL VERB, because `reverify` green in-process is not
-
-        the same fact as `policy` refusing the merge call it would otherwise
-        answer. Same run, same recorded verdict, one clause re-claimed as owned.
-        """
-        self.initialization_mission()
-        self.write_run(clauses=self.SEVEN)
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.merge_order()
-        self.fill_checks()
-        self.owns_nothing(rewrite=False)
-        done = self.cli("live-check", "done", MISSION, "--verdict", OWNS_NONE)
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        on_disk = self.record_on_disk()
-        row = next(r for r in on_disk["clauses"] if r["id"] == "d3")
-        row["owned"] = True
-        row.pop(NOT_OWNED_REASON, None)
-        self.write_record(on_disk)
-        stale = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                         "--live-check", OWNS_NONE)
-        self.assertNotEqual(stale.returncode, 0, stale.stdout)
-        self.assertNotIn("ACTION: merge", stale.stdout)
-        self.assertIn("OWNS-NONE MEANS OWNS NONE", stale.stderr)
-
-    def test_M6_MUST_NOT_FIRE_a_run_with_no_disownership_is_unchanged(self):
-        """THE REGRESSION GUARD. An ordinary two-clause run that disowns nothing
-
-        and never says `owns-none` behaves EXACTLY as it did before — a clean
-        pass passes, a blocked clause still refuses it, and nothing about the
-        fourth outcome appears anywhere in the record or the readout.
-        """
-        self.drive(FIXED)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], "pass")
-        self.assertEqual(accepted["exercised"]["disowned"], {})
-        self.assertNotIn("ownsNone", accepted["exercised"])
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        self.assertNotIn("OWNS NONE", printed.getvalue())
-        # ⚠ NO `missions=` KEYWORD HERE, DELIBERATELY. This is the control that
-        # must be GREEN ON BOTH TREES — pre-cure and cured — and passing an
-        # argument the pre-cure signature does not have would red it with a
-        # TypeError in the RIG, which proves only that the rig is new.
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence)
-        self.assertEqual(summary["verdict"], "pass")
-        self.assertNotIn("ownsNone", summary)
-        # And a blocked OWNED clause still refuses the pass, with no mention of
-        # a route it is not entitled to.
-        record = self.record_on_disk()
-        d2 = next(r for r in record["clauses"] if r["id"] == "d2")
-        d2["verdict"], d2["reason"] = "blocked", "the store would not open"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        self.assertIn("the per-clause record does not say pass", str(caught.exception))
-        self.assertNotIn("owns-none", str(caught.exception))
-
-    # -- M7. IT IS NEVER A PASS, AND IT NEVER COUNTS AS HAVING LOOKED ------
-
-    def test_M7_it_SATISFIES_NO_PICTURE_OBLIGATION_and_is_never_a_pass(self):
-        """⚠ THE LINE THIS ROW EXISTS TO HOLD. Every clause on an `owns-none`
-
-        record is `blocked`, so `unverified` is empty and the obligation would
-        have settled `satisfied` — marking a chunk LOOKED AT when NOBODY LOOKED
-        AT A SINGLE PRODUCT CLAUSE. And on every surface the captain reads it
-        says OWNS NONE, never the pass token and never the pass CSS class.
-        """
-        self.initialization_mission()
-        self.write_run(clauses=self.SEVEN)
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        self.fill_checks()
-        self.owns_nothing(rewrite=False)
-        done = self.cli("live-check", "done", MISSION, "--verdict", OWNS_NONE)
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        # THE OBLIGATION IS NOT DISCHARGED, and the verb says so out loud.
-        self.assertIn("THE PICTURE OBLIGATION STAYS OUTSTANDING", done.stdout)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)
-                          if r["mission"] == MISSION], [])
-        DL["reconcile"](self.data)
-        self.assertEqual([(r["mission"], r["status"])
-                          for r in DL["queue_rows"](self.data)],
-                         [(MISSION, "unsatisfied")])
-        # THE READOUT: OWNS NONE, with the receipt per clause, never a pass.
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        out = printed.getvalue()
-        self.assertIn("OWNS NONE (recorded blocked)", out)
-        self.assertIn("PROVED NO PRODUCT CLAUSE", out)
-        self.assertIn("satisfies no picture obligation", out)
-        self.assertIn("d7: DISOWNED (recorded blocked)", out)
-        self.assertIn(self.OWNERS["d7"], out)
-        self.assertNotIn(": pass", out)
-        # THE HTML HE READS COLD, after a merge he may have delegated.
-        report = self.cli("report")
-        self.assertEqual(report.returncode, 0, report.stderr)
-        html = (self.data / "autopilot/report.html").read_text()
-        self.assertIn("OWNS NONE (recorded blocked)", html)
-        self.assertIn('data-verdict="owns-none"', html)
-        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN HERE", html)
-        self.assertIn("NOT OWNED BY THIS MISSION", html)
-        self.assertIn(self.OWNERS["d4"], html)
-        # NEVER THE PASS TOKEN AND NEVER THE PASS CLASS on this Mission's cells.
-        self.assertNotIn('<td class="pass"', html)
-        self.assertNotIn('<strong class="pass"', html)
-        PROOF_SURFACE.add("`owns-none` SATISFIES NO PICTURE OBLIGATION, and it "
-                          "renders as OWNS NONE (recorded blocked) — never the pass "
-                          "token and never the pass CSS class — on the readout and "
-                          "the HTML the captain reads later")
-
-    def test_M8_the_brief_TELLS_THE_SEAT_THE_ROUTE_EXISTS(self):
-        """A ROUTE A SEAT CANNOT FIND IS A ROUTE THAT DOES NOT EXIST — which is
-
-        literally what went wrong: the refusal named an exit with no
-        implementation and three agents dead-ended on it. The instruction is
-        printed from the PREPARED RECORD, beside the ownership rules it
-        qualifies, so the instruction and the gate cannot drift apart.
-        """
-        self.initialization_mission()
-        self.write_run(clauses=self.SEVEN)
-        self.prepare()
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["brief"](self.evidence / "done-line.json")
-        out = printed.getvalue()
-        self.assertIn("--verdict owns-none", out)
-        self.assertIn("OWNS NONE (recorded blocked)", out)
-        self.assertIn("satisfies NO picture obligation", out)
-        self.assertIn("missionType: initialization", out)
-        self.assertIn("is REFUSED to a", out)
-        self.assertIn("product chunk; owning even ONE clause sends it back", out)
-
-    def test_M9_the_merge_table_CARRIES_THE_ROW(self):
-        """`policy --table` is where a hologram looks up what an outcome means.
-
-        A recordable outcome missing from it is a route nobody can audit.
-        """
-        table = self.cli("policy", "--table")
-        self.assertEqual(table.returncode, 0, table.stderr)
-        self.assertIn("owns-none", table.stdout)
-        self.assertIn("NO PRODUCT CLAUSE PROVEN", table.stdout)
-        self.assertIn("OWNS-NONE IS NOT A PASS", table.stdout)
-
-    merge_order = FixRoundOne.merge_order
-    fill_checks = PlantedDefect.fill_checks
-    remove_worktrees = PlantedDefect.remove_worktrees
 
 
 # ===========================================================================
@@ -3032,476 +1450,6 @@ class OwnsNoneOfIt(Fixture):
 MISSION_CHUNK = DL.get("mission_chunk", lambda run, mission: None)
 
 
-class ClauseDeclaresItsOwner(Fixture):
-    """N1-N11. Tonight's shape, with the clauses finally mapped to chunks.
-
-    THE WORK ORDER'S FIVE CHUNKS, named as the live run named them:
-      M0  the board / engine slice  <- THE MISSION UNDER TEST (`m-notes`)
-      M1  ui-render                 <- a UI chunk
-      M2  ui-input                  <- a UI chunk
-      M3  final-integration         <- owns the rule-coverage clause
-
-    d1-d2 are the engine clauses a CORRECTLY MAPPED work order gives the board;
-    d3-d6 are the UI chunks' and d7 is the final-integration chunk's, which is
-    exactly the live mapping. ⚠ WITHOUT d1-d2 THE BOARD OWNS NOTHING, and that
-    is not a second defect to cure — it is N3, where the refusal stands.
-    """
-
-    CHUNKS = [{"id": "M0", "title": "board", "depends_on": []},
-              {"id": "M1", "title": "ui-render", "depends_on": ["M0"]},
-              {"id": "M2", "title": "ui-input", "depends_on": ["M0"]},
-              {"id": "M3", "title": "final-integration",
-               "depends_on": ["M0", "M1", "M2"]}]
-    # The recorded bridge from chunk id to Mission id. ONLY M0's is filed; the
-    # others are chunks this run has not reached, which is the ordinary state of
-    # a run at its first chunk's gate.
-    MISSIONS = {"M0": {"id": MISSION}, "M1": {"id": ""},
-                "M2": {"id": ""}, "M3": {"id": ""}}
-
-    MAPPED = [
-        {"id": "d1", "chunk": "M0",
-         "text": "The board generates 30x16 with 99 mines and no first-click mine."},
-        {"id": "d2", "chunk": "M0",
-         "text": "Revealing an empty cell floods its neighbours."},
-        {"id": "d3", "chunk": "M1",
-         "text": "Open Expert and the grid renders 30x16."},
-        {"id": "d4", "chunk": "M1",
-         "text": "The counter and the timer render at their start values."},
-        {"id": "d5", "chunk": "M2",
-         "text": "Chording a satisfied number opens its neighbours."},
-        {"id": "d6", "chunk": "M2",
-         "text": "Chording a wrong flag loses the game and reveals every mine."},
-        {"id": "d7", "chunk": "M3",
-         "text": "Every rule R1-R6 has a test that fails if the rule is removed."},
-    ]
-    # The SAME seven, with the board's own two handed to a UI chunk as well.
-    # This is the live work order: nothing in d1-d7 is the board's.
-    NONE_MINE = [dict(row, chunk="M1") if row["id"] in ("d1", "d2") else dict(row)
-                 for row in MAPPED]
-    UNMAPPED = [{k: v for k, v in row.items() if k != "chunk"} for row in MAPPED]
-
-    def mapped_run(self, clauses=None):
-        self.write_run(clauses=clauses if clauses is not None else self.MAPPED,
-                       chunks=self.CHUNKS, missions=self.MISSIONS)
-
-    def merge_order(self):
-        record = self.run_record()
-        record["workOrder"]["merge_policy"] = "merge"
-        self.save(self.data / "autopilot.json", record)
-
-    def remove_worktrees(self):
-        listed = subprocess.run(["git", "-C", str(self.repo), "worktree", "list",
-                                 "--porcelain"], capture_output=True, text=True)
-        for line in listed.stdout.splitlines():
-            if line.startswith("worktree ") and line.split(" ", 1)[1] != str(self.repo):
-                subprocess.run(["git", "-C", str(self.repo), "worktree", "remove",
-                                "--force", line.split(" ", 1)[1]],
-                               capture_output=True, text=True)
-
-    def fill_checks(self):
-        """Satisfy the PRE-EXISTING target/control machinery, untouched by S479."""
-        path = self.evidence / "checks.json"
-        rows = json.loads(path.read_text())
-        for row in rows:
-            for role in ("target", "control"):
-                name = self.evidence / f"{row['id'].replace(':', '-')}-{role}.txt"
-                name.write_text(f"{role} evidence for {row['id']}\n")
-                row[role]["verdict"] = "pass" if role == "target" else "fail"
-                row[role]["evidence"] = str(name)
-                row[role]["observation"] = f"looked at the {role}"
-            row["detector"] = "read the product's own stdout"
-        path.write_text(json.dumps(rows, indent=2))
-
-    def drive_own_two(self, record):
-        """Drive the two clauses the work order says are this chunk's."""
-        self.runs = getattr(self, "runs", 0) + 1
-        driver = Driver(self.product(FIXED), self.work / f"map{self.runs}",
-                        self.evidence, VIEWPORTS)
-        driver.workdir.mkdir(parents=True, exist_ok=True)
-        driver.clause(record, "d1", [(("add", "milk"), "added: milk")])
-        driver.clause(record, "d2", [(("list",), "- milk")])
-        return record
-
-    def block_the_rest(self, record, ids=("d3", "d4", "d5", "d6", "d7")):
-        """The seat records `blocked` on the clauses it was handed as not-its.
-
-        ⚠ THE VERDICT IS STILL THE SEAT'S TO WRITE. `prepare` seeds the
-        OWNERSHIP and its receipt and NEVER the verdict, not even `blocked`: an
-        absence of evidence is a RED, and a gate that answers its own question
-        is not a gate.
-        """
-        for cid in ids:
-            row = next(r for r in record["clauses"] if r["id"] == cid)
-            row["verdict"] = "blocked"
-            row["reason"] = "not delivered by this chunk; see its declared owner"
-        self.write_record(record)
-        return record
-
-    # -- N1. THE DEFECT ----------------------------------------------------
-
-    def test_N1_a_chunk_is_judged_against_ITS_OWN_clauses(self):
-        """⚠ TONIGHT'S EXACT SHAPE, AND IT IS THE ONE THAT WAS IMPOSSIBLE.
-
-        A seven-clause `done_when` whose clauses NAME THEIR OWNING CHUNK. The
-        `board` Mission is seeded with its own two clauses OWNED and the other
-        five PRE-SEEDED AS NOT-OWNED WITH THEIR DECLARED OWNER AS THE RECEIPT —
-        so it proves what it owns and records `pass`.
-
-        BEFORE THE CURE it owned all seven: every UI clause came back `owned:
-        None` (silence means owned), the only truthful verdict for them was
-        `blocked`, and the gate answered "you asked to record PASS and the
-        per-clause record does not say pass: d3 = blocked; d4 = blocked; ...".
-        Its only other move was to disown all seven and be refused `owns-none`.
-        """
-        self.mapped_run()
-        record = self.prepare()
-        # THE SEEDING ITSELF, BEFORE ANYTHING IS DRIVEN.
-        seeded = {row["id"]: row for row in record["clauses"]}
-        for cid in ("d1", "d2"):
-            self.assertIsNone(seeded[cid]["owned"], f"{cid} is this chunk's own")
-            self.assertEqual(seeded[cid][NOT_OWNED_REASON], "")
-        for cid, owner in (("d3", "M1"), ("d4", "M1"), ("d5", "M2"),
-                           ("d6", "M2"), ("d7", "M3")):
-            self.assertIs(seeded[cid]["owned"], False, cid)
-            # THE RECEIPT IS THE DECLARATION, so the seat invents nothing.
-            self.assertIn(f"chunk {owner} owns this clause",
-                          seeded[cid][NOT_OWNED_REASON])
-            self.assertIn("this Mission is chunk M0", seeded[cid][NOT_OWNED_REASON])
-        self.drive_own_two(record)
-        self.block_the_rest(record)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], "pass")
-        summary = accepted["exercised"]
-        self.assertEqual(summary["owned"], ["d1", "d2"])
-        self.assertEqual(summary["ownedJudged"], ["d1", "d2"])
-        self.assertEqual(sorted(summary["disowned"]),
-                         ["d3", "d4", "d5", "d6", "d7"])
-        self.assertEqual(summary["verdicts"], {
-            "d1": "pass", "d2": "pass", "d3": "blocked", "d4": "blocked",
-            "d5": "blocked", "d6": "blocked", "d7": "blocked"})
-        # AND NO CLAUSE IT DOES NOT OWN IS EVER RENDERED AS PASSED.
-        for cid in ("d3", "d4", "d5", "d6", "d7"):
-            row = next(r for r in accepted["clauses"] if r["id"] == cid)
-            self.assertNotEqual(row["verdict"], "pass")
-        PROOF_SURFACE.add("a done-line clause DECLARES the chunk that owns it, and a "
-                          "chunk Mission is judged against ITS OWN clauses instead of "
-                          "the whole product's")
-
-    # -- N2. THE BACKWARD-COMPATIBILITY FENCE, WHICH IS NON-NEGOTIABLE -----
-
-    def test_N2_MUST_NOT_FIRE_an_unmapped_done_line_is_BYTE_IDENTICAL(self):
-        """EVERY RUN BRIEFED BEFORE TONIGHT IS UNMAPPED, so silence must still
-
-        mean owned and the prepared record must not gain a field. Asserted on
-        the BYTES — the keys, their order and their values — because "behaves
-        the same" is the claim and a reordered or extra key is a different file.
-        """
-        # (a) the suite's own two-clause prose done-line, untouched.
-        prose = DL["done_line"](self.run_record())
-        for clause in prose["clauses"]:
-            self.assertEqual(sorted(clause), ["digest", "id", "text"])
-            self.assertNotIn("chunk", clause)
-        before = json.dumps(self.prepare(), indent=2)
-        # (b) an EXPLICIT seven-clause enumeration that declares no owner, in a
-        # real four-chunk run — the mapping machinery is present and silent.
-        self.write_run(clauses=self.UNMAPPED, chunks=self.CHUNKS,
-                       missions=self.MISSIONS)
-        record = self.prepare()
-        for row in record["clauses"]:
-            self.assertNotIn("chunk", row)
-            self.assertIsNone(row["owned"])
-            self.assertEqual(row[NOT_OWNED_REASON], "")
-            self.assertEqual(list(row), ["id", "text", "digest", "verdict",
-                                         "screenshots", "actions", "routing",
-                                         "reason", "visualSurface",
-                                         NO_SURFACE_REASON, "owned",
-                                         NOT_OWNED_REASON])
-        # (c) and the ordinary two-clause pass still passes, unchanged.
-        self.write_run()
-        self.assertEqual(json.dumps(self.prepare(), indent=2), before)
-        self.drive(FIXED)
-        accepted, warnings = self.verify("pass")
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], "pass")
-        self.assertEqual(accepted["exercised"]["disowned"], {})
-        self.assertEqual(accepted["exercised"]["owned"], ["d1", "d2"])
-        PROOF_SURFACE.add("an UNMAPPED done-line is byte-identical to what it was "
-                          "before the mapping existed — silence still means owned")
-
-    # -- N3. THE FENCE THE WHOLE DESIGN TURNS ON ---------------------------
-
-    def test_N3_MUST_NOT_FIRE_a_product_chunk_that_STILL_owns_nothing_is_REFUSED(self):
-        """⚠ `owns-none` IS NOT WEAKENED BY ONE WORD.
-
-        Same cure, same machinery, and the live work order: every one of the
-        seven declared to somebody else, so the board chunk owns none. The
-        answer is STILL the refusal, in the SAME WORDS, because a product chunk
-        that owns nothing has a done-line nobody mapped to its slice — which is
-        a fault in the WORK ORDER and not a route to a merge.
-        """
-        self.mapped_run(self.NONE_MINE)
-        record = self.prepare()
-        # The mapping seeded all seven as somebody else's, with receipts.
-        self.assertEqual([row["id"] for row in record["clauses"]
-                          if row["owned"] is False],
-                         ["d1", "d2", "d3", "d4", "d5", "d6", "d7"])
-        self.block_the_rest(record, ids=[c["id"] for c in self.MAPPED])
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify(OWNS_NONE)
-        message = str(caught.exception)
-        self.assertIn("OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK MAY TAKE", message)
-        self.assertIn("a done-line nobody mapped to its slice", message)
-        # And `pass` is refused too: it owns nothing it could have passed.
-        with self.assertRaises(DL["Refused"]):
-            self.verify("pass")
-        PROOF_SURFACE.add("a product chunk that STILL owns nothing after the mapping "
-                          "is STILL refused `owns-none` in the same words — the cure "
-                          "is that a mapped chunk owns something, not that the "
-                          "refusal goes away")
-
-    # -- N4-N6. THE FENCES ON THE MAPPING ITSELF ---------------------------
-
-    def test_N4_MUST_NOT_FIRE_a_clause_mapped_to_THIS_chunk_must_be_PROVEN(self):
-        """A mapping that handed a chunk a clause and then let it skip the
-
-        clause would be worse than the stall. d1 and d2 are declared M0's, and
-        M0 is this Mission: an unproven one refuses the pass BY NAME, and the
-        refusal says the disowned five are NOT what is refusing it.
-        """
-        self.mapped_run()
-        record = self.prepare()
-        self.drive_own_two(record)
-        row = next(r for r in record["clauses"] if r["id"] == "d2")
-        row["verdict"] = "blocked"
-        row["reason"] = "ran out of night"
-        self.block_the_rest(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify("pass")
-        message = str(caught.exception)
-        self.assertIn("d2 = blocked", message)
-        self.assertIn("are not what is refusing this pass", message)
-        for cid in ("d3", "d4", "d5", "d6", "d7"):
-            self.assertNotIn(f"{cid} = ", message)
-        PROOF_SURFACE.add("a clause the mapping gives THIS chunk is OWNED and must be "
-                          "proven — it cannot be silently skipped")
-
-    def test_N5_MUST_NOT_FIRE_disowning_a_clause_it_DOES_own_still_needs_a_reason(self):
-        """The seat's own `owned: false` route is UNTOUCHED, refusal included.
-
-        d1 is declared M0's — this Mission's. A seat that re-declares it not
-        mine WITHOUT A REASON is refused by clause id, exactly as before, and
-        the pre-seeded receipts on the other five do not cover for it.
-        """
-        self.mapped_run()
-        record = self.prepare()
-        self.drive_own_two(record)
-        self.block_the_rest(record)
-        for reason in ("", "   ", None):
-            with self.subTest(reason=reason):
-                row = next(r for r in record["clauses"] if r["id"] == "d1")
-                row["owned"] = False
-                row["verdict"] = "blocked"
-                row["reason"] = "nobody looked"
-                if reason is None:
-                    row.pop(NOT_OWNED_REASON, None)
-                else:
-                    row[NOT_OWNED_REASON] = reason
-                self.write_record(record)
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify("pass")
-                message = str(caught.exception)
-                self.assertIn("clause d1 is DISOWNED", message)
-                self.assertIn("AN UNRECORDED DECISION IS A SILENT SKIP", message)
-        PROOF_SURFACE.add("a seat disowning a clause the mapping says it DOES own "
-                          "still needs its own reason, and is still refused without "
-                          "one")
-
-    def test_N6_MUST_NOT_FIRE_the_mapping_NEVER_disowns_a_clause_this_chunk_owns(self):
-        """THE DIRECTION OF THE CURE, ASSERTED AS A PROPERTY.
-
-        Run the seeding for EVERY chunk in the work order and assert the
-        invariant: a clause is pre-seeded not-owned ONLY when its declared owner
-        is some OTHER chunk. A clause declared to the chunk being prepared, and
-        a clause declaring no owner at all, are never touched.
-        """
-        for unit, mission in (("M0", MISSION), ("M1", "m-ui-render"),
-                              ("M2", "m-ui-input"), ("M3", "m-final")):
-            with self.subTest(chunk=unit):
-                rows = {u: {"id": mission if u == unit else ""}
-                        for u in ("M0", "M1", "M2", "M3")}
-                self.write_run(clauses=self.MAPPED, chunks=self.CHUNKS,
-                               missions=rows)
-                self.write_mission(mid=mission)
-                record = DL["prepare"](self.run_record(), mission,
-                                       self.missions / mission / "live-check",
-                                       BRANCH, "verify")
-                for row in record["clauses"]:
-                    declared = next(c["chunk"] for c in self.MAPPED
-                                    if c["id"] == row["id"])
-                    if declared == unit:
-                        self.assertIsNone(row["owned"], f"{unit}/{row['id']}")
-                    else:
-                        self.assertIs(row["owned"], False, f"{unit}/{row['id']}")
-                # EVERY CHUNK OWNS SOMETHING, which is the point: a mapped
-                # work order leaves no chunk judged against the whole product.
-                self.assertTrue(any(row["owned"] is None
-                                    for row in record["clauses"]), unit)
-        PROOF_SURFACE.add("the mapping can only ever disown a clause declared to "
-                          "ANOTHER chunk — never one this Mission owns, and never an "
-                          "unmapped one")
-
-    # -- N7-N8. A DECLARATION NOBODY CAN READ IS NOT A DECLARATION ---------
-
-    def test_N7_MUST_NOT_FIRE_an_owner_naming_no_declared_chunk_is_REFUSED(self):
-        """A typo'd owner would disown that clause for EVERY chunk in the run —
-
-        nobody's id would ever match it — and the done-line would quietly belong
-        to nobody. That is the very fault this field closes, wearing a flag, so
-        it is REFUSED and named rather than dropped.
-        """
-        typo = [dict(row, chunk="M9") if row["id"] == "d7" else dict(row)
-                for row in self.MAPPED]
-        self.write_run(clauses=typo, chunks=self.CHUNKS, missions=self.MISSIONS)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["done_line"](self.run_record())
-        message = str(caught.exception)
-        self.assertIn("'M9'", message)
-        self.assertIn("owned by NOBODY", message)
-        # And a value that is not a chunk id at all.
-        for bad in (7, True, [], {"id": "M1"}, "   "):
-            with self.subTest(chunk=bad):
-                rows = [dict(row, chunk=bad) if row["id"] == "d1" else dict(row)
-                        for row in self.MAPPED]
-                self.write_run(clauses=rows, chunks=self.CHUNKS,
-                               missions=self.MISSIONS)
-                with self.assertRaises(DL["Refused"]):
-                    DL["done_line"](self.run_record())
-        PROOF_SURFACE.add("an owner naming a chunk the work order does not declare is "
-                          "REFUSED by name, so a typo cannot leave the done-line "
-                          "owned by nobody")
-
-    def test_N8_MUST_NOT_FIRE_a_mission_this_run_cannot_place_owns_EVERYTHING(self):
-        """THE SAFE DIRECTION, STATED AS A TEST. Owning too much REDS; owning
-
-        too little PASSES. So a Mission the run's own record cannot place in a
-        chunk — unfiled, absent from the map, or claimed by two units — has
-        NOTHING pre-seeded and owns every clause exactly as it did before.
-        """
-        cases = {
-            "absent from the map": {"M1": {"id": "m-other"}},
-            "claimed by two units": {"M0": {"id": MISSION}, "M1": {"id": MISSION}},
-            "no map at all": None,
-        }
-        for why, rows in cases.items():
-            with self.subTest(case=why):
-                self.write_run(clauses=self.MAPPED, chunks=self.CHUNKS,
-                               missions=rows if rows is not None else {})
-                run = self.run_record()
-                if rows is None:
-                    run.pop("missions")
-                self.assertIsNone(MISSION_CHUNK(run, MISSION))
-                record = DL["prepare"](run, MISSION, self.evidence, BRANCH, "verify")
-                for row in record["clauses"]:
-                    self.assertIsNone(row["owned"], f"{why}/{row['id']}")
-                    self.assertEqual(row[NOT_OWNED_REASON], "")
-        PROOF_SURFACE.add("a Mission this run's own record cannot place in a chunk "
-                          "has nothing pre-seeded and owns every clause, as today — "
-                          "owning too much reds, owning too little passes")
-
-    # -- N9. THE DECLARATION REACHES THE SEAT ------------------------------
-
-    def test_N9_the_brief_TELLS_the_seat_which_clauses_are_its_own(self):
-        """A mapping the seat cannot see is a mapping that pushed it into
-
-        inventing a reason — or, on the live run, into recording a PASS with a
-        prose caveat. So the brief names each clause's DECLARED OWNER, says
-        which are this Mission's to prove, and says the mapping is the WORK
-        ORDER'S to repair.
-        """
-        self.mapped_run()
-        self.prepare()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            DL["brief"](self.evidence / "done-line.json")
-        page = out.getvalue()
-        self.assertIn("DECLARED OWNER: chunk M3", page)
-        self.assertIn("NOT THIS MISSION'S SLICE", page)
-        self.assertIn("THIS MISSION'S OWN CLAUSE", page)
-        self.assertIn("A CLAUSE'S DECLARED OWNER IS THE WORK ORDER'S, NOT YOURS",
-                      page)
-        # AND AN UNMAPPED RUN'S BRIEF IS UNCHANGED — not one of those lines.
-        self.write_run()
-        self.prepare()
-        plain = io.StringIO()
-        with contextlib.redirect_stdout(plain):
-            DL["brief"](self.evidence / "done-line.json")
-        self.assertNotIn("DECLARED OWNER", plain.getvalue())
-        PROOF_SURFACE.add("the brief TELLS the seat which clauses the work order "
-                          "declared as its own, and says the mapping is the work "
-                          "order's to repair")
-
-    # -- N10-N11. THROUGH THE REAL VERBS, AND RE-MEASURED BY THE CERTIFIER --
-
-    def test_N10_THE_HONEST_ROUTE_EXISTS_END_TO_END(self):
-        """THE WHOLE POINT, THROUGH THE REAL VERBS WITH NOTHING MOCKED.
-
-        `live-check` prepares the record from the mapped work order,
-        `live-check done --verdict pass` records it, and `policy` — THE
-        COMPONENT THAT DID NOT WRITE THE RECORD — re-measures it and reaches a
-        real merge call for a chunk that proved its own two clauses out of seven.
-        """
-        self.mapped_run()
-        prepared = self.cli("live-check", MISSION, "--type", "cli")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.addCleanup(self.remove_worktrees)
-        # THE SEAT IS TOLD, ON THE SURFACE IT ACTUALLY READS.
-        self.assertIn("DECLARED OWNER: chunk M1", prepared.stdout)
-        self.merge_order()
-        self.fill_checks()
-        record = self.record_on_disk()
-        self.drive_own_two(record)
-        self.block_the_rest(record)
-        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("DISOWNED", done.stdout)
-        self.assertIn("chunk M3 owns this clause", done.stdout)
-        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                          "--live-check", "pass")
-        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
-        self.assertIn("ACTION: merge", landed.stdout)
-        PROOF_SURFACE.add("the mapped chunk reaches a REAL MERGE CALL end to end — "
-                          "`live-check`, `live-check done --verdict pass` and "
-                          "`policy`, which did not write the record")
-
-    def test_N11_the_recheck_agrees_with_the_gate(self):
-        """THE CERTIFIER RE-MEASURES THE SAME DECLARATION BY THE SAME FUNCTION.
-
-        And a pre-seeded receipt DELETED out of the record after the gate
-        accepted it still reds there — the receipt is not believed because it
-        was once written, it is re-read.
-        """
-        self.mapped_run()
-        record = self.prepare()
-        self.drive_own_two(record)
-        self.block_the_rest(record)
-        accepted, _ = self.verify("pass")
-        self.write_record(accepted)
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence,
-                                    missions=self.missions)
-        self.assertEqual(summary["owned"], ["d1", "d2"])
-        self.assertEqual(sorted(summary["disowned"]),
-                         ["d3", "d4", "d5", "d6", "d7"])
-        self.assertEqual(summary["clauses"], ["d1", "d2"])
-        row = next(r for r in accepted["clauses"] if r["id"] == "d7")
-        row[NOT_OWNED_REASON] = ""
-        self.write_record(accepted)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertIn("clause d7 is DISOWNED", str(caught.exception))
-        PROOF_SURFACE.add("the declared-owner receipt is RE-MEASURED by the re-check "
-                          "that certifies the merge, and a deleted one reds there")
 
 
 
@@ -3544,415 +1492,357 @@ class ClauseDeclaresItsOwner(Fixture):
 HEADLESS_CHUNK = DL.get("headless_unmapped_chunk", lambda run, m, line: None)
 
 
-class HeadlessChunkOwnsNone(Fixture):
-    """O1-O9. The board chunk: `ui: false` in the work order, and no clause."""
 
-    CHUNKS = [
-        {"id": "M0", "title": "board", "depends_on": [],
-         "source": "product.md#engine", "ui": False,
-         "ui_source": "product.md#engine — generation and flood-fill are headless"},
-        {"id": "M1", "title": "grid", "depends_on": ["M0"],
-         "source": "product.md#grid", "ui": True, "ui_source": "product.md#grid"},
-        {"id": "M2", "title": "chord", "depends_on": ["M1"],
-         "source": "product.md#chord", "ui": True, "ui_source": "product.md#chord"},
-        {"id": "M3", "title": "final-integration", "depends_on": ["M0", "M1", "M2"],
-         "source": "product.md#rules", "ui": True, "ui_source": "product.md#rules"},
-    ]
-    MISSIONS = {"M0": {"id": MISSION}, "M1": {"id": ""},
-                "M2": {"id": ""}, "M3": {"id": ""}}
 
-    # ⚠ THE LIVE WORK ORDER, HONESTLY MAPPED: every clause is a person clicking
-    # and seeing, so every clause lands on a ui:true chunk and the board owns
-    # NONE. Nothing here is mapped to M0, and that is the point.
-    SEVEN = [
-        {"id": "d1", "chunk": "M1",
-         "text": "Open Expert and the grid renders 30x16."},
-        {"id": "d2", "chunk": "M1", "text": "A left click reveals a cell."},
-        {"id": "d3", "chunk": "M1",
-         "text": "The counter and the timer render at their start values."},
-        {"id": "d4", "chunk": "M2",
-         "text": "Chording a satisfied number opens its neighbours."},
-        {"id": "d5", "chunk": "M2", "text": "Chording a wrong flag loses the game."},
-        {"id": "d6", "chunk": "M2", "text": "Losing reveals every mine."},
-        {"id": "d7", "chunk": "M3",
-         "text": "Every rule R1-R6 has a test that fails if the rule is removed."},
-    ]
+# ===========================================================================
+# S481 — CHECKING THE WORK IS A REMINDER, NOT A GATE
+# ===========================================================================
+# THE CAPTAIN'S RULING, 2026-12-28, after he read the overnight readout:
+# *"I want to take the two sessions that were meant to make sure that it checked
+# things and make it so it is literally just don't forget that you have to check
+# things and file bugs. A human does work, a human checks that work the best way
+# they can — spin up the product, hit the API endpoint, somehow spin up a
+# service — they check their work, file bugs where needed, and that's it."*
+#
+# THE ECH WAS ALWAYS GOOD AT CHECKING. `done-line.py` did not exist before
+# 2026-12-25; the farming game and the runway application were driven — an empty
+# repo with no test system, pure logic, a live API — with none of this
+# machinery. WHAT IT DID WAS FORGET, SEVENTEEN HOURS IN. A mandatory
+# certification record cures the wrong failure, and it cannot be satisfied
+# unattended: there is no recorder verb, so an agent must hand-author the record
+# certifying its own work, which Claude's oversight layer correctly refuses.
+#
+# SO THESE ASSERT THE OPPOSITE OF THE GATE. A chunk whose done-line record is
+# ABSENT or PARTIAL reaches done and merges, and the report says plainly that
+# NOBODY CHECKED IT. A chunk with no visual surface needs NO declaration, no
+# reason field and no route. And the reminder is a CADENCE — re-delivered at
+# every stage transition and on the beat, because the failure was context rot
+# and a sentence stated once at the start is exactly what gets lost.
+# ===========================================================================
 
-    # THE REFUSAL S478 WROTE, EMBEDDED AS A LITERAL. O2 asserts EQUALITY, not a
-    # substring: *"message byte-identical to today's"* is the requirement, and a
-    # substring check would pass over an appended sentence.
-    REFUSAL = (
-        "this record asks to be recorded owns-none and m-notes is NOT RECORDED AS "
-        "ANY MISSION TYPE THIS COULD READ, not 'initialization'. OWNS-NONE IS NOT A "
-        "ROUTE A PRODUCT CHUNK MAY TAKE: it exists for the one Mission type that by "
-        "definition delivers a TEST SYSTEM and no product behaviour, so it has no "
-        "product clause to own. A product chunk that owns none of the done-line has "
-        "not found a gap in the gate — it has a done-line nobody mapped to its "
-        "slice, or it disowned work that is genuinely its own. Say which clauses are "
-        "its slice and prove them, or record `bugs` and route what you found. (The "
-        "type is read off the Mission's own state.json and is never inferred from a "
-        "PRD.)")
+class NotAGateAReminder(Fixture):
+    """P1-P8. The refusal goes, the reminder arrives on a cadence."""
 
-    def board_run(self, clauses=None, chunks=None, missions=None):
-        self.write_run(clauses=clauses if clauses is not None else self.SEVEN,
-                       chunks=chunks if chunks is not None else self.CHUNKS,
-                       missions=missions if missions is not None else self.MISSIONS)
+    merge_order = FixRoundOne.merge_order
+    remove_worktrees = PlantedDefect.remove_worktrees
 
-    def merge_order(self):
-        record = self.run_record()
-        record["workOrder"]["merge_policy"] = "merge"
-        self.save(self.data / "autopilot.json", record)
+    # The stages a long run passes through, in the order `lcars-run` advances
+    # them. The cadence is MEASURED BY DRIVING THEM, never by reading the
+    # source: a reminder that only a grep can find is a reminder that was not
+    # delivered.
+    STAGES = ("align", "plan", "implement", "verify")
 
-    def remove_worktrees(self):
-        listed = subprocess.run(["git", "-C", str(self.repo), "worktree", "list",
-                                 "--porcelain"], capture_output=True, text=True)
-        for line in listed.stdout.splitlines():
-            if line.startswith("worktree ") and line.split(" ", 1)[1] != str(self.repo):
-                subprocess.run(["git", "-C", str(self.repo), "worktree", "remove",
-                                "--force", line.split(" ", 1)[1]],
-                               capture_output=True, text=True)
+    def reminders(self, text):
+        """How many times the check-your-work reminder was DELIVERED in `text`."""
+        return len([line for line in text.splitlines()
+                    if "CHECK YOUR WORK" in line.upper()])
 
-    def fill_checks(self):
-        path = self.evidence / "checks.json"
-        rows = json.loads(path.read_text())
-        for row in rows:
-            for role in ("target", "control"):
-                name = self.evidence / f"{row['id'].replace(':', '-')}-{role}.txt"
-                name.write_text(f"{role} evidence for {row['id']}\n")
-                row[role]["verdict"] = "pass" if role == "target" else "fail"
-                row[role]["evidence"] = str(name)
-                row[role]["observation"] = f"looked at the {role}"
-            row["detector"] = "read the product's own stdout"
-        path.write_text(json.dumps(rows, indent=2))
+    # -- P1-P3. THE REFUSAL GOES --------------------------------------------
 
-    def blocked_record(self, record=None):
-        """Every clause `blocked` with its reason. NOTHING IS DRIVEN.
+    def test_P1_an_ABSENT_record_reaches_done_and_the_report_says_NOBODY_CHECKED(self):
+        """⚠ RED AT `ech.sh:8382` AND AT `ech.sh:8314` BEFORE THE CURE.
 
-        The ownership itself is NOT written here: on a mapped work order
-        `prepare` already seeded every clause as another chunk's, with the
-        declaration as its receipt. That is the whole shape under test.
+        No `live-check` was prepared, so there is no `checks.json` and no
+        per-clause record at all — the shape BOTH capstone runs died in. The
+        verdict is recorded, the merge call is reachable, and the surfaces say
+        plainly that nobody checked rather than passing it off as green.
         """
-        record = record if record is not None else self.prepare()
-        for row in record["clauses"]:
-            row["verdict"] = "blocked"
-            row["reason"] = "not delivered by this chunk; see its declared owner"
-        self.write_record(record)
-        return record
+        self.merge_order()
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        both = done.stdout + done.stderr
+        self.assertIn("NOBODY CHECKED", both.upper())
+        self.assertEqual(
+            self.read("autopilot.json")["liveChecks"][MISSION]["verdict"], "pass")
+        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                          "--live-check", "pass")
+        self.assertEqual(landed.returncode, 0, landed.stdout + landed.stderr)
+        self.assertIn("ACTION: merge", landed.stdout)
+        PROOF_SURFACE.add("a chunk whose done-line record is ABSENT reaches done "
+                          "and merges, and the report says nobody checked")
 
-    # -- O1. THE DEFECT ----------------------------------------------------
+    def test_P2_a_PARTIAL_record_reaches_done_and_merges(self):
+        """Half the clauses driven, half left with no verdict at all.
 
-    def test_O1_a_headless_chunk_with_no_mapped_clause_reaches_owns_none(self):
-        """⚠ THE BOARD CHUNK. `ui: false` in the work order, zero clauses mapped
-
-        to it by an honest mapping, so NO PICTURE EXISTS FOR IT TO SKIP. Before
-        this it was refused forever: "OWNS-NONE IS NOT A ROUTE A PRODUCT CHUNK
-        MAY TAKE", with no honest alternative — `pass` needs a clause it owns,
-        `bugs` would need fabricated children, and mapping a UI clause onto it
-        would be the overclaim corrected on d7 the same night.
+        The old gate refused this by clause id ("A MISSING CLAUSE IS A RED") and
+        a seat that had genuinely driven what it could was stuck. What is left
+        is the RECORD of which clauses nobody reached.
         """
-        self.board_run()
-        self.assertEqual(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                        DL["done_line"](self.run_record()))[0], "M0")
-        self.blocked_record()
-        accepted, warnings = self.verify(OWNS_NONE)
-        self.assertEqual(warnings, [])
-        self.assertEqual(accepted["verdict"], OWNS_NONE)
-        summary = accepted["exercised"]
-        self.assertEqual(summary["owned"], [])
-        self.assertEqual(sorted(summary["disowned"]), [c["id"] for c in self.SEVEN])
-        self.assertEqual(summary["actions"], 0)
-        self.assertEqual(summary["screenshots"], 0)
-        # THE RECEIPT NAMES THE ROUTE AND THE SOURCE THE `ui: false` WAS QUOTED
-        # FROM, so a reader can check the planning fact this rests on.
-        receipt = summary["ownsNone"]
-        self.assertEqual(receipt["headlessChunk"], "M0")
-        self.assertIn("product.md#engine", receipt["uiSource"])
-        self.assertIsNone(receipt["missionType"])
-        # AND IT IS STILL NEVER A PASS.
-        self.assertNotEqual(accepted["verdict"], "pass")
-        self.assertEqual(set(summary["verdicts"].values()), {"blocked"})
-        PROOF_SURFACE.add("a chunk the WORK ORDER declares `ui: false` with zero "
-                          "clauses mapped to it reaches `owns-none` — it has no "
-                          "picture to take, so there is nothing for the route to let "
-                          "it skip")
-
-    def test_O1b_the_readout_says_HEADLESS_and_never_the_test_system_sentence(self):
-        """A readout that told the captain his board chunk "delivers a TEST
-
-        SYSTEM and no product behaviour" would be the report saying something
-        untrue about his own run. It names the chunk, the `ui: false`, its
-        source, and that THE HEADLESS SUITE IS STILL OWED IN FULL.
-        """
-        self.board_run()
-        self.blocked_record()
-        accepted, _ = self.verify(OWNS_NONE)
-        self.write_record(accepted)
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        out = printed.getvalue()
-        self.assertIn("OWNS NONE (recorded blocked)", out)
-        self.assertIn("declared `ui: false` in the WORK ORDER", out)
-        self.assertIn("product.md#engine", out)
-        self.assertIn("THE HEADLESS SUITE, WHICH IT STILL OWES IN FULL", out)
-        self.assertNotIn("TEST SYSTEM and no product behaviour", out)
-        PROOF_SURFACE.add("the readout names the HEADLESS route, its `ui_source` and "
-                          "the suite still owed — never the test-system sentence that "
-                          "belongs to an initialization Mission")
-
-    # -- O2-O7. THE CONTROLS, WHICH ARE THE FENCE ---------------------------
-
-    def test_O2_MUST_NOT_FIRE_a_ui_TRUE_chunk_with_no_clause_is_STILL_REFUSED(self):
-        """⚠ THE CONTROL THE RE-CUT TURNS ON, AND THE MESSAGE IS ASSERTED
-
-        BYTE-FOR-BYTE. A chunk WITH a visual surface that owns no clause has a
-        picture it could have taken, so `owns-none` would be skipping it. The
-        answer is the refusal S478 wrote, unchanged to the character — because
-        what was wrong with that fence was WHERE IT WAS CUT, not what it says to
-        a chunk that really is on the wrong side of it.
-        """
-        # M1 is `ui: true` and the mapping gives it d1-d3; hand those to M2 so
-        # M1 owns nothing while keeping its visual surface.
-        clauses = [dict(row, chunk="M2") if row["chunk"] == "M1" else dict(row)
-                   for row in self.SEVEN]
-        self.board_run(clauses=clauses, missions={"M0": {"id": ""},
-                                                  "M1": {"id": MISSION},
-                                                  "M2": {"id": ""},
-                                                  "M3": {"id": ""}})
-        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                         DL["done_line"](self.run_record())))
-        self.blocked_record()
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify(OWNS_NONE)
-        self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("a chunk WITH a visual surface that owns no clause is STILL "
-                          "refused `owns-none`, in the byte-identical words S478 "
-                          "wrote — the fence moved, it did not soften")
-
-    def test_O3_MUST_NOT_FIRE_the_route_is_UNREACHABLE_BY_DISOWNING(self):
-        """⚠ (b) IS A PLANNING FACT, NEVER A SEAT'S DECLARATION.
-
-        The `grid` chunk is ui:true AND the mapping gives it three clauses. Its
-        seat disowns all seven with receipts — the one move that would turn
-        "owns clauses" into "owns none" on the RECORD — and it is still refused,
-        because the condition is read off `workOrder.fields.chunks` and the
-        mapped done-line and never off the record under test.
-        """
-        self.board_run(missions={"M0": {"id": ""}, "M1": {"id": MISSION},
-                                 "M2": {"id": ""}, "M3": {"id": ""}})
-        record = self.prepare()
-        for row in record["clauses"]:
-            row["owned"] = False
-            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
-            row["verdict"] = "blocked"
-            row["reason"] = "the seat did not prove it"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify(OWNS_NONE)
-        self.assertEqual(str(caught.exception), self.REFUSAL)
-        # AND A HEADLESS CHUNK CANNOT BUY ITS WAY IN EITHER: M0 is ui:false but
-        # the SAME disowning on a work order that DOES map a clause to it is
-        # refused too.
-        self.setUp()
-        mapped_to_board = [dict(row, chunk="M0") if row["id"] == "d2" else dict(row)
-                           for row in self.SEVEN]
-        self.board_run(clauses=mapped_to_board)
-        record = self.prepare()
-        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                         DL["done_line"](self.run_record())))
-        for row in record["clauses"]:
-            row["owned"] = False
-            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
-            row["verdict"] = "blocked"
-            row["reason"] = "the seat did not prove it"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify(OWNS_NONE)
-        self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("the headless route is UNREACHABLE BY DISOWNING — a chunk "
-                          "the plan gave clauses is refused even when its seat "
-                          "disowns every one of them, headless or not")
-
-    def test_O4_MUST_NOT_FIRE_the_initialization_route_is_UNCHANGED(self):
-        """The first route is ALONGSIDE the second, never replaced by it, and
-
-        its receipt is byte-identical to the one S478 wrote: no `headlessChunk`,
-        no `uiSource`, and the test-system sentence on the readout.
-        """
-        self.write_mission(missionType="initialization")
-        # A ui:TRUE chunk, so eligibility can ONLY be coming from the type.
-        self.board_run(missions={"M0": {"id": ""}, "M1": {"id": MISSION},
-                                 "M2": {"id": ""}, "M3": {"id": ""}})
-        record = self.prepare()
-        for row in record["clauses"]:
-            row["owned"] = False
-            row[NOT_OWNED_REASON] = "this chunk ships the TEST SYSTEM, not the product"
-            row["verdict"] = "blocked"
-            row["reason"] = "not delivered by this chunk"
-        self.write_record(record)
-        accepted, warnings = self.verify(OWNS_NONE)
-        self.assertEqual(warnings, [])
-        receipt = accepted["exercised"]["ownsNone"]
-        self.assertEqual(receipt["missionType"], "initialization")
-        self.assertNotIn("headlessChunk", receipt)
-        self.assertNotIn("uiSource", receipt)
-        self.write_record(accepted)
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            DL["exercised"](self.evidence / "done-line.json")
-        self.assertIn("TEST SYSTEM and no product behaviour", printed.getvalue())
-        PROOF_SURFACE.add("the `missionType: initialization` route is unchanged by "
-                          "the re-cut — same eligibility, same receipt, same readout")
-
-    def test_O5_MUST_NOT_FIRE_ui_false_anywhere_a_SEAT_can_write_it_is_IGNORED(self):
-        """⚠ READ ONLY FROM `workOrder.fields.chunks`, AND NOWHERE ELSE.
-
-        That is what makes this a record rather than a self-grant: `cmd_record`
-        refuses `workOrder.*` outright, `cmd_init` is one-shot, and `brief.sh`
-        will not accept a `ui` without a quoted `ui_source`. So a `ui: false`
-        pasted into the Mission's own state.json, the run record's top level,
-        config.json, or a chunk list outside the work order buys NOTHING.
-        """
-        plain = [{"id": c["id"], "title": c["title"], "depends_on": c["depends_on"]}
-                 for c in self.CHUNKS]
-        for where in ("mission state.json", "run record top level", "config.json",
-                      "a chunks list outside the work order"):
-            with self.subTest(where=where):
-                self.setUp()
-                self.board_run(chunks=plain)
-                run = self.run_record()
-                if where == "mission state.json":
-                    self.write_mission(ui=False, ui_source="I say so")
-                elif where == "run record top level":
-                    run["ui"] = False
-                    run["chunks"] = self.CHUNKS
-                elif where == "config.json":
-                    config = self.read("config.json")
-                    config["chunks"] = self.CHUNKS
-                    self.save(self.data / "config.json", config)
-                else:
-                    run["workOrder"]["chunks"] = self.CHUNKS
-                self.save(self.data / "autopilot.json", run)
-                self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                                 DL["done_line"](self.run_record())))
-                self.blocked_record()
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify(OWNS_NONE)
-                self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("`ui: false` asserted anywhere other than "
-                          "`workOrder.fields.chunks` — a Mission's state.json, the "
-                          "run record, config.json — leaves the route SHUT")
-
-    def test_O6_MUST_NOT_FIRE_an_UNMAPPED_done_line_leaves_the_route_SHUT(self):
-        """⚠ THE THIRD CONDITION THE ADDENDUM DID NOT NAME, AND THE ROUTE IS
-
-        UNSAFE WITHOUT IT. "No clause declares this chunk" is TRIVIALLY TRUE of
-        an unmapped done-line, where every chunk owns everything by silence —
-        so without this, every `ui: false` chunk on every work order briefed
-        before tonight could reach the route BY DISOWNING, which is precisely
-        what (b) exists not to be.
-        """
-        unmapped = [{"id": c["id"], "text": c["text"]} for c in self.SEVEN]
-        self.board_run(clauses=unmapped)
-        self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                         DL["done_line"](self.run_record())))
-        record = self.prepare()
-        for row in record["clauses"]:
-            self.assertIsNone(row["owned"])
-            row["owned"] = False
-            row[NOT_OWNED_REASON] = "the seat says this is not its slice"
-            row["verdict"] = "blocked"
-            row["reason"] = "the seat did not prove it"
-        self.write_record(record)
-        with self.assertRaises(DL["Refused"]) as caught:
-            self.verify(OWNS_NONE)
-        self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("an UNMAPPED done-line leaves the headless route SHUT, so a "
-                          "pre-S479 work order cannot reach it by disowning")
-
-    def test_O7_MUST_NOT_FIRE_a_ui_flag_that_is_not_a_BOOL_leaves_it_SHUT(self):
-        """UNKNOWN IS NEVER `false`. This answer only ever widens a merge path,
-
-        so an absent `ui`, the STRING `"false"`, a null and a 0 all leave it
-        shut — a chunk nobody declared headless is not a headless chunk.
-        """
-        for value in (None, "false", "no", 0, [], {}, "FALSE"):
-            with self.subTest(ui=value):
-                self.setUp()
-                chunks = [dict(c) for c in self.CHUNKS]
-                if value is None:
-                    chunks[0].pop("ui")
-                else:
-                    chunks[0]["ui"] = value
-                self.board_run(chunks=chunks)
-                self.assertIsNone(HEADLESS_CHUNK(self.run_record(), MISSION,
-                                                 DL["done_line"](self.run_record())))
-                self.blocked_record()
-                with self.assertRaises(DL["Refused"]) as caught:
-                    self.verify(OWNS_NONE)
-                self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("a `ui` flag that is not a BOOL — absent, the string "
-                          "\"false\", null, 0 — leaves the headless route shut, "
-                          "because unknown is never false")
-
-    # -- O8-O9. THE CERTIFIER AND THE REAL VERBS ----------------------------
-
-    def test_O8_the_recheck_that_certifies_the_merge_AGREES(self):
-        """THE RE-CHECK RE-MEASURES THE SAME TWO CONDITIONS BY THE SAME
-
-        FUNCTION, off the work order on disk. And `ui` FLIPPED TO TRUE after the
-        gate accepted the record REDS THERE — the planning fact is re-read, not
-        believed because it was once true.
-        """
-        self.board_run()
-        self.blocked_record()
-        accepted, _ = self.verify(OWNS_NONE)
-        self.write_record(accepted)
-        _, summary = DL["reverify"](self.run_record(), MISSION, self.evidence,
-                                    missions=self.missions)
-        self.assertEqual(summary["owned"], [])
-        self.assertEqual(summary["ownsNone"]["headlessChunk"], "M0")
-        run = self.run_record()
-        run["workOrder"]["fields"]["chunks"][0]["ui"] = True
-        self.save(self.data / "autopilot.json", run)
-        with self.assertRaises(DL["Refused"]) as caught:
-            DL["reverify"](self.run_record(), MISSION, self.evidence,
-                           missions=self.missions)
-        self.assertEqual(str(caught.exception), self.REFUSAL)
-        PROOF_SURFACE.add("the headless eligibility is RE-MEASURED by the re-check "
-                          "that certifies the merge, and a `ui` flipped to true after "
-                          "the gate reds there")
-
-    def test_O9_THE_HONEST_ROUTE_EXISTS_END_TO_END(self):
-        """THROUGH THE REAL VERBS, WITH NOTHING MOCKED: `live-check`,
-
-        `live-check done --verdict owns-none`, and a `policy` merge call made by
-        the component that did not write the record. This is the board chunk's
-        whole night, and before tonight it had no end.
-        """
-        self.board_run()
+        self.merge_order()
         prepared = self.cli("live-check", MISSION, "--type", "cli")
         self.assertEqual(prepared.returncode, 0, prepared.stderr)
         self.addCleanup(self.remove_worktrees)
-        self.merge_order()
-        self.fill_checks()
-        self.blocked_record(self.record_on_disk())
-        done = self.cli("live-check", "done", MISSION, "--verdict", OWNS_NONE)
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("OWNS NONE (recorded blocked)", done.stdout)
-        self.assertIn("declared `ui: false` in the WORK ORDER", done.stdout)
-        self.assertIn("THE HEADLESS SUITE, WHICH IT STILL OWES IN FULL", done.stdout)
-        # THE PICTURE OBLIGATION STILL STAYS OUTSTANDING. Nothing here is a look.
-        self.assertIn("THE PICTURE OBLIGATION STAYS OUTSTANDING", done.stdout)
+        record = self.prepare()
+        driver = Driver(self.product(FIXED), self.work / "partial",
+                        self.evidence, VIEWPORTS)
+        driver.workdir.mkdir(parents=True, exist_ok=True)
+        driver.clause(record, "d1", [(("add", "milk"), "added: milk"),
+                                     (("list",), "- milk")])
+        self.write_record(record)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("d2", done.stdout + done.stderr)
+        on_disk = self.record_on_disk()
+        self.assertEqual(on_disk["verdict"], "pass")
+        self.assertEqual(on_disk["exercised"]["unverified"], ["d2"])
         landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
-                          "--live-check", OWNS_NONE)
-        self.assertEqual(landed.returncode, 0, landed.stderr + landed.stdout)
+                          "--live-check", "pass")
+        self.assertEqual(landed.returncode, 0, landed.stdout + landed.stderr)
         self.assertIn("ACTION: merge", landed.stdout)
-        self.assertIn("PROVED NO PRODUCT CLAUSE", landed.stdout)
-        PROOF_SURFACE.add("the headless chunk reaches a REAL MERGE CALL end to end, "
-                          "and the picture obligation STILL stays outstanding — "
-                          "nothing about this route is a look")
+        PROOF_SURFACE.add("a chunk whose done-line record is PARTIAL reaches done "
+                          "and merges, with the clauses nobody reached NAMED")
 
+    def test_P3_policy_merges_with_NO_live_check_recorded_and_SAYS_SO(self):
+        """`policy`'s own refusal, the other half of the gate.
+
+        It refused while `liveChecks.<m>.verdict` was empty, which is what made
+        a missing record a merge-stopper. It now answers, and it says what was
+        not checked instead of implying it was.
+        """
+        self.merge_order()
+        landed = self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                          "--live-check", "pass")
+        self.assertEqual(landed.returncode, 0, landed.stdout + landed.stderr)
+        self.assertIn("ACTION: merge", landed.stdout)
+        self.assertIn("NOBODY CHECKED", (landed.stdout + landed.stderr).upper())
+        PROOF_SURFACE.add("`policy` no longer refuses a merge while no live check "
+                          "is recorded — it answers, and it says nobody checked")
+
+    def test_P4_a_chunk_with_NO_visual_surface_needs_NO_declaration(self):
+        """⚠ THE WHOLE POINT OF THE DELETION, AND THE WORDING IS LOAD-BEARING.
+
+        `report.pictures` is TRUE, the clauses are driven, and NOTHING on the
+        record declares a visual surface, a reason or a route. Before the cure
+        this was refused ("A VERDICT WITH NO ARTEFACT IS REFUSED") unless the
+        seat wrote `visualSurface: false` with a receipt. A chunk with nothing
+        to look at owes no declaration of any kind.
+        """
+        record = self.prepare()
+        driver = Driver(self.product(FIXED), self.work / "headless",
+                        self.evidence, [])
+        driver.workdir.mkdir(parents=True, exist_ok=True)
+        driver.clause(record, "d1", [(("add", "milk"), "added: milk"),
+                                     (("list",), "- milk")])
+        driver.clause(record, "d2", [(("add", "bread"), "notes: 2"),
+                                     (("list",), "notes: 2")])
+        for row in record["clauses"]:
+            self.assertEqual(row["screenshots"], [])
+            row.pop("visualSurface", None)
+            row.pop(NO_SURFACE_REASON, None)
+            row.pop("owned", None)
+            row.pop(NOT_OWNED_REASON, None)
+        self.write_record(record)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(accepted["verdict"], "pass")
+        self.assertEqual(accepted["exercised"]["screenshots"], 0)
+        self.assertEqual(accepted["exercised"]["verdicts"], {"d1": "pass", "d2": "pass"})
+        PROOF_SURFACE.add("a chunk with NO visual surface needs no declaration, no "
+                          "reason field and no route — with nothing refusing, "
+                          "nothing needs an exemption")
+
+    # -- P5-P6. THE CONTROLS, GREEN ON BOTH SIDES ---------------------------
+
+    def test_P5_CONTROL_a_run_where_somebody_DID_check_is_unchanged(self):
+        """The observation and the evidence survive intact.
+
+        A session that removed the refusal AND the record would have removed the
+        captain's ability to go back and look, which is the one thing he said he
+        cannot delegate.
+        """
+        self.drive(FIXED)
+        accepted, warnings = self.verify("pass")
+        self.assertEqual(warnings, [])
+        summary = accepted["exercised"]
+        self.assertEqual(summary["verdicts"], {"d1": "pass", "d2": "pass"})
+        self.assertEqual(summary["actions"], 4)
+        self.assertEqual(summary["screenshots"], 4)
+        self.assertEqual(summary["distinctFiles"], 4)
+        self.assertEqual(len(summary["steps"]), 4)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            DL["exercised"](self.evidence / "done-line.json")
+        printed = out.getvalue()
+        self.assertIn("2 done-line clause(s)", printed)
+        self.assertIn("4 screenshot(s)", printed)
+        PROOF_SURFACE.add("a run where somebody DID check renders exactly as it "
+                          "does today, with its observation and evidence intact")
+
+    def test_P6_CONTROL_an_observe_claiming_an_unreadable_image_is_STILL_refused(self):
+        """Recording a FALSEHOOD is a different act from omitting a record.
+
+        Only the first stays refused. This is the one refusal the session keeps,
+        and it keeps it because the claim is checkable.
+        """
+        fake = self.evidence / "not-a-picture.png"
+        fake.parent.mkdir(parents=True, exist_ok=True)
+        fake.write_text("this is not an image\n")
+        with self.assertRaises(DL["Refused"]):
+            DL["observe"](self.data, {
+                "opened": "python3 notes.py list",
+                "screenshots": [{"path": str(fake), "observation": "the list"}]})
+        PROOF_SURFACE.add("an `observe` record claiming a screenshot that is not a "
+                          "readable image is STILL refused")
+
+    # -- P7-P8. THE CADENCE, MEASURED AND ABLATED ---------------------------
+
+    def test_P7_the_reminder_arrives_at_EVERY_stage_transition_and_on_the_beat(self):
+        """⚠ MEASURED BY DRIVING A MULTI-STAGE MISSION AND COUNTING DELIVERIES.
+
+        Never by reading the source. The failure was context rot at hour
+        seventeen, so what matters is not that the words exist somewhere — it is
+        that they arrive again at every point a long run passes through.
+        """
+        delivered = []
+        for stage in self.STAGES:
+            self.write_mission(stage=stage)
+            result = self.cli("next")
+            delivered.append(self.reminders(result.stdout + result.stderr))
+        self.assertEqual(
+            delivered, [1] * len(self.STAGES),
+            "the reminder must arrive at EVERY stage transition, not once: "
+            f"{dict(zip(self.STAGES, delivered))}")
+        beat = self.cli("progress-beat", "pending")
+        self.assertGreaterEqual(
+            self.reminders(beat.stdout + beat.stderr), 1,
+            "the reminder must also ride the beat — that is the other surface a "
+            "long run keeps passing through")
+        # AND IT IS NEVER PHRASED AS AN OBLIGATION TO TAKE PICTURES. That
+        # wording is the trap this session exists to undo.
+        everything = ""
+        for stage in self.STAGES:
+            self.write_mission(stage=stage)
+            everything += self.cli("next").stdout
+        self.assertNotIn("have to take pictures", everything.lower())
+        self.assertNotIn("must take a picture", everything.lower())
+        PROOF_SURFACE.add("a long run receives the reminder at EVERY stage "
+                          "transition and on the beat, measured by driving the "
+                          "stages and counting deliveries")
+
+    def test_P8_ABLATION_strip_the_cadence_and_a_long_run_LOSES_IT(self):
+        """If the run keeps the reminder with the cadence removed, the cadence
+
+        is not what is holding the line. The ablation edits a COPY of the real
+        driver — the delivery call and nothing else — and re-drives the same
+        stages against it.
+        """
+        ablated = self.root / "ablated"
+        shutil.copytree(SOURCE / "skills", ablated / "skills")
+        target = ablated / "skills/lcars-eeh/ech.sh"
+        body = target.read_text()
+        self.assertIn("check_your_work_say", body,
+                      "the ablation must have something to remove")
+        target.write_text("\n".join(
+            line for line in body.splitlines()
+            if not re.match(r"\s*check_your_work_say\s*$", line)) + "\n")
+        delivered = []
+        for stage in self.STAGES:
+            self.write_mission(stage=stage)
+            result = subprocess.run(["bash", str(target), "next"],
+                                    capture_output=True, text=True,
+                                    env=self.env, cwd=self.repo)
+            delivered.append(self.reminders(result.stdout + result.stderr))
+        self.assertEqual(delivered, [0] * len(self.STAGES),
+                         "with the cadence removed the long run must lose the "
+                         "reminder the way the 2026-12-27 run did")
+        PROOF_SURFACE.add("ABLATION: with the reminder cadence removed, a long "
+                          "run loses it the way the 2026-12-27 run did")
+
+
+# ===========================================================================
+# S481 FIX ROUND 1 (D5) — A STALE GREEN IS A DIFFERENT THING FROM NO RECORD
+# ===========================================================================
+# `policy`'s re-check of a recorded pass was deleted in this session and named
+# in NEITHER the charter NOR the session filing, so it was never authorised.
+# MEASURED, with an honest evidenced pass staged in both trees and its
+# screenshots then deleted and nothing else touched: HEAD answered rc=1 "THE
+# RECORDED PASS FOR m-mine NO LONGER STANDS UP"; the working tree answered rc=0
+# and said nothing at all.
+#
+# ⚠ AND THE RESTORATION IS A STATEMENT, NEVER A REFUSAL. The captain's ruling
+# was about not blocking an ABSENT record; it was never about believing a
+# CONTRADICTED one. A recorded pass whose evidence has since vanished is a
+# STALE GREEN — the merge call says so, names what is gone, and still answers.
+# That is this session's own shape: visibility instead of refusal.
+
+
+class StaleGreen(Fixture):
+    """The recorded pass whose files went away between the gate and the merge."""
+
+    fill_checks = PlantedDefect.fill_checks
+    remove_worktrees = PlantedDefect.remove_worktrees
+    merge_order = FixRoundOne.merge_order
+
+    def staged_pass(self):
+        """An honest, fully evidenced pass, recorded through the REAL verb."""
+        self.merge_order()
+        prepared = self.cli("live-check", MISSION, "--type", "cli")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.addCleanup(self.remove_worktrees)
+        self.fill_checks()
+        self.drive(FIXED)
+        done = self.cli("live-check", "done", MISSION, "--verdict", "pass")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(
+            self.read("autopilot.json")["liveChecks"][MISSION]["verdict"], "pass")
+        return done
+
+    def answer(self):
+        return self.cli("policy", "--mission", MISSION, "--verdict", "high",
+                        "--live-check", "pass")
+
+    def cited_shots(self):
+        return sorted({Path(shot["path"]).name
+                       for clause in self.record_on_disk()["clauses"]
+                       for shot in clause.get("screenshots") or []
+                       if shot.get("path")})
+
+    def test_D5_an_evidenced_pass_answers_in_SILENCE(self):
+        """THE MUST-NOT-FIRE HALF, AND IT RUNS FIRST. A merge call that says a
+        pass no longer stands up while every file it cites is on disk is the
+        false alarm that teaches a reader to skip the real one."""
+        self.staged_pass()
+        clean = self.answer()
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertIn("ACTION: merge", clean.stdout)
+        self.assertNotIn("NO LONGER STANDS UP",
+                         (clean.stdout + clean.stderr).upper(),
+                         "the merge call cried stale over evidence on disk")
+
+    def test_D5_a_pass_whose_evidence_has_GONE_is_said_at_the_merge_call(self):
+        """THE A/B, AND NOTHING CHANGES BUT THE FILES. The record still says
+        `pass`, every count on it is unchanged, and the pictures it cites are
+        no longer there — which is a record of a PAST check, not a check."""
+        self.staged_pass()
+        shots = self.cited_shots()
+        self.assertTrue(shots, "the staged pass must cite pictures to delete")
+        for name in shots:
+            (self.evidence / name).unlink()
+        stale = self.answer()
+        both = stale.stdout + stale.stderr
+        # ⚠ IT STILL ANSWERS. A `die` here would be the gate growing back in the
+        # one place every merge goes through, which is what this session removed.
+        self.assertEqual(stale.returncode, 0, both)
+        self.assertIn("ACTION: merge", stale.stdout,
+                      "the merge call must still ANSWER — this is a statement")
+        self.assertIn("NO LONGER STANDS UP", both.upper(),
+                      "the merge call went silent over a contradicted pass")
+        for name in shots:
+            self.assertIn(name, both, f"the statement does not name {name}")
+        PROOF_SURFACE.add("a recorded pass whose evidence has gone is STATED at "
+                          "the merge call, by name, and the action still stands")
+
+    def test_D5_the_statement_survives_a_run_with_no_done_line_at_all(self):
+        """A work order that states no done-line has nothing to re-check, and
+        refusing those runs is exactly what earned this file its first fix
+        round. It says so and the action stands."""
+        self.staged_pass()
+        run = self.read("autopilot.json")
+        del run["workOrder"]["fields"]["done_when"]
+        self.save(self.data / "autopilot.json", run)
+        answered = self.answer()
+        self.assertEqual(answered.returncode, 0,
+                         answered.stdout + answered.stderr)
+        self.assertIn("ACTION: merge", answered.stdout)
 
 class ProofSurface(unittest.TestCase):
     """THE SUITE CANNOT GO GREEN WITHOUT EXERCISING WHAT IT CLAIMS TO PROVE.
@@ -3965,76 +1855,29 @@ class ProofSurface(unittest.TestCase):
     """
 
     REQUIRED = {
-        "a MIXED run's API clause reaches done on its exercised action sequence "
-        "alone",
-        "a UI clause with no declaration still cannot pass unexercised",
-        "a wrongly-silent no-picture claim is REFUSED, so the declaration can "
-        "never be a silent skip",
-        "the no-visual-surface decision ARRIVES on the real verb readout and on "
-        "the HTML the captain reads later",
-        # FIX ROUND 1 — the headline deliverable, which nothing proved.
-        "the PURE API-ONLY run — every clause excused, zero screenshots — "
-        "reaches done at the gate AND on the re-check",
-        # S477 — the unplanned hotfix's own five.
-        "an INTERMEDIATE CHUNK of a multi-chunk run records a live-check pass on "
-        "the clauses it owns, with the four it disowns named and receipted",
-        "a disownership with NO RECEIPT is REFUSED, so the declaration can never "
-        "be a silent skip",
-        "a clause this Mission OWNS, blocked or failing, still refuses a pass "
-        "after four others are disowned",
-        "the disownership is RE-MEASURED by the re-check that certifies the "
-        "merge, not only by the component that wrote it",
-        "the disownership ARRIVES on the real verb readout and on the HTML the "
-        "captain reads later",
-        "`policy` — the component that did not write the record — re-checks it "
-        "and reaches a REAL MERGE CALL with four clauses disowned, and still "
-        "reds when the owned clauses' evidence is deleted",
-        # S478 — the fourth outcome, and the fences that keep it narrow.
-        "a Mission that genuinely owns NONE of the done-line records "
-        "`owns-none` with a receipt per clause, and it is never a pass",
-        "`policy` reaches a REAL MERGE CALL on an `owns-none` record it did not "
-        "write, and says NO PRODUCT CLAUSE WAS PROVEN while doing it",
-        "a PRODUCT chunk disowning every done-line clause is REFUSED "
-        "`owns-none` BY NAME, so the route a game chunk could take does not "
-        "exist",
-        "a record that OWNS EVEN ONE CLAUSE is refused `owns-none` and sent "
-        "back to the ordinary pass path",
-        "a disownership with NO RECEIPT is still REFUSED under `owns-none`, by "
-        "clause id",
-        "`owns-none` is RE-MEASURED by the re-check that certifies the merge — "
-        "a pasted-on token, a deleted receipt and a rewritten mission type all "
-        "RED there",
-        "`owns-none` SATISFIES NO PICTURE OBLIGATION, and it renders as OWNS "
-        "NONE (recorded blocked) — never the pass token and never the pass CSS "
-        "class — on the readout and the HTML the captain reads later",
-        # S479 — the clause->chunk mapping, and the fences on it.
-        "a done-line clause DECLARES the chunk that owns it, and a "
-        "chunk Mission is judged against ITS OWN clauses instead of the "
-        "whole product's",
-        "an UNMAPPED done-line is byte-identical to what it was before "
-        "the mapping existed — silence still means owned",
-        "a product chunk that STILL owns nothing after the mapping is "
-        "STILL refused `owns-none` in the same words — the cure is that "
-        "a mapped chunk owns something, not that the refusal goes away",
-        "a clause the mapping gives THIS chunk is OWNED and must be "
-        "proven — it cannot be silently skipped",
-        "a seat disowning a clause the mapping says it DOES own still "
-        "needs its own reason, and is still refused without one",
-        "the mapping can only ever disown a clause declared to ANOTHER "
-        "chunk — never one this Mission owns, and never an unmapped one",
-        "an owner naming a chunk the work order does not declare is "
-        "REFUSED by name, so a typo cannot leave the done-line owned by "
-        "nobody",
-        "a Mission this run's own record cannot place in a chunk has "
-        "nothing pre-seeded and owns every clause, as today — owning "
-        "too much reds, owning too little passes",
-        "the brief TELLS the seat which clauses the work order declared "
-        "as its own, and says the mapping is the work order's to repair",
-        "the mapped chunk reaches a REAL MERGE CALL end to end — "
-        "`live-check`, `live-check done --verdict pass` and `policy`, "
-        "which did not write the record",
-        "the declared-owner receipt is RE-MEASURED by the re-check that "
-        "certifies the merge, and a deleted one reds there",
+        # S481 — S473's and S477-S479's own five-and-eleven are gone with the
+        # per-clause declarations they named. Each of them was "the way OUT of a
+        # refusal is recorded and visible"; with nothing refusing there is no way
+        # out to record. The ledger must not keep demanding a surface the session
+        # deliberately removed — a proof-surface entry nothing can exercise is the
+        # same false green it exists to catch, pointing the other way.
+        # S481 — the refusal goes, the reminder arrives on a cadence.
+        "a chunk whose done-line record is ABSENT reaches done and merges, and "
+        "the report says nobody checked",
+        "a chunk whose done-line record is PARTIAL reaches done and merges, "
+        "with the clauses nobody reached NAMED",
+        "`policy` no longer refuses a merge while no live check is recorded — "
+        "it answers, and it says nobody checked",
+        "a chunk with NO visual surface needs no declaration, no reason field "
+        "and no route — with nothing refusing, nothing needs an exemption",
+        "a run where somebody DID check renders exactly as it does today, with "
+        "its observation and evidence intact",
+        "an `observe` record claiming a screenshot that is not a readable image "
+        "is STILL refused",
+        "a long run receives the reminder at EVERY stage transition and on the "
+        "beat, measured by driving the stages and counting deliveries",
+        "ABLATION: with the reminder cadence removed, a long run loses it the "
+        "way the 2026-12-27 run did",
     }
 
     def test_zzz_the_declared_proof_surface_was_exercised(self):

@@ -549,15 +549,24 @@ LC4O="$(ech_as d1 "$R4" live-check m-theirs --type cli 2>&1)"; lc4orc=$?
 check "4b. …and may not run one on a sibling's chunk" "[ $lc4orc -ne 0 ]"
 check "4c. that refusal names the sibling that owns it" \
   "printf '%s' \"\$LC4O\" | grep -q 'd2'"
-# `policy` has its own precondition (a RECORDED live check), which both of
-# these hit. What is under test is the AUTHORITY gate in front of it: in its
-# own chunk the seat gets past it and meets policy's real rule; outside it it
+# `policy` has its own thing to say about an unrecorded live check, which both
+# of these hit. What is under test is the AUTHORITY gate in front of it: in its
+# own chunk the seat gets past it and meets policy's own rule; outside it it
 # never gets that far.
+#
+# ⚠ S481 — AND POLICY'S OWN RULE IS NO LONGER A REFUSAL. It refused a merge
+# while `liveChecks.<m>.verdict` was empty, which — with `live-check done`
+# refusing to write that field until the S464 done-line gate was satisfied —
+# meant a chunk that could not satisfy the gate could never reach a merge call
+# at all. Two capstone runs died there, and the captain's ruling of 2026-12-28
+# is that the omission is cured by VISIBILITY, not by a refusal. So the wording
+# this row reads is now the report's own: NOBODY CHECKED THIS. The AUTHORITY
+# half, which is what § 4 exists to measure, is untouched either way.
 P4="$(ech_as d1 "$R4" policy --mission m-mine --verdict high --live-check pass 2>&1)"
 check "4d. a sub-ECH gets PAST the authority gate on \`policy\` in its own chunk" \
   "! printf '%s' \"\$P4\" | grep -q 'NOT IN YOUR CHUNK'"
 check "4d2. …and meets policy's own rule instead, which is unchanged" \
-  "printf '%s' \"\$P4\" | grep -qi 'no live check is recorded'"
+  "printf '%s' \"\$P4\" | grep -q 'NOBODY CHECKED THIS'"
 P4O="$(ech_as d1 "$R4" policy --mission m-theirs --verdict high --live-check pass 2>&1)"; p4orc=$?
 check "4e. …and never reaches it on a sibling's chunk" \
   "[ $p4orc -ne 0 ] && printf '%s' \"\$P4O\" | grep -q 'NOT IN YOUR CHUNK'"

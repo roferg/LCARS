@@ -638,7 +638,11 @@ class Delivery(Harness):
         first = self.report(now=START + 3600)
         second = self.report(now=START + 99999)
         self.assertEqual(first, second)
-        self.assertIn("PICTURE OBLIGATION OUTSTANDING", first)
+        # S481 — THE PICTURE OBLIGATION'S BANNER IS GONE WITH ITS QUEUE, and
+        # what sits in that slot is NOBODY CHECKED, which this fixture's chunk
+        # is not: it drove four actions and recorded three shots. The fact is
+        # asserted where it is reachable, in `NobodyChecked` below.
+
 
     def test_ech_report_carries_the_picture_bytes_not_a_route_to_them(self):
         """THE CAPTAIN MAILS THIS FILE. An `<img src>` that is a relative path
@@ -738,7 +742,6 @@ class Controls(Harness):
         self.board(obligation="unsatisfied")
         first = self.cli("stalled", now=START + 3600)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.assertIn("PICTURES OWED", self.looked(first))
         for tick in range(2, 6):
             result = self.cli("stalled", now=START + tick * 3600)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -750,8 +753,11 @@ class Controls(Harness):
                          + json.dumps([b.get("needsYouSignature") for b in needing]))
         signatures = {beat["needsYouSignature"] for beat in needing}
         self.assertEqual(len(signatures), 1)
-        self.assertNotIn("PICTURES OWED", next(iter(signatures)),
-                         "the obligation's AGE must never reach the dedupe payload")
+        # S481 — THE AGE CANNOT REACH THE DEDUPE PAYLOAD BECAUSE THERE IS NO AGE.
+        # The clock-derived field this guarded is deleted with the queue, so the
+        # guard is now structural rather than textual: nothing in the signature
+        # may vary per tick, and five real ticks an hour apart prove it above.
+        self.assertNotIn("PICTURES OWED", next(iter(signatures)))
 
     def test_a_clause_with_no_verdict_is_a_red_never_a_pass(self):
         """AN ABSENCE OF EVIDENCE IS A RED (row 63's standing rule). A clause
@@ -950,7 +956,6 @@ class Controls(Harness):
         # and nothing was lost to the wrapping
         joined = " ".join(" ".join(line.split()) for line in block)
         self.assertIn("filed as m-bug-1", joined)
-        self.assertIn("PICTURES OWED", joined)
 
     def test_a_captain_written_identifier_too_wide_for_the_border_is_broken(self):
         """THE BOUND ABOVE WAS WORD-WRAP ONLY, AND IT VARIED NOTHING.
@@ -1049,8 +1054,7 @@ class PerMissionPage(Harness):
         run_page = self.standup()
         for fact in ("The board renders at every declared viewport.",
                      "logged-bug — filed as m-bug-1",
-                     "phone measured 390x844",
-                     "PICTURE OBLIGATION OUTSTANDING"):
+                     "phone measured 390x844"):
             self.assertIn(fact, mission_page, fact)
             self.assertIn(fact, run_page, fact)
 
@@ -1167,6 +1171,400 @@ class PictureBudget(Harness):
         self.assertGreaterEqual(after[1], 1)
 
 
+# ===========================================================================
+# S481 — THE REPORT SAYS PLAINLY WHEN NOBODY CHECKED
+# ===========================================================================
+# THE TRADE THIS SESSION MAKES, AND THE HALF THAT HAS TO BE LOUD. The gate that
+# refused a merge for a missing or partial done-line record is deleted on the
+# captain's ruling — it cured the wrong failure and could not be satisfied
+# unattended. What stands in its place is VISIBILITY, which is the right KIND of
+# accountability: a chunk nobody opened reaches done, and every surface that
+# renders it says NOBODY CHECKED THIS CHUNK in those words. If that line is
+# quiet, the deletion was a loss.
+
+
+class NobodyChecked(Harness):
+    """The chunk nobody opened, on the card, the page and `ech.sh report`."""
+
+    def unchecked(self):
+        """The record the gate writes for a chunk nobody drove.
+
+        Exactly what `done-line.py verify` produces: every clause present and
+        unjudged, nothing driven, nothing recorded, and `nobodyChecked` stamped
+        on the summary by the producer rather than derived by a reader.
+        """
+        path = self.data / "missions/m-core/live-check/done-line.json"
+        record = json.loads(path.read_text())
+        for clause in record["clauses"]:
+            clause["verdict"] = None
+            clause["actions"] = []
+            clause["screenshots"] = []
+            clause["routing"] = None
+        record["exercised"] = dict(
+            record["exercised"], verdicts={}, judged=[], actions=0, screenshots=0,
+            distinctFiles=0, files=[], steps=[], failing=[], blocked=[],
+            unverified=[c["id"] for c in record["clauses"]], nobodyChecked=True)
+        path.write_text(json.dumps(record, indent=2))
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run["liveChecks"]["m-core"]["doneLine"] = record["exercised"]
+        (self.data / "autopilot.json").write_text(json.dumps(run, indent=2))
+        return record
+
+    def test_a_chunk_nobody_opened_says_so_on_the_card(self):
+        self.board()
+        self.unchecked()
+        card = self.looked(self.cli("stalled"))
+        self.assertIn("NOBODY CHECKED THIS CHUNK", card)
+
+    def test_a_chunk_nobody_opened_says_so_on_the_published_page(self):
+        self.board()
+        self.unchecked()
+        page = self.standup()
+        self.assertIn("NOBODY CHECKED", page)
+        self.assertIn("no action driven and no evidence recorded", page)
+
+    def test_a_chunk_nobody_opened_says_so_in_ech_report(self):
+        self.board()
+        self.unchecked()
+        self.assertIn("NOBODY CHECKED THIS CHUNK", self.report())
+
+    def test_MUST_NOT_FIRE_a_chunk_somebody_DID_check_says_none_of_it(self):
+        """THE CONTROL, BOTH WAYS. A banner that renders over a chunk whose
+        evidence is on disk is the false alarm that teaches a reader to skip
+        it, which is exactly how the obligation's own alarms stopped working."""
+        self.board()
+        self.assertNotIn("NOBODY CHECKED", self.standup())
+        self.assertNotIn("NOBODY CHECKED", self.report())
+        self.assertNotIn("NOBODY CHECKED", self.looked(self.cli("stalled")))
+
+
+# ===========================================================================
+# S481 FIX ROUND 1 — THE VISIBILITY HAS TO BE HONEST, OR THE DELETION IS A LOSS
+# ===========================================================================
+# A fresh adversarial tester drove the shipped tree and found the banner SILENT
+# on the one state a forgetful seat actually produces. This session's whole
+# trade is VISIBILITY INSTEAD OF REFUSAL, so a banner that does not fire is not
+# a cosmetic defect — it is the trade not being made. NOTHING BELOW RE-ADDS A
+# GATE: every assertion is about what a surface SAYS, and every driven verb
+# still exits 0.
+#
+# ⚠ AND IT IS DRIVEN, NOT STAMPED. `NobodyChecked` above hand-stamps
+# `nobodyChecked=True` into the fixture, which proves the RENDERERS and leaves
+# the COMPUTATION — the half that was actually wrong — unexercised for a whole
+# session. Every test here runs the real `done-line.py prepare`, makes the edit
+# a forgetful seat makes, and records it through the real `live-check done`.
+
+
+class ForgetfulVerdict(Harness):
+    """The record a seat writes when it forgets: a verdict and nothing behind it."""
+
+    DL = SOURCE / "skills/lcars-eeh/done-line.py"
+
+    def doneline(self, *argv):
+        return subprocess.run(
+            ["python3", str(self.DL), *[str(a) for a in argv]],
+            cwd=str(self.repo), env=self.env, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=120)
+
+    def prepared(self, mid="m-core", run=None):
+        """The SEEDED record, written by the real `prepare`.
+
+        `prepare` is what `live-check <m> --type …` runs, and it seeds every row
+        `"verdict": null, "screenshots": [], "actions": []`. Driving it is the
+        only way the shape under test is the shape the product produces: a
+        hand-written fixture is a guess about the producer.
+        """
+        if run is None:
+            run = self.board(done_line=False, obligation=None)
+        run["workOrder"]["id"] = "wo-s481"
+        # The authority layer refuses a work order with no ceiling policy, and
+        # `policy` is one of the surfaces under test here.
+        run["workOrder"]["ceiling_policy"] = "ask"
+        self.save("autopilot.json", run)
+        evdir = self.data / f"missions/{mid}/live-check"
+        made = self.doneline("prepare", self.data / "autopilot.json", mid, evdir)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        return evdir / "done-line.json"
+
+    def record_verdict(self, mid="m-core", verdict="pass"):
+        return self.cli("live-check", "done", mid, "--verdict", verdict)
+
+    def forget(self, mid="m-core", keep=None, run=None):
+        """THE EDIT A SEAT ACTUALLY MAKES AT HOUR SEVENTEEN: `pass` typed into
+        the seeded rows and nothing else — no action, no screenshot. `keep`
+        limits it to a subset of clause ids, which is the half-filled record.
+        """
+        path = self.prepared(mid, run=run)
+        record = json.loads(path.read_text())
+        rows = [row for row in record["clauses"]
+                if keep is None or row["id"] in keep]
+        for row in rows:
+            row["verdict"] = "pass"
+        record["clauses"] = rows
+        path.write_text(json.dumps(record, indent=2))
+        done = self.record_verdict(mid)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done, json.loads(path.read_text())
+
+    def honest(self, mid="m-core", run=None):
+        """THE CONTROL'S OWN RECORD, DRIVEN THE SAME WAY: a verdict with a driven
+        action and a real measured picture behind every clause."""
+        path = self.prepared(mid, run=run)
+        record = json.loads(path.read_text())
+        evdir = path.parent
+        for row in record["clauses"]:
+            name = f"{row['id']}-phone.png"
+            png(evdir / name, 390, 844)
+            row["verdict"] = "pass"
+            row["actions"] = [{"clause": row["id"], "step": 1,
+                               "action": "opened the board and looked",
+                               "expect": "it renders", "observed": "it rendered"}]
+            row["screenshots"] = [
+                {"viewport": "phone", "path": str((evdir / name).resolve()),
+                 "observation": "nine columns, no horizontal scroll"}]
+        path.write_text(json.dumps(record, indent=2))
+        done = self.record_verdict(mid)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done, json.loads(path.read_text())
+
+    def merge_call(self, mid="m-core"):
+        answered = self.cli("policy", "--mission", mid, "--verdict", "high",
+                            "--live-check", "pass")
+        self.assertEqual(answered.returncode, 0,
+                         answered.stdout + answered.stderr)
+        self.assertIn("ACTION:", answered.stdout,
+                      "the merge call must still ANSWER — this is not a gate")
+        return answered.stdout
+
+    # -- D1 ---------------------------------------------------------------
+
+    def test_D1_a_bare_verdict_computes_as_nobody_checked(self):
+        """THE SEVEREST ONE, AND IT IS THE PRODUCER UNDER TEST. `nobodyChecked`
+        was `not judged and actions == 0 and screenshots == 0`, and `judged`
+        collects any clause carrying `pass` — so typing `pass` into the seeded
+        rows, which is EXACTLY what a seat forgets with, computed the banner
+        away while every count stayed zero. A recorded verdict with no action
+        and no screenshot behind it is not a look."""
+        done, record = self.forget()
+        summary = record["exercised"]
+        self.assertEqual(summary["actions"], 0, summary)
+        self.assertEqual(summary["screenshots"], 0, summary)
+        self.assertEqual(summary["verdicts"],
+                         {"d1": "pass", "d2": "pass", "d3": "pass"})
+        self.assertTrue(summary["nobodyChecked"],
+                        "a verdict with nothing behind it is NOT a look")
+
+    def test_D1_the_gate_says_it_on_its_own_output(self):
+        done, _ = self.forget()
+        self.assertIn("NOBODY CHECKED THIS", done.stdout)
+
+    def test_D1_the_merge_call_says_it(self):
+        """THE SURFACE THAT MATTERS MOST TO AN UNATTENDED RUN. `policy` is where
+        a run with nobody awake decides, and it said nothing at all: the banner
+        only fired when NO verdict was recorded, and the forgetful seat records
+        one."""
+        self.forget()
+        self.assertIn("NOBODY CHECKED THIS", self.merge_call())
+
+    def test_D1_ech_report_says_it(self):
+        self.forget()
+        self.assertIn("NOBODY CHECKED THIS CHUNK", self.report(),
+                      "the report never said it")
+
+    def test_D1_the_published_standup_says_it(self):
+        self.forget()
+        page = self.standup()
+        self.assertIn("NOBODY CHECKED", page, "the published page never said it")
+        self.assertIn("no action driven and no evidence recorded", page,
+                      "the page said it in other words")
+
+    def test_D1_the_chat_card_says_it(self):
+        self.forget()
+        self.assertIn("NOBODY CHECKED THIS CHUNK",
+                      self.looked(self.cli("stalled")))
+
+    def test_D1_MUST_NOT_FIRE_a_driven_look_is_branded_nowhere(self):
+        """THE CONTROL, DRIVEN THROUGH THE SAME PRODUCER. A banner over a chunk
+        whose evidence is on disk is the false alarm that teaches a reader to
+        skip it — which is precisely how the picture obligation's own alarms
+        stopped working."""
+        done, record = self.honest()
+        summary = record["exercised"]
+        self.assertEqual(summary["actions"], 3, summary)
+        self.assertEqual(summary["screenshots"], 3, summary)
+        self.assertFalse(summary["nobodyChecked"], summary)
+        self.assertNotIn("NOBODY CHECKED", done.stdout)
+        self.assertNotIn("NOBODY CHECKED", self.merge_call())
+        self.assertNotIn("NOBODY CHECKED", self.report(),
+                         "the report branded a chunk whose evidence is on disk")
+        self.assertNotIn("NOBODY CHECKED", self.standup(),
+                         "the page branded a chunk whose evidence is on disk")
+        self.assertNotIn("NOBODY CHECKED", self.looked(self.cli("stalled")))
+
+    # -- D2 ---------------------------------------------------------------
+
+    def test_D2_the_standup_renders_a_verdict_with_no_record_on_disk(self):
+        """THE HEADLINE CASE, AND BOTH CAPSTONE RUNS DIED IN IT. A chunk with a
+        recorded verdict and NO done-line record on disk is the state this
+        session made reachable, and `standup.py` cited that absent file as the
+        provenance of the very row it creates BECAUSE the file is absent:
+        `FileNotFoundError`, rc=1, nothing rendered, banner unreachable."""
+        run = self.board(done_line=False, obligation=None)
+        run["liveChecks"]["m-core"] = {"verdict": "pass", "at": START + 3000,
+                                       "evidence": str(
+                                           (self.data / "missions/m-core/live-check"
+                                            ).resolve())}
+        self.save("autopilot.json", run)
+        self.assertFalse(
+            (self.data / "missions/m-core/live-check/done-line.json").exists())
+        page = self.standup()
+        self.assertIn("NOBODY CHECKED", page, "the page rendered without it")
+
+    def test_D2_the_per_mission_page_renders_it_too(self):
+        run = self.board(done_line=False, obligation=None)
+        run["liveChecks"]["m-core"] = {"verdict": "pass", "at": START + 3000,
+                                       "evidence": str(
+                                           (self.data / "missions/m-core/live-check"
+                                            ).resolve())}
+        self.save("autopilot.json", run)
+        self.assertIn("NOBODY CHECKED", self.standup_mission(),
+                      "the per-Mission page rendered without it")
+
+    # -- D3 ---------------------------------------------------------------
+
+    def two_chunks(self):
+        """One honest chunk and one nobody opened — the shape of a long run."""
+        run = self.board(done_line=False, obligation=None)
+        run["scope"] = ["M0", "M1"]
+        run["missions"]["M1"] = {"id": "m-second"}
+        run["drivers"]["m-second"] = {"pid": 2}
+        run["workOrder"]["fields"]["chunks"] = [{"id": "M0"}, {"id": "M1"}]
+        self.save("missions/m-second/state.json",
+                  {"id": "m-second", "stage": "verify",
+                   "title": "the second chunk", "created": iso(START)})
+        self.save("missions/m-second/waves.json",
+                  [{"tickets": [{"id": "t1"}]}], root=self.data)
+        self.honest("m-core", run=run)
+        run = json.loads((self.data / "autopilot.json").read_text())
+        run["liveChecks"]["m-second"] = {
+            "verdict": "pass", "at": START + 3200,
+            "evidence": str((self.data / "missions/m-second/live-check").resolve())}
+        run["missions"]["M1"]["liveCheck"] = "pass"
+        self.save("autopilot.json", run)
+        return run
+
+    def test_D3_one_honest_chunk_does_not_hide_an_unchecked_sibling(self):
+        """`ech.sh report` appended a looked-at block only `if dl is not None`,
+        with no else, and the run-wide fallback fired only when the list was
+        EMPTY. Driven: chunk A honest, chunk B a verdict nobody looked behind —
+        0 hits of NOBODY CHECKED, and chunk B absent from the page entirely."""
+        self.two_chunks()
+        page = self.report()
+        self.assertIn("NOBODY CHECKED THIS CHUNK", page,
+                      "no chunk was named as unchecked")
+        self.assertIn("m-second", page, "the unchecked sibling is not on the page")
+
+    def test_D3_MUST_NOT_FIRE_the_honest_sibling_is_not_branded(self):
+        """And the chunk that WAS checked keeps its own block unbranded, so the
+        per-chunk banner cannot be read as a run-wide one."""
+        self.two_chunks()
+        page = self.report()
+        head = page.split("m-second")[0]
+        self.assertIn("m-core", head, "the honest chunk left the page")
+        self.assertNotIn("NOBODY CHECKED", head,
+                         "the honest chunk was branded unchecked")
+
+    # -- D4 ---------------------------------------------------------------
+
+    def test_D4_the_denominator_is_the_done_lines_real_clause_count(self):
+        """A SHRINKING DENOMINATOR IS AN OVERCLAIM. `verify` rebuilt
+        `record["clauses"]` from the rows it found, so a record carrying one of
+        three clauses reported `1 of 1` judged while `exercised.unverified`
+        said `['d2','d3']` on the same disk. A false denominator reads as a
+        complete pass."""
+        done, record = self.forget(keep=["d1"])
+        summary = record["exercised"]
+        self.assertEqual(summary["clauses"], 3, summary)
+        self.assertEqual(summary["unverified"], ["d2", "d3"], summary)
+        self.assertEqual([row["id"] for row in record["clauses"]],
+                         ["d1", "d2", "d3"],
+                         "every done-line clause must survive into the record")
+        self.assertEqual(
+            [row.get("verdict") for row in record["clauses"]],
+            ["pass", None, None],
+            "and the ones nobody reached must carry NO verdict")
+
+    def test_D4_the_standup_headline_counts_every_clause(self):
+        self.forget(keep=["d1"])
+        page = self.standup()
+        self.assertIn("1 of 3 done-line clauses judged", page,
+                      "the headline does not count every clause")
+        self.assertNotIn("1 of 1 done-line clauses judged", page,
+                         "the denominator shrank to match the numerator")
+
+    def test_D4_ech_report_names_the_clauses_nobody_reached(self):
+        self.forget(keep=["d1"])
+        page = self.report()
+        self.assertIn("NO VERDICT RECORDED", page, "no clause was named unverified")
+        self.assertIn("A left click reveals a cell.", page, "d2 is not on the page")
+        self.assertIn("A flagged cell cannot be revealed.", page,
+                      "d3 is not on the page")
+
+    def test_D4_MUST_NOT_FIRE_a_complete_record_still_counts_all_of_them(self):
+        """THE CONTROL: a record with every clause judged reads `3 of 3`, which
+        is what it already said — the denominator only moved when rows were
+        missing, and it must not move now."""
+        self.honest()
+        page = self.standup()
+        self.assertIn("3 of 3 done-line clauses judged", page,
+                      "a complete record stopped reading as complete")
+        self.assertNotIn("NO VERDICT RECORDED", self.report(),
+                         "a complete record grew an unverified clause")
+
+    # -- D5, the standup half ---------------------------------------------
+
+    def test_D5_the_page_does_not_count_a_picture_that_is_GONE(self):
+        """THE SMALL LIE BESIDE THE STALE GREEN. An honest evidenced pass with
+        its pictures then deleted published `"screenshotsRecorded": 3` into
+        `standup.json` with three `unavailable` notes in the same document, and
+        captioned every one of them `phone measured 390x844` off the record's
+        own word. The ORCHESTRATOR's own card has re-measured off disk since
+        S476; the CHUNK card — the one a merge rests on — did not."""
+        self.honest()
+        gone = sorted(self.data.glob("missions/m-core/live-check/d*-phone.png"))
+        self.assertEqual(len(gone), 3)
+        for shot in gone:
+            shot.unlink()
+        self.standup()
+        doc = json.loads((self.published() / "standup.json").read_text())
+        looked = doc["rightNow"]["lookedAt"]["value"]["missions"][0]
+        self.assertEqual(looked["screenshotsRecorded"], 0,
+                         "the page counted pictures that are not on disk")
+        self.assertEqual(looked["screenshotsCited"], 3,
+                         "what the record cites must still be readable")
+        self.assertEqual(looked["screenshotsUnavailable"], 3)
+        for clause in looked["clauses"]:
+            for shot in clause["screenshots"]:
+                self.assertIn("unavailable", shot, shot)
+                self.assertEqual(shot["measured"], "dimensions not recorded")
+
+    def test_D5_MUST_NOT_FIRE_pictures_on_disk_are_counted_and_measured(self):
+        """THE CONTROL: with the files where the record says they are, every
+        figure is exactly what it was."""
+        self.honest()
+        self.standup()
+        doc = json.loads((self.published() / "standup.json").read_text())
+        looked = doc["rightNow"]["lookedAt"]["value"]["missions"][0]
+        # ⚠ READ WITH `.get`, SO THIS CONTROL IS GREEN ON BOTH SIDES OF THE FIX.
+        # A control that KeyErrors on the unfixed tree is not a control — it
+        # cannot tell a false alarm from a missing field.
+        self.assertEqual(looked["screenshotsRecorded"], 3)
+        self.assertEqual(looked.get("screenshotsUnavailable", 0), 0)
+        for clause in looked["clauses"]:
+            for shot in clause["screenshots"]:
+                self.assertNotIn("unavailable", shot, shot)
+                self.assertEqual(shot["measured"], "390x844")
+
 class SurfacesAgree(Harness):
     """ROW 61's SAME-FACTS/SAME-FORMAT RULE, where two surfaces disagreed."""
 
@@ -1230,47 +1628,17 @@ class SurfacesAgree(Harness):
         path.write_text(json.dumps(record, indent=2))
         return record
 
-    def test_a_clause_that_declared_no_visual_surface_says_so_on_BOTH_surfaces(self):
-        """⚠ ARRIVAL, ON THE TWO SURFACES THE CAPTAIN ACTUALLY READS.
+    # ⚠ S481 — `test_a_clause_that_declared_no_visual_surface_says_so_on_BOTH_surfaces` IS DELETED WITH THE DECLARATION IT RENDERED.
+    # It asserted that a per-clause way OUT of a refusal arrived on
+    # both surfaces. The refusal is gone, so the declaration has no
+    # purpose and no producer, and a clause with nothing to look at
+    # simply says it recorded no screenshot.
 
-        S473 gave a clause a way to say "there is nothing here to look at" with
-        a receipt naming what was exercised instead, and `done-line.py`'s own
-        readout and `ech.sh report` both carry it. THESE TWO DID NOT. On the
-        published page a PASSING, excused clause rendered as the bare "no
-        screenshot recorded against this clause" with no reason at all; on the
-        Tier 3 card it was worse than silence — the card asserted "(NO SHOT
-        RECORDED AT THIS VIEWPORT)" against a clause that had honestly declared
-        it has no viewport to shoot. A decision that reaches no reader is the
-        silent skip with extra steps, and that is the thing S473 exists to
-        refuse.
-        """
-        self.board()
-        self.excused("d2")
-
-        card = self.looked(self.cli("stalled"))
-        self.assertIn("d2 NO VISUAL SURFACE DECLARED:", card)
-        self.assertIn(self.NO_SURFACE_REASON, card)
-
-        page = self.standup()
-        self.assertIn("NO VISUAL SURFACE DECLARED:", page)
-        self.assertIn("exercised GET /api/notes and read the 200 JSON body", page)
-        # AND IT REPLACES THE WORDING THAT SAID NOTHING, rather than sitting
-        # under it. d3 is the control inside the same page: it also has no
-        # screenshot and made NO declaration, so exactly ONE clause still reads
-        # the old line, and it is not the excused one.
-        self.assertEqual(page.count("no screenshot recorded against this clause"), 1)
-        self.assertEqual(page.count("NO VISUAL SURFACE DECLARED:"), 1)
-
-    def test_a_clause_with_NO_declaration_and_no_shot_still_says_no_screenshot(self):
-        """MUST NOT FIRE. The receipt is shown where a receipt exists; a clause
-        that simply has no picture and said nothing about it is unchanged — the
-        new line is not a blanket excuse printed over every empty clause."""
-        self.board()
-        page = self.standup()
-        self.assertIn("no screenshot recorded against this clause", page)
-        self.assertNotIn("NO VISUAL SURFACE DECLARED", page)
-        self.assertNotIn("NO VISUAL SURFACE DECLARED",
-                         self.looked(self.cli("stalled")))
+    # ⚠ S481 — `test_a_clause_with_NO_declaration_and_no_shot_still_says_no_screenshot` IS DELETED WITH THE DECLARATION IT RENDERED.
+    # It asserted that a per-clause way OUT of a refusal arrived on
+    # both surfaces. The refusal is gone, so the declaration has no
+    # purpose and no producer, and a clause with nothing to look at
+    # simply says it recorded no screenshot.
 
     NOT_MINE = ("chunk M2 (the game engine) owns this clause; this initialization "
                 "chunk delivers the board only and nothing here could prove it")
@@ -1327,33 +1695,11 @@ class SurfacesAgree(Harness):
         path.write_text(json.dumps(record, indent=2))
         return record
 
-    def test_a_mission_that_OWNS_NONE_says_so_on_the_published_page(self):
-        """⚠ S478. S477 assumed every Mission owns at least one clause, and an
-
-        INITIALIZATION Mission owns ZERO — it delivers a TEST SYSTEM, not
-        product behaviour. `owns-none` is the recorded outcome for that, and on
-        the page the captain reads COLD it must never be scanned as green: it
-        says OWNS NONE (recorded blocked) and NO PRODUCT CLAUSE WAS PROVEN, in
-        words, not as a token he would have to have been taught.
-        """
-        self.board()
-        self.owns_none()
-        page = self.standup()
-        self.assertIn("OWNS NONE (recorded blocked)", page)
-        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN", page)
-        # EVERY clause carries its own receipt, and none reads as a pass.
-        self.assertIn("NOT OWNED BY THIS MISSION", page)
-        self.assertIn("(clause d2)", page)
-        self.assertNotIn("verdict owns-none", page)
-        self.assertNotIn('data-verdict="pass"', page)
-        self.assertNotIn('data-verdict="owns-none"', page)
-        # `data-verdict` still carries each clause's RECORDED value.
-        self.assertIn('data-clause="d2" data-verdict="blocked"', page)
-        # AND THE PER-MISSION PAGE SAYS IT TOO — a surface that omitted it is
-        # where a reader who drilled in would have lost the only warning.
-        mission_page = self.standup_mission()
-        self.assertIn("OWNS NONE (recorded blocked)", mission_page)
-        self.assertIn("NO PRODUCT CLAUSE WAS PROVEN", mission_page)
+    # ⚠ S481 — `test_a_mission_that_OWNS_NONE_says_so_on_the_published_page` IS DELETED WITH THE DECLARATION IT RENDERED.
+    # It asserted that a per-clause way OUT of a refusal arrived on
+    # both surfaces. The refusal is gone, so the declaration has no
+    # purpose and no producer, and a clause with nothing to look at
+    # simply says it recorded no screenshot.
 
     def test_a_record_with_an_ordinary_verdict_renders_exactly_as_before(self):
         """MUST NOT FIRE. Every run recorded before S478 carries `pass` or
@@ -1368,32 +1714,11 @@ class SurfacesAgree(Harness):
         self.assertNotIn("NO PRODUCT CLAUSE WAS PROVEN", page)
         self.assertIn("verdict pass", page)
 
-    def test_a_clause_this_mission_DISOWNED_says_so_on_the_published_page(self):
-        """⚠ S477, AND IT IS ARRIVAL AGAIN ON THE SURFACE HE READS COLD.
-
-        The done-line is the WHOLE PRODUCT'S and read from one run-level field,
-        so a chunk may own only part of it; S477 lets a Mission declare the
-        clauses that are not its slice, with a receipt, and still pass on the
-        ones it owns. WITHOUT THIS THE PAGE RENDERED SUCH A CLAUSE AS A BARE
-        `blocked` AMONG THE GREENS, and a captain reading it after a merge he
-        delegated could not tell "nobody could prove this" from "nobody here
-        was ever meant to". The declaration is read off the record, never
-        inferred from the clause text.
-        """
-        self.board()
-        self.disowned("d2")
-        page = self.standup()
-        self.assertIn("NOT OWNED BY THIS MISSION", page)
-        self.assertIn(self.NOT_MINE, page)
-        # NEVER AS A PASS, and never as a bare blocked either.
-        self.assertIn("DISOWNED (recorded blocked)", page)
-        # THE CONTROL INSIDE THE SAME PAGE: d1 and d3 declared nothing, so
-        # exactly ONE clause carries the line and it is the disowned one.
-        self.assertEqual(page.count("NOT OWNED BY THIS MISSION"), 1)
-        self.assertEqual(page.count("DISOWNED (recorded"), 1)
-        # `data-verdict` still carries the RECORDED value, so nothing that keys
-        # off this page's attributes starts reading a label instead of a fact.
-        self.assertIn('data-clause="d2" data-verdict="blocked"', page)
+    # ⚠ S481 — `test_a_clause_this_mission_DISOWNED_says_so_on_the_published_page` IS DELETED WITH THE DECLARATION IT RENDERED.
+    # It asserted that a per-clause way OUT of a refusal arrived on
+    # both surfaces. The refusal is gone, so the declaration has no
+    # purpose and no producer, and a clause with nothing to look at
+    # simply says it recorded no screenshot.
 
     def test_a_clause_with_NO_ownership_declaration_renders_exactly_as_before(self):
         """MUST NOT FIRE. Every run recorded before S477 declares nothing, so
@@ -1522,7 +1847,11 @@ class Capstone(Harness):
         self.assertIn("3/3 done-line clauses judged", looked)
         self.assertIn("phone 390x844 shot 390x844", looked)
         self.assertIn("d3 → logged-bug", looked)
-        self.assertIn("PICTURES OWED", looked)
+        # S481 — THE PICTURE OBLIGATION'S BANNER IS GONE WITH ITS QUEUE, and
+        # what sits in that slot is NOBODY CHECKED, which this fixture's chunk
+        # is not: it drove four actions and recorded three shots. The fact is
+        # asserted where it is reachable, in `NobodyChecked` below.
+
 
     def test_s449_the_published_standup_of_the_rig_embeds_the_pictures(self):
         copy, root = self.rig_copy()
@@ -1539,7 +1868,11 @@ class Capstone(Harness):
         self.assertIn("data:image/png;base64,", page)
         self.assertIn("Done-line clause d1 — phone 390x844", page)
         self.assertIn("logged-bug — filed as m-bug-1", page)
-        self.assertIn("PICTURE OBLIGATION OUTSTANDING", page)
+        # S481 — THE PICTURE OBLIGATION'S BANNER IS GONE WITH ITS QUEUE, and
+        # what sits in that slot is NOBODY CHECKED, which this fixture's chunk
+        # is not: it drove four actions and recorded three shots. The fact is
+        # asserted where it is reachable, in `NobodyChecked` below.
+
 
 
 class ProofSurface(Harness):

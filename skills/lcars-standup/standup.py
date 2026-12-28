@@ -359,12 +359,13 @@ def clause_shot_lines(clause):
 # returns `[]` and renders nothing, which is what the rationale above argues
 # for. INVALID NOW MEANS DROPPED OR MARKED, which is what it never argued for.
 OBSERVATIONS_PATH = "live-check/observations.json"
-# S478 — THE FOURTH OUTCOME, AS THIS PAGE SAYS IT. `owns-none` is a recorded
-# verdict for an INITIALIZATION Mission that owns NONE of the product's
-# done-line, so there was no product clause for anybody to look at. It is NOT a
-# pass, it never takes the pass styling, and it is spelled out rather than
-# printed as its token — the captain reads this page cold.
-OWNS_NONE_SHOWN = "OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN"
+# S481 — WHAT THIS PAGE SAYS WHEN NOBODY LOOKED, AND IT IS THE WHOLE TRADE THIS
+# SESSION MAKES. The gate that refused a merge for a missing done-line record is
+# gone, so an unchecked chunk is now REACHABLE — and the captain reads this page
+# cold. It is spelled out in the same words `ech.sh` uses at the gate and at the
+# merge call, so one fact reads identically wherever he meets it.
+NOBODY_CHECKED_SHOWN = ("NOBODY CHECKED THIS CHUNK — no action driven and no "
+                        "evidence recorded against any done-line clause")
 _DONE_LINE, _DONE_LINE_TRIED = None, False
 
 
@@ -496,28 +497,12 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
                       f"{step.get('expect')}, observed {step.get('observed')}"
                       for step in steps if isinstance(step, dict)],
             "screenshots": pictures,
-            # S473 FIX ROUND 1 — THE RECEIPT TRAVELS WITH THE CLAUSE. `done-line`
-            # now lets a clause declare `visualSurface: false` with a reason, and
-            # the gate, the `exercised` readout and `ech.sh report` all carry it
-            # — this page did not, so a PASSING clause with no shot rendered as
-            # the bare "no screenshot recorded against this clause" with no
-            # reason at all. The decision is read off the record, never inferred.
-            **({"noVisualSurface": clause.get("noPictureReason")
-                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"}
-               if clause.get("visualSurface") is False
-               or clause.get("noPictureReason") else {}),
-            # S477 — AND WHETHER THIS MISSION OWNED THE CLAUSE AT ALL. The
-            # done-line is the WHOLE PRODUCT'S and a chunk may own only part of
-            # it, so a chunk may now declare `owned: false` with a reason and
-            # still reach a pass on the clauses it does own. Without this the
-            # page rendered such a clause as a bare `blocked` among the greens,
-            # and the captain reading it cold could not tell "nobody could prove
-            # it" from "nobody here was ever meant to". Read off the record,
-            # never inferred.
-            **({"notOwned": clause.get("notOwnedReason")
-                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"}
-               if clause.get("owned") is False
-               or clause.get("notOwnedReason") else {}),
+            # S481 — `noVisualSurface` AND `notOwned` ARE GONE FROM THIS CARD
+            # WITH THE DECLARATIONS THEY RENDERED. Both were receipts for a way
+            # out of a refusal: `visualSurface: false` + `noPictureReason` and
+            # `owned: false` + `notOwnedReason`. With nothing refusing, a clause
+            # with no visual surface needs no declaration at all, so there is no
+            # receipt to carry and a clause with no shot simply says so.
             **({"routedDown": routing.get("channel"),
                 "routedFiling": routing.get("filing"),
                 "routedMission": routing.get("mission")}
@@ -556,6 +541,36 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
                                           f"/clauses/{index}/screenshots/{position - 1}/path")
                 clauses[-1]["screenshots"][position - 1]["unavailable"] = OUTSIDE_THE_MISSION
                 continue
+            # ==========================================================
+            # ⚠ S481 FIX ROUND 1 (D5) — A PICTURE THAT IS GONE IS NOT A
+            # PICTURE THIS PAGE HAS, AND THE COUNT MUST NOT SAY OTHERWISE
+            # ==========================================================
+            # MEASURED: an honest evidenced pass with its three screenshots then
+            # deleted published `"screenshotsRecorded": 3` into `standup.json`
+            # with three `unavailable` notes elsewhere in the same document, and
+            # captioned every one of them `phone measured 390x844` off the
+            # record's own word. The ORCHESTRATOR's card has answered this since
+            # S476 — "every figure was RE-MEASURED off the files on disk as this
+            # report was written, never taken on the record's word", and
+            # `picturesMeasured` counts only what came back. The CHUNK card,
+            # which is the one a merge rests on, took the record's word. So the
+            # file is read again here and a cited picture that is not on disk is
+            # NAMED rather than counted. Nothing refuses; the page renders and
+            # the clause keeps its verdict.
+            missing = None
+            if not original.is_file():
+                missing = (f"{raw} was cited by this record and is NOT ON DISK "
+                           "now, so nothing here is a measurement of it")
+            elif original.stat().st_size == 0:
+                missing = (f"{raw} is empty now, so nothing here is a "
+                           "measurement of it")
+            if missing is not None:
+                record.source(done_line_path,
+                              f"/clauses/{index}/screenshots/{position - 1}/path")
+                line = clauses[-1]["screenshots"][position - 1]
+                line["unavailable"] = missing
+                line["measured"] = "dimensions not recorded"
+                continue
             # The MEASURED numbers are two keys away in the same record, so the
             # `<img>` carries them: a tag with no width/height reflows the page
             # as each picture loads, and the numbers were already on the record.
@@ -567,18 +582,17 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
                               f"/clauses/{index}/screenshots/{position - 1}"),
                 mission_dir, title, detail, str(raw),
                 width=size.get("width"), height=size.get("height"))
-    obligation = None
-    queue_path = "standups/picture-obligations.json"
-    if (root / queue_path).is_file():
-        entries = record.source(queue_path)["value"].get("entries")
-        if isinstance(entries, list):
-            for row in entries:
-                if isinstance(row, dict) and row.get("mission") == mid \
-                        and row.get("status") in ("unsatisfied", "failed"):
-                    obligation = {"status": row.get("status"),
-                                  "owedSince": row.get("queuedAt") or "not recorded",
-                                  "detail": row.get("detail") or ""}
-                    break
+    # S481 — THE PICTURE-OBLIGATION QUEUE IS GONE AND THIS IS WHAT REPLACES IT.
+    # It read `standups/picture-obligations.json` for a row whose status was
+    # `unsatisfied` or `failed` and rendered `PICTURE OBLIGATION OUTSTANDING —
+    # owed for 3h 12m`. There is no queue now; the fact the captain needs is
+    # simpler and is recorded by the gate itself, so it is read and not derived.
+    nobody_checked = bool((done.get("exercised") or {}).get("nobodyChecked"))
+    # S481 FIX ROUND 1 (D5). `shots` above is what the RECORD CITES; what this
+    # page HAS is what came back off disk. Both numbers go out, so a reader can
+    # reconcile the card with the record instead of choosing which to believe.
+    carried = sum(1 for row in clauses for shot in row["screenshots"]
+                  if not shot.get("unavailable"))
     declared = done.get("viewports")
     return {
         "mission": mid,
@@ -587,14 +601,16 @@ def looked_at(record, root, mid, prefix, done_line_path, done, evidence_moment):
         "clausesJudged": sum(1 for c in clauses if c["verdict"] != "NO VERDICT RECORDED"),
         "clausesTotal": len(clauses),
         "actionsDriven": actions,
-        "screenshotsRecorded": shots,
+        "screenshotsRecorded": carried,
+        "screenshotsCited": shots,
+        "screenshotsUnavailable": shots - carried,
         "picturesOwed": bool(done.get("pictures")),
         "viewportsSource": done.get("viewportsSource") or "not recorded",
         "viewportsDeclared": [f"{v.get('name')} {v.get('width')}x{v.get('height')}"
                               for v in declared if isinstance(v, dict)]
                              if isinstance(declared, list) else [],
         "clauses": clauses,
-        **({"pictureObligationOutstanding": obligation} if obligation else {}),
+        "nobodyChecked": nobody_checked,
     }
 
 
@@ -829,6 +845,18 @@ def collect(root, mission):
     question_sources = []
     feed, assets = [], {}
     looked_missions = []
+    # ⚠ S481 FIX ROUND 1 (D2) — EACH ENTRY CARRIES ITS OWN PROVENANCE, because
+    # one of them has no done-line file to cite. `rightNow.lookedAt` used to
+    # source EVERY entry from `missions/<mid>/live-check/done-line.json`,
+    # including the entries the branch below creates PRECISELY BECAUSE that file
+    # is absent — so the one state this session made reachable (a recorded
+    # verdict with no record on disk, the shape both capstone runs died in) blew
+    # the whole page up with `FileNotFoundError` and rc=1 on `--run` and
+    # `--mission` alike. Nothing rendered and the banner was unreachable. A
+    # surface may decline to show a fact; it may never decline to render the
+    # page (S478's own ruling). The source for that row is the run record, which
+    # is the only producer of the verdict it reads.
+    looked_sources = []
 
     def mission_questions(state_path, pending_path, pending):
         entries = [record.field(pending_path, f"/questions/{i}")
@@ -982,6 +1010,42 @@ def collect(root, mission):
                 raise ValueError(f"{done_line_path}: expected a per-clause record")
             looked_missions.append(looked_at(record, root, mid, prefix,
                                              done_line_path, done, evidence_moment))
+            looked_sources.append(record.source(done_line_path))
+        elif (root / "autopilot.json").is_file():
+            # ==========================================================
+            # S481 — A RECORDED VERDICT WITH NO RECORD BEHIND IT SAYS SO
+            # ==========================================================
+            # ⚠ THIS IS THE HALF THAT USED TO BE IMPOSSIBLE. `live-check done`
+            # refused to write a verdict the done-line gate had not satisfied,
+            # and `policy` refused a merge while that verdict was empty — so a
+            # chunk with no per-clause record could never reach this page with
+            # a verdict at all, and the card was ABSENT, which read as "no look
+            # is on record". With both refusals removed the state is reachable,
+            # and absence would now read as silence about a merge.
+            #
+            # SO THE ROW IS RENDERED, WITH NOTHING INVENTED. Every figure is
+            # zero because nothing was recorded, and the banner says NOBODY
+            # CHECKED THIS CHUNK in the same words `ech.sh` uses at the gate and
+            # at the merge call. The verdict itself is read off the run record,
+            # which is the only producer of it.
+            checks = (record.source("autopilot.json")["value"].get("liveChecks")
+                      or {})
+            recorded = (checks.get(mid) or {}).get("verdict") \
+                if isinstance(checks, dict) and isinstance(checks.get(mid), dict) \
+                else None
+            if recorded:
+                looked_missions.append({
+                    "mission": mid, "verdict": recorded,
+                    "verifiedAt": (checks.get(mid) or {}).get("at"),
+                    "clausesJudged": 0, "clausesTotal": 0, "actionsDriven": 0,
+                    "screenshotsRecorded": 0, "screenshotsCited": 0,
+                    "screenshotsUnavailable": 0, "picturesOwed": False,
+                    "viewportsSource": "not recorded", "viewportsDeclared": [],
+                    "clauses": [], "nobodyChecked": True,
+                })
+                # THE RUN RECORD, NOT THE FILE THAT IS NOT THERE.
+                looked_sources.append(
+                    record.source("autopilot.json", f"/liveChecks/{mid}/verdict"))
         checks_path = f"{prefix}/live-check/checks.json"
         if (root / checks_path).is_file():
             checks = record.source(checks_path)["value"]
@@ -1331,8 +1395,9 @@ def collect(root, mission):
         # S471 — ABSENT, NOT EMPTY, when nothing has been looked at. An empty
         # block on this page would read as "nothing was found", which is a claim;
         # absence reads as "no look is on record", which is the truth. The
-        # picture obligation's own plan line (`done-line.py due`) is the surface
-        # that chases a MISSING look, and it reaches the agent, not this page.
+        # S481 — and a chunk that DID reach its gate with nobody looking is NOT
+        # absent: it gets a row with the NOBODY CHECKED banner, because a merge
+        # nothing refused is exactly the case this page must not be silent about.
         right_now["lookedAt"] = {
             "label": "What was looked at, against the running product",
             **fact({"chunks": len(looked_missions),
@@ -1342,8 +1407,7 @@ def collect(root, mission):
                     "screenshotsRecorded": sum(m["screenshotsRecorded"]
                                                for m in looked_missions),
                     "missions": looked_missions},
-                   [record.source(f"missions/{m['mission']}/live-check/done-line.json")
-                    for m in looked_missions]),
+                   list(looked_sources)),
         }
     observed = orchestrator_observations(record, root)
     if observed:
@@ -1819,26 +1883,13 @@ def render(document, output):
                            "FILING REFUSED, nothing is on disk"
                            if clause.get("routedFiling") == "refused" else
                            "NO FILED MISSION IS ON DISK FOR IT")))
-                # S477 — THE VERDICT COLUMN SAYS DISOWNED, and the receipt goes
-                # beside it. `data-verdict` keeps the RECORDED value so nothing
-                # that keys off this page's attributes starts reading a label.
-                not_owned = ""
-                if "notOwned" in clause:
-                    not_owned = fragment("looked_at_not_owned",
-                                         value=text(clause["notOwned"]))
                 clauses_html += fragment(
                     "looked_at_clause", id=text(clause["id"]),
                     verdict=text(clause["verdict"]),
-                    shown=text(f"DISOWNED (recorded {clause['verdict']})"
-                               if "notOwned" in clause else clause["verdict"]),
-                    notowned=not_owned,
+                    shown=text(clause["verdict"]),
                     text=text(clause["text"]), drove=drove, routing=routed,
                     shots=(fragment("looked_at_shots", shots=shots) if shots
-                           else "<p>NO VISUAL SURFACE DECLARED: "
-                                + escape(str(clause["noVisualSurface"])) + "</p>"
-                           if clause.get("noVisualSurface")
                            else "<p>no screenshot recorded against this clause</p>"))
-            outstanding = entry.get("pictureObligationOutstanding")
             tally = looked_shots.get(entry["mission"], {})
             carried = sum(1 for clause in entry["clauses"]
                           for shot in clause["screenshots"] if shot.get("unavailable"))
@@ -1849,12 +1900,7 @@ def render(document, output):
             missions_html += fragment(
                 "looked_at_mission", mission=text(entry["mission"]),
                 summary=text(
-                    # S478 — A MISSION THAT OWNS NO CLAUSE OF THE DONE-LINE
-                    # renders as what it is, never as its token. `owns-none` is
-                    # a word the captain would have to have been taught; "OWNS
-                    # NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN"
-                    # is not, and it can never be scanned as green.
-                    f"verdict {OWNS_NONE_SHOWN if entry['verdict'] == 'owns-none' else entry['verdict']}"
+                    f"verdict {entry['verdict']}"
                     f" — {entry['clausesJudged']} of "
                     f"{entry['clausesTotal']} clauses judged, "
                     f"{entry['actionsDriven']} action(s) driven, "
@@ -1863,11 +1909,14 @@ def render(document, output):
                 source=text(entry["viewportsSource"]),
                 viewports=text(", ".join(entry["viewportsDeclared"])
                                or "none declared"),
-                obligation=(fragment("looked_at_obligation", value=text(
-                    f"{outstanding['status']} — owed since "
-                    f"{outstanding['owedSince']}"
-                    + (f" — {outstanding['detail']}" if outstanding["detail"] else "")))
-                    if outstanding else ""),
+                # S481 — AND THE BANNER THAT REPLACED THE OBLIGATION'S. The
+                # captain reads this page cold and a chunk nobody opened is now
+                # a reachable state, so it is said in the same words `ech.sh`
+                # uses at the gate and at the merge call — on an alarm line,
+                # above the clause list, where the obligation's used to be.
+                obligation=(fragment("looked_at_obligation",
+                                     value=text(NOBODY_CHECKED_SHOWN))
+                            if entry.get("nobodyChecked") else ""),
                 clauses=clauses_html)
         value = looked_item["value"]
         # ⚠ THE HEADLINE TELLS THE TRUTH ABOUT THE PICTURES. It used to end "the

@@ -278,60 +278,13 @@ def mission_done_line(root, mid):
     return record
 
 
-def picture_rows(root):
-    """Every picture-obligation row, or None when the queue cannot be read.
-
-    None and not [] — an empty list here is the claim "nothing is owed", and
-    this module is not allowed to make a claim it did not measure (row 63's
-    standing rule, and the exact distinction `lcars-standup`'s `needs_you`
-    already draws between absent and empty).
-    """
-    module = done_line_module()
-    if not module:
-        return None
-    try:
-        return module["queue_rows"](root)
-    except Exception:
-        return None
-
-
-def picture_obligation(rows, mid):
-    """The outstanding row for one mission, or None. Never a guess."""
-    module = done_line_module()
-    if not module or rows is None:
-        return None
-    outstanding = module["OUTSTANDING"]
-    for row in rows:
-        if isinstance(row, dict) and row.get("mission") == mid \
-                and row.get("status") in outstanding:
-            return row
-    return None
-
-
-def obligation_age_text(row, now):
-    """'owed for 3h 12m since <stamp>' — or that the age CANNOT BE TOLD.
-
-    S464's own rule, kept rather than softened: an obligation whose age cannot
-    be computed is OVERDUE, not fine. A row with no readable `queuedAt` says so
-    in those words instead of rendering a reassuring blank.
-    """
-    stamp = row.get("queuedAt")
-    try:
-        age = now - timestamp(stamp)
-    except (TypeError, ValueError, OSError, OverflowError):
-        age = None
-    if age is None:
-        return (f"owed since {stamp or 'an unknown time'}, and its AGE CANNOT BE TOLD, "
-                "which is overdue, not fine")
-    if age < 0:
-        # NOT folded into "cannot be told": a stamp AHEAD of this tick is a
-        # different fault with a different repair (a clock, not a missing
-        # field), and collapsing the two would hand a reader the wrong thing to
-        # go and fix. Still outstanding either way.
-        return (f"owed since {stamp}, which is AHEAD OF THIS TICK by "
-                f"{elapsed_text(-age)} — a clock disagrees somewhere, and the "
-                "obligation is outstanding regardless")
-    return f"{elapsed_text(age)}, since {stamp}"
+# S481 — `picture_rows`, `picture_obligation` AND `obligation_age_text` ARE GONE.
+# They read S464's picture-obligation queue — a row per chunk with three states,
+# an age and an overdue rule — and rendered `PICTURES OWED (unsatisfied): owed
+# for 3h 12m` on this card. The queue is deleted: a look is advice and a
+# reminder, not an outbox entry. What this card carries in its place is the
+# recorded fact that NOBODY CHECKED a chunk, said in the words every other
+# surface uses, plus `ech.sh:check_your_work_say` riding the beat itself.
 
 
 # A chat card is text. It cannot carry an image, and S471's rule is that where a
@@ -401,18 +354,27 @@ def looked_card_lines(looked, label=LOOKED_LABEL, width=CARD_WIDTH):
             for index, text in enumerate(out)]
 
 
-def looked_lines(record, obligation, now):
+def looked_lines(record):
     """What was looked at, as the card's own lines. Every figure off the record.
 
     Per chunk, exactly what S471 was filed for: the per-clause verdicts, the
     viewports WITH THEIR MEASURED DIMENSIONS (the declared size and the size the
-    shot actually measured, because a shot of the wrong dimensions is not a shot
-    of that viewport), how many actions were driven, what was routed and down
-    which channel, and — when a picture obligation is outstanding — that it is
-    outstanding and how old.
+    shot actually measured), how many actions were driven, and what was routed
+    down which channel.
+
+    S481 — AND WHEN NOBODY CHECKED, THAT IS THE FIRST LINE. The gate that used
+    to make an unchecked chunk impossible is gone, so the card is where the fact
+    lands; it reads off the record's own `nobodyChecked`, never derived here.
     """
     lines = []
     clauses = record["clauses"]
+    # S481 — SAID FIRST, AND IN THE SAME WORDS EVERY OTHER SURFACE USES. A chunk
+    # that reached its gate with nobody having opened the product used to be
+    # impossible; now it is possible and must therefore be the loudest line on
+    # the card. Read off the record's own recorded fact.
+    if (record.get("exercised") or {}).get("nobodyChecked"):
+        lines.append("NOBODY CHECKED THIS CHUNK — no action driven and no evidence "
+                     "recorded against any done-line clause")
     judged = [c for c in clauses if c.get("verdict")]
     verdicts = " · ".join(
         f"{c.get('id')} {'FAIL' if c.get('verdict') == 'fail' else c.get('verdict')}"
@@ -479,19 +441,10 @@ def looked_lines(record, obligation, now):
     actions = sum(len(c.get("actions") or []) for c in clauses)
     shots = sum(len(c.get("screenshots") or []) for c in clauses)
     lines.append(f"{actions} action(s) driven, {shots} screenshot(s) recorded")
-    # ⚠ S473 FIX ROUND 1 — THE RECEIPT REACHES THIS CARD TOO. A clause may now
-    # declare `visualSurface: false` with a reason, and without this the card
-    # read WORSE than silence: it asserted "(NO SHOT RECORDED AT THIS VIEWPORT)"
-    # against a passing clause that had honestly said it has nothing to look at
-    # and named what it exercised instead. The gate, the `exercised` readout,
-    # `ech.sh report` and the published page all carry the receipt; this is the
-    # fourth surface, and the one he reads in chat while the run is still going.
-    for clause in clauses:
-        if clause.get("visualSurface") is False or clause.get("noPictureReason"):
-            lines.append(
-                f"{clause.get('id')} NO VISUAL SURFACE DECLARED: "
-                + (clause.get("noPictureReason")
-                   or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
+    # S481 — THE "THIS NEEDS NO PICTURE" RECEIPT IS GONE FROM THIS CARD WITH THE
+    # DECLARATION IT CARRIED. The obligation it was an exemption from no longer
+    # exists, so a clause with nothing to look at declares nothing and this card
+    # has nothing extra to say about it.
     lines.append(CHAT_CANNOT_CARRY_AN_IMAGE)
 
     for clause in clauses:
@@ -507,9 +460,6 @@ def looked_lines(record, obligation, now):
                  "status` before re-filing")
         lines.append(f"{clause.get('id')} → {routing.get('channel')}: {where}")
 
-    if obligation is not None:
-        lines.append(f"PICTURES OWED ({obligation.get('status')}): "
-                     + obligation_age_text(obligation, now))
     return lines
 
 
@@ -630,7 +580,7 @@ def snapshot(root, run, live):
             "questions": run.get("questions") or {}, "live": sorted(live),
             "foreignStranded": foreign, "brokenOwned": broken,
             "tickets": tickets, "verdicts": verdicts, "liveChecks": live_checks,
-            "doneLines": done_lines, "pictureRows": picture_rows(root),
+            "doneLines": done_lines,
             "stageDurations": stage_durations(root, owned)}
 
 
@@ -1064,15 +1014,7 @@ def merge_item(run, current, mid, state, now=None):
     # payload AND a verbatim contract), not in `rec` or `run` (the batching key).
     # Absent, not empty, when nothing looked: see `mission_done_line`.
     record = (current.get("doneLines") or {}).get(mid)
-    # `now` is optional because `needs_you_items` has two callers with different
-    # signatures (the beat's own `compose`, which has the tick's clock, and
-    # lcars-standup's `needs_you`, which carries the item list onto the page and
-    # does not). An obligation's AGE is a fact about the present, so when the
-    # caller did not state the present, read the same clock every other reading
-    # in this run is taken against - never invent a zero.
-    looked = (looked_lines(record, picture_obligation(current.get("pictureRows"), mid),
-                           CLOCK["now"]() if now is None else now)
-              if record else None)
+    looked = looked_lines(record) if record else None
     return {"kind": "MERGE", "mission": mid,
             "headline": f"{name(mid, state)} — {ticket_text}, {check_text}",
             **({"looked": looked} if looked else {}),

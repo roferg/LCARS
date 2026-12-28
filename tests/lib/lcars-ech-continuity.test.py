@@ -274,6 +274,27 @@ class Continuity(unittest.TestCase):
         self.assertEqual(json.loads(self.ap.read_text())["watch"]["pid"], pid)
 
     def test_live_check_pairs_every_target_and_refuses_uncontrolled_green(self):
+        """S316 PREPARED THE PAIRS AND S481 STOPPED THEM REFUSING.
+
+        ⚠ THE NAME IS KEPT ON PURPOSE — it is in `tests/lcars-ech.test.sh`'s own
+        identifier list and a renamed test reads as a deleted one. What changed
+        is the second half of it, on the captain's ruling of 2026-12-28.
+
+        THIS WAS THE THING THAT COULD NOT BE SATISFIED UNATTENDED, MEASURED TWICE
+        ON 2026-12-28. `live-check done` refused until all 25 prepared pairs (17
+        on the capstone) carried a `detector`, a passing `target` and a failing
+        `control` with nonempty evidence files. THERE IS NO RECORDER VERB:
+        `live-check record` appears in greps only as prose and the dispatcher has
+        no such subcommand, so an agent had to HAND-AUTHOR the record certifying
+        its own work — which Claude's oversight layer correctly refuses, once by
+        script and once with the ordinary reviewable editor. Two capstone runs
+        died here.
+
+        SO THE PAIRS ARE STILL PREPARED AND STILL SHOWN, AND THEY GATE NOTHING. A
+        missing, partial or empty checklist is a VISIBLE GAP in the report — the
+        readout says `not checked` for the rows nobody filled in — instead of a
+        run that cannot land.
+        """
         subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Tester",
                         "-c", "user.email=test@example.com", "commit", "-qm", "seed",
                         "--allow-empty"], check=True)
@@ -296,17 +317,32 @@ class Continuity(unittest.TestCase):
                 path.write_text(role + " observed\n")
                 row[role].update(verdict=verdict, evidence=str(path.resolve()),
                                  observation=role + " content inspected")
+
+        # ---- EVERY SHAPE THAT USED TO REFUSE NOW RECORDS AND IS NAMED --------
+        #
+        # One pair with no control at all, a control that passed, a control with
+        # no verdict, a target observation blanked, a row short of the prepared
+        # set, and an EMPTY checklist: each of these was a `die` with the run
+        # unable to reach a merge call. Each now lands, and each leaves the gap
+        # legible to a reader instead of to a gate.
         target_only = json.loads(json.dumps(rows))
         del target_only[0]["control"]
         self.write(manifest, target_only)
-        self.run_ech("live-check", "done", "m1", "--verdict", "pass", rc=1)
-        self.run_ech("live-check", "done", "m1", "--verdict", "bugs", rc=1)
+        landed = self.run_ech("live-check", "done", "m1", "--verdict", "pass")
+        self.assertIn(rows[0]["id"] + ": target=pass control=not checked", landed)
+        self.assertEqual(
+            json.loads(self.ap.read_text())["liveChecks"]["m1"]["verdict"], "pass")
 
-        self.assertNotIn("verdict", json.loads(self.ap.read_text())["liveChecks"]["m1"])
+        self.write(manifest, [])
+        empty = self.run_ech("live-check", "done", "m1", "--verdict", "bugs")
+        self.assertIn("target=not checked control=not checked; no green claim", empty)
+        self.assertEqual(
+            json.loads(self.ap.read_text())["liveChecks"]["m1"]["verdict"], "bugs")
+
         for wrong in ("pass", None):
             rows[0]["control"]["verdict"] = wrong
             self.write(manifest, rows)
-            self.run_ech("live-check", "done", "m1", "--verdict", "pass", rc=1)
+            self.run_ech("live-check", "done", "m1", "--verdict", "pass")
         rows[0]["control"]["verdict"] = "fail"
         for role, field, wrong in (
                 ("control", "evidence", rows[0]["target"]["evidence"]),
@@ -315,19 +351,28 @@ class Continuity(unittest.TestCase):
             original = rows[0][role][field]
             rows[0][role][field] = wrong
             self.write(manifest, rows)
-            self.run_ech("live-check", "done", "m1", "--verdict", "pass", rc=1)
+            self.run_ech("live-check", "done", "m1", "--verdict", "pass")
             rows[0][role][field] = original
         self.write(manifest, rows[:-1])
-        self.run_ech("live-check", "done", "m1", "--verdict", "pass", rc=1)
+        self.run_ech("live-check", "done", "m1", "--verdict", "pass")
+
+        # ---- AND THE COMPLETE CHECKLIST IS UNCHANGED, WHICH IS THE CONTROL ----
         self.write(manifest, rows)
         done = self.run_ech("live-check", "done", "m1", "--verdict", "pass")
         for row in rows:
             self.assertIn(row["id"] + ": target=pass control=fail", done)
         record = json.loads(self.ap.read_text())["liveChecks"]["m1"]
         self.assertEqual(record["checks"], rows)
+
+        # ---- RE-PREPARING STILL CLEARS THE RECORDED VERDICT -------------------
+        # `live-check` is the producer of that field and resetting it is what
+        # stops a stale pass reading as a current one. What changed is only that
+        # the next `live-check done` RECORDS rather than refusing.
         self.run_ech("live-check", "m1", "--type", "web")
         self.assertNotIn("verdict", json.loads(self.ap.read_text())["liveChecks"]["m1"])
-        self.run_ech("live-check", "done", "m1", "--verdict", "pass", rc=1)
+        self.run_ech("live-check", "done", "m1", "--verdict", "pass")
+        self.assertEqual(
+            json.loads(self.ap.read_text())["liveChecks"]["m1"]["verdict"], "pass")
 
     def test_numbered_control_enumeration_and_board_rules_have_teeth(self):
         text = PLAYBOOK.read_text()

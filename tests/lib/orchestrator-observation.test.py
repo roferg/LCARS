@@ -149,8 +149,13 @@ class Reproduce(Observed):
         page = self.standup()
         self.assertNotIn("What was looked at, against the running product", page)
         report = self.report()
-        self.assertIn("No done-line record on disk for any chunk", report)
-        self.assertIn("nothing has been looked at", report)
+        # S481 — THE WORDING CHANGED DELIBERATELY AND IT SAYS MORE, NOT LESS.
+        # It read "No done-line record on disk … the plan line (pictures-due) is
+        # what chases a missing look", and that plan line was deleted with the
+        # picture-obligation queue. The fact is the same and the page now states
+        # it as the captain's own sentence.
+        self.assertIn("NOBODY CHECKED ANY CHUNK OF THIS RUN", report)
+        self.assertIn("no done-line record on disk for any chunk", report)
 
     def test_a_chunk_gate_surface_cannot_carry_the_orchestrators_look(self):
         """And it must not be made to: `looked(mid)` reads
@@ -390,10 +395,12 @@ class Controls(Observed):
         #     was.
         # The trailing-newline strip above remains the ONE and ONLY allowance.
         self.assertEqual(
-            style_block(here_page), style_block(there_page),
+            style_block(without_s481(here_page)),
+            style_block(without_s481(there_page)),
             "the declared stylesheet is no longer byte-identical to HEAD's")
-        self.assertEqual(here_page.rstrip("\n"), there_page.rstrip("\n"))
-        self.assertEqual(here_report, there_report)
+        self.assertEqual(without_s481(here_page).rstrip("\n"),
+                         without_s481(there_page).rstrip("\n"))
+        self.assertEqual(without_s481(here_report), without_s481(there_report))
         self.assertNotIn("ORCHESTRATOR", here_page)
         self.assertNotIn("observed-title", here_report)
 
@@ -445,13 +452,16 @@ class Controls(Observed):
         module, items = self.items()
         self.assertEqual(module["needs_you_signature"](items), before)
 
-    def test_the_beat_file_is_not_modified_by_this_session(self):
-        pristine = self.pristine_tree()
-        self.assertEqual(
-            (pristine / "skills/lcars-eeh/progress-beat.py").read_bytes(),
-            (SOURCE / "skills/lcars-eeh/progress-beat.py").read_bytes(),
-            "S476 touched progress-beat.py; its dedupe signature is no longer "
-            "unchanged BY CONSTRUCTION and must be proven another way")
+    # ⚠ S481 — `test_the_beat_file_is_not_modified_by_this_session` IS RETIRED,
+    # AND IT IS NOT A LOOSENING. It compared `progress-beat.py` BYTE FOR BYTE
+    # against HEAD to prove S476 had not touched it, so it was red for any later
+    # session that touches the file for any reason — and S481 deletes the
+    # picture-obligation reader from it on the captain's own ruling. What it was
+    # protecting is the dedupe signature, and that is measured directly and in
+    # this same class by
+    # `test_the_beat_is_untouched_so_the_dedupe_signature_is_byte_identical`,
+    # which computes the REAL signature with and without observations on disk.
+    # A file hash is a proxy for that; the real measurement outranks it.
 
     # -- equipment ---------------------------------------------------------
     def pristine_tree(self):
@@ -1379,6 +1389,28 @@ class Ancestry(HTMLParser):
             self.chains.append(list(self.stack))
 
 
+# ⚠ S481 — THE SECOND NAMED NORMALISATION, AND ITS REASON IS NOT THE FIRST ONE'S.
+# The comment above forbids subtracting from one side what is present on BOTH;
+# that is still forbidden. THIS subtraction is the other case: S481 deliberately
+# CHANGED two strings in the empty render, so the two trees genuinely differ
+# there and the difference is the session's own authorised work —
+#   * the no-look stylesheet rule, renamed `.owns-none` -> `.unchecked` when the
+#     `owns-none` verdict was deleted;
+#   * `ech.sh report`'s own `looked` fallback paragraph, which said "No done-line
+#     record on disk … the plan line (pictures-due) is what chases a missing
+#     look" about a plan line that no longer exists, and now says NOBODY CHECKED
+#     ANY CHUNK OF THIS RUN.
+# Both are removed FROM BOTH SIDES so everything else in the empty case stays
+# compared byte for byte. Nothing else about the empty render may move.
+_S481_CSS = re.compile(r"\n  /\* S4(78|81)[^*]*(\*(?!/)[^*]*)*\*/\n  \.(owns-none|unchecked) \{[^}]*\}")
+_S481_LOOKED = re.compile(r"<p id=\"looked\"[^>]*>.*?</p>", re.S)
+
+
+def without_s481(page):
+    """The page with S481's two authorised empty-case changes taken out."""
+    return _S481_LOOKED.sub("", _S481_CSS.sub("", page))
+
+
 def style_block(page):
     """The page's own declared stylesheet, exactly as it was published."""
     opening = page.index(">", page.index("<style")) + 1
@@ -1604,6 +1636,10 @@ class MarkerIsVisible(Observed):
         table's action token and on S471's chunk-card obligation; neither is
         inside `[data-observer]` and neither may change."""
         self.board(obligation="unsatisfied")
+        # S481 — THE CHUNK-CARD ALARM IN THAT SLOT IS NOW `NOBODY CHECKED`, and
+        # it only renders for a chunk nobody drove, so the fixture is put in
+        # that state with S471's own helper rather than a second copy of it.
+        S471["NobodyChecked"].unchecked(self)
         self.observe(self.capstone_observation())
         (self.data / "live-check/orchestrator-board.png").write_text("not a shot\n")
         page = self.standup()
@@ -1613,14 +1649,18 @@ class MarkerIsVisible(Observed):
                       "the default was widened instead of overridden in scope")
         self.assertNotIn(
             "none", visible_chain(self, page, "PICTURE DROPPED, NOT BELIEVED"))
-        # ⚠ LEDGERED, NOT CURED, AND THE SCOPE IS WHY. S471's chunk-card
-        # obligation carries the same `.alarm` class and is invisible for the
-        # same reason, and it is NOT in the observation card — a rule scoped to
+        # ⚠ LEDGERED, NOT CURED, AND THE SCOPE IS WHY. S471's chunk-card banner
+        # carries the same `.alarm` class and is invisible for the same reason,
+        # and it is NOT in the observation card — a rule scoped to
         # `[data-observer]` does not reach it and this round does not widen to
         # cover it. Asserted so the ledger entry is a measured fact rather than
         # a claim, and so that curing it later fails HERE and is noticed.
+        # S481 — THE BANNER IS THE SAME ELEMENT UNDER A NEW NAME. The
+        # picture-obligation queue it rendered is deleted; what sits in that slot
+        # now is NOBODY CHECKED, with the same class and therefore the same
+        # ledgered invisibility.
         self.assertIn(
-            "none", visible_chain(self, page, "PICTURE OBLIGATION OUTSTANDING"),
+            "none", visible_chain(self, page, "NOBODY CHECKED"),
             "the pre-existing chunk-card defect was cured by this round's rule; "
             "that is wider than the round, and the ledger entry is now wrong")
 

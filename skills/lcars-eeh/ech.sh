@@ -45,11 +45,11 @@
 #   ech.sh push-gated
 #   ech.sh worktree <mission> | worktree --branch <branch>
 #   ech.sh live-check <mission> --type cli|web|workflow[,…]
-#   ech.sh live-check done <mission> --verdict pass|bugs|owns-none
+#   ech.sh live-check done <mission> --verdict pass|bugs
 #   ech.sh workflow-run <mission> <workflow.yml> [--evidence-dir <dir>]
 #   ech.sh file-bug --parent <mission> --prd <bug-prd.md>
 #   ech.sh policy --verdict high|medium|low [--reason product|infrastructure]
-#                       --live-check pass|bugs|owns-none [--mission <m>] [--evidence <path>]
+#                       --live-check pass|bugs [--mission <m>] [--evidence <path>]
 #   ech.sh report [--out <path>]
 #   ech.sh ledger feedback|overrides|decisions '<json>'
 #   ech.sh heartbeat install|remove|status
@@ -336,7 +336,7 @@ usage() {
   live-check <mission> --type cli|web|workflow[,…]
                        the detached worktree + throwaway HOME + the evidence dir, and the
                        CHECKLIST(S) to follow. The MODEL does the looking.
-  live-check done <mission> --verdict pass|bugs|owns-none
+  live-check done <mission> --verdict pass|bugs
                        record the outcome (there is no default — an unrecorded live
                        check would read later as one that passed)
   workflow-run <mission> <workflow.yml>
@@ -345,7 +345,7 @@ usage() {
   file-bug --parent <m> --prd <f>
                        validate the evidence-first template (AC #1 = `Observed live:`),
                        then file it through `lcars log`. Refuses a filing it cannot see.
-  policy --verdict <v> [--reason product|infrastructure] --live-check <pass|bugs|owns-none>
+  policy --verdict <v> [--reason product|infrastructure] --live-check <pass|bugs>
                        print the ONE action from the merge table; `--table` prints the
                        whole table; an override is recorded WITH its evidence path
   report [--out <p>]   render the progress page from the ledgers (nothing from a clock)
@@ -1891,11 +1891,6 @@ playbook_heading_verbatim() {
     land)           printf '%s' "$PB_land" ;;
     wait|progress-beat) printf '%s' "$PB_wait" ;;
     report-due|standup) printf '%s' "$PB_wait" ;;
-    # S464: the picture obligation's next move IS the live check, so it cites
-    # the Verify-gate section and not the waiting one. A plan kind with no
-    # heading prints a `PLAYBOOK:` line naming nothing, which is how a seat
-    # ends up working from memory.
-    pictures-due)   printf '%s' "$PB_verify_gate" ;;
     # S466: a dependency hold IS a wait — the run has work recorded that cannot
     # start yet — so it cites the waiting section. A divergence between the
     # claim and the record is a supervision question, not a wait: the move is to
@@ -1925,7 +1920,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait wait-dependency dependency-unreachable in-flight graph-unreadable divergence progress-beat report-due pictures-due standup supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait wait-dependency dependency-unreachable in-flight graph-unreadable divergence progress-beat report-due standup supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -4939,21 +4934,14 @@ build_plan() {
   local report_due
   report_due="$("$PY" "$SELF_DIR/standup-clock.py" due "$LCARS_DIR")" || return $?
   [ -z "$report_due" ] || printf 'report-due\t-\t%s\n' "$report_due"
-  # S464 — THE PICTURE OBLIGATION RIDES THE SAME SURFACE, FOR S458's MEASURED
-  # REASON. `report.pictures: true` was the captain's gold bar and nothing in
-  # the factory read it: his done-line named observable behaviour and no chunk
-  # was ever opened. An obligation only an agent can discharge has to appear on
-  # the ONE surface a seat reads for its next move — S458 measured that 22
-  # overdue alarms on the heartbeat changed nothing across a recorded 20-hour
-  # run, and that the plan line is what actually got the report out. So this is
-  # a plan line, above the work, exactly like `report-due`.
-  #
-  # IT IS A PRINT, NOT A RESULT RECORD, for S458's other reason: it must not be
-  # able to park a milestone or enter the beat's dedupe. Liveness and progress
-  # stay separate by construction.
-  local pictures_due
-  pictures_due="$("$PY" "$SELF_DIR/done-line.py" due "$LCARS_DIR")" || return $?
-  [ -z "$pictures_due" ] || printf 'pictures-due\t-\t%s\n' "$pictures_due"
+  # S481 — AND THE PICTURE OBLIGATION'S OWN PLAN LINE IS GONE WITH ITS
+  # LIFECYCLE. `report.pictures: true` became a per-chunk row with three states,
+  # an age, an alarm and a queue — S458's outbox shape applied to a LOOK. The
+  # captain's ruling, 2026-12-28, is that pictures are ADVICE: *"if there is
+  # something to look at, show it, because a person shows another person"*, and
+  # an obligation with a lifecycle is the opposite of advice. What a long run
+  # gets instead is `check_your_work_say` on this verb and on the beat — a
+  # reminder, re-delivered, which is what the forgetting actually needed.
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -5289,6 +5277,12 @@ cmd_next() {
   # this screen byte-identical to the shipped one on a healthy run. See
   # `delegate_attention_say`; `build_plan` still owns the one `NEXT:` line.
   delegate_attention_say
+  # S481 — THE REMINDER, ON THE ONE VERB THE LOOP RUNS EVERY TIME. `next` is
+  # what an orchestrator calls to find its next move, so a line printed here
+  # arrives at EVERY stage transition for the whole life of the run — which is
+  # the entire point: the 2026-12-27 run did not lack the instruction, it lost
+  # it. Said BEFORE the plan, because the plan is where the agent stops reading.
+  check_your_work_say
   local all=0
   [ "${1:-}" = "--all" ] && all=1
   local plan; plan="$(build_plan)" || return $?
@@ -6249,11 +6243,18 @@ cmd_publish_queue() {
 
 cmd_progress_beat() {
   require_state
+  local rc=0
   if [ $# -eq 0 ]; then
-    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR"
+    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR" || rc=$?
   else
-    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}"
+    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}" || rc=$?
   fi
+  # S481 — AND ON THE BEAT, WHICH IS THE OTHER SURFACE A LONG RUN KEEPS PASSING
+  # THROUGH. Two seams, one wording, one function. The beat is the captain's own
+  # cadence ("every 30 minutes, hey it's that time"), so a reminder that rides it
+  # arrives on the clock as well as on the move.
+  check_your_work_say
+  return "$rc"
 }
 
 stalled_alarms() {
@@ -8241,13 +8242,95 @@ PY
     cat "$LIVE_CHECK_LOCAL/$t.md"
     say ""
   done
-  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs|owns-none   # reads checks.json"
+  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs"
   say "A BUG:      $SELF file-bug --parent $m --prd <bug-prd.md>   (template: $BUG_PRD_LOCAL)"
+}
+
+# ==========================================================================
+# S481 — THE REMINDER, AS A CADENCE, AND THE REPORT THAT SAYS NOBODY CHECKED
+# ==========================================================================
+# TWO SMALL THINGS REPLACE ROUGHLY 2,500 LINES OF GATE. The captain's ruling,
+# 2026-12-28, in his own words: *"just make sure that at hour 17 of a massive
+# ECH it doesn't all of a sudden get context rotten and go oops, I forgot that
+# I have to be a human and double check the work and file bugs if I see bugs in
+# my work."*
+#
+# IT IS A CADENCE AND NOT A DOCUMENT, and that is the whole design. The failure
+# was CONTEXT ROT at hour seventeen, so a sentence stated once at the start is
+# precisely what gets lost — HOLOGRAM-COMMAND-MODE.md said it all along. So it
+# is re-delivered where a long run keeps passing through: `next`, which is the
+# loop's own verb and therefore lands at every stage transition, and
+# `progress-beat`, which is the beat. ONE function, ONE wording, TWO seams; a
+# second copy of the words is how two surfaces start disagreeing.
+#
+# ⚠ AND IT IS NEVER PHRASED AS "YOU HAVE TO TAKE PICTURES". His words:
+# *"I don't want to force say like a picture thing or force it… I want to be
+# clear, the trap that we ran into before is where you take that and show other
+# humans proof."* The reason a picture is worth taking is that A PERSON SHOWS
+# ANOTHER PERSON — that is the reason and the only reason, and it is advice.
+check_your_work_say() {
+  say "CHECK YOUR WORK THE WAY A HUMAN WOULD: run the thing, hit the endpoint, open"
+  say "  the page — and file bugs if you find them. If there is something to look at,"
+  say "  show it; a person shows another person."
+}
+
+# `nobody_checked_say <mission> [<done-line record>]` — the OTHER half, and it
+# is the half that keeps the accountability after the refusal is gone.
+#
+# A gate that refuses is loud by construction. A gate that is deleted is silent
+# unless something says the thing out loud, and "silently" is exactly how the
+# 2026-12-27 run reported a chunk nobody had opened. So a verdict with no record
+# of a look behind it SAYS SO, HERE, at the moment it is recorded and again at
+# the merge call — and it prints NOTHING AT ALL when somebody did look, which is
+# what keeps a healthy run's output byte-identical to the shipped one.
+#
+# WHAT COUNTS AS A LOOK IS READ OFF THE RECORD, NEVER FROM PROSE: driven actions
+# or recorded screenshots. A record that carries neither is a record of nobody
+# having looked, whatever verdict was typed into it.
+#
+# ⚠ S481 FIX ROUND 1 (D1) — A BARE VERDICT USED TO READ AS A LOOK HERE TOO. This
+# counted `actions + screenshots + len(pass|fail verdicts)`, so the one edit a
+# forgetful seat actually makes — `verdict: "pass"` typed into the rows `prepare`
+# seeded, with no action and no picture — scored 3 and silenced the words. It now
+# answers off the producer's OWN recorded field, which is what this function's
+# own header already claimed ("they answer it off ONE recorded fact rather than
+# each deriving it") and was not doing. The arithmetic stays as the fallback for
+# a record written before that field existed.
+nobody_checked_say() {
+  local m="$1" record="${2:-}" looked=0
+  if [ -n "$record" ] && [ -f "$record" ]; then
+    looked="$("$PY" - "$record" <<'PY'
+import json, sys
+try:
+    record = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    print(0)
+    raise SystemExit(0)
+summary = record.get("exercised") or {}
+if "nobodyChecked" in summary:
+    print(0 if summary["nobodyChecked"] else 1)
+    raise SystemExit(0)
+print(int(summary.get("actions") or 0) + int(summary.get("screenshots") or 0))
+PY
+)" || looked=0
+  fi
+  case "${looked:-0}" in
+    ""|0) ;;
+    *) return 0 ;;
+  esac
+  say "⚠ NOBODY CHECKED THIS. There is no record of anybody driving the product for"
+  say "  $m — no action driven, no evidence recorded, no clause judged — so this"
+  say "  verdict rests on nothing anybody looked at. THAT DOES NOT STOP A MERGE any"
+  say "  more: the gate that refused it was curing the wrong failure. What it does is"
+  say "  go in the report, which will say NOBODY CHECKED THIS CHUNK in those words."
+  say "  TO RECORD A LOOK: \`$SELF_CMD live-check $m --type <types>\`, drive the"
+  say "  product, then \`$SELF_CMD live-check done $m --verdict pass|bugs\`."
+  check_your_work_say
 }
 
 cmd_live_check_done() {
   local m="${1:-}"
-  [ -n "$m" ] || die "live-check done: <mission> --verdict pass|bugs|owns-none"
+  [ -n "$m" ] || die "live-check done: <mission> --verdict pass|bugs"
   shift
   local verdict="" note=""
   while [ $# -gt 0 ]; do
@@ -8263,149 +8346,108 @@ cmd_live_check_done() {
   mexists "$m" || die "live-check done: no mission $m in $MISSIONS"
   # S365: a sub-ECH records the verdict of ITS OWN look, on its own chunk.
   subech_scope_or_die "live-check done" "$m"
-  # S478 — A FOURTH RECORDABLE OUTCOME, AND IT IS NOT A PASS WITH A FLAG ON IT.
-  # An INITIALIZATION Mission delivers a TEST SYSTEM and no product behaviour,
-  # so it owns NONE of the product's done-line and has no clause to pass. Its
-  # only honest outcomes were a `pass` the gate refuses and a `bugs` against
-  # correct work; both were fakes and the capstone's ECH refused both, all
-  # night. `owns-none` is the honest one. It is a SEPARATE TOKEN so no reader
-  # has to know a rule to avoid reading it green, and `done-line.py` refuses it
-  # to anything that owns a clause or is not recorded `missionType:
-  # initialization` — A PRODUCT CHUNK CANNOT TAKE THIS ROUTE.
+  # ======================================================================
+  # S481 — TWO VERDICTS AGAIN, AND THE THIRD ONE'S WHOLE REASON IS GONE
+  # ======================================================================
+  # `owns-none` existed to carve an exemption out of a mandatory gate: a
+  # Mission that owned no clause had no honest route past a refusal, so a
+  # fourth token was minted for it, and then a second route was cut for a
+  # headless chunk, and then a clause->chunk mapping to decide who owned what.
+  # NOTHING REFUSES NOW, SO NOTHING NEEDS AN EXEMPTION. A Mission that looked
+  # at no product clause records what it did look at and the report says
+  # plainly that nobody checked a clause — which is the accountability, and
+  # visibility is the right kind of it.
   case "$verdict" in
-    pass|bugs|owns-none) ;;
-    "") die "live-check done: --verdict is required (pass | bugs | owns-none). There is no default: an unrecorded live check would read later as one that passed." ;;
-    *)  die "live-check done: '$verdict' is not a verdict — use pass, bugs, or owns-none (an INITIALIZATION Mission that owns NO done-line clause; it is never a pass and it is refused to a product chunk)." ;;
+    pass|bugs) ;;
+    "") die "live-check done: --verdict is required (pass | bugs). There is no default: an unrecorded live check would read later as one that passed." ;;
+    *)  die "live-check done: '$verdict' is not a verdict — use pass or bugs." ;;
   esac
   local evdir; evdir="$(ap_j "liveChecks.$m.evidence")"
   [ -n "$evdir" ] || evdir="$MISSIONS/$m/live-check"
+  # ======================================================================
+  # S481 — THE PAIRED CHECKLIST IS READ AND SHOWN, NEVER REQUIRED
+  # ======================================================================
+  # THIS IS THE THING THAT COULD NOT BE SATISFIED UNATTENDED, AND IT WAS
+  # MEASURED TWICE ON 2026-12-28. The old body refused until every one of the
+  # prepared target/control pairs carried a `detector`, a passing `target` and
+  # a failing `control` with nonempty evidence files — seventeen rows on the
+  # capstone. THERE IS NO RECORDER VERB: `live-check record` exists in greps
+  # only as prose, the dispatcher has no such subcommand, and `live-check done`
+  # only ever READ the file. So an agent had to hand-author the record that
+  # certifies its own work, which Claude's oversight layer correctly refuses as
+  # undermining oversight — once by script and once with the ordinary
+  # reviewable editor.
+  #
+  # WHAT SURVIVES IS THE SHOWING. The rows are read, their evidence paths are
+  # resolved so a reader can open them, and the readout below prints
+  # `target=... control=...` per row — INCLUDING `not checked`, which is the
+  # honest word for a row nobody filled in. A missing or partial checklist is
+  # now a visible gap in the report instead of a run that cannot land.
   local checks
-  checks="$("$PY" - "$APJSON" "$m" "$evdir/checks.json" "$verdict" <<'PY'
+  checks="$("$PY" - "$evdir/checks.json" <<'PY'
 import json, pathlib, sys
-ap, mission, manifest, verdict = sys.argv[1:]
-def refuse(why):
-    sys.stderr.write("live-check done: REFUSED: %s\n" % why)
-    raise SystemExit(1)
-expected = json.load(open(ap)).get("liveChecks", {}).get(mission, {}).get("targets", [])
-path = pathlib.Path(manifest)
-try:
-    rows = json.loads(path.read_text()) if path.exists() else []
-except (OSError, ValueError) as e:
-    refuse("cannot read paired evidence: %s" % e)
-if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
-    refuse("checks.json must be a list of target/control pairs")
-# S478 — `owns-none` IS HELD TO THE SAME PAIRED-CHECKLIST BAR AS `pass`, never
-# a lower one. It is a merge path, so being STRICTER here costs nothing (the
-# capstone run cleared this block under `--verdict pass`; what refused it was
-# the done-line gate further down) and being laxer would open a second lane.
-strict = verdict in ("pass", "owns-none")
-if strict:
-    ids = [r.get("id") for r in rows]
-    if (not expected or any(not isinstance(i, str) for i in ids)
-            or len(ids) != len(expected) or set(ids) != set(expected)):
-        refuse("enumerate every prepared target, exactly once; no sampling or missing controls")
+path = pathlib.Path(sys.argv[1])
+rows = []
+if path.exists():
+    try:
+        parsed = json.loads(path.read_text())
+    except ValueError:
+        parsed = []
+    if isinstance(parsed, list):
+        rows = [r for r in parsed if isinstance(r, dict)]
 for row in rows:
     for role in ("target", "control"):
-        if role in row and not isinstance(row[role], dict):
-            refuse("%s: %s must be a verdict/evidence/observation object" % (row.get("id"), role))
-    if not strict and (row.get("target") or {}).get("verdict") != "pass":
-        continue
-    if not isinstance(row.get("detector"), str) or not row["detector"].strip():
-        refuse("%s: name the same detector used on BOTH cases" % row.get("id"))
-    for role, wanted in (("target", "pass"), ("control", "fail")):
         result = row.get(role)
-        if not isinstance(result, dict) or result.get("verdict") != wanted:
-            refuse("%s: target must pass AND known-fail control must fail" % row.get("id"))
-        if not isinstance(result.get("observation"), str) or not result["observation"].strip():
-            refuse("%s: %s needs an observation, not just a produced screenshot" % (row.get("id"), role))
-        if not isinstance(result.get("evidence"), str) or not result["evidence"]:
-            refuse("%s: %s needs an evidence file path" % (row.get("id"), role))
-        evidence = pathlib.Path(result["evidence"])
-        if not evidence.is_absolute():
-            evidence = path.parent / evidence
-        if not evidence.is_file() or evidence.stat().st_size == 0:
-            refuse("%s: %s needs nonempty evidence" % (row.get("id"), role))
-        result["evidence"] = str(evidence.resolve())
-    if not isinstance(row["control"].get("knownFailure"), str) or not row["control"]["knownFailure"].strip():
-        refuse("%s: name why the control is known to fail" % row.get("id"))
-    if row["target"]["evidence"] == row["control"]["evidence"]:
-        refuse("%s: the target cannot be its own control" % row.get("id"))
+        if not isinstance(result, dict):
+            continue
+        evidence = result.get("evidence")
+        if isinstance(evidence, str) and evidence:
+            found = pathlib.Path(evidence)
+            if not found.is_absolute():
+                found = path.parent / found
+            result["evidence"] = str(found.resolve())
 print(json.dumps(rows))
 PY
-)" || return 1
+)" || checks='[]'
 
   # ======================================================================
-  # S464 — THE DONE-LINE GATE. DONE MEANS SOMEBODY LOOKED.
+  # S481 — THE DONE-LINE IS RECORDED, AND IT GATES NOTHING
   # ======================================================================
-  # THIS IS WHERE THE CHUNK IS REFUSED. `cmd_policy` reads
-  # `liveChecks.<m>.verdict`, which ONLY this function writes, and refuses a
-  # merge call while it is empty — so a record that never gets written is a
-  # chunk that cannot reach a merge. Nothing new had to be invented to make the
-  # refusal bite; the producer/reader split S353 built is what carries it.
+  # WHAT USED TO BE HERE. `die "live-check done: THE DONE-LINE IS NOT
+  # SATISFIED, so nothing was recorded and $m cannot reach a merge call"` —
+  # the refusal that stopped two capstone runs dead and would have stopped a
+  # third. The captain's ruling, 2026-12-28: *"The issue wasn't that when it
+  # checked it wasn't thoroughly checking it and finding bugs and filing them.
+  # It forgot."* A mandatory certification record cures the wrong failure, and
+  # S464 built it for a LIAR when the fault is OMISSION.
   #
-  # EVERY REFUSAL IS BY CLAUSE ID, and it is a check of FILES, never of
-  # sentences: a clause with no verdict, a verdict with no screenshot, a
-  # screenshot of the wrong dimensions, an action sequence that never names its
-  # clause, a failing clause routed down the channel the agent preferred rather
-  # than the one its landed state dictates. Each of those is a named red here.
-  #
-  # IT RUNS AFTER THE CHECKLIST PAIRS ABOVE AND BEFORE ANY RECORD IS WRITTEN,
-  # so a refusal leaves `liveChecks.<m>.verdict` exactly as it was. A half-
-  # written verdict would read later as a look that happened.
+  # SO `verify` IS A RECORDER. A clause nobody reached, a record that is
+  # absent, a record that is half-filled: each is WRITTEN DOWN as exactly that
+  # and named in the output, and none of them stops this verb. The only thing
+  # left that refuses is a record that states a FALSEHOOD this module can
+  # check — a finding routed down a channel its landed state contradicts, which
+  # is the captain's own routing rule and is cheap and correct.
   local dl_record="$evdir/done-line.json"
   if [ -n "$(ap_j workOrder.id)" ]; then
-    local dl_out dl_rc
+    local dl_out dl_rc=0
     dl_out="$("$PY" "$SELF_DIR/done-line.py" verify "$APJSON" "$m" "$evdir" \
                 "$verdict" "$CWD" "$MISSIONS" "$(mstate "$m" branch)" \
-                "$(mission_stage "$m" 2>/dev/null || true)" "" 2>&1 >/dev/null)"; dl_rc=$?
+                "$(mission_stage "$m" 2>/dev/null || true)" "" 2>&1 >/dev/null)" || dl_rc=$?
     [ -n "$dl_out" ] && printf '%s\n' "$dl_out" >&2
     if [ "$dl_rc" = 3 ]; then
       # No done-line exists to judge this chunk against. SAY IT, LOUDLY, AND
-      # RECORD THE VERDICT ANYWAY — see the `prepare` note above for why a
-      # refusal here would be wrong. The obligation is deliberately NOT
-      # settled: a run whose work order states no done-line owes nothing this
-      # module can check, and marking it `satisfied` would claim otherwise.
+      # RECORD THE VERDICT ANYWAY.
       say "⚠ NO DONE-LINE WAS ENFORCED for $m. The work order states none, so this"
       say "  verdict rests on the paired checklist above and NOTHING ELSE. Cure:"
       say "  re-brief with \`lcars brief\`, which refuses a work order with no done-line."
-      dl_rc=0
       dl_record=""
     elif [ "$dl_rc" != 0 ]; then
-      # THE OBLIGATION IS MARKED `failed` AND STAYS OUTSTANDING. S458's rule,
-      # and the reason is the same one: a failed row that stopped being counted
-      # is exactly how an obligation disappears without anybody deciding to
-      # drop it. A refused look is still a look that is owed, it still ages,
-      # and it still alarms on the plan line.
-      "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$m" failed \
-        "live-check done --verdict $verdict was refused by the done-line gate" \
-        >/dev/null 2>&1 || true
-      die "live-check done: THE DONE-LINE IS NOT SATISFIED, so nothing was recorded and $m cannot reach a merge call (\`policy\` refuses while liveChecks.$m.verdict is empty). The refusal above names the clause. Fill in $dl_record — a verdict per clause, its screenshots at the declared viewports, and the action sequence you drove — and re-run this command. If you could not satisfy a clause, record it \`fail\` and route the finding: THE BAR IS NOT ZERO BUGS."
-    fi
-    # SATISFIED ONLY WHEN NOTHING IS LEFT UNVERIFIED. A `bugs` verdict recorded
-    # over a partly-filled record is a real, cheap, first-class outcome — and it
-    # is NOT a discharged picture obligation. Leaving the row outstanding is
-    # what keeps `pictures-due` on `next`'s plan until somebody has actually
-    # looked at every clause. (S458's rule: an obligation that stops being
-    # counted is how one disappears without anyone deciding to drop it.)
-    # ⚠ S478 — `owns-none` NEVER SATISFIES THE PICTURE OBLIGATION. Every clause
-    # on such a record is `blocked`, so `unverified` is empty and this block
-    # would have settled it `satisfied` — marking a chunk LOOKED AT when nobody
-    # looked at a single product clause, which is the one claim this whole row
-    # exists to stop. The row stays outstanding, `next` keeps asking, and the
-    # clauses stay owed by the chunks the receipts name.
-    if [ "$verdict" = owns-none ]; then
-      say "  THE PICTURE OBLIGATION STAYS OUTSTANDING: this Mission owns no done-line"
-      say "  clause, so NOBODY LOOKED AT ONE. \`owns-none\` satisfies no obligation and"
-      say "  is not a look — the clauses are owed by the chunks the receipts name."
-    elif [ -n "$dl_record" ] && [ -f "$dl_record" ] \
-       && [ "$("$PY" -c 'import json,sys; print(len((json.load(open(sys.argv[1])).get("exercised") or {}).get("unverified") or []))' "$dl_record" 2>/dev/null || echo 1)" = 0 ]; then
-      "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$m" satisfied \
-        "$verdict, per-clause record at $dl_record" >/dev/null 2>&1 || true
+      die "live-check done: THE RECORD STATES SOMETHING THAT IS NOT SO, and that is a different act from leaving it blank — a blank record is recorded as blank and lands. The refusal above names the clause. The usual cause is a finding routed down the channel somebody preferred rather than the one its landed state dictates: still at verify -> a LOGGED BUG against this mission; already merged -> a FRESH BUG MISSION. Fix $dl_record and re-run this command."
     fi
   fi
 
   ap_set "liveChecks.$m.checks" "$checks"
-  [ -f "$dl_record" ] && ap_set "liveChecks.$m.doneLine" "$("$PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("exercised") or {}))' "$dl_record")"
+  [ -n "$dl_record" ] && [ -f "$dl_record" ] && ap_set "liveChecks.$m.doneLine" "$("$PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("exercised") or {}))' "$dl_record")"
   ap_set "liveChecks.$m.verdict" "$verdict"
   ap_set "liveChecks.$m.at"      "$(now)"
   ap_set "liveChecks.$m.evidence" "$evdir"
@@ -8439,22 +8481,19 @@ PY
   # measured failure in the literature — 52.8% of incomplete runs explicitly
   # claimed completion, and a further 27.5% left the gap undisclosed. A clean
   # look that printed "pass" and nothing else is indistinguishable from a look
-  # that never happened, which is the fault this session exists to close.
+  # that never happened.
   #
-  # So a recorded look prints, from its OWN RECORD and not from prose: the
-  # verdict for every clause, the viewports its screenshots were measured
-  # against, and the ordered steps it drove. This is also what the report
-  # carries, which is the other half of the captain's question — "have you been
-  # validating and taking pictures AND INCLUDING THAT IN THE REPORTS".
-  if [ -f "$dl_record" ]; then
+  # S481 — AND THE OTHER HALF OF THAT SENTENCE IS NOW SAID OUT LOUD. A verdict
+  # with no record behind it USED TO BE IMPOSSIBLE because the gate refused it;
+  # with the gate gone it is possible and must therefore be VISIBLE. That is
+  # the trade this session makes: visibility instead of refusal.
+  if [ -n "$dl_record" ] && [ -f "$dl_record" ]; then
     "$PY" "$SELF_DIR/done-line.py" exercised "$dl_record" || true
   fi
+  nobody_checked_say "$m" "$dl_record"
   [ -n "$label" ] && say "  milestone $label updated"
   if [ "$verdict" = bugs ]; then
     say "  NEXT: file each one with \`$SELF file-bug --parent $m --prd <bug-prd.md>\`, then resolve-logs."
-  elif [ "$verdict" = owns-none ]; then
-    say "  OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN HERE."
-    say "  NEXT: \`$SELF policy --mission $m --live-check owns-none\` for the merge call."
   else
     say "  NEXT: \`$SELF policy --mission $m --live-check pass\` for the merge call."
   fi
@@ -9156,32 +9195,20 @@ cmd_policy() {
     *) die "policy: '$verdict' is not a Number One verdict — high, medium or low (or off when recorded OFF)." ;;
   esac
   case "$live" in
-    pass|bugs|owns-none) ;;
-    "") die "policy: --live-check <pass|bugs|owns-none> is required — it is half the table, and on the modelled weekend it decided every merge." ;;
-    *)  die "policy: '$live' is not a live-check verdict — pass, bugs, or owns-none." ;;
+    pass|bugs) ;;
+    "") die "policy: --live-check <pass|bugs> is required — it is half the table, and on the modelled weekend it decided every merge." ;;
+    *)  die "policy: '$live' is not a live-check verdict — pass or bugs." ;;
   esac
   # ==========================================================================
-  # S478 — THE OWNS-NONE ROW, AND WHY IT IS SAFE TO HAVE ONE
+  # S481 — THE OWNS-NONE ROW IS GONE, AND SO IS WHAT IT WAS CARVED OUT OF
   # ==========================================================================
-  # A Mission that owns NO done-line clause had no path to done at all: `pass`
-  # was refused by the gate, `bugs` would have been fabricated defects against
-  # correct work, and this verb refuses a merge on an empty verdict. So there
-  # is one more row, and `owns-none` flows through EXACTLY THE SAME Number One
-  # branches as `pass` — deliberately, because a bare "owns-none -> merge" row
-  # would have merged over a LOW/product verdict. What it rests on is the
-  # per-clause disownership receipts plus the Mission's own ticket-level gates,
-  # which passed independently; what it never rests on is a proven product
-  # clause, AND THE WHY SAYS SO IN EVERY BRANCH rather than saying "the live
-  # check passed" about a check that proved nothing.
-  #
-  # ⚠ A PRODUCT CHUNK CANNOT REACH THIS ROW. `liveChecks.<m>.verdict` is only
-  # ever written by `live-check done`, which routes `owns-none` through
-  # `done-line.py`'s own gate: a recorded `missionType: initialization`, every
-  # clause disowned WITH a receipt, and no owned clause. This verb then refuses
-  # a flag that disagrees with the record, and RE-MEASURES it below through
-  # `recheck` — the component that did not write it.
+  # It existed because *this verb refused a merge on an empty verdict* and the
+  # gate refused a `pass` from a Mission that owned no clause, so a Mission that
+  # honestly owned none had no move that was not a fake. Neither refusal exists
+  # now. The table is two live-check values again, which is what it was before
+  # 2026-12-26, and a chunk nobody looked at is reported as exactly that rather
+  # than routed down a third row that a reader has to be taught to read.
   local live_said="the live check passed"
-  [ "$live" = owns-none ] && live_said="the live check recorded OWNS NONE (recorded blocked) — this Mission disowned EVERY done-line clause with a receipt and PROVED NO PRODUCT CLAUSE, so this rests on those receipts and on its own ticket-level gates, never on a product clause"
 
   # ==========================================================================
   # S353 — `--live-check` IS A REPORT, AND A REPORT IS NOT A VERDICT
@@ -9236,10 +9263,16 @@ cmd_policy() {
   # See the `UNVERIFIED:` line below.
   if [ -n "$mission" ]; then
     local recorded; recorded="$(ap_j "liveChecks.$mission.verdict")"
+    # S481 — AN UNRECORDED LIVE CHECK IS REPORTED, NOT REFUSED. This `die` is
+    # the other half of the gate S464 built, and it is the half that made a
+    # MISSING record a merge-stopper: `live-check done` wrote the verdict, so a
+    # chunk that could not satisfy the done-line gate could never reach a merge
+    # call at all. Two capstone runs died exactly here. The captain's ruling is
+    # that the forgetting is cured by a reminder and the omission by VISIBILITY,
+    # so this says it out loud, in the words the report uses, and answers.
     if [ -z "$recorded" ]; then
-      die "policy: NO live check is recorded for $mission, so \`--live-check $live\` is a claim with nothing behind it — and this verb will not reach a merge on a sentence. A REPORT IS NOT A VERDICT: if a delegate (or anyone) told you it was green, that is the report; the record is what decides. Look yourself, then record it: \`$SELF_CMD live-check $mission --type <types>\`, and when you have BOTH verdicts (target and known-fail control) \`$SELF_CMD live-check done $mission --verdict pass|bugs\`. Re-run this command after that. Nothing was decided and nothing was recorded."
-    fi
-    if [ "$recorded" != "$live" ]; then
+      nobody_checked_say "$mission"
+    elif [ "$recorded" != "$live" ]; then
       die "policy: you typed \`--live-check $live\` and the record for $mission says '$recorded' — they disagree, so nothing is decided here. A REPORT IS NOT A VERDICT: this verb reads \`liveChecks.$mission.verdict\`, which only \`live-check done\` writes, and it will not act on either value while they contradict each other (acting on the record would answer MERGE for a recorded 'pass' you had just told it was 'bugs'). One of two things is true: the record is stale, so look again and re-record it with \`$SELF_CMD live-check done $mission --verdict pass|bugs\`; or the flag is somebody's word, in which case '$recorded' already stands and you need no flag to contradict it."
     fi
   fi
@@ -9284,18 +9317,6 @@ cmd_policy() {
     esac
   fi
 
-  # S478 — AND NO BRANCH MAY ANSWER WITHOUT SAYING IT. Number One's own
-  # recommendation branch and the low/product branch compose their WHY from
-  # other records, so the phrase is asserted here rather than hoped for: a
-  # merge-shaped answer that does not say NO PRODUCT CLAUSE WAS PROVEN is the
-  # false green this row exists to stop.
-  if [ "$live" = owns-none ]; then
-    case "$why" in
-      *"OWNS NONE"*) ;;
-      *) why="OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN. $why" ;;
-    esac
-  fi
-
   if [ "$action" = override ]; then
     [ -n "$evidence" ] || die "policy: an override needs --evidence <path> — an override with no evidence on disk is a shrug, and this one is going in the permanent ledger."
     local ev="$evidence"
@@ -9304,60 +9325,85 @@ cmd_policy() {
   fi
 
   # ==========================================================================
-  # S464 FIX ROUND 1 — THE GATE IS A GATE, NOT A MONITOR
+  # S481 FIX ROUND 1 (D5) — A STALE GREEN IS SAID HERE, AND IT IS NOT A REFUSAL
   # ==========================================================================
-  # MEASURED, with a clean evidenced pass already recorded and NOTHING else
-  # changed but the four screenshots deleted from disk:
+  # WHAT WAS HERE AND WHY IT HAD TO COME BACK. S464's fix round added a
+  # re-measurement of the artefacts a recorded pass cited, before any
+  # merge-shaped action, because a recorded verdict is a record of a PAST check:
+  # measured then, with a clean evidenced pass recorded and nothing changed but
+  # the four screenshots deleted, this verb answered ACTION: merge in silence. It
+  # was deleted in this session and named in NEITHER the charter NOR the session
+  # filing, so it was never authorised — and the A/B put the silence straight
+  # back: HEAD rc=1 "THE RECORDED PASS … NO LONGER STANDS UP", working tree rc=0
+  # and nothing.
   #
-  #   lcars-ech policy --mission m-ledger --verdict high --live-check pass
-  #   ACTION: merge
+  # ⚠ WHAT COMES BACK IS THE SIGNAL, NEVER THE REFUSAL. The captain's ruling was
+  # about not blocking an ABSENT record; it was never about believing a
+  # CONTRADICTED one, and `verify` itself already draws that line — omission is
+  # recorded, a provable falsehood is still refused. So this SAYS the recorded
+  # pass no longer stands up, NAMES what is gone, and then answers its ACTION
+  # exactly as it would have. Visibility instead of refusal, which is this
+  # session's own shape.
   #
-  # — and the picture obligation stayed `satisfied`, and `next` printed no
-  # pictures-due line. `live-check done` DOES go red when it is re-run ("is not
-  # a file … An absence of evidence is a RED, not a pass"); the defect was that
-  # NOTHING RE-RAN IT. A teardown that cleans its own tmp directory between the
-  # gate and the merge call silently voided every artefact while the merge
-  # proceeded. `liveChecks.<m>.verdict` is a RECORD OF A PAST CHECK, and the
-  # whole lesson of S353 one block up is that a record of somebody's claim is
-  # not the same thing as the claim being true NOW.
-  #
-  # SO THE EVIDENCE IS RE-MEASURED AGAINST DISK HERE, BEFORE ANY MERGE-SHAPED
-  # ACTION IS ANSWERED, and by a DIFFERENT component from the one that wrote
-  # the record: `done-line.py recheck` re-runs `clause_evidence` — the very
-  # function the gate ran — over the files the record cites. Only merge-shaped
-  # actions are gated: a send-back needs no artefact to be safe, and refusing
-  # one would turn a correct answer into a `die`.
-  #
-  # AND THE OBLIGATION RE-OPENS, exactly as `live-check done` re-opens it on a
-  # refusal: a row that stops being counted is how an obligation disappears
-  # without anybody deciding to drop it (S458's rule).
-  #
-  # EXIT 3 IS NOT A REFUSAL. A work order that states no done-line has nothing
-  # to re-check, and refusing those runs is precisely what earned this file's
-  # first fix round. It is said out loud and the action still stands.
+  # AN ABSENT RECORD IS NOT A STALE GREEN, and `recheck` reports it as neither:
+  # that state belongs to `nobody_checked_say`, called immediately below on the
+  # same record, and calling it stale here would rebuild the merge-stopper under
+  # another name. EXIT 3 is "there is no
+  # question" — a work order that states no done-line has nothing to re-measure,
+  # and refusing those runs is what earned this file its first fix round.
   case "$action" in
     merge|merge+follow-ups|override)
-      # S478 — `owns-none` IS RE-MEASURED HERE TOO, by the same certifier and
-      # for the same reason: a recorded verdict is a record of a PAST check. The
-      # missions root goes with it, because `recheck` re-reads the Mission's own
-      # `missionType` — an `owns-none` pasted onto a product chunk's record, or
-      # onto one that owns a clause, REDS HERE and never reaches a merge.
-      if [ -n "$mission" ] && { [ "$live" = pass ] || [ "$live" = owns-none ]; } \
-         && [ -n "$(ap_j workOrder.id)" ]; then
+      if [ -n "$mission" ] && [ "$live" = pass ] && [ -n "$(ap_j workOrder.id)" ]; then
         local rc_evdir rc_out rc_rc=0
         rc_evdir="$(ap_j "liveChecks.$mission.evidence")"
         [ -n "$rc_evdir" ] || rc_evdir="$MISSIONS/$mission/live-check"
+        # ⚠ S481 FIX ROUND 1 (D1) — THE MERGE CALL IS WHERE AN UNATTENDED RUN
+        # DECIDES, AND IT WAS THE SURFACE THAT WENT SILENT. The `-z "$recorded"`
+        # branch above only speaks when NO verdict is recorded — and the
+        # forgetful seat RECORDS one. So a chunk whose verdict rests on nothing
+        # anybody looked at reached this verb and got an ACTION with no banner
+        # at all, while HOLOGRAM-COMMAND-MODE.md promises those words "at the
+        # merge call". Measured before the cure: 1 of the 5 promised surfaces.
+        #
+        # IT SITS HERE, IN THE MERGE-SHAPED ARM, AND THAT PLACEMENT IS THE
+        # SCOPE. A send-back needs no banner — it is already going back, and
+        # these words say "THAT DOES NOT STOP A MERGE", which is nonsense over
+        # one. And a run with NO WORK ORDER has no done-line to have checked;
+        # it gets `⚠ NO DONE-LINE WAS ENFORCED` in its own words from
+        # `live-check done`, and `delegation.test.sh`'s byte-identity controls
+        # against shipped `main` measured this exact over-reach in fix round 1
+        # (three named rows) before the guard was narrowed to here.
+        #
+        # It prints NOTHING when somebody did look, which is what keeps a
+        # healthy run's output byte-identical to the shipped one.
+        nobody_checked_say "$mission" "$rc_evdir/done-line.json"
         rc_out="$("$PY" "$SELF_DIR/done-line.py" recheck "$APJSON" "$mission" \
-                    "$rc_evdir" "$MISSIONS" 2>&1 >/dev/null)" || rc_rc=$?
+                    "$rc_evdir" 2>/dev/null)" || rc_rc=$?
         if [ "$rc_rc" = 3 ]; then
           say "⚠ NO DONE-LINE WAS ENFORCED for $mission, so nothing here re-measured"
           say "  the evidence behind the recorded pass. Cure: re-brief with \`lcars brief\`."
-        elif [ "$rc_rc" != 0 ]; then
-          "$PY" "$SELF_DIR/done-line.py" settle "$LCARS_DIR" "$mission" failed \
-            "policy re-checked the recorded pass and its evidence no longer stands" \
-            >/dev/null 2>&1 || true
-          die "policy: THE RECORDED PASS FOR $mission NO LONGER STANDS UP, so NOTHING was decided and no merge was answered. The live-check record says 'pass' and the evidence behind it has changed or gone since it was written — a recorded verdict is a record of a PAST check, not a check. The refusal names the clause: ${rc_out}
-Re-run \`$SELF_CMD live-check $mission --type <types>\`, drive the done-line again and record it with \`$SELF_CMD live-check done $mission --verdict pass|bugs\`, then re-run this command. The picture obligation has been re-opened, so \`$SELF_CMD next\` will keep asking until somebody has looked."
+        elif [ "$rc_rc" = 0 ] && [ -n "$rc_out" ]; then
+          local rc_gone
+          rc_gone="$(printf '%s' "$rc_out" | "$PY" -c 'import json,sys
+try:
+    found = json.load(sys.stdin)
+except ValueError:
+    raise SystemExit(0)
+for line in found.get("gone") or []:
+    print(line)')" || rc_gone=""
+          if [ -n "$rc_gone" ]; then
+            say "⚠ THE RECORDED PASS FOR $mission NO LONGER STANDS UP. The record says"
+            say "  'pass' and the evidence behind it has changed or gone since it was"
+            say "  written — a recorded verdict is a record of a PAST check, not a check."
+            printf '%s\n' "$rc_gone" | while IFS= read -r rc_line; do
+              [ -n "$rc_line" ] && say "    $rc_line"
+            done
+            say "  THAT DOES NOT STOP THIS MERGE and nothing was refused: the action below"
+            say "  stands. What it means is that the green you are reading is not backed by"
+            say "  what is on disk now. To re-establish it: \`$SELF_CMD live-check $mission"
+            say "  --type <types>\`, drive the done-line again, then \`$SELF_CMD live-check"
+            say "  done $mission --verdict pass|bugs\`."
+          fi
         fi
       fi ;;
   esac
@@ -9456,16 +9502,15 @@ policy_table() {
   printf '  %-26s %-12s %s\n' 'medium'                   'pass' 'merge+follow-ups'
   printf '  %-26s %-12s %s\n' 'low (product reason)'     'pass' 'send-back'
   printf '  %-26s %-12s %s\n' 'low (infrastructure only)' 'pass' 'override (recorded)'
-  # S478 — THE ONE ROW FOR A MISSION THAT OWNS NO CLAUSE OF THE DONE-LINE.
-  printf '  %-26s %-12s %s\n' 'as for pass, every row'   'owns-none' 'merge (NO PRODUCT CLAUSE PROVEN)'
   say ""
-  say "  OWNS-NONE IS NOT A PASS. An INITIALIZATION Mission delivers a TEST SYSTEM and"
-  say "  no product behaviour, so it owns none of the product's done-line and has no"
-  say "  clause to pass. It reads every Number One row exactly as \`pass\` does — a"
-  say "  low/product verdict still sends it back — and it rests on the per-clause"
-  say "  disownership receipts and the Mission's own ticket gates, NEVER on a proven"
-  say "  product clause. It is refused to a product chunk and satisfies no picture"
-  say "  obligation."
+  # S481 — AND THE ROW A MISSION THAT LOOKED AT NOTHING TAKES IS `pass` WITH THE
+  # REPORT SAYING SO. There is no third token to learn: a verdict with no record
+  # of a look behind it answers the same way and is NAMED as unchecked on every
+  # surface that renders it.
+  say "  A VERDICT WITH NO LOOK BEHIND IT STILL ANSWERS, AND IT IS NAMED. Nothing here"
+  say "  refuses a merge for a missing or partial done-line record; what happens"
+  say "  instead is that \`live-check done\`, this verb and the report all say NOBODY"
+  say "  CHECKED THIS, in those words."
   say "  The live check decides: Number One scored every CLI or integration milestone"
   say "  low for reasons it could not reach, so a \`bugs\` live check sends back a high."
   say "  THE MERGE IS THE HOLOGRAM'S CALL — this is the recommendation, and every"
@@ -9614,9 +9659,7 @@ def shot_src(mid, f):
 # each finding was routed down — to `missions/<m>/live-check/done-line.json`.
 # Until this session the ONLY way the captain saw any of it was to run a verb.
 # Every figure below is read out of that record; nothing is composed here, and
-# nothing reads a clock (so re-rendering this page is still byte-identical —
-# the picture obligation's STATUS and the time it was OWED SINCE are recorded
-# facts, its AGE would not be).
+# nothing reads a clock, so re-rendering this page is still byte-identical.
 def looked(mid):
     if not mid:
         return None
@@ -9630,17 +9673,36 @@ def looked(mid):
         return None
     return record
 
-def obligation(mid):
-    try:
-        entries = json.load(open(os.path.join(
-            os.path.dirname(missions_dir), "standups", "picture-obligations.json")))["entries"]
-    except Exception:
-        return None
-    for row in entries if isinstance(entries, list) else []:
-        if isinstance(row, dict) and row.get("mission") == mid \
-                and row.get("status") in ("unsatisfied", "failed"):
-            return row
-    return None
+# S481 — `obligation(mid)` IS GONE WITH THE QUEUE IT READ. What this page needs
+# instead is the one fact the captain cannot get anywhere else now that nothing
+# refuses: whether anybody opened the product for this chunk. It is READ off the
+# record the gate wrote, never derived here.
+def nobody_checked(record):
+    return bool((record.get("exercised") or {}).get("nobodyChecked"))
+
+# ⚠ S481 FIX ROUND 1 (D3) — ONE HONEST CHUNK MUST NOT HIDE ITS UNCHECKED
+# SIBLINGS. The chunk loop below appended a looked-at block only `if dl is not
+# None`, with no else, and the run-wide "NOBODY CHECKED ANY CHUNK OF THIS RUN"
+# fallback only fires when the list is EMPTY. MEASURED on a two-chunk run —
+# chunk A honest, chunk B a recorded verdict with nobody behind it, branded
+# three times at its own gate: 0 hits of NOBODY CHECKED anywhere on
+# `report.html`, and chunk B absent from the looked-at section entirely. That is
+# the realistic shape of a long run, and the one chunk that WAS checked was
+# silencing the other. So the absence is rendered PER CHUNK, as what it is.
+def unchecked_block(label, mid, verdict):
+    # `.unchecked` is the style S481 already defined and never used — "a chunk
+    # nobody looked at is not green and not a failure; it is an open question,
+    # and it reads as one". The verdict word carries it; the banner keeps the
+    # same alert styling the in-record banner uses, so two surfaces saying the
+    # same words do not say them in two colours.
+    return ('<h3>%s &mdash; %s</h3>'
+            '<p>verdict <strong class="unchecked">%s</strong> &middot; no '
+            'done-line record on disk</p>'
+            '<p role="alert" class="bugs">NOBODY CHECKED THIS CHUNK &mdash; a '
+            'verdict is recorded for it and there is no per-clause record behind '
+            'that verdict, so nothing here rests on anybody having opened the '
+            'product.</p>'
+            % (esc(label), esc(mid or "(unfiled)"), esc(verdict)))
 
 def looked_block(label, mid, record):
     views = record.get("viewports")
@@ -9648,42 +9710,43 @@ def looked_block(label, mid, record):
         "%s %sx%s" % (v.get("name"), v.get("width"), v.get("height"))
         for v in views if isinstance(v, dict)) if isinstance(views, list) else ""
     parts = ['<h3>%s &mdash; %s</h3>' % (esc(label), esc(mid))]
-    # S478 — A MISSION THAT OWNS NO CLAUSE SAYS SO IN WORDS, NOT IN A TOKEN. He
-    # reads this page COLD; `verdict owns-none` beside seven clause rows is a
-    # word he has to have been taught. `OWNS NONE (recorded blocked)` is not.
     overall = record.get("verdict") or "NO VERDICT RECORDED"
-    if overall == "owns-none":
-        overall = "OWNS NONE (recorded blocked) — NO PRODUCT CLAUSE WAS PROVEN HERE"
     parts.append('<p>verdict %s &middot; viewports (%s): %s</p>' % (
         esc(overall),
         esc(record.get("viewportsSource") or "source not recorded"),
         esc(declared or "none declared")))
-    owed = obligation(mid)
-    if owed:
-        parts.append('<p role="alert" class="bugs">PICTURE OBLIGATION OUTSTANDING '
-                     '(%s) &mdash; owed since %s%s</p>' % (
-                         esc(owed.get("status")), esc(owed.get("queuedAt") or "not recorded"),
-                         " &mdash; " + esc(owed["detail"]) if owed.get("detail") else ""))
+    if nobody_checked(record):
+        parts.append('<p role="alert" class="bugs">NOBODY CHECKED THIS CHUNK '
+                     '&mdash; no action driven and no evidence recorded against any '
+                     'done-line clause, so this verdict rests on nothing anybody '
+                     'looked at.</p>')
+    # ⚠ S481 FIX ROUND 1 (D4) — AND THE CLAUSES NOBODY REACHED ARE NAMED HERE.
+    # `exercised.unverified` sat on disk and this page mentioned the word zero
+    # times, under a heading that reads "A clause with no verdict is a red,
+    # never a pass".
+    summary = record.get("exercised") or {}
+    unverified = [c for c in (summary.get("unverified") or []) if isinstance(c, str)]
+    if unverified:
+        parts.append('<p role="alert" class="bugs">%d of %s done-line clause(s) '
+                     'carry NO VERDICT &mdash; nobody recorded looking at %s.</p>'
+                     % (len(unverified),
+                        esc(str(summary.get("clauses")
+                                if summary.get("clauses") is not None
+                                else len(record["clauses"]))),
+                        esc(", ".join(unverified))))
     items = []
     for clause in record["clauses"]:
         if not isinstance(clause, dict):
             continue
         verdict = clause.get("verdict") or "NO VERDICT RECORDED"
-        # S477 — A DISOWNED CLAUSE IS LABELLED DISOWNED HERE, NOT `blocked`. He
-        # reads this page COLD, after a merge he may have delegated; `blocked`
-        # with a reason buried below reads as "something went wrong", and the
-        # truth is "no chunk was ever going to prove this one here". The
-        # declaration is read off the record and NEVER inferred from the text.
-        disowned = clause.get("owned") is False or clause.get("notOwnedReason")
-        shown = ("DISOWNED (recorded %s)" % verdict) if disowned else verdict
+        # S481 — THE DISOWNERSHIP LABEL IS GONE WITH THE DECLARATION. `owned:
+        # false` + `notOwnedReason` was the receipt for a way OUT of a refusal,
+        # and with nothing refusing there is no way out to receipt. A clause
+        # nobody proved renders as NO VERDICT RECORDED, which is what it is.
         bits = ['<strong class="%s">%s</strong> &mdash; %s' % (
-            "pass" if verdict == "pass" and not disowned
+            "pass" if verdict == "pass"
             else "bugs" if verdict != "NO VERDICT RECORDED" else "none",
-            esc(shown), esc(clause.get("text") or "clause text not recorded"))]
-        if disowned:
-            bits.append("<br>NOT OWNED BY THIS MISSION &mdash; %s" % esc(
-                clause.get("notOwnedReason")
-                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
+            esc(verdict), esc(clause.get("text") or "clause text not recorded"))]
         steps = [a for a in (clause.get("actions") or []) if isinstance(a, dict)]
         bits.append('<br>%d action(s) driven%s' % (
             len(steps), ": " + "; ".join(
@@ -9701,15 +9764,6 @@ def looked_block(label, mid, record):
                 for sh in shots))
         else:
             bits.append("<br>no screenshot recorded against this clause")
-        # S473 — "THIS NEEDS NO PICTURE" IS A RECORDED, VISIBLE DECISION. The
-        # obligation went per clause so a mixed run's API clause is not made to
-        # produce a screenshot it has no surface for; the way out leaves a
-        # receipt, and this is where the receipt reaches him COLD, after a merge
-        # he may have delegated.
-        if clause.get("visualSurface") is False or clause.get("noPictureReason"):
-            bits.append("<br>NO VISUAL SURFACE DECLARED &mdash; %s" % esc(
-                clause.get("noPictureReason")
-                or "NO REASON RECORDED, WHICH IS A SILENT SKIP"))
         routing = clause.get("routing")
         if isinstance(routing, dict):
             filed = routing.get("mission")
@@ -9878,13 +9932,7 @@ for label in scope:
                 "%sx%s" % (size.get("width"), size.get("height"))
                 if size.get("width") and size.get("height") else "(dimensions not recorded)")
     vcell = "<td>%s</td>" % esc(v) if v else '<td class="none">-</td>'
-    if lc == "owns-none":
-        # S478 — NEVER THE PASS TOKEN AND NEVER THE PASS CLASS. `data-verdict`
-        # keeps the RECORDED value so nothing keying off the attribute starts
-        # reading a label (S477's rule, and the same reason).
-        lcell = ('<td class="owns-none" data-verdict="owns-none">'
-                 'OWNS NONE (recorded blocked)</td>')
-    elif lc:
+    if lc:
         lcell = '<td class="%s" data-verdict="%s">%s</td>' % (esc(lc), esc(lc), esc(lc))
     else:
         lcell = '<td class="none">-</td>'
@@ -9921,6 +9969,14 @@ for label in scope:
                          % (esc(label), esc(cid), esc(title), esc(cstage)))
     if dl is not None:
         looked_items.append(looked_block(label, mid, dl))
+    elif lc:
+        # S481 FIX ROUND 1 (D3). A chunk still in flight has recorded no verdict
+        # and is branded nowhere; a chunk that reached its gate, recorded a
+        # verdict and left no per-clause record behind it is the state this
+        # session made reachable, and it is the one the page must not be silent
+        # about. The run-wide fallback below is unchanged and still covers the
+        # run where NOTHING reached a gate.
+        looked_items.append(unchecked_block(label, mid, lc))
 
 # ==== S476 FIX ROUND 1 (D2) — THE GATING PICTURE WINS THE BUDGET ==========
 # THIS LINE USED TO SIT ABOVE THE LOOP, and that single ordering was a defect:
@@ -10004,9 +10060,9 @@ html = """<!doctype html>
   table { border-collapse: collapse; width: 100%%; }
   td, th { border-bottom: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
   .pass { color: #0a7a2f; } .bugs { color: #c0392b; } .none { color: #888; }
-  /* S478 — owns-none is NOT green. It is not a failure either; it is a chunk
-     that proved no product clause, and it reads as the open question it is. */
-  .owns-none { color: #8a6d00; font-weight: 600; }
+  /* S481 — a chunk nobody looked at is not green and not a failure; it is an
+     open question, and it reads as one. */
+  .unchecked { color: #8a6d00; font-weight: 600; }
   ul { padding-left: 1.2rem; }
   #shots { list-style: none; padding-left: 0; display: grid; gap: 1rem;
            grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
@@ -10070,9 +10126,10 @@ are offered the embedded-image budget FIRST &mdash; the gating evidence wins it,
 and this detector takes what is left.</p>
 """ + "\n".join(observed_items)) if observed_items else "",
     "looked": ("\n".join(looked_items) if looked_items else
-               '<p id="looked" class="none">No done-line record on disk for any chunk '
-               'in scope &mdash; nothing has been looked at, or nothing recorded it. '
-               'The plan line (<code>pictures-due</code>) is what chases a missing look.</p>'),
+               '<p id="looked" role="alert" class="bugs">NOBODY CHECKED ANY CHUNK '
+               'OF THIS RUN &mdash; there is no done-line record on disk for any chunk '
+               'in scope, so nothing here rests on anybody having opened the '
+               'product.</p>'),
     "bugs": ul("bugs", bug_items),
     "overrides": ul("overrides", ov_items),
     "echshort": ul("ech-shortfalls", ech_items),

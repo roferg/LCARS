@@ -1028,44 +1028,83 @@ On the modelled run Number One filed **0 of 31** bugs and every one came from
 the live check. Its misses were all *reach* errors, never judgement: no screen
 to look at, nothing seeded, stubs that made the seam untestable.
 
-### 6.0 The done-line, enumerated — DONE MEANS SOMEBODY LOOKED
+### 6.0 Check your work the way a human would — a REMINDER, not a gate
 
-> **Everything in § 6.0 hangs off a CHUNK's gate.** If what you looked at was
-> the running product between chunks, or a chunk that has not reached its gate,
-> none of it applies — go to **§ 6.0.1** and record the look there, or the
-> report will say nobody looked.
+> **This whole section used to be a GATE and it is not one any more.** S464 made
+> a per-clause certification record a precondition for a chunk reaching done;
+> S473 made it unskippable; S479 added clause ownership, a fourth verdict token
+> and two exemption routes to get out of it. **S481 removed all of it on the
+> captain's ruling, 2026-12-28.** Nothing here refuses a merge for a missing or
+> partial record. What is left is a reminder, and the reason it is a reminder is
+> below.
 
-**The captain asked directly whether this factory had been validating and taking
-pictures and including that in the reports, and the answer was no** — not the
-sub-ECHs, not the main ECH. Nothing was opening the product and trying it. His
-work order already said `report.pictures: true` and his done-line already named
-observable behaviour. **Neither was read by anything.** S464 made both of them
-read.
+**THE ECH WAS ALWAYS GOOD AT CHECKING. WHAT IT DID WAS FORGET.** `done-line.py`
+did not exist before 2026-12-25; the farming game and the runway application
+were driven — an empty repo with no test system, pure logic, a live API — with
+none of this machinery. The captain, 2026-12-28, verbatim:
 
-**You cannot be asked whether you checked, and you will not be.** The research
-this row is built on measured that among incomplete agent runs 52.8% explicitly
-claimed completion and a further 27.5% left the gap undisclosed. So none of what
-follows is a question put to you. It is a set of files with checkable shapes,
-and `live-check done` refuses by clause id when one is missing.
+> *"The issue wasn't that when it checked it wasn't thoroughly checking it and
+> finding bugs and filing them. It forgot. So we need to build a session that
+> strips that over-the-top shit out and goes back to the basic: just make sure
+> that at hour 17 of a massive ECH it doesn't all of a sudden get context rotten
+> and go oops, I forgot that I have to be a human and double check the work and
+> file bugs if I see bugs in my work."*
 
-`live-check` writes `.git/lcars/missions/<id>/live-check/done-line.json` BEFORE
-you look. It carries one row per clause of the work order's own done-line, each
-with an id (`d1`, `d2`, ...) and a digest of its text. **Fill in every row:**
+**SO THIS IS THE WHOLE INSTRUCTION, AND `next` AND `progress-beat` WILL SAY IT
+TO YOU AGAIN AT EVERY STAGE AND ON EVERY BEAT:**
 
-- **`verdict`** — `pass`, `fail` or `blocked`. **A clause with no verdict is a
-  RED, never a pass**, and the refusal names it. `blocked` must say why.
-- **`actions`** — the sequence you actually drove, as data. Every step carries
-  `clause` (that row's own id), `step` (1..n, no gaps), `action`, `expect` and
-  `observed`. **A step that does not name its clause proves nothing in
-  particular**, and a pass that drove nothing at all is silence — which is not a
-  pass.
-- **`screenshots`** — when `report.pictures` is true, one per viewport the work
-  order declares in `report.viewports`, each with its `path` and an
-  `observation`. **The check reads the image's own header and compares the pixel
-  dimensions**, so a blank file, a text file named `.png`, or a shot of a
-  different viewport is refused. A retina (2x/3x) shot of the right viewport is
-  fine and so is a full-page shot taller than it; narrower is not. **A screenshot
-  is LOOKED AT, not merely produced** — the `observation` is what says so.
+> **Check your work the way a human would — run the thing, hit the endpoint,
+> open the page — and file bugs if you find them. If there is something to look
+> at, show it; a person shows another person.**
+
+A human does work, a human checks that work the best way they can — spins up the
+product, hits the API endpoint, somehow spins up a service — files bugs where
+needed, **and that's it**. There is no form to satisfy here.
+
+**⚠ AND THERE IS NO PICTURE REQUIREMENT. Do not read one in.** The captain:
+*"I don't want to force say like a picture thing or force it… I want to be
+clear, the trap that we ran into before is where you take that and show other
+humans proof."* The reason to take a picture is that **a person shows another
+person** — that is the reason and the only reason. **A chunk with no visual
+surface needs no declaration, no reason field and no route**: just say what you
+drove.
+
+**RECORD WHAT YOU DID, BECAUSE THE REPORT CARRIES IT.** `live-check` writes
+`.git/lcars/missions/<id>/live-check/done-line.json` before you look, one row per
+clause of the work order's own done-line, each with an id (`d1`, `d2`, …) and a
+digest of its text. Fill in what you actually did:
+
+- **`verdict`** — `pass`, `fail` or `blocked`. A clause you never reached simply
+  carries none, and the record names it as unverified.
+- **`actions`** — the sequence you drove, as data: every step with `clause`,
+  `step` (1..n), `action`, `expect` and `observed`.
+- **`screenshots`** — if there was something to look at, the file and what you
+  saw in it. The dimensions are read off the file and printed beside whatever
+  viewport you named, **so he can go and look** — nothing grades them.
+
+**NONE OF THAT REFUSES ANYTHING.** A missing record, a half-filled record, a
+clause nobody reached: each is written down and **named in the report**, and the
+chunk still reaches done. What the report then says, in these words, is
+**NOBODY CHECKED THIS CHUNK** — on the gate's own output, at the merge call, on
+the chat card, on the published standup and in `ech.sh report`. **That is the
+accountability now, and it is visibility rather than a refusal.** A merge you
+reached with nobody having opened the product is a merge the captain will read
+about. **A bare `verdict` counts as nothing**: a clause carrying `pass` with no
+action driven and no evidence recorded behind it is not a look, and the words
+above are what every one of those five surfaces says about it. **And every
+clause of the done-line stays in the record** — one you never reached is carried
+as unverified, so the denominator a reader sees is the real clause count and not
+the count of the ones you answered.
+
+**AND A RECORDED PASS WHOSE EVIDENCE HAS SINCE GONE IS SAID AT THE MERGE CALL
+TOO.** A recorded verdict is a record of a PAST check: a teardown that cleans
+its own temporary directory between the gate and the merge call voids every
+artefact while the merge proceeds. So `policy` reads the files again before any
+merge-shaped answer and, if what the record cites has changed or gone, says
+**THE RECORDED PASS … NO LONGER STANDS UP** and names each file. **It refuses
+nothing** — the action still stands. What it means is that the green you are
+reading is not backed by what is on disk now; re-drive the done-line and record
+it again if you want it to be.
 
 **THE BAR IS NOT ZERO BUGS.** The captain: *"I'm fine with there being bugs; the
 goal is not zero bugs."* Recording a clause `fail` is a first-class outcome and
@@ -1078,10 +1117,11 @@ preference**:
 | **not merged to `main` yet** | `"logged-bug"` | a logged bug against that mission — `lcars log`, or `file-bug --parent <mission>` — so it folds into the parent and **is retested before anything lands** |
 | **already merged to `main`** | `"bug-mission"` | a fresh bug Mission. There is nothing to fold into and nothing to retest in place |
 
-The gate computes the landed state itself with `git merge-base --is-ancestor`,
-records the command, its exit status and the shas beside your verdict, and
-**refuses a channel that disagrees with it**. An unknown landed state (no branch
-recorded, an unresolvable ref) is a red, not a default channel.
+**THIS IS THE ONE RULE IN § 6.0 THAT STILL REFUSES, and it is cheap.** The gate
+computes the landed state itself with `git merge-base --is-ancestor`, records the
+command, its exit status and the shas beside your verdict, and **refuses a
+channel that disagrees with it**. You may state a preference; you cannot act on
+one.
 
 **⚠ AND THAT CHANNEL IS BROKEN TODAY — EXPECT IT AND DO NOT RE-FILE BLIND.**
 `file-bug` prints *"no bug mission was filed"* for bugs it DID file; that is how
@@ -1093,14 +1133,6 @@ does not fold in). If you cannot confirm a filing, record
 `"filing": "unverified"` — that is accepted, and it prints a warning naming
 S469 rather than quietly reading as done. **Check `lcars status` for what was
 really filed before re-filing anything.**
-
-**`report.pictures: true` is an obligation with a lifecycle**, not a wish:
-`unsatisfied` → `satisfied` / `failed`, and **a `failed` row stays outstanding**
-so a refused look cannot be dropped by failing once. A chunk that reaches
-`verify` owes one whether or not anybody has run `live-check`, and an
-unsatisfied look older than one cadence raises `pictures-due` on **`next`'s own
-plan**, above the work — the surface S458 measured is the only one that actually
-reaches a seat.
 
 ### 6.0.1 When YOU look BETWEEN the gates — record it, or the report says nobody did
 
