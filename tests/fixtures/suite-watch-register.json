@@ -55,6 +55,11 @@
       "reason_code": "failing",
       "wall_s": 2.7
     },
+    "collateral-regression": {
+      "detail": "Green (36 passed / 0 failed) at wall_s=29.0, measured 2026-12-28 on this branch. Not gated: the fast-suites job already runs 106 suites inside a 10-minute cap and this round added ~20 more.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 29.0
+    },
     "copilot-usage": {
       "detail": "Green (37 passed / 0 failed) at wall_s=9.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -155,6 +160,11 @@
       "reason_code": "green-not-yet-gated",
       "wall_s": 51.0
     },
+    "ech-reconciler": {
+      "detail": "Green (OK, no failures) at wall_s=33.0, measured 2026-12-28 on this branch. Not gated for the same 10-minute budget reason as collateral-regression.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 33.0
+    },
     "ech-startable": {
       "detail": "Green (59 passed / 0 failed) at wall_s=50.5 measured on 2026-12-25 in S466 fix round 1, which added 21 tests for the three permanent stalls a fresh tester refused the session for. The row S466 shipped said '36 passed' against a suite that shipped at 38 -- a register misstating the suite it describes is this row's own self-report problem in miniature -- so this count was re-measured, not carried over. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one spawns real disposable processes and copies the S449 capstone rig, so it is well over that bound; a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -234,6 +244,11 @@
       "detail": "0 passed / 1 failed at wall_s=56.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 56.6
+    },
+    "gate-measured-red": {
+      "detail": "Green (25 passed / 0 failed) at wall_s=76.6 measured on 2026-12-26 by S468 FIX ROUND 1 against the suite and product as shipped, with LCARS_SKILLS_DEST/LCARS_AGENTS_DEST pointed at cp -a-populated throwaway scratch dirs. TWO CONTROLS, both measured the same way. (1) Against a cp -a baseline of the unmodified PARENT product (LCARS_S468_SKILLS) the 20-case form of this suite reported FAILED (failures=9, errors=9) -- 18 of 20 red -- so the suite is provably able to fail; the two that stay green there are its must-NOT-change controls (a flaky leg is still refused; a raw payload still carries no `measured`). (2) Against a cp -a copy of round 1's own pre-fix product, fix round 1's five added controls red exactly as intended: the environment-only red with an EMPTY implementation diff is certified `pass` there, the real-change and test-only-repair controls error on the missing `parentLeg.implementationChanged` key, and the zero-exit parent leg is re-measured (attempts 2). Each of the five guards was also ablated one at a time on a product COPY and each reddens a NAMED identifier. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one needs a real node/vitest toolchain, cuts real git worktrees and runs the real flip-flop gate seventeen times, so it is well over that bound; a candidate for a future gating pass, not a known problem. Its proof surface CANNOT be silently absent: with no vitest under LCARS_S468_TOOLS (default .s468/tools, installed on first run) every real-runner case FAILS with a named refusal and test_zzz_the_declared_proof_surface_must_have_been_exercised FAILS naming what was not exercised (9 declared keys now, not 8) -- it does not skip and it does not green.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 76.6
     },
     "gate-scope": {
       "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
@@ -740,6 +755,11 @@
       "reason_code": "failing",
       "wall_s": 98.8
     },
+    "orchestrator-observation": {
+      "detail": "Green (44 passed / 0 failed) at wall_s=15.7, measured in the S476 fix session, 2026-12-27. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one is ~6x that bound, so gating it would contradict the documented rationale and add 16s to the fast-suites job. REGISTERED, NOT GATED, and that is bookkeeping rather than protection: `green-not-yet-gated` means it still never runs in CI, so \"it could rot\" stays true -- it becomes accounted-for rot instead of invisible rot. Measured at registration: suite_watch.py reported total 281, gated 50, registered 221 with this suite among 10 uncovered and overlap [] / stale_register []; it is absent from `entries` and not gated, so there is no overlap risk, and suite-watch is already red at 10 uncovered, so this takes it to 9 and leaves it red -- it cannot flip anything green->red and cannot be mistaken for fixing suite-watch.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 15.7
+    },
     "ownership": {
       "detail": "Green (152 passed / 0 failed) at wall_s=24.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -814,6 +834,11 @@
       "detail": "30 passed / 20 failed at wall_s=11.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 11.3
+    },
+    "redispatch-proof-parent": {
+      "detail": "Green (115 passed / 0 failed) at wall_s=439.0, measured 2026-12-28 on this branch. By far the slowest suite this round added -- 7+ minutes against a 10-minute job cap, so gating it would blow the budget on its own.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 439.0
     },
     "refusal-cure": {
       "detail": "60 passed / 5 failed at wall_s=19.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
@@ -960,6 +985,16 @@
       "reason_code": "failing",
       "wall_s": 68.3
     },
+    "standup-drainer": {
+      "detail": "Green (OK, no failures) at wall_s=73.0, measured 2026-12-28 on this branch. Too slow to add to the capped fast-suites job.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 73.0
+    },
+    "standup-outbox-relay": {
+      "detail": "Green (OK, no failures) at wall_s=54.0, measured 2026-12-28 on this branch. Too slow to add to the capped fast-suites job.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 54.0
+    },
     "standup-publish-queue": {
       "detail": "-2 passed / 15 failed at wall_s=40.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
@@ -1046,9 +1081,9 @@
       "wall_s": 62.7
     },
     "way-forward": {
-        "detail": "Green (25 passed / 0 failed) at wall_s=104.7, MEASURED by S469 FIX ROUND 1 on 2026-12-26 under `python3 tests/lib/cage.py 900 bash tests/way-forward.test.sh` in the work copy itself -- NOT taken from the S453 survey, which predates this suite. THE BASELINE, RE-MEASURED. The SAME file against a cp -a baseline of the product at HEAD 124c529f (all eight touched skill files restored to HEAD, suite file unchanged) reported FAILED (failures=15) over the same 25 tests in the same environment, so the suite is provably able to fail; the TEN that stay green there are its must-NOT-change controls (b, c, d, e3, f, g, n, a5, p, zzz). The row this replaces said \"failures=9 ... the ten that stay green\" over 19 tests and BOTH of those numbers were wrong by one even for the 19-test form: the measured baseline was 10 failures and NINE green, because test_m was strengthened after the baseline was taken and the MEASURED detail was never re-measured. A register that misstates its own suite is this row's self-report problem in miniature, so the numbers above were taken fresh, after the fix-round-1 tests existed. AND AGAINST THE PRE-FIX-ROUND-1 PRODUCT (the same suite file, only the six files fix round 1 touched reverted) it reported FAILED (failures=7): a3, a4, a5, h3, i, k, o -- the controls that catch this session's own fixes lying in the OTHER direction. ABLATIONS, ONE AT A TIME ON A PRODUCT COPY, each reddening a NAMED identifier: A1F log re-reads the disk -> a3+a4+a5; A1G the true 'No bug mission was filed for it' sentence -> b; A2A the reconcile escalation door -> h3; A2B require_stage_any's way out -> i; A2C reopen's way back -> k; A5 answer.sh's `\\n` decode -> o; AP the module guard's cleared LCARS_CLOCK_GUARD_HOME -> p (bites only with that variable ambient, which is the only condition under which clearing it matters); AP2 setUp's LCARS_CLOCK_SUITE_ACTIVE -> p. CLOCKS. It mints a real ECH job record and `lcars-ech init` installs a heartbeat clock, so every clock destination is redirected per test (LCARS_LAUNCHAGENTS_DIR / LCARS_LAUNCHCTL_BIN / LCARS_CRONTAB_BIN / LCARS_CLOCK_SUITE_ACTIVE). WHAT PREVENTS A SECOND 130-PLIST INCIDENT IS `LCARS_CLOCK_SUITE_ACTIVE=\"1\"`, NOT the module guard: `skills/lcars-eeh/heartbeat-clock.py`'s permit_agent_write() / permit_crontab_write() (S460, at HEAD, not this session's code) REFUSE a write to the real ~/Library/LaunchAgents under it. `clock_safety.guard_real_clocks()` is DETECTIVE, not preventive -- it registers addModuleCleanup, snapshots before and compares after, so an offending plist is WRITTEN, the test reports ok, and only then does the module error (proven twice by a fresh tester). It makes a breach impossible to miss; it cannot stop one. It printed REAL CLOCKS UNCHANGED on every run, and setUpModule now clears any ambient LCARS_CLOCK_GUARD_HOME so the watcher cannot be aimed at a redirected home by whatever invoked the suite. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one cuts a real detached git worktree and drives seven real verbs end to end, so it is well over that bound. A candidate for a future gating pass, not a known problem. Its proof surface cannot be absent quietly: test_zzz_every_declared_proof_surface_was_exercised FAILS naming any of the seven declared surfaces that did not run.",
-        "reason_code": "green-not-yet-gated",
-        "wall_s": 104.7
+      "detail": "Green (25 passed / 0 failed) at wall_s=104.7, MEASURED by S469 FIX ROUND 1 on 2026-12-26 under `python3 tests/lib/cage.py 900 bash tests/way-forward.test.sh` in the work copy itself -- NOT taken from the S453 survey, which predates this suite. THE BASELINE, RE-MEASURED. The SAME file against a cp -a baseline of the product at HEAD 124c529f (all eight touched skill files restored to HEAD, suite file unchanged) reported FAILED (failures=15) over the same 25 tests in the same environment, so the suite is provably able to fail; the TEN that stay green there are its must-NOT-change controls (b, c, d, e3, f, g, n, a5, p, zzz). The row this replaces said \"failures=9 ... the ten that stay green\" over 19 tests and BOTH of those numbers were wrong by one even for the 19-test form: the measured baseline was 10 failures and NINE green, because test_m was strengthened after the baseline was taken and the MEASURED detail was never re-measured. A register that misstates its own suite is this row's self-report problem in miniature, so the numbers above were taken fresh, after the fix-round-1 tests existed. AND AGAINST THE PRE-FIX-ROUND-1 PRODUCT (the same suite file, only the six files fix round 1 touched reverted) it reported FAILED (failures=7): a3, a4, a5, h3, i, k, o -- the controls that catch this session's own fixes lying in the OTHER direction. ABLATIONS, ONE AT A TIME ON A PRODUCT COPY, each reddening a NAMED identifier: A1F log re-reads the disk -> a3+a4+a5; A1G the true 'No bug mission was filed for it' sentence -> b; A2A the reconcile escalation door -> h3; A2B require_stage_any's way out -> i; A2C reopen's way back -> k; A5 answer.sh's `\\n` decode -> o; AP the module guard's cleared LCARS_CLOCK_GUARD_HOME -> p (bites only with that variable ambient, which is the only condition under which clearing it matters); AP2 setUp's LCARS_CLOCK_SUITE_ACTIVE -> p. CLOCKS. It mints a real ECH job record and `lcars-ech init` installs a heartbeat clock, so every clock destination is redirected per test (LCARS_LAUNCHAGENTS_DIR / LCARS_LAUNCHCTL_BIN / LCARS_CRONTAB_BIN / LCARS_CLOCK_SUITE_ACTIVE). WHAT PREVENTS A SECOND 130-PLIST INCIDENT IS `LCARS_CLOCK_SUITE_ACTIVE=\"1\"`, NOT the module guard: `skills/lcars-eeh/heartbeat-clock.py`'s permit_agent_write() / permit_crontab_write() (S460, at HEAD, not this session's code) REFUSE a write to the real ~/Library/LaunchAgents under it. `clock_safety.guard_real_clocks()` is DETECTIVE, not preventive -- it registers addModuleCleanup, snapshots before and compares after, so an offending plist is WRITTEN, the test reports ok, and only then does the module error (proven twice by a fresh tester). It makes a breach impossible to miss; it cannot stop one. It printed REAL CLOCKS UNCHANGED on every run, and setUpModule now clears any ambient LCARS_CLOCK_GUARD_HOME so the watcher cannot be aimed at a redirected home by whatever invoked the suite. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one cuts a real detached git worktree and drives seven real verbs end to end, so it is well over that bound. A candidate for a future gating pass, not a known problem. Its proof surface cannot be absent quietly: test_zzz_every_declared_proof_surface_was_exercised FAILS naming any of the seven declared surfaces that did not run.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 104.7
     },
     "web-python": {
       "detail": "Wraps `python3 -m unittest discover web/tests` under two internal 900s cages; the outer survey's 300s cage.py bound is hit before either internal cage would time out. CI already excludes the underlying discover run by design (~1191s/19.9min, 30 inherited problems at pristine parent 3ae95d0, see bugs.md S293 L1) -- this wrapper suite inherits the same cost.",
@@ -1075,6 +1110,11 @@
       "reason_code": "cannot-start",
       "wall_s": 0.3
     },
+    "worker-model-contract": {
+      "detail": "Green (129 passed / 0 failed) at wall_s=111.0, measured 2026-12-28 on this branch. Too slow to gate; it drives the S463 worker/model contract end to end.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 111.0
+    },
     "xo-concurrency": {
       "detail": "Green (52 passed / 0 failed) at wall_s=11.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -1099,16 +1139,6 @@
       "detail": "4 passed / 11 failed at wall_s=23.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 23.3
-    },
-    "gate-measured-red": {
-      "detail": "Green (25 passed / 0 failed) at wall_s=76.6 measured on 2026-12-26 by S468 FIX ROUND 1 against the suite and product as shipped, with LCARS_SKILLS_DEST/LCARS_AGENTS_DEST pointed at cp -a-populated throwaway scratch dirs. TWO CONTROLS, both measured the same way. (1) Against a cp -a baseline of the unmodified PARENT product (LCARS_S468_SKILLS) the 20-case form of this suite reported FAILED (failures=9, errors=9) -- 18 of 20 red -- so the suite is provably able to fail; the two that stay green there are its must-NOT-change controls (a flaky leg is still refused; a raw payload still carries no `measured`). (2) Against a cp -a copy of round 1's own pre-fix product, fix round 1's five added controls red exactly as intended: the environment-only red with an EMPTY implementation diff is certified `pass` there, the real-change and test-only-repair controls error on the missing `parentLeg.implementationChanged` key, and the zero-exit parent leg is re-measured (attempts 2). Each of the five guards was also ablated one at a time on a product COPY and each reddens a NAMED identifier. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one needs a real node/vitest toolchain, cuts real git worktrees and runs the real flip-flop gate seventeen times, so it is well over that bound; a candidate for a future gating pass, not a known problem. Its proof surface CANNOT be silently absent: with no vitest under LCARS_S468_TOOLS (default .s468/tools, installed on first run) every real-runner case FAILS with a named refusal and test_zzz_the_declared_proof_surface_must_have_been_exercised FAILS naming what was not exercised (9 declared keys now, not 8) -- it does not skip and it does not green.",
-      "reason_code": "green-not-yet-gated",
-      "wall_s": 76.6
-    },
-    "orchestrator-observation": {
-      "detail": "Green (44 passed / 0 failed) at wall_s=15.7, measured in the S476 fix session, 2026-12-27. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one is ~6x that bound, so gating it would contradict the documented rationale and add 16s to the fast-suites job. REGISTERED, NOT GATED, and that is bookkeeping rather than protection: `green-not-yet-gated` means it still never runs in CI, so \"it could rot\" stays true -- it becomes accounted-for rot instead of invisible rot. Measured at registration: suite_watch.py reported total 281, gated 50, registered 221 with this suite among 10 uncovered and overlap [] / stale_register []; it is absent from `entries` and not gated, so there is no overlap risk, and suite-watch is already red at 10 uncovered, so this takes it to 9 and leaves it red -- it cannot flip anything green->red and cannot be mistaken for fixing suite-watch.",
-      "reason_code": "green-not-yet-gated",
-      "wall_s": 15.7
     }
   },
   "meta": {

@@ -183,5 +183,13 @@ jobs:
       # a lying claim.
       - name: tests/ech-scope-gate.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/ech-scope-gate.test.sh < /dev/null
+      - name: tests/recorded-answer.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/recorded-answer.test.sh < /dev/null
+      - name: tests/worker-confession.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worker-confession.test.sh < /dev/null
+      - name: tests/question-triage.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/question-triage.test.sh < /dev/null
+      - name: tests/worker-reaper.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worker-reaper.test.sh < /dev/null
       - name: tests/suite-watch.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/suite-watch.test.sh < /dev/null
