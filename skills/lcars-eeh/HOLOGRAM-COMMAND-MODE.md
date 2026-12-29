@@ -1028,6 +1028,216 @@ On the modelled run Number One filed **0 of 31** bugs and every one came from
 the live check. Its misses were all *reach* errors, never judgement: no screen
 to look at, nothing seeded, stubs that made the seam untestable.
 
+### 6.0 Check your work the way a human would — a REMINDER, not a gate
+
+> **This whole section used to be a GATE and it is not one any more.** S464 made
+> a per-clause certification record a precondition for a chunk reaching done;
+> S473 made it unskippable; S479 added clause ownership, a fourth verdict token
+> and two exemption routes to get out of it. **S481 removed all of it on the
+> captain's ruling, 2026-12-28.** Nothing here refuses a merge for a missing or
+> partial record. What is left is a reminder, and the reason it is a reminder is
+> below.
+
+**THE ECH WAS ALWAYS GOOD AT CHECKING. WHAT IT DID WAS FORGET.** `done-line.py`
+did not exist before 2026-12-25; the farming game and the runway application
+were driven — an empty repo with no test system, pure logic, a live API — with
+none of this machinery. The captain, 2026-12-28, verbatim:
+
+> *"The issue wasn't that when it checked it wasn't thoroughly checking it and
+> finding bugs and filing them. It forgot. So we need to build a session that
+> strips that over-the-top shit out and goes back to the basic: just make sure
+> that at hour 17 of a massive ECH it doesn't all of a sudden get context rotten
+> and go oops, I forgot that I have to be a human and double check the work and
+> file bugs if I see bugs in my work."*
+
+**SO THIS IS THE WHOLE INSTRUCTION, AND `next` AND `progress-beat` WILL SAY IT
+TO YOU AGAIN AT EVERY STAGE AND ON EVERY BEAT:**
+
+> **Check your work the way a human would — run the thing, hit the endpoint,
+> open the page — and file bugs if you find them. If there is something to look
+> at, show it; a person shows another person.**
+
+A human does work, a human checks that work the best way they can — spins up the
+product, hits the API endpoint, somehow spins up a service — files bugs where
+needed, **and that's it**. There is no form to satisfy here.
+
+**⚠ AND THERE IS NO PICTURE REQUIREMENT. Do not read one in.** The captain:
+*"I don't want to force say like a picture thing or force it… I want to be
+clear, the trap that we ran into before is where you take that and show other
+humans proof."* The reason to take a picture is that **a person shows another
+person** — that is the reason and the only reason. **A chunk with no visual
+surface needs no declaration, no reason field and no route**: just say what you
+drove.
+
+**RECORD WHAT YOU DID, BECAUSE THE REPORT CARRIES IT.** `live-check` writes
+`.git/lcars/missions/<id>/live-check/done-line.json` before you look, one row per
+clause of the work order's own done-line, each with an id (`d1`, `d2`, …) and a
+digest of its text. Fill in what you actually did:
+
+- **`verdict`** — `pass`, `fail` or `blocked`. A clause you never reached simply
+  carries none, and the record names it as unverified.
+- **`actions`** — the sequence you drove, as data: every step with `clause`,
+  `step` (1..n), `action`, `expect` and `observed`.
+- **`screenshots`** — if there was something to look at, the file and what you
+  saw in it. The dimensions are read off the file and printed beside whatever
+  viewport you named, **so he can go and look** — nothing grades them.
+
+**NONE OF THAT REFUSES ANYTHING.** A missing record, a half-filled record, a
+clause nobody reached: each is written down and **named in the report**, and the
+chunk still reaches done. What the report then says, in these words, is
+**NOBODY CHECKED THIS CHUNK** — on the gate's own output, at the merge call, on
+the chat card, on the published standup and in `ech.sh report`. **That is the
+accountability now, and it is visibility rather than a refusal.** A merge you
+reached with nobody having opened the product is a merge the captain will read
+about. **A bare `verdict` counts as nothing**: a clause carrying `pass` with no
+action driven and no evidence recorded behind it is not a look, and the words
+above are what every one of those five surfaces says about it. **And every
+clause of the done-line stays in the record** — one you never reached is carried
+as unverified, so the denominator a reader sees is the real clause count and not
+the count of the ones you answered.
+
+**AND A RECORDED PASS WHOSE EVIDENCE HAS SINCE GONE IS SAID AT THE MERGE CALL
+TOO.** A recorded verdict is a record of a PAST check: a teardown that cleans
+its own temporary directory between the gate and the merge call voids every
+artefact while the merge proceeds. So `policy` reads the files again before any
+merge-shaped answer and, if what the record cites has changed or gone, says
+**THE RECORDED PASS … NO LONGER STANDS UP** and names each file. **It refuses
+nothing** — the action still stands. What it means is that the green you are
+reading is not backed by what is on disk now; re-drive the done-line and record
+it again if you want it to be.
+
+**THE BAR IS NOT ZERO BUGS.** The captain: *"I'm fine with there being bugs; the
+goal is not zero bugs."* Recording a clause `fail` is a first-class outcome and
+costs exactly what a pass costs. What a failing clause owes is `routing`, and
+**the channel is decided by whether the work has LANDED, never by your
+preference**:
+
+| the work is | `"channel"` | what it means |
+|---|---|---|
+| **not merged to `main` yet** | `"logged-bug"` | a logged bug against that mission — `lcars log`, or `file-bug --parent <mission>` — so it folds into the parent and **is retested before anything lands** |
+| **already merged to `main`** | `"bug-mission"` | a fresh bug Mission. There is nothing to fold into and nothing to retest in place |
+
+**THIS IS THE ONE RULE IN § 6.0 THAT STILL REFUSES, and it is cheap.** The gate
+computes the landed state itself with `git merge-base --is-ancestor`, records the
+command, its exit status and the shas beside your verdict, and **refuses a
+channel that disagrees with it**. You may state a preference; you cannot act on
+one.
+
+**⚠ AND THAT CHANNEL IS BROKEN TODAY — EXPECT IT AND DO NOT RE-FILE BLIND.**
+`file-bug` prints *"no bug mission was filed"* for bugs it DID file; that is how
+missions 002 and 004 were double-filed on 2026-12-23. A parent carrying any
+unrelated open gate also refuses the Verify attach. So the gate reads the DISK,
+never the verb's output: name the filed Mission in `routing.mission` and it is
+checked (a logged bug must record `parentMission` pointing at its parent, or it
+does not fold in). If you cannot confirm a filing, record
+`"filing": "unverified"` — that is accepted, and it prints a warning naming
+S469 rather than quietly reading as done. **Check `lcars status` for what was
+really filed before re-filing anything.**
+
+### 6.0.1 When YOU look BETWEEN the gates — record it, or the report says nobody did
+
+> **This is the one section in chapter 6 that is NOT about a chunk's gate.** It
+> applies the moment you open the running product yourself — between chunks,
+> while a chunk is still being built, or on a chunk that has not reached its
+> gate. If you have just looked at the product and no chunk is at `live-check
+> done`, you are in the right place and § 6.0 does not apply to you.
+
+§ 6.0 is the CHUNK's gate. Everything it records is written when a chunk reaches
+`live-check done`. **When you open the running product yourself — between
+chunks, or on a chunk that has not reached its gate — none of it applies, and
+until S476 your look reached no surface at all.** The 2026-12-27 capstone
+re-run is the proof: a cold ECH drove the real product unprompted (HTTP 200, one
+`role=grid`, 81 covered `role=gridcell`, a click leaving 80 covered / 1
+revealed) and **the standup for that same run read "0 of 7 done-line clauses
+judged, 0 action(s) driven and 0 screenshot(s) recorded."** Every word of it was
+true. A validating orchestrator looked identical to one that never looked.
+
+**So record it.** Write what you drove as JSON and hand it to **this form,
+which always works** — `done-line.py` sits in **the same directory as this
+playbook**, and you were handed this file by its absolute path, so take that
+path, replace `HOLOGRAM-COMMAND-MODE.md` with `done-line.py`, and call it
+directly:
+
+```
+python3 /abs/path/to/skills/lcars-eeh/done-line.py observe .git/lcars <observation.json>
+```
+
+There is a shorter form **only if `$SKILLS_DIR` is already set in your shell**:
+
+```
+python3 "$SKILLS_DIR/lcars-eeh/done-line.py" observe .git/lcars <observation.json>
+```
+
+**Do not guess at `$SKILLS_DIR`.** `ech.sh` exports it into the seats it
+SPAWNS; the top ECH *calls* `ech.sh` and is therefore not its child, so in that
+shell it is usually unset and the shorter form fails with `can't open file
+'/lcars-eeh/done-line.py'`. The absolute-path form above never has that
+problem — use it unless you have checked.
+
+`.git/lcars` is the **run root** and is not negotiable: an observation written
+under `missions/<id>/live-check/` would read as a chunk having passed a gate it
+never reached, and that path is refused by name.
+
+> ⚠ **CAPTURE THE PICTURES UNDER `.git/lcars/` TOO — e.g. `.git/lcars/shots/`.**
+> The RECORD goes to the run root; the PICTURE should as well. A shot captured
+> to a scratch dir, `/tmp` or the repo working tree is still measured and still
+> rendered, but it has to be copied beside the published standup from wherever
+> it is, and a file that moves or is cleaned up between the look and the render
+> is named rather than shown. Capturing under the run root is what keeps the
+> picture and its record on the same lifetime.
+
+```json
+{
+  "opened": "http://127.0.0.1:4173/ (the running product)",
+  "note": "between M1 and M2, before handing M2 its brief",
+  "actions": [
+    {"step": 1, "action": "GET /", "expect": "HTTP 200 with a rendered board",
+     "observed": "HTTP 200, title: Minesweeper, 1 role=grid, 81 role=gridcell, all covered"},
+    {"step": 2, "action": "click cell-4-4", "expect": "that cell reveals",
+     "observed": "80 covered / 1 revealed, aria-label \"Row 5, column 5, revealed\""}
+  ],
+  "screenshots": [
+    {"path": ".git/lcars/shots/board.png", "viewport": "desk",
+     "width": 1280, "height": 800,
+     "observation": "81 covered cells, none revealed"}
+  ]
+}
+```
+
+It renders on the published standup and in `ech.sh report`, in its own section,
+**attributed to you and never to a chunk** — it satisfies no clause, no picture
+obligation and no merge, so it can never be mistaken for a chunk having passed
+its gate. Read it as a DETECTOR, NEVER A TARGET: it exists so somebody can see
+that you looked, not so a gate can be cleared by looking.
+
+**What it refuses, and only this:**
+
+- **an observation with no driven action and no measured picture** — a note
+  saying it worked is the self-report, not the look. Driven actions alone are
+  enough; nothing here demands a picture of a DOM reading.
+- **a picture whose dimensions cannot be read off the file.** A chunk's shot
+  that will not parse is recorded as unmeasured on purpose (S473: the form of
+  the evidence is yours). This channel gates nothing, so refusing it stalls
+  nothing, and "a picture this module can measure" is the whole shape it is
+  checked on.
+- **a PNG whose PIXELS DO NOT MATCH ITS HEADER.** The `IDAT` data is inflated
+  and must come to exactly the raster its `IHDR` geometry implies. A header plus
+  an `IDAT`/`IEND` pair is a complete chunk table and not a picture: a 60-byte
+  and a 69-byte "1280x800" both reached the captain's page before this check
+  existed. **PNG is the only format that gets a DECODED guarantee** — for JPEG,
+  GIF and WEBP the check is structural (markers, scan data, trailers) and the
+  bitstream is not decoded, so those dimensions are rendered as the file's own
+  CLAIM and are labelled that way beside the picture.
+- **an `opened` that names a chunk THIS RUN DOES NOT HAVE** (`M0` in a run whose
+  scope is `M1, M2`). That is a structural falsehood checkable against the run's
+  own record, not a turn of phrase. A mission id has no fixed shape and is not
+  checked; the NOT-A-VERDICT frame is still the answer to invented prose.
+- **a declared `width`/`height` the file contradicts** — that is a false claim,
+  not a different form. `width`/`height` are OPTIONAL; leave them out and the
+  file is simply measured.
+- **a step sequence with a gap**, under exactly the rules § 6.0's `actions`
+  already follow.
+
 ### 6.1 Set it up with one command, then do the looking
 
 1. **A green check carries a control.** ANY CHECK WHICH CAN RETURN GREEN
@@ -1388,6 +1598,98 @@ recorded pid (or the isolated process group created for that pid), never by
 broad process-name or command-line pattern. Use `lcars-ech watch stop` for the
 guard; do not sweep waiters and accidentally kill the independent heartbeat.
 
+### THE REPORT IS DUE BEFORE YOU TAKE NEW WORK
+
+**`NEXT: report-due` is not advice.** The captain's own rule, in his words: *"if
+I'm responsible for doing an update every hour on a major event, I make sure I
+set a reminder and I take my turn… every 30 minutes, hey it's that time, you
+need to go take a second or two to go update the report, and if that means
+something you're watching gets temporarily paused, what is the next thing up
+when you get back to it."*
+
+Cron renders the standup and queues it. **Only you can publish it** — an
+artifact is a tool inside your turn, not an executable a driver can call. So:
+
+**FIRST, REGISTER: `publish-queue attend "<who>" [<pid>]`.** An `artifact`
+destination is deliverable ONLY while a live orchestrator is draining the queue,
+and whether one exists is a fact you know and nothing else can work out. **A run
+with no registered drainer DOWNGRADES to `file` and says so**, at `init` and on
+every render, rather than piling up rows nobody can discharge — the captain spent
+three sessions being told, every thirty minutes, that publishing had not
+happened. If you are standing down, `publish-queue leave`: a queue nobody drains
+is not a report.
+
+**THE REGISTRATION IS A LEASE AND IT EXPIRES.** Re-assert it with the same
+`attend` every cadence while you drain. An expired lease — or a named pid that
+is gone — reads as *no drainer*, and the `file` fallback comes back. That is
+deliberate: a dead orchestrator's promise once turned OFF the only delivery path
+that still worked, and seven cadences produced not one report of any kind. **The
+lease is twice this run's cadence**, so re-asserting once per cadence is enough
+on any cadence — a flat hour read a diligent drainer on a `4h` cadence as stale
+for three hours out of every four.
+
+**IF A CADENCE HAPPENED BEFORE YOU REGISTERED, THE DESTINATION IS ALREADY DOWN —
+PUT IT BACK.** An unattended cadence records `report.downgrade` and rewrites
+`report.destination` to `file`, and **registering afterwards does not lift it by
+itself**. Two sub-commands of this driver, in this order (`lcars-ech usage`
+prints their exact forms):
+
+```
+publish-queue attend "<who>" [<pid>]
+record report.destination artifact
+```
+
+The second one is refused unless the first really took, retires the downgrade
+record with the substitution it described, and is the whole recovery — **a
+re-`init` is not the cure, it discards the run**. Every surface that reports the
+downgrade now names those two commands. This is the night-watch shape: he asks
+for an artifact report, one unattended cadence happens first, and without this he
+quietly never gets one.
+
+**THE LISTING NAMES WHO IS ATTENDING** and how long they have held the lease,
+beside the count of rows published in that time. A lease proves a process
+exists, not that anybody is draining — nothing detects negligence, so that line
+is how it becomes visible. If it is you, and the number is zero, publish.
+
+These are `publish-queue` sub-commands of this driver; `lcars-ech usage` prints
+their exact forms.
+
+1. `publish-queue` — it names the ONE report this run owns. There is at most one
+   actionable row per run: every render but the newest is `superseded` the
+   moment it is queued, because a run updates ONE artifact in place. A
+   superseded render is **not a failure** and does not alarm.
+2. Publish with your own tool. **Update that same artifact in place**; a run
+   whose report URL moves every cadence is one he cannot keep open in a tab.
+   A different URL for the same run is refused, and so is a URL already
+   recorded against a **different** run.
+3. `publish-queue record <id> <url>`, or, if your publisher refused,
+   `publish-queue fail <id> "<reason>"`. **Never go quiet** — a failed row stays
+   outstanding and keeps alarming; a silent one is how thirteen standups sat
+   undelivered for twenty hours.
+
+   **A BACKLOG IS CLEARED WITH ONE COMMAND, NOT TWENTY.** `publish-queue
+   collapse` retires every older render into the newest of its own report, in
+   one go, and the survivors keep the age of the obligation they inherited. Use
+   it on any queue with more than one row per run; the listing tells you how
+   many it would retire.
+
+   `publish-queue supersede <id> "<reason>"` retires ONE render by hand, and it
+   is **refused unless a newer render of that same report is really on the
+   queue**. There is no verb that closes an obligation nothing met — a row with
+   nothing newer behind it is not superseded, it is undelivered, and the alarm
+   on it is correct.
+4. Then pick the work back up. One to three minutes is the whole cost.
+
+A row left unsent longer than one cadence turns the heartbeat's queue line into
+`UNSENT STANDUPS OVERDUE:`. **That is yours, not his.** It is deliberately never
+raised as a question for the captain: he cannot discharge it, and it would park
+every milestone besides. **And that line is corroboration, not the mechanism** —
+it goes to cron's stdout and a notify push, the same channel that already failed
+to deliver thirteen standups. What is binding is the `report-due` step in this
+driver's own plan, which sits ahead of every `drive`, `verify-gate`, `file` and
+`land`. (It is not always the `NEXT:` line — the chat progress beat sits above
+it, so read the full plan, not only line 1.)
+
 **Two missions at a time is the ceiling**, and only when their write sets do not
 overlap. Two was measured safe on a 10-core Mac; three drove load average to 170
 and killed workers. `lcars-ech next` enforces it and tells you to wait;
@@ -1441,6 +1743,24 @@ lcars-ech heartbeat install    # … remove / status
 It calls `lcars-ech stalled`, which reports a mission whose driver ended with
 nobody picking it up — decided from the **recorded pid**, not by grepping a log.
 Act on it, then `lcars-ech record drivers.<id>.pickedUpAt <ts>`.
+
+**The slot is `gcd(60, cadence)` minutes past the hour, and a clock that
+ALREADY fires at least as often is accepted untouched.** A 30-minute cadence
+wants `17,47`; an hourly one wants `17`; an installed `17,47` is SUFFICIENT for
+either, and nothing is written. A clock that fires LESS often than the cadence
+needs is **re-armed** — this repo's one line is rewritten, every other entry
+untouched.
+
+**If that rewrite is refused or blocked, the cadence is DOWNGRADED, not the
+run.** `install` says `⚠ CADENCE DOWNGRADED`, `init` repeats it in the captain's
+own summary, and the run records `cadence` as the interval the installed clock
+actually delivers plus a `cadenceDowngrade` block naming what was asked for and
+why it was not given. **That is a working run, not a fault**: do not stop it, do
+not re-run `init` to chase the faster cadence, and do not wake the captain over
+it — the usual cause is macOS Full Disk Access on `/var/at/tabs`, which only he
+can grant, at his keyboard. It is already in his init summary and on the record;
+carry it into the wrap-up note (§ 10). Every `init` re-derives it from the clock
+that is really installed, so it can neither revert nor silently persist.
 
 ### Paste the cadence beat into chat - three tiers, led by YOU
 
@@ -1631,6 +1951,36 @@ a run stopped dead and waited on the captain for a documented one-line transfer
 the refusal itself had spelled out. Ask only when the cure is NOT named, or when
 running it would cross a `never`.
 
+**A VALIDATE SCOPE GATE IS THE WORKED EXAMPLE (S456, 2026-12-22).** A gate whose
+`escalationType` is `scope` is refused to you and to every seat you mint. **Do not
+try `respond.sh answer` on one** — it cannot work for any ECH or any seat, and
+three seats spent a run each discovering that while seven chunks sat parked for
+about nine hours. (It does work for the captain himself, but only at a real
+terminal with no ECH identity in the environment and only against a
+`merge_policy: wait` order — which is not a route you have, and not one to send
+him down instead of clearing the gate properly.) Its refusal now names the cure,
+and the cure is to deliver the synthesis:
+
+```bash
+lcars-ech exec lcars-run/run.sh validate-advance --mission <id> --plan <plan.md>
+```
+
+`<plan.md>` carries all four headings, literally: `# Validated Plan`,
+`## Synthesis`, `## Decisions`, `## Rationale`. That ONE command clears **both**
+records of the gate — the Mission's `pending.json` and the run-level question
+raised for that same gate — so an answer recorded at the run level no longer
+leaves the Mission gated. It retires only THAT gate's question: a money,
+permission or spend stop on the same Mission is left open, deliberately.
+The scope *question* is still the captain's; folding his answer into the
+synthesis and advancing is yours.
+
+**AND A `scope` GATE OUTSIDE `validate` HAS NO CURE YOU CAN RUN.** The full-suite
+proof-scope refusal writes one at `implement`. `validate-advance` is not its door
+(it requires stage `validate`), and `correct-ticket` repairs the proof scope but
+leaves `awaitingHuman` set. Read its `technicalDetail`, make the correction it
+names, and **stop and ask** — do not reach for the answer verb because it is the
+nearest command.
+
 **AND IF A MISSION CANNOT BE PROOF-GATED BECAUSE OF ITS OWN EARLIER ATTEMPTS,
 RETIRE AND RE-FILE IT — you already have that latitude.** A mission proves work
 by its tests failing on the parent and passing on the tip; once a failed attempt
@@ -1696,8 +2046,14 @@ said>"`, and keep working while you wait.
 - **One crisp, plain-English paragraph** on request: what is done, what is
   blocked, the next step and its owner. Say what "works" and "blocked" mean
   concretely.
-- **Pictures for every milestone**, including CLI ones. Keep ONE report page and
-  republish it in place; send key screenshots to his phone proactively.
+- **Show what there is to show.** If a milestone has something to look at, put a
+  picture of it in the report — because a person shows another person, and that
+  is the only reason. **There is NO picture requirement**, and that is his ruling
+  of 2026-12-28, not a loosening: a milestone with nothing to look at — engine
+  logic, an API, a CLI with no output worth seeing — owes no picture, needs no
+  declaration saying so, and says in words what it exercised instead. Keep ONE
+  report page and republish it in place; send key screenshots to his phone
+  proactively.
 - He dictates by voice: read "our cars" / "Elcar" / "El cars" as LCARS, "corks"
   as quirks, and expect "do"/"don't" to flip occasionally — confirm when it
   matters.

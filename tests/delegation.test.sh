@@ -90,6 +90,32 @@ bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 
 # ==========================================================================
+# S481 — THE CHECK-YOUR-WORK REMINDER IS A NEW BLOCK ON `next`, AND IT IS
+# STRIPPED THE WAY THE DELEGATE BLOCK ALREADY IS
+# ==========================================================================
+# This file pins `next`'s whole screen byte-for-byte against the shipped driver
+# in several places, and § S353/2 already establishes the pattern for a session
+# that legitimately ADDS a block: strip exactly the added lines and the rest must
+# still be byte-identical ("with the delegate block removed, `next` is the
+# shipped output again"). S481 adds one such block, on the captain's ruling of
+# 2026-12-28 — the reminder is a CADENCE, re-delivered on the loop's own verb,
+# because the 2026-12-27 run did not lack the instruction, it LOST it. So the
+# three lines are removed from the new side and everything else is compared
+# exactly as before. `status` is pinned too and calls `cmd_next`, which is why it
+# is filtered on the same rule rather than a second one.
+#
+# ⚠ IT IS A FIXED THREE-LINE BLOCK, matched on its FIRST line and counted, not a
+# pattern per line: a filter that dropped every line mentioning "check your work"
+# could hide a fourth line this session never meant to add.
+strip_s481() {
+  awk '/^CHECK YOUR WORK THE WAY A HUMAN WOULD/ {skip = 3}
+       skip > 0 {skip--; next}
+       {print}' "$@"
+}
+# The same thing for a captured string rather than a file.
+strip_s481_text() { printf '%s\n' "$1" | strip_s481; }
+
+# ==========================================================================
 # THE PATH SHIM — zero worker spend, pinned on PATH for BOTH CLIs
 # ==========================================================================
 SHIM_DIR="$DIR/lib/shims/deploy-watcher"
@@ -557,10 +583,16 @@ if s356_case 10; then
   mkdir -p "$base356"
   cp -R "$REPO_ROOT/skills" "$base356/skills"
   git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/ech.sh >"$base356/skills/lcars-eeh/ech.sh"
+  # S481 — and its sibling, for the reason given at `base354` below: a driver
+  # pinned to HEAD must be paired with HEAD's `done-line.py`, whose `due` verb
+  # this session deletes.
+  git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/done-line.py \
+    >"$base356/skills/lcars-eeh/done-line.py"
   r356="$(new_repo)"; ap_init "$r356"
   for verb356 in status next stalled "watch status"; do
     ech_at "$base356/skills/lcars-eeh/ech.sh" "$r356" $verb356 >"$TMPROOT/before356.out" 2>"$TMPROOT/before356.err"; before356=$?
-    s356_ech "$r356" $verb356 >"$TMPROOT/after356.out" 2>"$TMPROOT/after356.err"; after356=$?
+    s356_ech "$r356" $verb356 >"$TMPROOT/after356.raw" 2>"$TMPROOT/after356.err"; after356=$?
+    strip_s481 "$TMPROOT/after356.raw" >"$TMPROOT/after356.out"
     check "S356/10 NO CEILING: $verb356 stdout, stderr and exit are BYTE-IDENTICAL to pre-session HEAD" \
       "cmp -s '$TMPROOT/before356.out' '$TMPROOT/after356.out' && cmp -s '$TMPROOT/before356.err' '$TMPROOT/after356.err' && [ $before356 -eq $after356 ] && [ $after356 -eq 0 ]"
   done
@@ -2559,7 +2591,7 @@ PY
   check "[control] that fixture's \`stalled\` does report the stalled mission" \
     "printf '%s' \"\$(ech '$R61' stalled 2>&1)\" | grep -q 'u-61'"
   # Checkout-local fixtures contain REPO_ROOT too; normalize both source roots equally.
-  nowst="$(ech "$R61" status 2>&1 | sed -e "s|$BASE51|@ROOT@|g" -e "s|$REPO_ROOT|@ROOT@|g" | grep -vE '^  (tiers|delegates):')"
+  nowst="$(ech "$R61" status 2>&1 | strip_s481 | sed -e "s|$BASE51|@ROOT@|g" -e "s|$REPO_ROOT|@ROOT@|g" | grep -vE '^  (tiers|delegates):')"
   basest="$(ech_at "$BASE51/skills/lcars-eeh/ech.sh" "$R61" status 2>&1 | sed -e "s|$BASE51|@ROOT@|g" -e "s|$REPO_ROOT|@ROOT@|g")"
   check "\`status\` with no delegates is byte-identical to main but for S350's two lines" \
     "[ \"\$nowst\" = \"\$basest\" ]"
@@ -3478,7 +3510,7 @@ d = json.load(open(f))
 d["missions"] = {"M0": {"id": "u-12"}}
 json.dump(d, open(f, "w"), indent=2)
 PY
-  new_out="$(ech "$R12" next --all 2>&1 | sed "s|$REPO_ROOT|@ROOT@|g")"
+  new_out="$(ech "$R12" next --all 2>&1 | strip_s481 | sed "s|$REPO_ROOT|@ROOT@|g")"
   base_out="$(ech_at "$BASE/skills/lcars-eeh/ech.sh" "$R12" next --all 2>&1 | sed "s|$BASE|@ROOT@|g")"
   check "an UNTIERED mission's \`next --all\` is byte-identical to the baseline" \
     "[ \"\$new_out\" = \"\$base_out\" ]"
@@ -3490,7 +3522,7 @@ PY
   # And once the unit IS tiered, `next` STILL does not change: build_plan has no
   # opinion about who does the work.
   ech "$R12" tier u-12 --tier T2 --why "it needs a fresh tester" >/dev/null 2>&1
-  tiered_out="$(ech "$R12" next --all 2>&1 | sed "s|$REPO_ROOT|@ROOT@|g")"
+  tiered_out="$(ech "$R12" next --all 2>&1 | strip_s481 | sed "s|$REPO_ROOT|@ROOT@|g")"
   check "a TIERED unit's \`next --all\` is unchanged too (build_plan untouched)" \
     "[ \"\$tiered_out\" = \"\$new_out\" ]"
 else
@@ -3556,8 +3588,14 @@ check "cmd_next() is NO LONGER byte-identical to main — S353 taught the LOOP'S
 # `[^#]`), which would have made this assertion green no matter what was added.
 printf '%s\n' "$nexta" | sed 's/[[:space:]]*#.*$//' | grep -v '^[[:space:]]*$' >"$TMPROOT/next-main.code"
 printf '%s\n' "$nextb" | sed 's/[[:space:]]*#.*$//' | grep -v '^[[:space:]]*$' >"$TMPROOT/next-now.code"
-check "...and the ONLY executable line it gained is a call to the SHARED delegate reporter" \
-  "[ \"\$(diff '$TMPROOT/next-main.code' '$TMPROOT/next-now.code' | grep -c '^> ')\" = 1 ]"
+# S481 — TWO ADDED LINES NOW, AND BOTH ARE NAMED. The pin is deliberately a
+# COUNT plus an identity on each line, not a loosened bound: the point is that
+# `cmd_next` cannot grow an opinion of its own, and two named one-word calls to
+# shared reporters are not an opinion. The second is the check-your-work
+# reminder, which is on this verb because `next` is what the loop runs every
+# time and therefore lands at every stage transition.
+check "...and the ONLY executable lines it gained are calls to SHARED reporters" \
+  "[ \"\$(diff '$TMPROOT/next-main.code' '$TMPROOT/next-now.code' | grep -c '^> ')\" = 2 ]"
 check "...and it REMOVED no executable line at all" \
   "[ \"\$(diff '$TMPROOT/next-main.code' '$TMPROOT/next-now.code' | grep -c '^< ')\" = 0 ]"
 # AND THE PIPEFAIL TRAP, MEASURED. The first version of this was
@@ -3568,8 +3606,10 @@ check "...and it REMOVED no executable line at all" \
 # Exactly the hazard the S352fix2/3 block documents one screen down for `grep -q`
 # and SIGPIPE. So the added lines are CAPTURED FIRST and matched afterwards.
 next_added="$(diff "$TMPROOT/next-main.code" "$TMPROOT/next-now.code" | grep '^> ' || true)"
-check "...that one added line being the reporter call" \
+check "...one of them being the delegate reporter call" \
   "printf '%s' \"\$next_added\" | grep -qE '^> +delegate_attention_say$'"
+check "...and the other being the check-your-work reminder, nothing else" \
+  "printf '%s' \"\$next_added\" | grep -qE '^> +check_your_work_say$'"
 check "...which is \`delegate_attention_say\`, the reader of \`delegate_beat_rows\`" \
   "printf '%s' \"\$nextb\" | grep -qE '^ *delegate_attention_say$'"
 check "cmd_next does NOT read the delegate record itself (one producer, no second opinion)" \
@@ -4203,15 +4243,26 @@ check "...and it does not quietly act on the record and answer merge" \
 # The captain's second half: it also answered `merge` when NO live check had
 # ever been run. A mission with nothing on disk is the delegate's-word case with
 # the record missing entirely.
+#
+# ⚠ S481 — AND S353's ANSWER TO IT WAS A REFUSAL, WHICH IS NO LONGER THE ANSWER.
+# `policy` refused a merge while `liveChecks.<m>.verdict` was empty, and with
+# `live-check done` refusing to write that field until a per-clause done-line
+# record satisfied the S464 gate, a chunk that could not satisfy the gate could
+# never reach a merge call at all. TWO CAPSTONE RUNS DIED EXACTLY THERE. The
+# captain's ruling, 2026-12-28: the forgetting is cured by a reminder and the
+# omission by VISIBILITY. So this verb now SAYS IT — in the words the report
+# uses — and answers. What is still asserted here is everything that made the
+# old refusal useful: it names the mission, it names the verb that records a
+# look, and it does not pass the gap off as a check that happened.
 R533="$(new_repo)"; ap_init "$R533"; new_mission "$R533" u-533 verify
 check "[control] that fixture really has no recorded live check" \
   "[ -z \"\$(apj '$R533' liveChecks.u-533.verdict)\" ]"
 P533="$(ech "$R533" policy --mission u-533 --verdict high --live-check pass 2>&1)"; p533rc=$?
-check "a named mission with NO recorded live check is REFUSED" \
-  "[ $p533rc -ne 0 ]"
-check "...and reaches no action" \
-  "! printf '%s' \"\$P533\" | grep -q '^ACTION: '"
-check "the refusal names the mission it could find nothing for" \
+check "a named mission with NO recorded live check SAYS NOBODY CHECKED IT" \
+  "printf '%s' \"\$P533\" | grep -q 'NOBODY CHECKED THIS'"
+check "...and the reminder rides with it, so the cure is a reminder not a gate" \
+  "printf '%s' \"\$P533\" | grep -q 'CHECK YOUR WORK THE WAY A HUMAN WOULD'"
+check "it names the mission it could find nothing for" \
   "printf '%s' \"\$P533\" | grep -q 'u-533'"
 check "the refusal names the command that records one" \
   "printf '%s' \"\$P533\" | grep -q 'live-check'"
@@ -4351,7 +4402,7 @@ S537PY
     "[ -z \"\$(apj '$R537' delegates)\" ]"
   for nverb in "next" "next --all"; do
     # shellcheck disable=SC2086
-    nd_now="$(ech "$R537" $nverb 2>&1 | sed -e "s|$REPO_ROOT|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
+    nd_now="$(ech "$R537" $nverb 2>&1 | strip_s481 | sed -e "s|$REPO_ROOT|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
     nd_base="$(ech_at "$BASE53/skills/lcars-eeh/ech.sh" "$R537" $nverb 2>&1 | sed -e "s|$BASE53|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
     check "\`$nverb\` with NO delegate is byte-identical to shipped \`main\`" \
       "[ \"\$nd_now\" = \"\$nd_base\" ]"
@@ -4391,7 +4442,7 @@ S538PY
   # THE DIFFERENCE IS EXACTLY THE ADDITION, nothing else moved: strip the block
   # and the output is the shipped one again.
   nb538="$(ech_at "$BASE53/skills/lcars-eeh/ech.sh" "$R538" next 2>&1 | sed "s|$BASE53|@ROOT@|g")"
-  n538s="$(printf '%s\n' "$N538" | sed "s|$REPO_ROOT|@ROOT@|g" | grep -vE '^(DELEGATE |  → |$)')"
+  n538s="$(printf '%s\n' "$N538" | strip_s481 | sed "s|$REPO_ROOT|@ROOT@|g" | grep -vE '^(DELEGATE |  → |$)')"
   check "with the delegate block removed, \`next\` is the shipped output again" \
     "[ \"\$n538s\" = \"\$nb538\" ]"
   if [ "$n538s" != "$nb538" ]; then
@@ -4458,7 +4509,7 @@ S540ID
   ech "$R540" beat "$d540" "wrote the failing test, now making it pass" >/dev/null 2>&1
   check "[control] a freshly-beating delegate is NOT reported by \`stalled\`" \
     "! printf '%s' \"\$(ech '$R540' stalled 2>&1)\" | grep -qE 'SILENT DELEGATE|BLOCKED DELEGATE|UNTIMEABLE DELEGATE'"
-  nh_now="$(ech "$R540" next --all 2>&1 | sed -e "s|$REPO_ROOT|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
+  nh_now="$(ech "$R540" next --all 2>&1 | strip_s481 | sed -e "s|$REPO_ROOT|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
   nh_base="$(ech_at "$BASE53/skills/lcars-eeh/ech.sh" "$R540" next --all 2>&1 | sed -e "s|$BASE53|@ROOT@|g" -e 's/[0-9]\{10\}/@EPOCH@/g')"
   check "a HEALTHY delegate leaves \`next --all\` byte-identical to shipped \`main\` too" \
     "[ \"\$nh_now\" = \"\$nh_base\" ]"
@@ -4520,6 +4571,17 @@ if s354_case 2; then
   cp -R "$REPO_ROOT/skills" "$TMPROOT/baseline354/skills"
   base354="$TMPROOT/baseline354/skills/lcars-eeh/ech.sh"
   git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/ech.sh >"$base354"
+  # ⚠ S481 — THE SIBLING MODULE IS PINNED WITH IT, and that is a correctness fix
+  # to the HARNESS, not a loosening. This baseline copies the CURRENT `skills/`
+  # and then overwrites `ech.sh` with HEAD's — so the historical driver runs
+  # against the current `done-line.py`. S481 deletes that module's `due` verb
+  # with the picture-obligation queue, and HEAD's `build_plan` calls it and
+  # propagates its exit: `next` then exited 2 on the BASELINE side for a reason
+  # that has nothing to do with the screen being compared. A pinned driver has
+  # to be paired with the module it was written against, or the pin measures the
+  # mismatch instead of the output.
+  git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/done-line.py \
+    >"$(dirname "$base354")/done-line.py"
   r354="$(s354_repo)"
   cp "$r354/.git/lcars/autopilot.json" "$TMPROOT/before-beat.json"
   real_date354="$(command -v date)"
@@ -4538,7 +4600,8 @@ if s354_case 2; then
   r354="$(new_repo)"; ap_init "$r354"
   for verb354 in stalled status "watch status" next; do
     ech_at "$base354" "$r354" $verb354 >"$TMPROOT/screen-before.out" 2>&1; before354=$?
-    ech "$r354" $verb354 >"$TMPROOT/screen-after.out" 2>&1; after354=$?
+    ech "$r354" $verb354 >"$TMPROOT/screen-after.raw" 2>&1; after354=$?
+    strip_s481 "$TMPROOT/screen-after.raw" >"$TMPROOT/screen-after.out"
     check "S354/2 NO delegates: $verb354 is byte-identical with the same exit code" \
       "cmp -s '$TMPROOT/screen-before.out' '$TMPROOT/screen-after.out' && [ $before354 -eq $after354 ]"
   done
@@ -5001,10 +5064,22 @@ if s354_case fix1-9; then
   cp -R "$REPO_ROOT/skills" "$TMPROOT/baseline-fix1/skills"
   base354="$TMPROOT/baseline-fix1/skills/lcars-eeh/ech.sh"
   git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/ech.sh >"$base354"
+  # ⚠ S481 — THE SIBLING MODULE IS PINNED WITH IT, and that is a correctness fix
+  # to the HARNESS, not a loosening. This baseline copies the CURRENT `skills/`
+  # and then overwrites `ech.sh` with HEAD's — so the historical driver runs
+  # against the current `done-line.py`. S481 deletes that module's `due` verb
+  # with the picture-obligation queue, and HEAD's `build_plan` calls it and
+  # propagates its exit: `next` then exited 2 on the BASELINE side for a reason
+  # that has nothing to do with the screen being compared. A pinned driver has
+  # to be paired with the module it was written against, or the pin measures the
+  # mismatch instead of the output.
+  git -C "$REPO_ROOT" show HEAD:skills/lcars-eeh/done-line.py \
+    >"$(dirname "$base354")/done-line.py"
   r354="$(new_repo)"; ap_init "$r354"
   for verb354 in stalled status "watch status" next; do
     ech_at "$base354" "$r354" $verb354 >"$TMPROOT/screen-before.out" 2>"$TMPROOT/screen-before.err"; before354=$?
-    ech "$r354" $verb354 >"$TMPROOT/screen-after.out" 2>"$TMPROOT/screen-after.err"; after354=$?
+    ech "$r354" $verb354 >"$TMPROOT/screen-after.raw" 2>"$TMPROOT/screen-after.err"; after354=$?
+    strip_s481 "$TMPROOT/screen-after.raw" >"$TMPROOT/screen-after.out"
     check "S354fix1/9 NO delegates: $verb354 stdout/stderr/exit byte-identical (exit $after354)" \
       "cmp -s '$TMPROOT/screen-before.out' '$TMPROOT/screen-after.out' && cmp -s '$TMPROOT/screen-before.err' '$TMPROOT/screen-after.err' && [ $before354 -eq $after354 ] && [ $after354 -eq 0 ]"
   done

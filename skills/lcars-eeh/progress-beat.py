@@ -191,6 +191,278 @@ def mission_live_check(root, mid):
     return all(v == "pass" for v in verdicts)
 
 
+# ---------------------------------------------------------------------------
+# S471 — THE REPORT SAYS WHAT WAS LOOKED AT.
+#
+# The captain's sentence had four clauses: "have you been validating and taking
+# pictures AND INCLUDING THAT IN THE REPORTS?" S464 built the first three. It
+# writes a per-clause record to `missions/<m>/live-check/done-line.json`, copies
+# its `exercised` summary to `liveChecks.<m>.doneLine` on the run record, and
+# opens a picture obligation per chunk that reaches the gate. NONE OF IT REACHED
+# HIM UNLESS HE RAN A VERB. That is row 62's outbox shape a third time — the
+# obligation exists, the evidence exists, and nothing carries it to the person
+# who asked.
+#
+# ⚠ THE RECORD IS THE SOURCE, NOT THE SUMMARY. `liveChecks.<m>.doneLine` is a
+# COPY written by `live-check done`; the file on disk is what `reverify` re-reads
+# and is the only place the per-clause ROUTING lives (the `exercised` summary has
+# no routing field at all). Row 61's rule — every figure comes from the record,
+# never composed by hand — means reading the record.
+#
+# ⚠ AND IT IS ADDED TO WHAT IS RENDERED WITHOUT WIDENING WHAT IS DEDUPED ON.
+# `needs_you_signature` is `json.dumps([(kind, mission, headline)])` and nothing
+# else; `batch_items` keys on `(kind, run, rec)`. So this lands in a NEW item key
+# (`looked`) and NEVER in `headline`, `rec` or `run`. Two measured reasons:
+#   * several suites assert those headlines VERBATIM — S464 learned it one file
+#     over, where rewording a queue receipt from "publish queue busy" to
+#     "publish-queue busy" broke `standup-publish-queue` test_9, because the
+#     wording WAS the contract;
+#   * the headline IS the dedupe payload, and row 62's S457 measured a gate
+#     re-raising itself SEVENTEEN times because its text embedded a growing
+#     count, so the signature changed every tick. The picture obligation's AGE
+#     below changes every tick by construction — putting it in the headline would
+#     turn one obligation into a notification every cadence, which is the defect
+#     this session exists downstream of, not a feature.
+# `test_dedupe_signature_is_byte_identical_with_and_without_a_look` and
+# `test_an_outstanding_picture_obligation_is_raised_once_not_once_per_cadence`
+# hold both halves.
+# ---------------------------------------------------------------------------
+
+_DONE_LINE = None
+_DONE_LINE_LOAD_TRIED = False
+
+
+def done_line_module():
+    """One lazy load of S464's module; None when this sandbox has no sibling.
+
+    Lazy and optional for the same reason `lcars-standup/standup.py:beat()` is:
+    some suites copy a single skills/* directory into an isolated sandbox, and a
+    beat that crashed because an OPTIONAL reading could not be taken would be a
+    worse failure than the reading being absent. It is loaded rather than
+    re-implemented because the obligation's "which row is outstanding" and
+    "whose age cannot be told, which is overdue, not fine" rules are S464's, and
+    a second copy of a rule is how two surfaces start disagreeing.
+    """
+    global _DONE_LINE, _DONE_LINE_LOAD_TRIED
+    if not _DONE_LINE_LOAD_TRIED:
+        _DONE_LINE_LOAD_TRIED = True
+        path = Path(__file__).with_name("done-line.py")
+        if path.is_file():
+            try:
+                _DONE_LINE = runpy.run_path(str(path))
+            except Exception:
+                _DONE_LINE = None
+    return _DONE_LINE
+
+
+def mission_done_line(root, mid):
+    """S464's per-clause record for one mission, or None when nothing looked.
+
+    LENIENT BY DESIGN, and the control that proves it matters is
+    `test_a_run_with_no_done_line_record_renders_exactly_as_it_does_today`: a
+    run whose work order states no done-line, or whose record is absent or
+    unreadable, must render the card it renders today — no new line, no new
+    dedupe field. An absent record is not a claim that nothing was looked at;
+    `due`'s plan line is the surface that already says nobody has looked, and it
+    reaches the agent, not this card.
+    """
+    path = root / "missions" / mid / "live-check/done-line.json"
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("clauses"), list):
+        return None
+    if not record.get("clauses"):
+        return None
+    return record
+
+
+# S481 — `picture_rows`, `picture_obligation` AND `obligation_age_text` ARE GONE.
+# They read S464's picture-obligation queue — a row per chunk with three states,
+# an age and an overdue rule — and rendered `PICTURES OWED (unsatisfied): owed
+# for 3h 12m` on this card. The queue is deleted: a look is advice and a
+# reminder, not an outbox entry. What this card carries in its place is the
+# recorded fact that NOBODY CHECKED a chunk, said in the words every other
+# surface uses, plus `ech.sh:check_your_work_say` riding the beat itself.
+
+
+# A chat card is text. It cannot carry an image, and S471's rule is that where a
+# destination cannot carry one it SAYS SO and names the one that can, rather than
+# degrading silently into a list of filenames — which is what the captain already
+# refused once, when row 62's capstone produced eleven real product screenshots
+# and he still had to be handed them by hand.
+# ⚠ AND IT IS KEPT SHORT, BECAUSE THE LENGTH WAS MEASURED. The first draft of
+# this sentence rendered at 176 characters inside a 60-character card border -
+# three wrapped lines on a phone for one line of a card whose whole job is to be
+# read in four seconds. That is S452's measured defect exactly (a comma-joined
+# "still working" line at 284 characters, seven wrapped lines), so it is not
+# repeated here: the SHORT form goes on the card, the reasoning stays in this
+# comment, and `looked_card_lines` wraps whatever is left.
+CHAT_CANNOT_CARRY_AN_IMAGE = "pictures: in the published standup page (a card is text)"
+
+
+CARD_WIDTH = 60
+LOOKED_LABEL = "LOOKED"
+
+
+def looked_card_lines(looked, label=LOOKED_LABEL, width=CARD_WIDTH):
+    """The look, wrapped to the card's own border with a hanging indent.
+
+    ⚠ MEASURED, NOT ASSUMED. Before this existed the longest rendered line was
+    176 characters inside a 60-character border - and the module's own S452 note
+    says exactly why that is a defect: this card "has to be read in four seconds
+    on a phone", and a 284-character line there measured as seven wrapped lines.
+    The REC line at HEAD is long too and the captain accepted it, so this is not
+    a rule about every line; it is a bound on the lines THIS session added, in
+    the one place that is a presentation choice. Nothing is dropped - a long line
+    wraps, it never truncates, because a truncated verdict is a verdict nobody
+    can act on.
+
+    ⚠ AND IT BREAKS A LONG TOKEN, NOT JUST A LONG LINE. The first version wrapped
+    on SPACES only, so any single token wider than `room` sailed straight through
+    the border untouched - measured at 105 characters for a captain-written
+    `done_when` clause id and 89 for a routed bug-mission id, inside a
+    60-character card. The ids LCARS mints are short (`lcars-YYYYMMDD-NNN-fp`,
+    and `d1..dn` for default clauses) so the overflow needs a hand-written one -
+    but the captain WRITES the done-line, so it is a reachable input, not a
+    theoretical one. A token too wide for the border is split across lines
+    instead, which still drops nothing: every character is on the card, and the
+    card stays inside its own frame.
+    """
+    pad = " " * (6 + len(label) + 1)
+    room = max(20, width - len(pad))
+    out = []
+    for line in looked:
+        words, current = str(line).split(), ""
+        for word in words:
+            while len(word) > room:
+                # Split the oversized token itself. Flush whatever is buffered
+                # first so the pieces stay in order.
+                if current:
+                    out.append(current)
+                    current = ""
+                out.append(word[:room])
+                word = word[room:]
+            if current and len(current) + 1 + len(word) > room:
+                out.append(current)
+                current = word
+            else:
+                current = f"{current} {word}" if current else word
+        out.append(current)
+    return [(f"      {label} " if index == 0 else pad) + text
+            for index, text in enumerate(out)]
+
+
+def looked_lines(record):
+    """What was looked at, as the card's own lines. Every figure off the record.
+
+    Per chunk, exactly what S471 was filed for: the per-clause verdicts, the
+    viewports WITH THEIR MEASURED DIMENSIONS (the declared size and the size the
+    shot actually measured), how many actions were driven, and what was routed
+    down which channel.
+
+    S481 — AND WHEN NOBODY CHECKED, THAT IS THE FIRST LINE. The gate that used
+    to make an unchecked chunk impossible is gone, so the card is where the fact
+    lands; it reads off the record's own `nobodyChecked`, never derived here.
+    """
+    lines = []
+    clauses = record["clauses"]
+    # S481 — SAID FIRST, AND IN THE SAME WORDS EVERY OTHER SURFACE USES. A chunk
+    # that reached its gate with nobody having opened the product used to be
+    # impossible; now it is possible and must therefore be the loudest line on
+    # the card. Read off the record's own recorded fact.
+    if (record.get("exercised") or {}).get("nobodyChecked"):
+        lines.append("NOBODY CHECKED THIS CHUNK — no action driven and no evidence "
+                     "recorded against any done-line clause")
+    judged = [c for c in clauses if c.get("verdict")]
+    verdicts = " · ".join(
+        f"{c.get('id')} {'FAIL' if c.get('verdict') == 'fail' else c.get('verdict')}"
+        for c in judged) or "no clause carries a verdict"
+    lines.append(f"{len(judged)}/{len(clauses)} done-line clauses judged: {verdicts}")
+
+    declared = record.get("viewports")
+    declared = declared if isinstance(declared, list) else []
+    measured, shot_at = {}, set()
+    for clause in clauses:
+        for shot in clause.get("screenshots") or []:
+            if not isinstance(shot, dict):
+                continue
+            # A SHOT IS RECORDED EVEN WHEN ITS DIMENSIONS ARE NOT. Tracked
+            # separately from `measured` on purpose - see the wording below.
+            shot_at.add(shot.get("viewport"))
+            size = shot.get("measured") or {}
+            if type(size.get("width")) is int and type(size.get("height")) is int:
+                measured.setdefault(shot.get("viewport"), set()).add(
+                    f"{size['width']}x{size['height']}")
+    views = []
+    for view in declared:
+        if not isinstance(view, dict):
+            continue
+        want = f"{view.get('name')} {view.get('width')}x{view.get('height')}"
+        shots = sorted(measured.get(view.get("name")) or [])
+        # ⚠ THREE STATES, NOT TWO. A shot with no MEASURED block is not the same
+        # fact as NO SHOT, and saying "NO SHOT RECORDED AT THIS VIEWPORT" about a
+        # screenshot that is on disk is this card telling the captain something
+        # untrue - two lines above its own "N screenshot(s) recorded". It also
+        # DISAGREED with `standup.py:clause_shot_lines`, which says "dimensions
+        # not recorded" on the identical record: row 61's rule is that the same
+        # facts render in the same words on every surface, so this branch now
+        # uses the same words. Today's `check_screenshot` always writes
+        # `measured`, but S473 is chartered to keep the measurement and remove
+        # its power to refuse, which produces exactly this record.
+        if shots:
+            views.append(want + " shot " + ", ".join(shots))
+        elif view.get("name") in shot_at:
+            views.append(want + " (shot recorded, dimensions not recorded)")
+        else:
+            views.append(want + " (NO SHOT RECORDED AT THIS VIEWPORT)")
+    # ⚠ S473 FIX ROUND 1 — A SHOT KEYED TO NOTHING THE WORK ORDER DECLARED IS
+    # STILL A SHOT. S473 removed the two refusals that made a missing or
+    # undeclared viewport name illegal, so such a shot now reaches this card —
+    # and this loop, which keys only off `declared`, rendered it NOWHERE while
+    # the tally below still counted it. The card then said "(NO SHOT RECORDED AT
+    # THIS VIEWPORT)" at EVERY viewport two lines above its own "1 screenshot(s)
+    # recorded": the same self-contradiction the branch above was rewritten to
+    # stop telling. `standup.py:clause_shot_lines` already renders these as
+    # "viewport not recorded", so the card now says it in the same words.
+    for name in sorted(shot_at - {view.get("name") for view in declared
+                                  if isinstance(view, dict)},
+                       key=lambda value: (value is None, str(value))):
+        sizes = sorted(measured.get(name) or [])
+        where = name if isinstance(name, str) and name.strip() \
+            else "viewport not recorded"
+        views.append(where + (" shot " + ", ".join(sizes) if sizes
+                              else " (shot recorded, dimensions not recorded)"))
+    source = record.get("viewportsSource")
+    if views:
+        lines.append(f"viewports {source or 'source not recorded'}: " + "; ".join(views))
+
+    actions = sum(len(c.get("actions") or []) for c in clauses)
+    shots = sum(len(c.get("screenshots") or []) for c in clauses)
+    lines.append(f"{actions} action(s) driven, {shots} screenshot(s) recorded")
+    # S481 — THE "THIS NEEDS NO PICTURE" RECEIPT IS GONE FROM THIS CARD WITH THE
+    # DECLARATION IT CARRIED. The obligation it was an exemption from no longer
+    # exists, so a clause with nothing to look at declares nothing and this card
+    # has nothing extra to say about it.
+    lines.append(CHAT_CANNOT_CARRY_AN_IMAGE)
+
+    for clause in clauses:
+        routing = clause.get("routing")
+        if not isinstance(routing, dict):
+            continue
+        filed = routing.get("mission")
+        filing = routing.get("filing")
+        where = (f"filed as {filed}" if filing == "filed" and filed else
+                 "FILING REFUSED, nothing is on disk" if filing == "refused" else
+                 "NO FILED MISSION IS ON DISK FOR IT — `file-bug` prints 'no bug "
+                 "mission was filed' for bugs it DID file, so confirm with `lcars "
+                 "status` before re-filing")
+        lines.append(f"{clause.get('id')} → {routing.get('channel')}: {where}")
+
+    return lines
+
+
 def mission_verdict(root, mid):
     """Number One's own recorded recommendation, or None - never invented here."""
     path = root / "missions" / mid / "xo/verdict.json"
@@ -297,10 +569,18 @@ def snapshot(root, run, live):
                 if (verdict := mission_verdict(root, mid)) is not None}
     live_checks = {mid: check for mid in owned
                    if (check := mission_live_check(root, mid)) is not None}
+    # S471: the per-clause record goes in its OWN key. `liveChecks` here is this
+    # module's own True/False/None reading of `live-check/checks.json` (several
+    # suites assert exactly that shape), and the run record's `liveChecks.<m>`
+    # object is a different thing with the same name - widening either one would
+    # be the kind of collision this file has already paid for once.
+    done_lines = {mid: record for mid in owned
+                  if (record := mission_done_line(root, mid)) is not None}
     return {"missions": owned, "delegates": run.get("delegates") or {},
             "questions": run.get("questions") or {}, "live": sorted(live),
             "foreignStranded": foreign, "brokenOwned": broken,
             "tickets": tickets, "verdicts": verdicts, "liveChecks": live_checks,
+            "doneLines": done_lines,
             "stageDurations": stage_durations(root, owned)}
 
 
@@ -698,7 +978,7 @@ def derived_ruling_rec(current, mid, what):
             "needs beyond what is already shown above.")
 
 
-def merge_item(run, current, mid, state):
+def merge_item(run, current, mid, state, now=None):
     info = (current.get("tickets") or {}).get(mid) or {}
     green, total = info.get("green"), info.get("total")
     check = (current.get("liveChecks") or {}).get(mid)
@@ -730,8 +1010,14 @@ def merge_item(run, current, mid, state):
         if check is not True:
             gaps.append("the live check has not recorded a pass")
         rec = "No recommendation — " + "; ".join(gaps) + "."
+    # S471 — WHAT WAS LOOKED AT, IN A NEW KEY. Not in `headline` (the dedupe
+    # payload AND a verbatim contract), not in `rec` or `run` (the batching key).
+    # Absent, not empty, when nothing looked: see `mission_done_line`.
+    record = (current.get("doneLines") or {}).get(mid)
+    looked = looked_lines(record) if record else None
     return {"kind": "MERGE", "mission": mid,
             "headline": f"{name(mid, state)} — {ticket_text}, {check_text}",
+            **({"looked": looked} if looked else {}),
             # S445 F41: `lcars approve` is not a shell command anywhere this
             # driver's RUN line can be typed from — `lcars` is a Claude Code
             # SKILL, and install.sh puts no `lcars-approve` launcher on PATH
@@ -836,8 +1122,18 @@ def batch_items(items):
         # several differing recorded reasons applies to the whole group.
         whys = {item.get("why") or "" for item in group}
         why = next(iter(whys)) if len(whys) == 1 else ""
+        # S471: carry the LOOKS through a batch, each line named with the chunk
+        # it was taken on. MERGE items cannot in fact batch today - their `run`
+        # is `lcars-ech land <mission>`, which differs per mission, so the key
+        # never collides - but a key that silently DROPPED what was looked at
+        # would be instance N of the class this row keeps finding: the factory
+        # captures the exact signal and then discards it. Proven, not assumed, by
+        # `test_a_batched_item_keeps_every_chunks_look_named_by_chunk`.
+        looked = [f"{item['mission']}: {line}"
+                  for item in group for line in (item.get("looked") or [])]
         batched.append({"kind": kind, "mission": [item["mission"] for item in group],
-                        "headline": headline, "why": why, "rec": rec, "run": run})
+                        "headline": headline, "why": why, "rec": rec, "run": run,
+                        **({"looked": looked} if looked else {})})
     return batched
 
 
@@ -860,7 +1156,7 @@ def _verify_gate_missions(run, current):
             if state.get("stage") == "verify"]
 
 
-def needs_you_items(run, current):
+def needs_you_items(run, current, now=None):
     """RAW, unbatched items - one entry per distinct thing needing the
     captain. S444 fix round 2 (D1/D2): this list, not its batched display
     form, is the single truth tier selection and the YOU headline count
@@ -871,7 +1167,7 @@ def needs_you_items(run, current):
     """
     items = []
     for mid in _verify_gate_missions(run, current):
-        items.append(merge_item(run, current, mid, current["missions"][mid]))
+        items.append(merge_item(run, current, mid, current["missions"][mid], now))
     for qid, question in sorted(current["questions"].items()):
         if isinstance(question, dict) and not question.get("answeredAt"):
             items.append(ruling_item(current, qid, question))
@@ -1055,6 +1351,12 @@ def tier3(run, current, now, items):
         why_text = item.get("why")
         if why_text:
             lines.append(f"      WHY    {why_text}")
+        # S471: what the factory actually exercised against the running product,
+        # between the headline it supports and the REC it justifies. A batched
+        # item (batch_items) keys on (kind, run, rec), so two chunks only ever
+        # collapse when their remedy is identical; their looks are then
+        # concatenated rather than one standing in for the other.
+        lines.extend(looked_card_lines(item.get("looked") or []))
         lines.append(f"      REC    {item['rec']}")
         lines.append(f"      RUN    {item['run']}")
         lines.append("")
@@ -1085,7 +1387,7 @@ def compose(run, current, previous, now, *, force_full=False, first=False):
     count (0 when there is none) - the single truth `tick` reuses to keep
     Tier 1/2 honest while a Tier 3 ask is open but deduped (D1).
     """
-    items = needs_you_items(run, current)
+    items = needs_you_items(run, current, now)
     if items:
         return {"tier": 3, "body": tier3(run, current, now, items), "meaningful": True,
                 "needsYou": True, "signature": needs_you_signature(items),

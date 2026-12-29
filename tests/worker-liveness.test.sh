@@ -17,7 +17,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/temp.sh" || exit 1
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUN_SH="$REPO_ROOT/skills/lcars-run/run.sh"
+# S462: honour $LCARS_RUN_SCRIPT like every other suite. Without it an
+# ablation of run.sh cannot reach this suite at all — measured: removing the
+# reaper registration left this suite at 18 passed / 0 failed, so the S462
+# assertions below could not be shown to discriminate.
+RUN_SH="${LCARS_RUN_SCRIPT:-$REPO_ROOT/skills/lcars-run/run.sh}"
 
 pass=0; fail=0
 test_temp_dir TMPROOT; trap 'test_cleanup "$TMPROOT"' EXIT
@@ -26,7 +30,13 @@ bad() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 
 # --- extract the functions under test (mirror lcars-worker-hang.test.sh) ------
 HG_LIB="$TMPROOT/liveness.lib.sh"
-sed -n '/^pid_alive() {/,/^}/p'                 "$RUN_SH" >"$HG_LIB"
+# S462: pid_alive moved OUT of run.sh into skills/lcars-run/driver-live.sh
+# (run.sh sources it). Sliced from run.sh it comes back EMPTY, the `. "$HG_LIB"`
+# then fails on an undefined function, and this whole suite died at "FATAL:
+# could not extract pid_alive" — silently, for however long. Take it from the
+# file that actually defines it, and from run.sh only if it ever moves back.
+sed -n '/^pid_alive() {/,/^}/p' \
+  "$(dirname "$RUN_SH")/driver-live.sh" "$RUN_SH" >"$HG_LIB"
 sed -n '/^_pgid_cpu_sum() {/,/^}/p'             "$RUN_SH" >>"$HG_LIB"
 sed -n '/^_file_size_mtime() {/,/^}/p'          "$RUN_SH" >>"$HG_LIB"
 sed -n '/^_liveness_output_bytes() {/,/^}/p'    "$RUN_SH" >>"$HG_LIB"
@@ -43,6 +53,32 @@ for fn in pid_alive _pgid_cpu_sum _file_size_mtime _liveness_output_bytes \
     exit 1
   fi
 done
+
+# === S462 / F68 FIX ROUND 1 — THE SUITE MUST NOT BE GREEN WHILE IT SCREAMS ====
+# MEASURED BY THE TESTER: this suite reported 0 failed while emitting
+# `worker_reaper: command not found` and `worker_reaper_sweep: command not
+# found` on stderr — because it slices `run_worker_hang_guarded` out of run.sh
+# WITHOUT the two functions S462 added inside it. Every line of the reaper
+# wiring was therefore INERT in the only suites that pin that function, and
+# nothing went red, because ok()/bad() print labels and nothing reads stderr.
+#
+# THAT IS INSTANCE #2 ON THIS SESSION'S OWN FOUR-ITEM LIST — a suite capturing
+# the exact signal that explains the gap and printing only the label — committed
+# inside the session whose stated purpose is to stop the class recurring. It is
+# the FIFTH instance. Two things close it here:
+#
+#   1. THE FUNCTIONS ARE STUBBED AND THEIR CALLS ARE ASSERTED, so the wiring is
+#      exercised rather than silently skipped; and
+#   2. `command_not_found_handle` RECORDS every unresolved command and the suite
+#      FAILS on a non-empty log AND PRINTS IT. A missing extraction can never
+#      again be a green run — and the reason is read out, not summarised.
+_CNF="$TMPROOT/command-not-found.log"
+: > "$_CNF"
+command_not_found_handle() { printf '%s\n' "$*" >> "$_CNF"; return 127; }
+REAPER_CALLS="$TMPROOT/reaper.calls"
+: > "$REAPER_CALLS"
+worker_reaper()       { printf '%s\n' "$*" >> "$REAPER_CALLS"; return 0; }
+worker_reaper_sweep() { printf 'sweep %s\n' "$*" >> "$REAPER_CALLS"; return 0; }
 
 state_of() { sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$1" 2>/dev/null; }
 
@@ -173,6 +209,32 @@ if grep -Eq 'LCARS_LIVENESS_MIN_WRITE:-5' <<<"$HG_BODY"; then
   ok "E. write-floor default is 5s (SSE stays calm at poll=1)"
 else
   bad "E. no 5s write-floor default found in the guard"
+fi
+
+
+# --- S462 / F68: the reaper wiring inside run_worker_hang_guarded ------------
+# Asserted here because this is the ONLY suite that drives that function.
+if grep -q '^register ' "$REAPER_CALLS" 2>/dev/null; then
+  ok "S462. run_worker_hang_guarded REGISTERS the worker's process group"
+else
+  bad "S462. no register call reached the reaper: $(tr '\n' '|' < "$REAPER_CALLS")"
+fi
+if grep -q '^clear ' "$REAPER_CALLS" 2>/dev/null; then
+  ok "S462. …and clears the record when the worker exits"
+else
+  bad "S462. no clear call reached the reaper: $(tr '\n' '|' < "$REAPER_CALLS")"
+fi
+if grep -q '^sweep' "$REAPER_CALLS" 2>/dev/null; then
+  ok "S462. …and sweeps before each spawn (the SIGKILLed-driver path)"
+else
+  bad "S462. no pre-spawn sweep reached the reaper"
+fi
+# THE GUARD THAT MAKES ALL OF THE ABOVE HONEST.
+if [ -s "$_CNF" ]; then
+  bad "S462. UNRESOLVED COMMANDS during this suite — the extraction is incomplete and every line that called them was INERT:"
+  sed 's/^/        /' "$_CNF"
+else
+  ok "S462. no unresolved command ran during this suite (nothing sliced out of run.sh was missing)"
 fi
 
 # --- summary ----------------------------------------------------------------

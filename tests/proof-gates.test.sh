@@ -173,6 +173,69 @@ ff_source_of() { # flip-flop.json rel → the recorded source for that path
 LEGACY_GREEN_PARENT_REASON="the ticket's tests PASS on the PARENT commit — red-on-parent is not proven (a test that asserts pre-existing behavior is not proof of work)"
 
 # ==========================================================================
+# PC. proof_is_test_path — the `spec/` DIRECTORY arm is GATED ON `.rb`
+#
+# MEASURED 2026-12-27, capstone minesweeper, THREE separate parks. The repo
+# keeps its product specification at `docs/spec/minesweeper-spec.md`. That
+# matched the unguarded `*/spec/*` arm, so it was test-classified, and
+# `collateral_tests_in_package` handed the markdown file to the repo's
+# `node --test` runner:
+#
+#   TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".md"
+#   → "docs/spec/minesweeper-spec.md (it could not be compiled or parsed)"
+#
+# The gate's own text admitted it: "THIS IS NOT A REGRESSION AND NO TICKET IS AT
+# FAULT". It parked the initialization mission, then parked `t-004` AFTER that
+# ticket had passed every real gate (flip-flop PASS, green on tip, red on
+# parent, post-commit green on the committed branch).
+#
+# The cure is S147's discipline, applied to S145's arm: a DIRECTORY name is only
+# evidence of a test when the file is of that stack's language. THE CONTROLS
+# BELOW MATTER MORE THAN THE FIX — ruby must be byte-identical, and so must
+# every other directory arm.
+# ==========================================================================
+echo "== PC. proof_is_test_path: spec/ dir arm gated on .rb =="
+
+test_temp_file PCLIB "$TMPROOT/pathlib.XXXX"
+sed -n '/^proof_is_test_path() {/,/^}/p' "$SCRIPT" > "$PCLIB"
+# shellcheck source=/dev/null
+. "$PCLIB"
+
+pc_test()    { proof_is_test_path "$1" && ok   "$2" || bad "$2 — '$1' should classify as a TEST"; }
+pc_nontest() { proof_is_test_path "$1" && bad  "$2 — '$1' must NOT classify as a test" || ok "$2"; }
+
+# --- THE DEFECT, with the real path ----------------------------------------
+pc_nontest docs/spec/minesweeper-spec.md "PC1. THE REPRODUCTION: the capstone's product spec is not a test"
+pc_nontest docs/spec/api.yaml            "PC2. a spec directory's non-ruby sibling is not a test either"
+pc_nontest spec/openapi.md               "PC3. a top-level spec/ doc is not a test"
+
+# --- RUBY IS UNTOUCHED. Every one of these classified as a test before the
+#     guard and must still classify as a test after it. ----------------------
+pc_test spec/models/user_spec.rb   "PC4. RUBY CONTROL: spec/models/user_spec.rb is still a test"
+pc_test spec/spec_helper.rb        "PC5. RUBY CONTROL: spec/spec_helper.rb is still a test"
+pc_test spec/rails_helper.rb       "PC6. RUBY CONTROL: spec/rails_helper.rb is still a test"
+pc_test spec/support/matchers.rb   "PC7. RUBY CONTROL: a .rb support file under spec/ is still a test"
+pc_test engines/billing/spec/invoice_spec.rb \
+                                   "PC8. RUBY CONTROL: a nested */spec/*.rb (engine layout) is still a test"
+# The BASENAME arm, which this change does not touch, keeps working with no
+# `spec/` directory in sight.
+pc_test lib/thing_spec.rb          "PC9. RUBY CONTROL: *_spec.rb outside spec/ is still a test (basename arm)"
+pc_test lib/thing_test.rb          "PC10. RUBY CONTROL: *_test.rb outside spec/ is still a test (basename arm)"
+pc_test test/unit/user_test.rb     "PC11. RUBY CONTROL: minitest under test/ is still a test"
+
+# --- EVERY OTHER DIRECTORY ARM IS UNCHANGED --------------------------------
+pc_test tests/foo.test.js          "PC12. js: tests/foo.test.js unchanged"
+pc_test test/foo_test.go           "PC13. go: test/foo_test.go unchanged"
+pc_test tests/test_foo.py          "PC14. python: tests/test_foo.py unchanged"
+pc_test tests/integration.rs       "PC15. rust: tests/integration.rs unchanged"
+pc_test src/__tests__/calc.js      "PC16. js: __tests__ arm unchanged"
+pc_test spec/frontend.spec.js      "PC17. a jasmine spec/*.spec.js still classifies via the BASENAME arm"
+# A real non-test file that is not under spec/ — the plain negative control.
+pc_nontest src/calc.js             "PC18. CONTROL: ordinary source is still not a test"
+pc_nontest app/models/user.rb      "PC19. CONTROL: ordinary ruby source is still not a test"
+pc_nontest README.md               "PC20. CONTROL: a root doc is still not a test"
+
+# ==========================================================================
 # A. result.json v2 validation (behavior 7)
 # ==========================================================================
 echo "== A. result.json v2 validation =="

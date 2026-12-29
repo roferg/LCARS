@@ -55,6 +55,11 @@
       "reason_code": "failing",
       "wall_s": 2.7
     },
+    "collateral-regression": {
+      "detail": "Green (36 passed / 0 failed) at wall_s=29.0, measured 2026-12-28 on this branch. Not gated: the fast-suites job already runs 106 suites inside a 10-minute cap and this round added ~20 more.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 29.0
+    },
     "copilot-usage": {
       "detail": "Green (37 passed / 0 failed) at wall_s=9.6 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -155,6 +160,16 @@
       "reason_code": "green-not-yet-gated",
       "wall_s": 51.0
     },
+    "ech-reconciler": {
+      "detail": "Green (OK, no failures) at wall_s=33.0, measured 2026-12-28 on this branch. Not gated for the same 10-minute budget reason as collateral-regression.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 33.0
+    },
+    "ech-startable": {
+      "detail": "Green (59 passed / 0 failed) at wall_s=50.5 measured on 2026-12-25 in S466 fix round 1, which added 21 tests for the three permanent stalls a fresh tester refused the session for. The row S466 shipped said '36 passed' against a suite that shipped at 38 -- a register misstating the suite it describes is this row's own self-report problem in miniature -- so this count was re-measured, not carried over. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one spawns real disposable processes and copies the S449 capstone rig, so it is well over that bound; a candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 50.5
+    },
     "ech-supervisor": {
       "detail": "Green (27 passed / 0 failed) at wall_s=47.4 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
@@ -164,6 +179,16 @@
       "detail": "Green (39 passed / 0 failed) at wall_s=63.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
       "reason_code": "green-not-yet-gated",
       "wall_s": 63.3
+    },
+    "ech-teardown-ask": {
+      "detail": "Green (40 passed / 0 failed) at wall_s=80.2, MEASURED by S472's implementor on 2026-12-26 under `bash tests/ech-teardown-ask.test.sh` in the work copy itself -- NOT taken from the S453 survey, which predates this suite. THE BASELINE, MEASURED AND NOT ASSUMED, ON A GENUINELY INDEPENDENT GITDIR: the SAME suite file against the product at HEAD 00a21322 reported `Ran 40 tests ... FAILED (failures=27, errors=11)` -- 38 of 40 red, so the suite is provably able to fail. HOW THAT BASELINE IS BUILT: `git -C <worktree> archive HEAD | tar -x -C <dir>`, which extracts the tracked set at HEAD with NO `.git` AT ALL (verified: no .git entry in the copy), then `git init -q -b master && git add -A && commit` inside it for the gates that refuse a non-checkout, then the suite file, its runner and tests/lib/MANIFEST copied in. IT IS NOT A `cp -a` BASELINE: `cp -a` copies the `.git` FILE of a worktree, which still points at `lcars/.git/worktrees/row62`, so the copy SHARES THE REAL INDEX and produces false deltas. A BASELINE ARTEFACT WORTH RECORDING SO THE NEXT SESSION DOES NOT RE-DISCOVER IT: a gitdir-free archive baseline has NO HISTORY, so every suite that does `git show <old sha>:<path>` ERRORS there with exit 128 rather than running. That produced an apparent 2-test delta in `chunking-decision` which was PURELY the measurement. Cured by writing the real repo's object store into `<copy>/.git/objects/info/alternates` -- READ-ONLY, no fetch, no write to his repo -- after which `chunking-decision` is 4 failed / 0 errors on BOTH sides, IDENTICAL BY IDENTIFIER (test_init_itself_asks_after_preflight_can_proceed, test_new_run_still_decides_when_the_repo_has_older_missions, test_single_chunk_without_validator_is_byte_identical_from_the_base, test_status_uses_the_same_checkpoint). THE TWO THAT STAY GREEN AT BASELINE ARE ITS MUST-NOT-CHANGE CONTROLS, by identifier: test_a_run_with_nothing_standing_is_never_asked_at_all and test_the_ask_never_parks_the_run. ABLATIONS, ONE AT A TIME ON ITS OWN GITDIR-FREE `skills/`-ONLY PRODUCT COPY, each naming the identifier it reddened, 6/6 BIT: A1 gate()'s recorded-answer check -> test_release_refuses_an_unanswered_ask_and_destroys_nothing + test_no_timeout_fires_a_teardown_however_old_the_ask_is; A2 _path_is_releasable's owner-prefix check -> test_release_refuses_a_path_outside_the_run; A3 its empty-path check -> test_release_refuses_an_empty_path_before_anything_else; A4 release()'s pgid/lstart ownership re-check -> test_release_leaves_a_process_that_is_no_longer_ours; A5 inventory()'s `if not ledger_any` blind-spot notice -> test_an_unregistered_worker_is_named_as_a_blind_spot_not_hidden; A6 offer()'s silence guard -> test_a_healthy_run_prints_no_teardown_line_at_all. CLOCKS. It never runs `lcars-ech init`, so it mints no ECH job record and installs no clock; every clock destination is redirected per test (LCARS_LAUNCHAGENTS_DIR / LCARS_LAUNCHCTL_BIN / LCARS_CRONTAB_BIN / LCARS_CLOCK_SUITE_ACTIVE=1), LCARS_SKILLS_DEST is a `cp -a`-populated throwaway scratch dir, LCARS_ALLOW_REAL_CLOCK_INSTALL is never set, and clock_safety.real_clocks() brackets EVERY test. ~/Library/LaunchAgents stayed at 4 entries and `/usr/bin/crontab -l` at md5 0202ed17b33a306a23a04424da1cb0fa across every run (sampled with the ABSOLUTE path -- a rig's own PATH shim `crontab` once gave a false empty-md5 alarm). PROCESSES. It spawns real disposable `sleep` children with start_new_session=True and signals them ONLY by a pid it holds, never by name or pattern; every test prints its own PROCESS LEDGER line and FAILS if it leaked. Measured on the green run: spawned 16 / reaped 16 / leaked 0, all 40 ledger lines reading `leaked []`. There is NO WATCHER in the file -- every wait is Popen.poll or Popen.wait on a pid, never a pgrep pattern, so none can match its own argv. ITS PROOF SURFACE CANNOT BE ABSENT QUIETLY: test_aaa_the_declared_proof_surface_is_actually_present FAILS, naming the absent path, when teardown-ask.py or the ech.sh wiring is missing (measured at baseline: `AssertionError: NOT EXERCISED: [.../teardown-ask.py] absent`), which is the S467 `OK (skipped=7)` failure this row refuses to repeat. Nothing in this file skips. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one drives `ech.sh next`, `ech.sh startable` and `ech.sh teardown` end to end and spawns real processes, so it is well over that bound. A candidate for a future gating pass, not a known problem.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 80.2
+    },
+    "ech-velocity": {
+      "detail": "Green (77 passed / 0 failed) at wall_s=66.7 measured on 2026-12-26 by S467's fix round 1 against the suite as shipped, under python3 tests/lib/cage.py 900 with LCARS_SKILLS_DEST/LCARS_AGENTS_DEST pointed at throwaway scratch dirs. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one drives the real ech.sh heartbeat, makes real git commits and copies the S449 capstone rig, so it is well over that bound; a candidate for a future gating pass, not a known problem. Its four test_s449_* cases still SKIP when the S449 capstone rig is absent (lcars-dev/s449-capstone-rig, overridable with LCARS_S449_RIG) -- but the suite NO LONGER GREENS when they do: fix round 1 F7 measured OK (skipped=7) with its whole declared proof surface absent, so test_zzz_the_declared_proof_surface_must_have_been_exercised now FAILS with a named refusal in that case (measured: FAILED (failures=1, skipped=7)). The count above is from a run with the rig present.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 66.7
     },
     "ech-work-order": {
       "detail": "66 passed / 19 failed at wall_s=87.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
@@ -219,6 +244,11 @@
       "detail": "0 passed / 1 failed at wall_s=56.6 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 56.6
+    },
+    "gate-measured-red": {
+      "detail": "Green (25 passed / 0 failed) at wall_s=76.6 measured on 2026-12-26 by S468 FIX ROUND 1 against the suite and product as shipped, with LCARS_SKILLS_DEST/LCARS_AGENTS_DEST pointed at cp -a-populated throwaway scratch dirs. TWO CONTROLS, both measured the same way. (1) Against a cp -a baseline of the unmodified PARENT product (LCARS_S468_SKILLS) the 20-case form of this suite reported FAILED (failures=9, errors=9) -- 18 of 20 red -- so the suite is provably able to fail; the two that stay green there are its must-NOT-change controls (a flaky leg is still refused; a raw payload still carries no `measured`). (2) Against a cp -a copy of round 1's own pre-fix product, fix round 1's five added controls red exactly as intended: the environment-only red with an EMPTY implementation diff is certified `pass` there, the real-change and test-only-repair controls error on the missing `parentLeg.implementationChanged` key, and the zero-exit parent leg is re-measured (attempts 2). Each of the five guards was also ablated one at a time on a product COPY and each reddens a NAMED identifier. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one needs a real node/vitest toolchain, cuts real git worktrees and runs the real flip-flop gate seventeen times, so it is well over that bound; a candidate for a future gating pass, not a known problem. Its proof surface CANNOT be silently absent: with no vitest under LCARS_S468_TOOLS (default .s468/tools, installed on first run) every real-runner case FAILS with a named refusal and test_zzz_the_declared_proof_surface_must_have_been_exercised FAILS naming what was not exercised (9 declared keys now, not 8) -- it does not skip and it does not green.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 76.6
     },
     "gate-scope": {
       "detail": "Hit the 300s cage.py bound (wall_s=300.0) in the S453 survey, 2026-12-22. Not demonstrated stuck -- see SURVEY.md ('delegation' shown to be slow, not stuck: 2,267 lines of steady output to the cutoff). The bound was deliberately not raised.",
@@ -665,6 +695,11 @@
       "reason_code": "failing",
       "wall_s": 67.8
     },
+    "looked-at-report": {
+      "detail": "Green (41 passed / 0 failed) at wall_s=41.0, MEASURED by S471 FIX-ROUND-1 on 2026-12-26 under `python3 tests/lib/cage.py 1500 bash tests/looked-at-report.test.sh` in the work copy itself -- NOT taken from the S453 survey, which predates this suite. The suite was 27 tests when first registered; FIX-ROUND-1 added 14, including the `--mission` coverage the first version had NONE of. THE BASELINE, MEASURED, NOT ASSUMED, ON A GENUINELY INDEPENDENT GITDIR: the SAME suite file against the product at HEAD 9ce6fecf reported `Ran 41 tests ... FAILED (failures=29, errors=5)` -- 34 of 41 red, so the suite is provably able to fail. ⚠ HOW THAT BASELINE IS BUILT, STATED ONCE AND CONSISTENTLY: `git -C <worktree> archive HEAD | tar -x -C <dir>`, which extracts the tracked set at HEAD with NO `.git` AT ALL (verified: `ls -la <copy>/.git` -> No such file or directory), then the suite file, its runner and this MANIFEST copied in. **IT IS NOT A `cp -a` BASELINE, and the earlier wording of this entry calling it both at once was wrong.** `cp -a` copies the `.git` FILE of a worktree, which still points at `lcars/.git/worktrees/row62`, so the copy SHARES THE REAL INDEX -- that is exactly what produced a FALSE 2-failure delta in `no-rigs` when this suite was first registered (the baseline saw this session's intent-to-add paths through the shared index while they were absent from its own disk). Re-measured on a real independent gitdir, `no-rigs` is 292 passed / 0 failed at HEAD and 294 passed / 0 failed here -- nothing newly red, two new checked rows. The SEVEN that stay green at baseline are its must-NOT-change controls, by identifier: test_a_per_mission_page_with_no_record_has_no_looked_at_block, test_a_run_with_no_done_line_record_has_no_looked_at_block_on_the_page, test_an_unreadable_done_line_record_renders_as_though_absent, test_the_budget_outcome_is_the_same_on_a_second_render, test_the_run_is_not_parked_by_anything_this_session_renders, test_zzz_no_strays, test_zzz_the_declared_proof_surface_was_exercised. ABLATIONS, ONE AT A TIME ON ITS OWN GITDIR-FREE PRODUCT COPY, each naming the identifier it reddened. The original fourteen (A1-A14) bit as registered. FIX-ROUND-1 adds nine more: B1 the Mission-scope looked-at card -> test_the_per_mission_page_says_what_was_looked_at + test_the_per_mission_page_carries_the_same_facts_as_the_run_page; B2 the `img/` copy referenced for anything the inline budget omits -> test_every_recorded_picture_can_be_looked_at_from_the_page + test_the_card_names_what_it_could_not_embed; B3 the round-robin budget order -> test_the_inline_budget_is_spread_across_the_chunks; B4 the truthful card headline -> test_the_card_names_what_it_could_not_embed; B5 the absent-DIMENSION branch -> test_a_shot_with_no_dimensions_is_not_reported_as_no_shot; B6 the long-token split in looked_card_lines -> test_a_captain_written_identifier_too_wide_for_the_border_is_broken; B7 the embedded picture bytes in `ech.sh report` -> test_ech_report_carries_the_picture_bytes_not_a_route_to_them; B8 the out-of-mission shot counted into the Pictures notice -> test_the_notice_counts_a_shot_excluded_before_the_feed; B9 the clause name in the report's grid captions -> test_ech_report_names_the_clause_each_screenshot_backs. Each ablated copy was restored and diffed back to the work copy BYTE-IDENTICAL. CLOCKS. It never runs `lcars-ech init`, so it mints no ECH job record and installs no clock; every clock destination is redirected per test (LCARS_LAUNCHAGENTS_DIR / LCARS_LAUNCHCTL_BIN / LCARS_CRONTAB_BIN / LCARS_CLOCK_SUITE_ACTIVE=1), `clock_harness.guard_clock_suite` is the module bootstrap, and test_zzz_no_strays asserts the redirected LaunchAgents directory was never even created. It printed `REAL CLOCKS UNCHANGED` and `CLOCK HARNESS PATH SHIM: invocations=0` on every run; ~/Library/LaunchAgents stayed at 4 entries and `/usr/bin/crontab -l` at md5 0202ed17b33a306a23a04424da1cb0fa across every run of it (⚠ sampled with the ABSOLUTE path -- a rig's own PATH shim `crontab` once gave a false empty-md5 alarm). PROCESSES. Every child is a bounded, synchronous `subprocess.run` with a timeout -- there is no watcher in the file, so none that could poll for its own argv. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one drives `ech.sh stalled`, `ech.sh next`, `ech.sh report` and `standup.py --run`/`--mission` end to end and copies the S449 capstone rig, so it is well over that bound. A candidate for a future gating pass, not a known problem. ITS PROOF SURFACE CANNOT BE ABSENT QUIETLY: test_zzz_the_declared_proof_surface_was_exercised FAILS, naming both skipped S449 tests, when the rig is not on disk -- measured by pointing LCARS_S449_RIG at an empty directory (`FAILED (failures=1, skipped=2)`), which is the S467 `OK (skipped=7)` failure this row refuses to repeat.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 41.0
+    },
     "loose-ends": {
       "detail": "2 passed / 6 failed at wall_s=13.1 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
@@ -719,6 +754,11 @@
       "detail": "145 passed / 200 failed at wall_s=98.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 98.8
+    },
+    "orchestrator-observation": {
+      "detail": "Green (44 passed / 0 failed) at wall_s=15.7, measured in the S476 fix session, 2026-12-27. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml) and this one is ~6x that bound, so gating it would contradict the documented rationale and add 16s to the fast-suites job. REGISTERED, NOT GATED, and that is bookkeeping rather than protection: `green-not-yet-gated` means it still never runs in CI, so \"it could rot\" stays true -- it becomes accounted-for rot instead of invisible rot. Measured at registration: suite_watch.py reported total 281, gated 50, registered 221 with this suite among 10 uncovered and overlap [] / stale_register []; it is absent from `entries` and not gated, so there is no overlap risk, and suite-watch is already red at 10 uncovered, so this takes it to 9 and leaves it red -- it cannot flip anything green->red and cannot be mistaken for fixing suite-watch.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 15.7
     },
     "ownership": {
       "detail": "Green (152 passed / 0 failed) at wall_s=24.3 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",
@@ -794,6 +834,11 @@
       "detail": "30 passed / 20 failed at wall_s=11.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
       "wall_s": 11.3
+    },
+    "redispatch-proof-parent": {
+      "detail": "Green (115 passed / 0 failed) at wall_s=439.0, measured 2026-12-28 on this branch. By far the slowest suite this round added -- 7+ minutes against a 10-minute job cap, so gating it would blow the budget on its own.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 439.0
     },
     "refusal-cure": {
       "detail": "60 passed / 5 failed at wall_s=19.8 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
@@ -940,6 +985,16 @@
       "reason_code": "failing",
       "wall_s": 68.3
     },
+    "standup-drainer": {
+      "detail": "Green (OK, no failures) at wall_s=73.0, measured 2026-12-28 on this branch. Too slow to add to the capped fast-suites job.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 73.0
+    },
+    "standup-outbox-relay": {
+      "detail": "Green (OK, no failures) at wall_s=54.0, measured 2026-12-28 on this branch. Too slow to add to the capped fast-suites job.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 54.0
+    },
     "standup-publish-queue": {
       "detail": "-2 passed / 15 failed at wall_s=40.3 per the S453 suite survey (lcars-dev/s453-suite-survey/results.final.jsonl, 2026-12-22).",
       "reason_code": "failing",
@@ -1025,6 +1080,11 @@
       "reason_code": "failing",
       "wall_s": 62.7
     },
+    "way-forward": {
+      "detail": "Green (25 passed / 0 failed) at wall_s=104.7, MEASURED by S469 FIX ROUND 1 on 2026-12-26 under `python3 tests/lib/cage.py 900 bash tests/way-forward.test.sh` in the work copy itself -- NOT taken from the S453 survey, which predates this suite. THE BASELINE, RE-MEASURED. The SAME file against a cp -a baseline of the product at HEAD 124c529f (all eight touched skill files restored to HEAD, suite file unchanged) reported FAILED (failures=15) over the same 25 tests in the same environment, so the suite is provably able to fail; the TEN that stay green there are its must-NOT-change controls (b, c, d, e3, f, g, n, a5, p, zzz). The row this replaces said \"failures=9 ... the ten that stay green\" over 19 tests and BOTH of those numbers were wrong by one even for the 19-test form: the measured baseline was 10 failures and NINE green, because test_m was strengthened after the baseline was taken and the MEASURED detail was never re-measured. A register that misstates its own suite is this row's self-report problem in miniature, so the numbers above were taken fresh, after the fix-round-1 tests existed. AND AGAINST THE PRE-FIX-ROUND-1 PRODUCT (the same suite file, only the six files fix round 1 touched reverted) it reported FAILED (failures=7): a3, a4, a5, h3, i, k, o -- the controls that catch this session's own fixes lying in the OTHER direction. ABLATIONS, ONE AT A TIME ON A PRODUCT COPY, each reddening a NAMED identifier: A1F log re-reads the disk -> a3+a4+a5; A1G the true 'No bug mission was filed for it' sentence -> b; A2A the reconcile escalation door -> h3; A2B require_stage_any's way out -> i; A2C reopen's way back -> k; A5 answer.sh's `\\n` decode -> o; AP the module guard's cleared LCARS_CLOCK_GUARD_HOME -> p (bites only with that variable ambient, which is the only condition under which clearing it matters); AP2 setUp's LCARS_CLOCK_SUITE_ACTIVE -> p. CLOCKS. It mints a real ECH job record and `lcars-ech init` installs a heartbeat clock, so every clock destination is redirected per test (LCARS_LAUNCHAGENTS_DIR / LCARS_LAUNCHCTL_BIN / LCARS_CRONTAB_BIN / LCARS_CLOCK_SUITE_ACTIVE). WHAT PREVENTS A SECOND 130-PLIST INCIDENT IS `LCARS_CLOCK_SUITE_ACTIVE=\"1\"`, NOT the module guard: `skills/lcars-eeh/heartbeat-clock.py`'s permit_agent_write() / permit_crontab_write() (S460, at HEAD, not this session's code) REFUSE a write to the real ~/Library/LaunchAgents under it. `clock_safety.guard_real_clocks()` is DETECTIVE, not preventive -- it registers addModuleCleanup, snapshots before and compares after, so an offending plist is WRITTEN, the test reports ok, and only then does the module error (proven twice by a fresh tester). It makes a breach impossible to miss; it cannot stop one. It printed REAL CLOCKS UNCHANGED on every run, and setUpModule now clears any ambient LCARS_CLOCK_GUARD_HOME so the watcher cannot be aimed at a redirected home by whatever invoked the suite. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one cuts a real detached git worktree and drives seven real verbs end to end, so it is well over that bound. A candidate for a future gating pass, not a known problem. Its proof surface cannot be absent quietly: test_zzz_every_declared_proof_surface_was_exercised FAILS naming any of the seven declared surfaces that did not run.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 104.7
+    },
     "web-python": {
       "detail": "Wraps `python3 -m unittest discover web/tests` under two internal 900s cages; the outer survey's 300s cage.py bound is hit before either internal cage would time out. CI already excludes the underlying discover run by design (~1191s/19.9min, 30 inherited problems at pristine parent 3ae95d0, see bugs.md S293 L1) -- this wrapper suite inherits the same cost.",
       "reason_code": "timeout-300s",
@@ -1049,6 +1109,11 @@
       "detail": "The suite's own harness extracts a function from product source BY NAME and can no longer find it, so the suite never runs (not a pass, not a failure) -- see logs/worker-liveness.log line 2 in the S453 survey.",
       "reason_code": "cannot-start",
       "wall_s": 0.3
+    },
+    "worker-model-contract": {
+      "detail": "Green (129 passed / 0 failed) at wall_s=111.0, measured 2026-12-28 on this branch. Too slow to gate; it drives the S463 worker/model contract end to end.",
+      "reason_code": "green-not-yet-gated",
+      "wall_s": 111.0
     },
     "xo-concurrency": {
       "detail": "Green (52 passed / 0 failed) at wall_s=11.5 per the S453 suite survey, 2026-12-22. Not yet added to CI -- S454 gated the 37 cheapest, toolchain-free green suites (wall_s<=2.5s each, see ci.yml); this one is a candidate for a future gating pass, not a known problem.",

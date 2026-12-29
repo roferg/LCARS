@@ -9,7 +9,12 @@ lcars_ech_caller() {
 lcars_ech_authorize() { # action mission-directory
   local caller="${LCARS_ECH_AS:-${LCARS_ECH_CALLER:-}}"
   if [ -z "$caller" ]; then
-    "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" anonymous "$2"
+    # S456/F58: hand the refusal the command the caller actually typed, so it
+    # can print a runnable re-entry instead of a description of one. The
+    # calling script records it in LCARS_ECH_REENTRY; an empty value still
+    # earns the shape, never silence.
+    "${LCARS_PYTHON_BIN:-python3}" "$LCARS_WORK_ORDER_DIR/work-order.py" \
+      anonymous "$2" "${LCARS_ECH_REENTRY:-}"
     return $?
   fi
   if [ "$caller" != main ]; then

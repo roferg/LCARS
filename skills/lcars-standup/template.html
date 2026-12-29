@@ -59,6 +59,8 @@ td:first-child{border-left:4px solid var(--violet)}
 [data-action="DELEGATE_OR_ESCALATE"] td{background:#260c14}
 [data-action="DELEGATE_OR_ESCALATE"] td:first-child{border-left:6px solid var(--red)}
 [data-action="DELEGATE_OR_ESCALATE"] .alarm{display:block;color:var(--gold);font:800 13px/1.5 var(--mono);margin-bottom:.4rem;overflow-wrap:anywhere}
+[data-observer] .alarm{display:block}
+[data-observer] .alarm .action-label{display:block;font:800 13px/1.5 var(--mono);letter-spacing:.1em;color:var(--gold);margin-bottom:.2rem}
 [data-action="none"] td:first-child{border-left-color:var(--violet)}
 .flow{background:var(--well);padding:.85rem;overflow-x:auto;margin:0 0 .45rem}
 .waves{display:flex;gap:var(--gap);align-items:stretch;width:max-content}
@@ -181,6 +183,7 @@ details[data-scope]:has(.scope-list:empty)+.empty-watch{display:block}
   <h2 style="--c:var(--teal)"><span class="k">Right now</span><span class="b"></span><span class="n"></span></h2>
   <p>$stage</p>
   <ul class="stand">$right_now</ul>
+  $looked_at$observed
   <h2 style="--c:var(--violet)"><span class="k">The flow / work</span><span class="b"></span><span class="n"></span></h2>
   <div class="flow"><div class="waves">$waves</div></div>
   <div class="scroll"><table>
@@ -240,6 +243,72 @@ details[data-scope]:has(.scope-list:empty)+.empty-watch{display:block}
 <thead><tr><th>Mission</th><th>Why waiting</th><th>How long</th><th>What to do</th></tr></thead>
 <tbody>$rows</tbody></table></div>
 <!-- /template:wait_table -->
+<!-- template:needs_you_card -->
+<div class="needs-you" data-needs-you="$count"><p class="needs-you-head"><span class="flag">&#9873; NEEDS YOU</span> <strong>$headline</strong></p><ol class="needs-you-items">$items</ol></div>
+<!-- /template:needs_you_card -->
+<!-- template:needs_you_item -->
+<li data-needs-you-item data-kind="$kind" data-mission="$mission"><p class="needs-you-kind"><strong>$kind</strong> $mission</p><p class="needs-you-headline">$headline</p>$rec$run</li>
+<!-- /template:needs_you_item -->
+<!-- template:needs_you_rec -->
+<p class="needs-you-rec"><span class="action-label">REC</span>$value</p>
+<!-- /template:needs_you_rec -->
+<!-- template:needs_you_run -->
+<p class="needs-you-run"><span class="action-label">RUN</span><code>$value</code></p>
+<!-- /template:needs_you_run -->
+<!-- template:needs_you_none -->
+<p class="needs-you-none" data-needs-you="0">Nothing needed — nothing is recorded waiting on the captain.</p>
+<!-- /template:needs_you_none -->
+<!-- template:looked_at_card -->
+<div class="looked-at" data-looked-at="$chunks"><p class="looked-head"><strong>$headline</strong></p>$missions</div>
+<!-- /template:looked_at_card -->
+<!-- template:looked_at_mission -->
+<section data-looked-mission="$mission"><p class="looked-mission"><strong>$mission</strong> — $summary</p><p class="looked-viewports">Viewports ($source): $viewports</p>$obligation<ol class="looked-clauses">$clauses</ol></section>
+<!-- /template:looked_at_mission -->
+<!-- template:looked_at_clause -->
+<li data-clause="$id" data-verdict="$verdict"><p class="looked-clause"><strong>$shown</strong> &mdash; $text</p><p class="looked-drove">$drove</p>$routing$shots</li>
+<!-- /template:looked_at_clause -->
+<!-- template:looked_at_routing -->
+<p class="looked-routing"><span class="action-label">ROUTED</span>$value</p>
+<!-- /template:looked_at_routing -->
+<!-- template:looked_at_shot -->
+<li data-shot-viewport="$viewport">$viewport measured $measured &mdash; $observation</li>
+<!-- /template:looked_at_shot -->
+<!-- template:looked_at_shots -->
+<ul class="looked-shots">$shots</ul>
+<!-- /template:looked_at_shots -->
+<!-- template:looked_at_obligation -->
+<p class="looked-obligation alarm"><span class="action-label">NOBODY CHECKED</span>$value</p>
+<!-- /template:looked_at_obligation -->
+<!-- template:observed_card -->
+<div class="looked-at" data-observed="$count" data-observer="orchestrator"><p class="looked-head"><strong>$headline</strong></p><p class="looked-caution"><span class="action-label">WHOSE EYES</span>$caution</p>$rows</div>
+<!-- /template:observed_card -->
+<!-- template:observed_row -->
+<section data-observation="$id" data-observer="orchestrator"><p class="looked-mission"><strong>$id</strong> &mdash; opened $opened<br><small>$at</small></p>$note<p class="looked-drove">$drove</p>$steps$shots</section>
+<!-- /template:observed_row -->
+<!-- template:observed_step -->
+<li data-step="$step">$action &rarr; expected $expect; observed $observed</li>
+<!-- /template:observed_step -->
+<!-- template:observed_steps -->
+<ol class="looked-steps">$steps</ol>
+<!-- /template:observed_steps -->
+<!-- template:observed_note -->
+<p class="looked-note">$value</p>
+<!-- /template:observed_note -->
+<!-- template:observed_shot -->
+<li data-shot-viewport="$viewport"><figure>$picture<figcaption>$viewport measured $measured &mdash; $observation<br><small>$file</small></figcaption></figure></li>
+<!-- /template:observed_shot -->
+<!-- template:observed_shot_dropped -->
+<li data-shot-viewport="$viewport" class="alarm"><span class="action-label">PICTURE DROPPED, NOT BELIEVED</span>$unavailable</li>
+<!-- /template:observed_shot_dropped -->
+<!-- template:observed_shot_link -->
+<a href="$src">$alt &mdash; beside this page, not inline (embedded-image budget)</a>
+<!-- /template:observed_shot_link -->
+<!-- template:observed_problems -->
+<p class="looked-obligation alarm"><span class="action-label">RE-MEASURED AND DID NOT STAND UP</span>$value</p>
+<!-- /template:observed_problems -->
+<!-- template:observed_frame -->
+<p class="looked-caution"><span class="action-label">WHAT THIS IS NOT</span>$value</p>
+<!-- /template:observed_frame -->
 <!-- template:wait_row -->
 <tr data-mission="$id" data-action="$token"><td><strong>$title</strong><br><small>$id</small></td><td>$reason</td><td>$age</td><td><span class="action-label">WHAT TO DO</span><strong class="alarm">$token</strong>$action</td></tr>
 <!-- /template:wait_row -->
@@ -319,3 +388,6 @@ details[data-scope]:has(.scope-list:empty)+.empty-watch{display:block}
 <!-- template:label_pastTwoAttempts -->Tickets past two worker sessions<!-- /template:label_pastTwoAttempts -->
 <!-- template:label_harnessVersion -->Harness version<!-- /template:label_harnessVersion -->
 <!-- template:label_humanWaits -->Waiting on ECH / captain (seconds at collection)<!-- /template:label_humanWaits -->
+<!-- template:label_lookedAt -->What was looked at, against the running product<!-- /template:label_lookedAt -->
+<!-- template:label_observedByOrchestrator -->What the ORCHESTRATOR itself looked at, between the chunk gates<!-- /template:label_observedByOrchestrator -->
+<!-- template:label_needsYou -->Needs the captain (the chat beat's own NEEDS YOU items)<!-- /template:label_needsYou -->

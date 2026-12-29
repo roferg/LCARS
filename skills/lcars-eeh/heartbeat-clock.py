@@ -63,15 +63,24 @@ def record(repo, backend, directory, clock, body):
     temporary.replace(path)
 
 
-def check(repo, backend, directory, run_path, overrides=""):
-    run = settings(run_path, overrides)
-    required = CLOCK.cadence_seconds(CLOCK.cadence(run))
+def clock_body(repo, backend):
+    """The bytes of the clock that is ALREADY on this machine for this repo."""
     if backend == "launchagent":
         body = agent_path(repo).read_bytes()
         if launchctl("print", f"gui/{os.getuid()}/{identity(repo)}").returncode:
             raise ValueError(f"LaunchAgent DOWN: {agent_path(repo)}")
-    else:
-        body = sys.stdin.buffer.read()
+        return body
+    return sys.stdin.buffer.read()
+
+
+def installed_clock(repo, backend, directory, body):
+    """(intervalSeconds, minute slots) of the clock already installed.
+
+    Split out of `check` for S460: when a clock fires LESS often than the
+    recorded cadence needs, the decision is no longer "refuse"; it is "re-arm
+    it, and if the table will not take the write, say what this clock CAN
+    deliver". Both answers need the same measurement, so there is one reader.
+    """
     receipt = CLOCK.read(receipt_path(directory))
     if (receipt.get("repo") == repo and receipt.get("backend") == backend
             and receipt.get("fingerprint") == fingerprint(body)):
@@ -100,6 +109,23 @@ def check(repo, backend, directory, run_path, overrides=""):
             interval, slots = agent.get("StartInterval"), []
     if type(interval) is not int or interval <= 0:
         raise ValueError("INSUFFICIENT: clock has no verifiable positive interval")
+    return interval, slots
+
+
+def check(repo, backend, directory, run_path, overrides=""):
+    run = settings(run_path, overrides)
+    required = CLOCK.cadence_seconds(CLOCK.cadence(run))
+    interval, slots = installed_clock(repo, backend, directory,
+                                      clock_body(repo, backend))
+    # A CLOCK THAT FIRES AT LEAST AS OFTEN AS THE CADENCE NEEDS IS SUFFICIENT.
+    # THIS RULE IS ROW 61'S (`0294b7dc`), NOT S460'S, and S460 only moved the
+    # measurement above it into `installed_clock`. Saying so matters because
+    # S460's brief described the work as "an exact-match clock is the wrong
+    # precondition", and that precondition was already gone: `17,47` already
+    # satisfied an hourly cadence here, with a passing test. THE CAPTAIN'S CASE
+    # NEVER REACHED THIS BRANCH — his was 3600 > 1800, genuinely insufficient,
+    # so what cures F1 is everything BELOW this line: the re-arm, the named
+    # downgrade, and the record that carries it.
     if interval > required:
         desired = CLOCK.clock(run)["minutes"]
         missing = ",".join(str(m) for m in desired if m not in slots)
@@ -109,6 +135,54 @@ def check(repo, backend, directory, run_path, overrides=""):
         return 11
     print(f"heartbeat: SUFFICIENT {backend} clock ({interval}s <= {required}s); "
           "unchanged, nothing was written.")
+    return 0
+
+
+def cadence_text(seconds):
+    """A cadence string for a clock interval, ROUNDED UP and round-tripped.
+
+    Up, never down: the string this returns becomes the cadence the run
+    reports on, so promising anything faster than the clock actually fires
+    would re-create the fault it exists to name. `cadence_seconds` is S458's
+    reader and its ceiling, and it is the authority here too — a clock slower
+    than that ceiling has no honest downgrade and this raises instead of
+    inventing one.
+    """
+    minutes = -(-int(seconds) // 60)
+    if minutes % 1440 == 0:
+        days = minutes // 1440
+        text = f"{days} day" + ("s" if days != 1 else "")
+    elif minutes % 60 == 0:
+        hours = minutes // 60
+        text = f"{hours} hour" + ("s" if hours != 1 else "")
+    else:
+        text = f"{minutes} minute" + ("s" if minutes != 1 else "")
+    if CLOCK.cadence_seconds(text) < int(seconds):
+        raise ValueError(f"cannot name a cadence for a {seconds}s clock")
+    return text
+
+
+def achievable(repo, backend, directory, run_path, overrides="", reason=""):
+    """What the clock already installed CAN deliver, when the asked-for one cannot.
+
+    Printed as one JSON object so `ech.sh` can both SAY it to the captain and
+    RECORD it on the run: the downgrade is a fact about this job, not a log
+    line that scrolls away.
+    """
+    run = settings(run_path, overrides)
+    requested = CLOCK.cadence(run)
+    required = CLOCK.cadence_seconds(requested)
+    interval, slots = installed_clock(repo, backend, directory,
+                                      clock_body(repo, backend))
+    if interval <= required:
+        raise ValueError(f"the installed {backend} clock ({interval}s) already meets the "
+                         f"recorded cadence ({required}s); there is nothing to downgrade")
+    effective = cadence_text(interval)
+    print(json.dumps({"backend": backend, "requested": requested,
+                      "requestedSeconds": required, "effective": effective,
+                      "effectiveSeconds": CLOCK.cadence_seconds(effective),
+                      "clockIntervalSeconds": interval, "minutes": slots,
+                      "reason": reason}))
     return 0
 
 
@@ -235,6 +309,8 @@ if __name__ == "__main__":
         command, repo, *args = sys.argv[1:]
         if command == "check":
             result = check(repo, *args)
+        elif command == "achievable":
+            result = achievable(repo, *args)
         elif command == "record":
             backend, directory, run_path, overrides = args
             record(repo, backend, directory, CLOCK.clock(settings(run_path, overrides)),

@@ -96,7 +96,14 @@ When the captain asks to answer a specific Mission's gate:
   trailing no-change streak, and the last statement. Legacy unstructured answers
   are not guessed into a ticket or classified from their prose.
 - **Matches the recorded answer before clearing the awaiting-human gate** —
-  exact stage, questions and ticket identity must agree. On a match, drops `awaitingHuman` and
+  stage, questions and ticket identity must agree. The questions are compared
+  POSITIONALLY — same length, line i against line i, never sorted, set-compared
+  or subset-matched — with only the test reporter's wall-clock timing numbers
+  (`duration_ms <n>`, and a trailing `(<n>ms)`) placeheld for the comparison.
+  Those are re-measured on every run, so comparing them made every re-running
+  gate unanswerable in principle; a line that talks about a budget or a
+  threshold is compared exactly, and nothing on disk is ever normalised. On a
+  match, drops `awaitingHuman` and
   `pendingQuestion` from `state.json`. **The stage is unchanged**: the Mission
   stays parked at the stage that escalated.
 - **Removes the `lcars:awaiting-human` label** via `gh` (best-effort; `gh`
@@ -126,7 +133,8 @@ answers into that stage's work** before carrying on.
 
 If `awaitingHuman` is still set but the answer is already recorded, the driver
 uses `respond.sh consume --mission <id>` before raising the gate again. It
-matches the pending stage, exact questions and ticket, keeps `answers.json`
+matches the pending stage, the questions positionally (timings aside) and the
+ticket, keeps `answers.json`
 unchanged, and runs the normal gate-clear lifecycle. The same answer/gate pair
 cannot be consumed twice. If it cannot consume the answer, it leaves the gate
 intact and states why in one line instead of asking the captain again.

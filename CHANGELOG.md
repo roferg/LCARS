@@ -4,6 +4,82 @@ All notable changes to LCARS are recorded here, newest first. The version
 scheme is `YYYY.M.N` (calendar year, month with no leading zero, per-month
 counter). Every PR into `main` bumps `VERSION` and adds its entry here.
 
+## 2026.12.13 — the factory checks its own work, and a long run recovers without you
+
+Two rounds shipping together: row 62 stops the verbs refusing correct work, and
+row 63 makes a long unattended run keep its head. The round is proved by a
+Minesweeper game built end to end on a greenfield repo with nobody watching —
+six chunks landed on `main`, 189 tests green, and seven bugs the factory found
+in its own work and fixed before shipping them.
+
+It also contains its own correction, and that is the honest shape of it: the
+first attempt at "check your work" became a gate that refused anything it could
+not photograph, and killed two capstone runs. The last session took it back out.
+
+### Row 62 — the verbs stop refusing correct work
+
+- **S456** a refused gate names the door that actually works, instead of one
+  that does not exist.
+- **S457** one question, one verdict — a gate stops re-raising itself seventeen
+  times at you.
+- **S458** the report arrives on a timer and in one voice, rather than when
+  something happens to finish.
+- **S459** the opening is a briefing, not an interrogation.
+- **S460** the clock you asked for is the clock you get.
+- **S462** a green ticket means the suite is still green, not that one file
+  passed.
+
+### Row 63 — a long run keeps its head
+
+- **S463** the worker gets the model it was promised. 639 spawns had been
+  running on GitHub's default because `init` wrote the model to one key and the
+  reader read another — and the tool surface changes with the model, so those
+  workers ran without tools their own prompts assumed.
+- **S465** the supervisor acts instead of advising; **S466** what to do next is
+  read off the board rather than remembered; **S467** progress is measured from
+  the repo, never from the agent's own report.
+- **S468** the gate accepts the correct answer, and **S469** a stuck mission has
+  a way forward — including the most expensive untruth in the toolchain,
+  `file-bug` saying no bug was filed about bugs already on disk.
+- **S471** the report says what was looked at; **S472** the run asks before it
+  erases what it did, with the evidence beside the question.
+- **S474** a retried piece can still prove itself; **S475** the queue stops lying
+  about the report; **S476** the orchestrator's own eyes count as a record.
+
+### The three defects the capstone itself found
+
+- **S477** a product spec is no longer mistaken for a test suite. Any path under
+  a `spec/` directory was classified as a test with no extension guard, so a
+  `.md` file was handed to the test runner and the gate reported a failure
+  against a run that was 87 green. Three of your repos had this latent.
+- **S480** a re-running gate is answerable again. The saved answer was compared
+  to the gate including the test runner's wall-clock timings, so an answer could
+  never match a second run — every re-running gate was unanswerable in
+  principle, which is why your own answer bounced.
+- **S479 / S481** clause ownership, and then its removal.
+
+### S481 — checking the work is a reminder, not a gate
+
+The correction, and the biggest change here. "Remind the agent to check its
+work" had been built into a mandatory certification record — per-clause
+verdicts, screenshots validated against declared viewports, a seventeen-row
+evidence checklist. It refused any chunk with nothing to photograph, and it
+could not be completed unattended at all, because the last step asked an agent
+to hand-write the record certifying its own work.
+
+- The gate is gone: **-2,478 lines**, and `Refused` drops from 86 to 42.
+- What survives refuses only a record that states a **falsehood** — a forged
+  screenshot, a verdict for a clause that does not exist. All five were attacked
+  deliberately and all five held.
+- In its place: a reminder delivered **on a cadence**, at every stage and on the
+  beat, because a sentence said once at the start is what context rot loses.
+- Accountability moved from refusing to **saying so**: a merge with no look
+  behind it is branded on the gate, the merge call, the chat card, the published
+  standup and the report.
+- Pictures are advice. If there is something to look at, show it — because a
+  person shows another person. A chunk with no visual surface owes nothing and
+  needs no declaration saying so.
+
 ## 2026.12.12 — 2026-12-22
 
 Drift repair for one commit that landed on `main` after 2026.12.11 was cut.

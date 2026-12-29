@@ -97,3 +97,28 @@ If `scope.txt` has any questions, the Mission pauses for the human and your
 `validated-plan.md` is held until they answer; if it is empty, the Mission
 advances to Plan on your synthesis (and your refined `adr.md`, if you wrote one,
 is persisted alongside it).
+
+## How that pause is CLEARED — the one command, and the one that cannot
+
+**`respond.sh answer` does not clear a scope gate for you.** The escalation check
+refuses `escalationType=scope` to the main ECH and to every delegated seat. It
+works for the **captain** only at a real terminal, carrying no ECH identity,
+against a `merge_policy: wait` work order — never from a script, a seat or the
+Hologram. On 2026-12-22 three seats spent a run each on it and seven chunks of
+one job sat parked for about nine hours.
+
+The gate is cleared by **delivering the synthesis**, which is the act this stage
+exists to perform:
+
+```bash
+lcars-ech exec lcars-run/run.sh validate-advance --mission <id> --plan <plan.md>
+```
+
+`<plan.md>` must carry all four headings, literally: `# Validated Plan`,
+`## Synthesis`, `## Decisions`, `## Rationale`. That one command clears **both**
+records of the gate — the Mission's `pending.json` and the run-level question
+raised against it — so a captain's answer recorded in one place no longer leaves
+the other set.
+
+The captain still answers the scope *question*; what you do with his answer is
+fold it into the synthesis and advance, not argue about who may record it.

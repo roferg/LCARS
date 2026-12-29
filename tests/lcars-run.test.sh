@@ -1057,8 +1057,28 @@ check "V3. adds the lcars:awaiting-human label" \
   "grep -q 'add-label lcars:awaiting-human' '$repoP/gh.log'"
 check "V3. leaves the lcars:validate label in place" \
   "! grep -q 'remove-label lcars:validate' '$repoP/gh.log'"
-check "V3. prompts the captain to answer with lcars respond" \
-  "grep -qi 'lcars respond' '$repoP/out.txt'"
+# S456 — THIS ASSERTION USED TO PIN THE WRONG REMEDY. It required the scope
+# pause to print `lcars respond`, which the escalation check refuses for the
+# main ECH, every delegated seat and the captain himself — the message that
+# sent three seats at the one command that cannot work and parked seven chunks
+# for about nine hours on 2026-12-22. The pause now prints the door that opens.
+# (It was ALREADY failing before this change, in the suite's stale layer; it is
+# corrected here so that when that layer is repaired it pins the fix, not the
+# defect.)
+check "V3. the scope pause prints the door that works, with its four headings" \
+  "grep -qF 'lcars-ech exec lcars-run/run.sh validate-advance --mission $MID --plan <plan.md>' '$repoP/out.txt' \
+     && grep -qF '# Validated Plan' '$repoP/out.txt' \
+     && grep -qF '## Synthesis' '$repoP/out.txt' \
+     && grep -qF '## Decisions' '$repoP/out.txt' \
+     && grep -qF '## Rationale' '$repoP/out.txt'"
+# It must not OFFER the answer verb. It DOES still name `respond.sh answer`, in
+# the sentence that says it cannot clear a scope gate for anybody — naming the
+# command that fails, so a seat does not go looking for it, is the point. What
+# must be gone is the old `Answer with:` prompt that presented it as the remedy.
+check "V3. the scope pause no longer OFFERS the answer verb as the remedy" \
+  "! grep -q 'Answer with:' '$repoP/out.txt'"
+check "V3. …and says plainly that the answer verb cannot clear this gate" \
+  "grep -q 'cannot clear a scope gate' '$repoP/out.txt'"
 
 # --- V4: resume after answers → advance, clearing the awaiting state -------
 #   4. Resumes correctly after `lcars respond` provides answers.

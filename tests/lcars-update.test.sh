@@ -31,6 +31,49 @@ ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if eval "$2"; then ok "$1"; else bad "$1 ($2)"; fi; }
 
+# --- S463 FIX ROUND 1: THE ENGINE FENCE AND THE SPEND FUSE -------------------
+# `lcars update --model` now PROBES the engine before recording (it is the verb
+# an init model-refusal prescribes, and it used to accept anything). This suite
+# never pinned an engine binary, because update never touched one — so the first
+# run after that change reached the REAL `claude` on this machine. Measured and
+# fenced here rather than at ~30 call sites.
+#
+# THE STUB ACCEPTS ANY MODEL ON PURPOSE, and that is not the mistake round 1
+# made. What round 1 got wrong was a stub whose accept-list agreed with the
+# PRODUCT'S OWN SEED CONSTANT while asserting that constant. Here the subject is
+# the VERB's write behaviour — which keys it sets, which it preserves, what it
+# refuses — not the model catalogue. The catalogue is pinned, against measured
+# live output, in `tests/worker-model-contract.test.sh` H1–H2c.
+UPD_ENGINE_LOG="$TMPROOT/engine-invocations.log"; : >"$UPD_ENGINE_LOG"
+UPD_ENGINE_STUB="$TMPROOT/engine-stub"
+cat >"$UPD_ENGINE_STUB" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$UPD_ENGINE_LOG"
+case " \$* " in *" --model "*) echo OK; exit 0 ;; esac
+echo "2.0.44 (stub)"
+exit 0
+EOF
+chmod +x "$UPD_ENGINE_STUB"
+export LCARS_CLAUDE_BIN="$UPD_ENGINE_STUB"
+export LCARS_COPILOT_BIN="$UPD_ENGINE_STUB"
+
+# THE FUSE. Counting fakes for the real CLIs go FIRST on $PATH; if any arm slips
+# the pin above, the engine is reached through PATH and lands here instead of on
+# the captain's bill. Asserted at the end of the suite.
+UPD_SPEND_LOG="$TMPROOT/real-engine.log"; : >"$UPD_SPEND_LOG"
+UPD_FUSE_DIR="$TMPROOT/fusebin"; mkdir -p "$UPD_FUSE_DIR"
+for _e in claude copilot; do
+  cat >"$UPD_FUSE_DIR/$_e" <<EOF
+#!/usr/bin/env bash
+printf 'REAL $_e REACHED: %s\n' "\$*" >>"$UPD_SPEND_LOG"
+echo "2.0.44 (fuse)"
+exit 0
+EOF
+  chmod +x "$UPD_FUSE_DIR/$_e"
+done
+unset _e
+export PATH="$UPD_FUSE_DIR:$PATH"
+
 # --- stubs ----------------------------------------------------------------
 make_claude_stub() {
   local p="$1"
@@ -287,10 +330,17 @@ cfgUc="$repoUc/.git/lcars/config.json"
 # clone's durable identity (the source of the per-clone fingerprint in every
 # mission id it mints), so a config without one is no longer "fully-current" and
 # this idempotence check would be asserting the wrong thing.
+# S463 — and `workerModel`, for exactly the same reason. It is the key
+# `skills/lcars-run/run.sh` reads to decide whether a worker gets a `--model` at
+# all; F78 was measured on a live run where `lcars init` seeded only `model` and
+# every worker therefore spawned with no model. `lcars update` now backfills it,
+# so a config without one is NOT fully-current and this check would otherwise be
+# asserting that update fails to add a key it is supposed to add.
 cat >"$cfgUc" <<'JSON'
 {
   "cloneId": "c10ec10ec10ec10ec10ec10ec10ec10e",
   "model": "claude-sonnet",
+  "workerModel": "claude-sonnet",
   "projectName": "p",
   "contextFile": null,
   "stack": "unknown",
@@ -679,7 +729,7 @@ check "S309-3: every key except model/workerBin is byte-identical" \
 import json, sys
 a = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))
 changed = {k for k in set(a) | set(b) if a.get(k, 0) != b.get(k, 1)}
-assert changed <= {\"model\", \"workerBin\"}, changed
+assert changed <= {\"model\", \"workerModel\", \"workerBin\"}, changed
 ' '$repoEng/config.before.json' '$CFGENG'"
 check "S309-3: numberOne is STILL on one line (readers depend on it)" \
   "grep -q '\"numberOne\": {' '$CFGENG' && [ \"\$(grep -c '\"numberOne\"' '$CFGENG')\" = 1 ]"
@@ -690,8 +740,11 @@ check "S309-3: it says what it changed" \
 # …and back again: the verb is symmetric, so a repo recorded wrong the other way
 # is correctable too, and the model follows the engine both directions.
 ( cd "$repoEng" && LCARS_GH_BIN="$repoEng/gh" bash "$SCRIPT" --engine claude >outeng2.txt 2>&1 )
+# S463 FIX ROUND 1 — claude's seed is `sonnet`, not `claude-sonnet`. The live CLI
+# REJECTS `claude-sonnet` (rc=1, "isn't described by this version's model
+# catalog"), so the id this assertion used to pin was one no worker could run on.
 check "S309-3: --engine claude moves the model back" \
-  "grep -q '\"model\": *\"claude-sonnet\"' '$CFGENG' && grep -q '\"workerBin\": *\"claude\"' '$CFGENG'"
+  "grep -q '\"model\": *\"sonnet\"' '$CFGENG' && grep -q '\"workerBin\": *\"claude\"' '$CFGENG'"
 
 # `--model` alone sets the model VERBATIM and never touches the engine pin.
 ( cd "$repoEng" && LCARS_GH_BIN="$repoEng/gh" bash "$SCRIPT" --model 'opus' >outeng3.txt 2>&1 )
@@ -879,6 +932,12 @@ cp "$CFGORD" "$repoOrd/ord.after-verb.json"
 ( cd "$repoOrd" && LCARS_GH_BIN="$repoOrd/gh" bash "$SCRIPT" >/dev/null 2>&1 )
 check "S309-D6: …so the NEXT plain update reorders nothing" \
   "[ \"\$(ord_keys '$repoOrd/ord.after-verb.json')\" = \"\$(ord_keys '$CFGORD')\" ]"
+
+# --- S463 FIX ROUND 1: the fuse ------------------------------------------
+check "S463: ZERO SPEND — no real claude/copilot on \$PATH was ever invoked" \
+  "[ ! -s '$UPD_SPEND_LOG' ]"
+check "S463: and the fenced engine stub WAS reached (the fence is live, not idle)" \
+  "[ -s '$UPD_ENGINE_LOG' ]"
 
 # ==========================================================================
 echo

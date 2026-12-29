@@ -188,11 +188,31 @@ bash ~/.claude/skills/lcars-update/update.sh --engine copilot --model 'claude-so
 ```
 
 - `--engine` writes **`workerBin`** (the repo's engine pin) and moves **`model`**
-  to the one that engine actually runs — `claude` → `claude-sonnet`,
-  `copilot` → `claude-opus-5.5` (`lcars_default_model_for_engine`, which mirrors
-  run.sh's `alias_for_tier` policy; that remains the policy's one home).
-- `--model` sets `model` verbatim and never touches the pin. Given with
-  `--engine`, the explicit model **wins** over the engine's default.
+  (and, since S463, **`workerModel`**) to the one that engine actually runs —
+  `claude` → `sonnet`, `copilot` → `claude-opus-5.5`
+  (`lcars_default_model_for_engine`, which mirrors run.sh's `alias_for_tier`
+  policy; that remains the policy's one home). **S463 fix round 1 corrected the
+  claude value from `claude-sonnet`, which the live CLI rejects outright**
+  (rc=1, `[claude-code:unrecognized_model]`).
+- `--model` sets `model` **and `workerModel`** verbatim and never touches the
+  pin. Given with `--engine`, the explicit model **wins** over the engine's
+  default. **It PROBES the engine first and refuses a model the engine rejects**
+  (S463 fix round 1). Both halves were defects: it recorded `garbage-model-0001`
+  at exit 0 with zero engine invocations, and it wrote only `model` — which
+  `resolve_worker_model` reads SECOND — so the correction a model refusal told
+  the captain to make had no effect on what the worker was spawned with. This is
+  S364's Defect B in another verb: the one door a refusal prescribes and the one
+  door the probe did not watch. `LCARS_MODEL_PROBE=0` is the named override.
+- **`workerModel` is in the canonical schema and is backfilled (S463/F78).**
+  It is the key `run.sh` reads to decide whether a worker gets a `--model` at
+  all. Until S463 it was absent from this list, and `lcars_config_merge` deletes
+  every top-level key absent from the list — so a plain `lcars update`
+  **deleted** a hand-set `workerModel`, the same defect `cloneId` (S196),
+  `gateTimeout` (S308) and `workerBin` (S309) each paid for. A config that
+  predates the key is backfilled from its **own top-level `model`** (not from
+  the engine constant), so the two keys say the same thing; an existing value is
+  preserved. A repo last updated before S463 therefore reports one added key
+  once, and is stable after that.
 - They change **only** those keys. Both go through the targeted single-key
   writers, not the schema merge, so every other byte of the captain's config —
   a customised `testCommand` included — survives unchanged. A verb invocation

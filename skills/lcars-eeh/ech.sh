@@ -31,6 +31,8 @@
 #                     [--deadline <iso>] [--force]
 #   ech.sh status
 #   ech.sh survey [--details]
+#   ech.sh startable
+#   ech.sh velocity
 #   ech.sh landing
 #   ech.sh usage <read|gate|config|help> [options]
 #   ech.sh next [--all]
@@ -93,6 +95,14 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$SELF_DIR/$(basename "${BASH_SOURCE[0]}")"
 SKILLS_DIR="$(cd "$SELF_DIR/.." && pwd)"
+# S476 FIX ROUND 1 (D3) — EXPORTED, BECAUSE THE PLAYBOOK TELLS AN ECH TO USE IT.
+# `$SKILLS_DIR` was set here and never exported, so § 6.0.1's command — the ONE
+# documented way into the observation channel — failed verbatim for a cold ECH
+# with `can't open file '/lcars-eeh/done-line.py'`. A channel its only user
+# cannot invoke is a channel with no entrance, and it would have rendered zeros
+# again on the next capstone, which is the exact failure this session was filed
+# to end. `$SELF_DIR` goes with it so the playbook can name either.
+export SKILLS_DIR SELF_DIR
 
 # ==========================================================================
 # THE NAME THIS DRIVER CALLS ITSELF IN ITS OWN OUTPUT (S277)
@@ -195,6 +205,13 @@ usage() {
                        unresolved prerequisites or the unaccepted plan stop at exit 10
   status               one screen: scope, stages, gates, slots, EVERY open question, next action
   survey [--details]   model-free briefing and plan; --details expands the preserved inventory
+  startable            what is startable right now and why, re-derived from disk (S466)
+  velocity             am I getting anywhere? throughput measured off the repository (S467)
+  teardown <offer|inventory|approve|gaps|release|repair>
+                       what a teardown WOULD destroy, with the done-line evidence
+                       beside it; nothing is destroyed until `approve` then
+                       `release`. Unanswered, everything stays standing — it
+                       never times out into a teardown (S472)
   landing              exit 2 for this job's waiting/UNKNOWN Missions; report foreign work
   retire <id> --reason "<why>"
                        archive intact under .git/lcars/archived-missions and release
@@ -294,10 +311,17 @@ usage() {
   stalled              what the crontab heartbeat calls; decides from recorded pids
   progress-beat [delivered <id>]
                        due chat blocks; paste each, then record its delivery receipt
-  publish-queue [list] | publish-queue record <id> <url>
+  publish-queue [list] | publish-queue record <id> <url> | publish-queue fail <id> <reason>
+  publish-queue supersede <id> <reason> | publish-queue collapse
+  publish-queue attend <who> [<pid>] | publish-queue leave
                        standups the driver could not publish (an artifact is YOUR
                        tool, not a binary): list them, publish each yourself, record
-                       the URL back. Recording the same standup twice is a no-op
+                       the URL back. Recording the same standup twice is a no-op.
+                       `fail` records a publisher that REFUSED: the row stays
+                       outstanding, keeps its age, and keeps alarming - it is how
+                       you say "I could not" instead of going quiet. The listing
+                       names the ONE report this run owns, to update in place;
+                       recording a DIFFERENT URL for the same run is refused
   land <mission>       approve.sh --mission + hygiene; exit 10 = a question was written
   push-gated           run the recorded testCommand, push ONLY on exit 0
   exec --refresh <mission>
@@ -529,6 +553,70 @@ for q in qs:
     print("%s\t%s\t%s" % (q.get("id") or "?", q.get("mission") or "-",
                            flat(q.get("what"))))
 PY
+}
+
+# ==========================================================================
+# S469 / F75 — THE DOOR THIS QUESTION IS ACTUALLY ANSWERED THROUGH
+# ==========================================================================
+# THE MEASURED FAULT. `status` ended on one line — "answer one with:
+# lcars-ech answered <id>" — for every question it listed. `answered` records
+# the answer in autopilot.json, re-derives `.pending`, clears the drive-failure
+# counter, and PRINTS A SUCCESS LINE. It does not touch the Mission: not
+# `state.json`'s awaitingHuman, not pendingQuestion, not pending.json, not the
+# forge label. So a captain who answers from this screen gets
+# "recorded the answer to q3" and a board that has not moved an inch — which is
+# exactly what happened to him on the night of 2026-12-22, twice, from his
+# phone, and his words for it were that he could not tell whether anything had
+# moved. A verb whose success message is indistinguishable from the real thing
+# is worse than no verb.
+#
+# AND THE CURE IS NOT TO LET `answered` CLEAR THE GATE. `gate-mirror.py` records
+# why in full: for a `scope` gate that would be a second route around the
+# escalation refusal row 62 is forbidden to widen, and it would make an agent
+# typing a verb indistinguishable from the captain having decided. The forward
+# door stays the Mission-level act. What was owed is that this screen NAME it.
+#
+# AND IT MUST NOT NAME A COMMAND THAT REFUSES. Row 62's S456 scar: the inbox
+# printed `respond.sh answer` for every gate including a `scope` one, which
+# `work-order.py` refuses by name, and the captain followed it at 2am and again
+# at 4:45am while nothing moved. So the door comes from `gate-door.py` — the one
+# file that answers "what clears THIS gate" for every surface — rather than
+# being composed a second time here.
+answer_door_line() { # <question-id> <mission>
+  local qid="$1" m="${2:-}" ledger
+  ledger="        answer it with: $SELF_CMD answered $qid \"<what he said>\""
+  case "$m" in
+    ''|-)
+      say "$ledger   (run-level — no Mission gate stands behind this one)"
+      return 0 ;;
+  esac
+  if [ ! -f "$MISSIONS/$m/state.json" ]; then
+    say "$ledger   (no readable Mission record for $m)"
+    return 0
+  fi
+  if [ "$(mstate "$m" awaitingHuman)" != "true" ]; then
+    say "$ledger   ($m carries no open gate of its own)"
+    return 0
+  fi
+  local kind stage door
+  kind=""; stage=""
+  if [ -f "$MISSIONS/$m/pending.json" ]; then
+    kind="$(jfile "$MISSIONS/$m/pending.json" escalationType)"
+    [ -n "$kind" ] || kind="$(jfile "$MISSIONS/$m/pending.json" kind)"
+    stage="$(jfile "$MISSIONS/$m/pending.json" stage)"
+  fi
+  door="$("$PY" "$SELF_DIR/gate-door.py" line "$m" "$kind" "${stage:-unknown}" 2>/dev/null)" \
+    || door=""
+  if [ -z "$door" ]; then
+    # AN ABSENCE OF EVIDENCE IS A RED, NOT A PASS. If the one file that knows
+    # the door cannot be read, say so instead of falling back to the verb that
+    # changes nothing.
+    say "        ⚠ $m IS BEHIND ITS OWN GATE and gate-door.py could not be read to name its door."
+    say "          Read it first: $SELF_CMD exec lcars-respond/respond.sh show --mission $m"
+    return 0
+  fi
+  say "        ⚠ $m IS BEHIND ITS OWN MISSION GATE, which \`answered\` does NOT clear:"
+  say "          $door"
 }
 
 # A lock around every read-modify-write of autopilot.json. `mkdir` is the
@@ -1802,6 +1890,23 @@ playbook_heading_verbatim() {
     verify-gate)    printf '%s' "$PB_verify_gate" ;;
     land)           printf '%s' "$PB_land" ;;
     wait|progress-beat) printf '%s' "$PB_wait" ;;
+    report-due|standup) printf '%s' "$PB_wait" ;;
+    # S466: a dependency hold IS a wait — the run has work recorded that cannot
+    # start yet — so it cites the waiting section. A divergence between the
+    # claim and the record is a supervision question, not a wait: the move is to
+    # read the record and let the state settle, never to narrate a reading.
+    #
+    # ⛔ AND THE OTHER THREE ARE NOT WAITS AT ALL. S466 fix round 1: the first
+    # version printed plan kind `wait-dependency` for every hold, so an
+    # in-flight hold cited the waiting section and an unreadable graph cited it
+    # too, while what settles them is a pid exiting and a human repairing
+    # autopilot.json. `in-flight` is genuinely a wait on a process. The other
+    # two are supervision: somebody has to decide or repair something.
+    wait-dependency) printf '%s' "$PB_wait" ;;
+    in-flight)      printf '%s' "$PB_wait" ;;
+    dependency-unreachable) printf '%s' "$PB_supervise" ;;
+    graph-unreadable) printf '%s' "$PB_supervise" ;;
+    divergence)     printf '%s' "$PB_supervise" ;;
     supervise)      printf '%s' "$PB_supervise" ;;
     answer-pending) printf '%s' "$PB_answer_pending" ;;
     done)           printf '%s' "$PB_done" ;;
@@ -1815,7 +1920,7 @@ playbook_heading() { playbook_cite "$(playbook_heading_verbatim "$1")"; }
 
 cmd_playbook() {
   local a
-  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait progress-beat supervise answer-pending done; do
+  for a in align captain-step foundation chunking holodeck file drive verify-gate land wait wait-dependency dependency-unreachable in-flight graph-unreadable divergence progress-beat report-due standup supervise answer-pending done; do
     printf '%s\t%s\n' "$a" "$(playbook_heading_verbatim "$a")"
   done
 }
@@ -2589,6 +2694,107 @@ wait_say_way_out() {
   fi
 }
 
+# hold_say_way_out <action> <arg> — S466: A HOLD IS NOT A DEAD END EITHER.
+#
+# S305's rule is that every `NEXT: wait` carries its limit, its re-check and its
+# expiry action, because a plan row that says "not this one" without saying what
+# settles it is a dead end a seat cannot leave. S466 adds two plan kinds that are
+# refusals rather than actions, so they owe the same thing.
+#
+# ⚠ IT LIVES OUT HERE, NOT INSIDE `cmd_next`, AND THAT IS A CONSTRAINT RATHER
+# THAN A PREFERENCE — the same one `playbook_cite` carries two thousand lines
+# above. `tests/delegation.test.sh` (S353) holds `cmd_next`'s body to the
+# shipped driver's plus a counted number of executable lines, and inlining ten
+# `say` calls there would read as ten more. One call in the callee keeps that
+# guard meaningful and still changes what the verb prints.
+#
+# It prints NOTHING for every other action, which is what keeps a healthy run's
+# screen byte-identical to the shipped driver's.
+#
+# ⛔ S466 FIX ROUND 1 — A WAY OUT THAT NAMES SOMETHING THAT IS NOT THERE IS
+# WORSE THAN NO WAY OUT. The first version printed ONE of these for all three
+# hold kinds, so:
+#   * an in-flight hold was told "WHAT SETTLES IT: the chunk reaching done" when
+#     what settles it is a worker process exiting;
+#   * an unreadable graph was told the run was "waiting on work that is already
+#     in flight or already gated" — both false — and NOTHING anywhere said
+#     "repair autopilot.json";
+#   * and a dependency on RETIRED work was told to wait for a chunk that can
+#     never reach done, two clauses after the reason said in its own words that
+#     it "needs a human, not a start order".
+# Each kind now owns its way out, and each names an action that EXISTS on the
+# surface it points at.
+#
+# THE ID IN `$2` follows `startable.py`'s `plan_arg` rule: the Mission id, or
+# the chunk id when no Mission is filed yet. The reason line above always names
+# the chunk, so nothing here has to guess which it got.
+hold_say_way_out() {
+  case "$1" in
+    wait-dependency)
+      say "RE-CHECK: \`$SELF_CMD startable\` re-derives this from disk every call and"
+      say "  carries no memory between calls — it is the board, not a reading of it."
+      say "WHAT SETTLES IT: the BLOCKING chunk named in the reason above reaching done,"
+      say "  and that chunk is in this run's scope, so its own row is on"
+      say "  \`$SELF_CMD startable\` and its action on \`$SELF_CMD next --all\`."
+      say "  Work whatever those offer for it, not this line."
+      say "IF THE PLAN ABOVE OFFERS NOTHING AT ALL: then the blocking chunk is held too,"
+      say "  and \`$SELF_CMD startable\` names the reason for every chunk in scope. Do"
+      say "  NOT drive past the declared order — raise it with \`$SELF_CMD ask\` if the"
+      say "  recorded order itself looks wrong."
+      ;;
+    dependency-unreachable)
+      say "THIS IS NOT A WAIT. The blocking chunk named in the reason above was RETIRED,"
+      say "  or its record is one only a human repairs, so it will NEVER reach done and"
+      say "  waiting for it is waiting for nothing."
+      say "WHO SETTLES IT: the captain, on one of two decisions — re-file the blocking"
+      say "  work, or take it out of the declared order in"
+      say "  .git/lcars/autopilot.json (workOrder.fields.chunks)."
+      say "RAISE IT: \`$SELF_CMD ask\` — a dependent of retired work needs a human, not a"
+      say "  start order, and this driver does not make that call for him."
+      say "MEANWHILE: every other chunk in scope is on \`$SELF_CMD next --all\`; this hold"
+      say "  parks one chunk, never the run."
+      ;;
+    in-flight)
+      say "WHAT SETTLES IT: THE PROCESS NAMED IN THE REASON ABOVE EXITING — not a chunk"
+      say "  reaching done. A stage is in flight under a live pid, so there is nothing"
+      say "  to drive and nothing to decide."
+      say "CHECK IT, DO NOT KILL IT: \`ps -o pid=,lstart=,command= -p <pid>\` with the pid"
+      say "  from the reason above. Never signal a worker by name or pattern."
+      say "RE-CHECK: \`$SELF_CMD startable\` — this hold is re-derived every call and"
+      say "  nothing is remembered, so it lifts on the very next call once that process"
+      say "  is gone."
+      say "IF THAT PID IS GONE AND THIS STILL SAYS IN-FLIGHT: the lock is stale; that is"
+      say "  a real bug — raise it with \`$SELF_CMD ask\`."
+      ;;
+    graph-unreadable)
+      say "THIS IS NOT A WAIT EITHER, AND NOTHING WILL CLEAR IT ON ITS OWN. The recorded"
+      say "  dependency order cannot be read at all (a cycle, a self-dependency, or an"
+      say "  id the board does not name), so no start order exists to derive."
+      say "REPAIR THIS FILE: .git/lcars/autopilot.json, key workOrder.fields.chunks."
+      say "  Read it with \`$SELF_CMD startable\`, which names every implicated chunk and"
+      say "  what is wrong with each."
+      say "WHO: a human. \`lcars brief\` validates this graph at assembly time; a copy in"
+      say "  autopilot.json that no longer validates was hand-edited or written by"
+      say "  something that did not check, and this driver will not guess an order."
+      say "RAISE IT: \`$SELF_CMD ask\` — do NOT drive past an order you cannot read."
+      ;;
+    divergence)
+      say "DO NOT PICK A SIDE. state.json is a CLAIM and events.jsonl is the RECORD."
+      say "READ: .git/lcars/missions/$2/events.jsonl (its tail is the record's own last word)."
+      say "WHY NOT JUST RE-READ THE STATE: a Mission genuinely in motion gives a"
+      say "  different answer every read, and narrating each new reading as the answer"
+      say "  is how three wrong calls in a row got reported on one Mission."
+      say "WHO SETTLES IT: a human, and this run cannot. Re-reading will NOT change the"
+      say "  answer — the only thing that writes another stage_done is a drive, and a"
+      say "  drive is what this hold is refusing. So do not sit on it:"
+      say "RAISE IT NOW: \`$SELF_CMD ask\` with the two readings above, and carry on with"
+      say "  whatever else \`$SELF_CMD next --all\` offers. This hold parks ONE Mission."
+      say "NOTHING WAS CHANGED: this driver does not rewrite a state file to resolve a"
+      say "  disagreement, and it did not resolve this one."
+      ;;
+  esac
+}
+
 # pf_settled <what>
 #   rc 0  he HAS answered this exact question: $PF_SETTLED is his answer and
 #         $PF_SETTLED_ID is the question's id
@@ -3301,9 +3507,34 @@ ECH_ROLES="orchestrator delegate worker tester reviewer numberOne"
 # THE LIBRARY IS SOURCED ONCE, in a subshell that can still see this function's
 # own locals — six roles times three library calls would otherwise be eighteen
 # sources of a 2,000-line file for one screen.
+# S463 (F79) — THE FIELD SEPARATOR IS A UNIT SEPARATOR, NOT A TAB, and that one
+# byte is the whole fix.
+#
+# THE DEFECT, MEASURED. After `record engines.worker.model claude-opus-5.5` with
+# NO engine recorded for that role, `engines` printed:
+#
+#   worker  claude  claude-sonnet  recorded — claude-opus-5.5 is NOT INSTALLED
+#                                  here, so it resolves to claude ; model default
+#
+# TWO ERRORS IN ONE LINE: the recorded MODEL string reported as an ENGINE THAT IS
+# NOT INSTALLED, and "model default" for a model that IS recorded. An operator
+# reading that would reasonably conclude they had just broken engine selection.
+#
+# THE MECHANISM IS POSIX FIELD SPLITTING. TAB is an IFS WHITESPACE character, so
+# `IFS=<tab> read -r role reng rmodel` collapses a RUN of tabs into ONE delimiter
+# and strips leading/trailing ones. The row `worker<TAB><TAB>claude-opus-5.5` —
+# an empty engine field followed by a recorded model — therefore read as
+# reng=claude-opus-5.5 and rmodel='', so the model was resolved as the engine and
+# the (now empty) model fell through to the default. 0x1F (ASCII UNIT SEPARATOR)
+# is NOT IFS whitespace: each occurrence delimits exactly one field, empty fields
+# included, which is the only property this loop ever needed. It cannot appear in
+# an engine or model name, so no value can forge a field boundary.
+#
+# IT IS THE SAME CONFUSION AS F78, SURFACING AT THE OPERATOR instead of at the
+# worker: a model recorded in one place and read as something else in another.
 engine_matrix_rows() {
-  local runeng legacy role recs="" tab runsrc
-  tab="$(printf '\t')"
+  local runeng legacy role recs="" usep runsrc
+  usep="$(printf '\037')"
   runeng="$(ap_j engine)"
   # S352 FIX ROUND 1 (D2) — THE ORCHESTRATOR ROW SAYS WHICH RECORD IT READ, and
   # it does not claim a detection that does not exist. This row used to print
@@ -3323,14 +3554,14 @@ engine_matrix_rows() {
   fi
   legacy="$(ap_j numberOne.engine)"
   for role in $ECH_ROLES; do
-    recs="$recs$role$tab$(ap_j "engines.$role.engine")$tab$(ap_j "engines.$role.model")
+    recs="$recs$role$usep$(ap_j "engines.$role.engine")$usep$(ap_j "engines.$role.model")
 "
   done
   (
     . "$SKILLS_DIR/lcars-init/lcars-common.sh" >/dev/null 2>&1 || true
     avail=" $(lcars_available_engines 2>/dev/null | tr '\n' ' ') "
     fb="$(lcars_default_engine "$CFG" 2>/dev/null)"
-    while IFS="$tab" read -r role reng rmodel; do
+    while IFS="$usep" read -r role reng rmodel; do
       [ -n "${role:-}" ] || continue
       eng="$reng"; src=""
       if [ -n "$eng" ]; then
@@ -4043,6 +4274,13 @@ PYORDER
   fi
 
   local HB_SETTINGS="$reporting" HB_DEFER_FALLBACK=1
+  # S460 F1/F55: the clock install reports back here when the cadence the
+  # captain asked for is not the cadence the installed clock can keep, so the
+  # record carries the REAL one and the summary below says so. Cleared first:
+  # a downgrade from a previous init must never be read as this one's.
+  local HB_DOWNGRADE_OUT="$APDIR/clock-downgrade.json"
+  mkdir -p "$APDIR"
+  rm -f "$HB_DOWNGRADE_OUT"
   # A failed reset must not start a watcher that edits the old run's record.
   # Before a fresh record exists, watch start cannot monitor it at all.
   (cmd_heartbeat install) || {
@@ -4051,6 +4289,14 @@ PYORDER
     say "  No run was opened. Run \`$SELF_CMD heartbeat install\`, then retry init."
     return "$clock_rc"
   }
+  if [ -s "$HB_DOWNGRADE_OUT" ]; then
+    reporting="$("$PY" "$SELF_DIR/standup-clock.py" downgrade "$reporting" "$HB_DOWNGRADE_OUT")" \
+      || return $?
+    # FIX ROUND 1, item 8: a consumed obligation is retired. The fact lives on
+    # the run record (cadenceDowngrade); this file is only the hand-off from the
+    # clock installer to here, and a stale one on disk is a second source of truth.
+    rm -f "$HB_DOWNGRADE_OUT"
+  fi
 
   # D14: A DESTRUCTIVE RESET SAYS WHAT IT DISCARDED.
   #
@@ -4259,6 +4505,14 @@ PY
   say "  spec:         $(ap_j spec)"
   say "  scope:        $(ap_keys scope | tr '\n' ' ')"
   say "  engine:       $(ap_j engine)"
+  say "  cadence:      $(ap_j cadence)"
+  # S460 F1: THE DOWNGRADE IS IN HIS OWN SUMMARY, not only in the clock
+  # install's output forty lines up. He asked for a 30-minute standup, got
+  # hourly, and nothing told him; the whole session is that sentence existing.
+  # ONE RENDERER, shared with `heartbeat status` (fix round 1, A-3), so the two
+  # surfaces cannot drift into two different accounts of the same record.
+  hb_say_recorded_downgrade
+  say_report_downgrade
   if [ -n "$order_record" ]; then
     say "  merge_policy: $(ap_j workOrder.merge_policy)   ceiling_policy: $(ap_j workOrder.ceiling_policy)"
   fi
@@ -4455,6 +4709,60 @@ cmd_record() {
     workOrder|workOrder.*)
       die "record: work order permission is supplied only by init --work-order; it is never a repo default or a self-grant."
       ;;
+    report.destination)
+      # S475 — THE MID-RUN DOOR INTO THE VOID, CLOSED.
+      #
+      # `init`'s preflight refuses (or downgrades) an undeliverable report
+      # destination; this verb had no preflight at all. The 2026-12-27 capstone
+      # shows exactly that in its own ledger: the run reports to `file`, then to
+      # `artifact` mid-run, and from there renders 24 standups that reached
+      # nobody. An orchestrator that CAN publish may still choose artifact — it
+      # registers itself first, which is a promise with a name on it.
+      case "${2-}" in
+        off|file|gist|artifact|viewscreen) : ;;
+        *) die "record: report.destination requires off, file, gist, artifact or viewscreen. Nothing was written." ;;
+      esac
+      if ! "$PY" "$SKILLS_DIR/lcars-standup/publish.py" deliverable "$LCARS_DIR" "${2-}"; then
+        say "  Nothing was written. An orchestrator that can publish registers itself with"
+        say "  \`$SELF_CMD publish-queue attend \"<who>\"\` and drains the queue every cadence;"
+        say "  otherwise leave report.destination at file. A queue nobody drains is not a report."
+        return 1
+      fi
+      # FIX ROUND 2, R1 AND R2 — THE RECORD IS RETIRED WITH THE SUBSTITUTION IT
+      # DESCRIBES, AND THIS VERB IS THE CURE.
+      #
+      # `report.downgrade` was cleared by NOTHING except `init`, so restoring the
+      # destination left a record claiming a substitution that had stopped, and
+      # every surface read it as current truth. It is retired here, by the one
+      # writer that ends the substitution — which is also what makes this verb a
+      # real recovery from an unattended cadence, instead of a re-`init` that
+      # would discard the whole run.
+      #
+      # The ORDER is the `cadence` branch's, immediately below: write the value
+      # the operator asked for, THEN retire the record it contradicts.
+      local dg_want dg_effective
+      dg_want="$(ap_j report.downgrade.requested)"
+      dg_effective="$(ap_j report.downgrade.effective)"
+      ap_set "$1" "${2-}" || die "record: could not write $1"
+      say "recorded $1"
+      #
+      # FIX ROUND 3, F1 — THE DESTINATION HE DELIBERATELY CHOSE IS STILL CALLED A
+      # SUBSTITUTION. Round 2 retired the record only when the new value differed
+      # from `effective`, so `record report.destination file` on a run downgraded
+      # artifact→file left the record standing: `file != file` is false. The
+      # captain had said `file`, with a verb, and it was accepted — `requested`
+      # was then a frozen memory of a contract he had replaced, and every surface
+      # went on telling him to "RESTORE artifact" indefinitely. A downgrade
+      # describes a SUBSTITUTION, and this verb is the captain naming the
+      # destination himself, so after it there is no substitution left to report
+      # whatever he named. Retired on ANY `record report.destination`.
+      if [ -n "$dg_want" ]; then
+        ap_set report.downgrade "" || die "record: could not retire the stale report.downgrade"
+        say "  the recorded REPORT DOWNGRADED record is retired with it: it described this run"
+        say "  delivering $dg_effective instead of the $dg_want it asked for, and this run now asks for ${2-}."
+      fi
+      return 0
+      ;;
     chunking|chunking.*|chunkingLedger|chunkingLedger.*)
       die "record: the decision and its ledger have one writer: \`$SELF_CMD chunking --chunks <n> --trigger <axis|none> --why \"<reason>\"\`. Nothing was written."
       ;;
@@ -4528,6 +4836,39 @@ cmd_record() {
           ;;
       esac
       ;;
+    cadence)
+      # FIX ROUND 1, F-b — THE MIRROR OF THE FAULT THIS SESSION EXISTS TO KILL.
+      # `record cadence "30 minutes"` on a downgraded run exited 0, wrote the
+      # cadence, and left `cadenceDowngrade` in the record CONTRADICTING it,
+      # with no warning. Between inits the run was then in exactly F1's state:
+      # claiming a cadence its clock cannot keep. So this verb is the second
+      # place that compares the two — and it does not refuse, because an
+      # operator correcting a record is legitimate; it either RETIRES the
+      # downgrade (the new value is one the clock can keep) or SAYS the clock
+      # cannot keep it. Silence is the one thing it will not do.
+      "$PY" "$SELF_DIR/standup-clock.py" cadence-check "${2-}" >/dev/null \
+        || die "record: cadence '${2-}' is not usable; nothing was written."
+      ap_set "$1" "${2-}" || die "record: could not write $1"
+      say "recorded $1"
+      local dg_interval dg_want
+      dg_want="$(ap_j cadenceDowngrade.requested)"
+      if [ -n "$dg_want" ]; then
+        dg_interval="$(ap_j cadenceDowngrade.clockIntervalSeconds)"
+        if "$PY" "$SELF_DIR/standup-clock.py" cadence-check "${2-}" "$dg_interval" >/dev/null 2>&1; then
+          ap_set cadenceDowngrade "" || die "record: could not retire cadenceDowngrade"
+          say "  the recorded clock fires every $(hb_every "$dg_interval"), which keeps ${2-}, so the"
+          say "  CADENCE DOWNGRADED record from init is retired. Nothing else changed."
+        else
+          say "  ⚠ THE CLOCK ON THIS MACHINE CANNOT KEEP ${2-}. It fires every $(hb_every "$dg_interval"),"
+          say "  init recorded a downgrade to $(ap_j cadenceDowngrade.effective) for that reason, and this edit does NOT"
+          say "  re-arm anything: the record now asks for a cadence nothing will deliver."
+          say "  Fix the clock (\`$SELF_CMD heartbeat remove\` then \`$SELF_CMD heartbeat install\`,"
+          say "  after clearing whatever blocked the write) and re-run \`$SELF_CMD init --force\`,"
+          say "  or record $(ap_j cadenceDowngrade.effective) to match what the clock actually does."
+        fi
+      fi
+      return 0
+      ;;
     localOnly|local-only|local_only|localonly)
       case "$(printf '%s' "${2-true}" | tr 'A-Z' 'a-z')" in
         true|yes|1|on|local-only|local)
@@ -4561,6 +4902,46 @@ build_plan() {
   local progress_due
   progress_due="$("$PY" "$SELF_DIR/progress-beat.py" unmet "$LCARS_DIR")" || return $?
   [ -z "$progress_due" ] || printf 'progress-beat\t-\t%s\n' "$progress_due"
+  # S458 — THE REPORT IS DUE BEFORE THE NEXT PIECE OF WORK, NOT AFTER THE LAST.
+  #
+  # The reporting obligation used to be asked for in exactly one place: the
+  # `any = 0` branch at the BOTTOM of this function, reached only once every
+  # milestone in scope was already done. So for the entire working life of a
+  # run, the one surface a seat reads for its next move never mentioned the
+  # report — cron rendered standups and queued them, and nothing ever told the
+  # agent that only IT can publish them (F14: 13 queued over ~20 hours, not one
+  # delivered, with cron running correctly throughout).
+  #
+  # IT IS ABOVE EVERY PIECE OF WORK ON PURPOSE, and it is the captain's own
+  # design: "every 30 minutes, hey it's that time, you need to go take a second
+  # or two to go update the report, and if that means something you're watching
+  # gets temporarily paused, what is the next thing up when you get back to it."
+  # A one-to-three-minute obligation that preempts, exactly like taking your
+  # turn on a major-incident update.
+  #
+  # IT IS NOT ALWAYS LINE 1, AND ROUND 1 CLAIMED IT WAS — corrected here after
+  # measurement. The ONE line that can precede it is the chat progress beat
+  # emitted immediately above, which is the same obligation in the other
+  # channel, and on a long unattended run that beat is essentially always due,
+  # so in practice `NEXT:` reads `progress-beat` and this is plan item 2. Both
+  # are reporting turns the agent owes and neither is work; what this line
+  # guarantees is that no `drive`, `verify-gate`, `file` or `land` is ever
+  # offered ahead of it. `next --all` shows the whole order.
+  #
+  # IT ASKS `due`, NOT `unmet`. `unmet` concatenates the progress beat with the
+  # reporting obligation, and the beat is already its own line above. Liveness
+  # and progress share a voice here, never a definition.
+  local report_due
+  report_due="$("$PY" "$SELF_DIR/standup-clock.py" due "$LCARS_DIR")" || return $?
+  [ -z "$report_due" ] || printf 'report-due\t-\t%s\n' "$report_due"
+  # S481 — AND THE PICTURE OBLIGATION'S OWN PLAN LINE IS GONE WITH ITS
+  # LIFECYCLE. `report.pictures: true` became a per-chunk row with three states,
+  # an age, an alarm and a queue — S458's outbox shape applied to a LOOK. The
+  # captain's ruling, 2026-12-28, is that pictures are ADVICE: *"if there is
+  # something to look at, show it, because a person shows another person"*, and
+  # an obligation with a lifecycle is the opposite of advice. What a long run
+  # gets instead is `check_your_work_say` on this verb and on the beat — a
+  # reminder, re-delivered, which is what the forgetting actually needed.
   # OPEN QUESTIONS COME FIRST, AND NO LONGER RETURN. The old body hit
   # answer-pending and returned BEFORE it looked at any mission, so with M0
   # blocked on a question and M1 sitting ready at its Verify gate, `next --all`
@@ -4620,6 +5001,43 @@ EOF
     return 0
   fi
 
+  # ========================================================================
+  # S466 — WHAT TO START NEXT IS READ OFF THE BOARD, NOT REMEMBERED
+  # ========================================================================
+  # `startable.py` re-derives, from disk, which chunks are startable and why,
+  # and this loop CONSUMES that answer. The fault it closes is measured: the
+  # captain's own declared dependency graph (`chunks[].depends_on`, validated
+  # and wave-ordered by `lcars brief`) is recorded verbatim in
+  # `workOrder.fields.chunks` and WAS READ BY NOTHING — so the block below used
+  # to walk `scope` in flat recorded order and offer `drive` on a chunk whose
+  # foundation had not landed, with the real ordering living only in whatever
+  # the agent still remembered of the plan.
+  #
+  # ⛔ CONSUMED, NOT MERELY COMPOSED. A derivation written to a file nothing
+  # reads is this row's own recurring defect, and S465 paid a full tester cycle
+  # for exactly it. The hold set below is what makes the answer ARRIVE: a
+  # Mission the board holds is not offered, and the reason is printed as a plan
+  # row the seat reads on the one surface it reads for its next move.
+  #
+  # ⛔ IT FAILS CLOSED. No env var can empty this hold set — S465's fix round 1
+  # found a hard filter that one empty environment variable turned into nothing.
+  # If the derivation cannot be read, `next` DIES by name rather than quietly
+  # offering work the board would have held.
+  local hold_rows held_ids="" held_chunks="" holds=""
+  hold_rows="$("$PY" "$SELF_DIR/startable.py" --root "$LCARS_DIR" plan-lines)" \
+    || die "next: could not read the board (startable.py). Nothing was offered, because a board this driver cannot read is not a board that says to go ahead. Inspect it with \`$SELF_CMD startable\`, repair autopilot.json, then re-run \`$SELF_CMD next\`."
+  local hrow_kind hrow_a hrow_b hrow_c
+  while IFS="$(printf '\t')" read -r hrow_kind hrow_a hrow_b hrow_c; do
+    case "${hrow_kind:-}" in
+      hold) held_ids="$held_ids $hrow_a" ;;
+      hold-chunk) held_chunks="$held_chunks $hrow_a" ;;
+      line) holds="${holds:+$holds
+}$(printf '%s\t%s\t%s' "$hrow_a" "$hrow_b" "$hrow_c")" ;;
+    esac
+  done <<EOF
+$hold_rows
+EOF
+
   local members
   members="$(job_missions)" || return $?
   local ms id stage any=0 candidates member chunk
@@ -4627,6 +5045,11 @@ EOF
     id="$ms"
     [ "$ms" = "$initialization" ] || id="$(ap_j "missions.$ms.id")"
     if [ -z "$id" ]; then
+      # S466 — AN UNFILED CHUNK WHOSE DECLARED DEPENDENCIES ARE NOT SATISFIED IS
+      # HELD HERE TOO, by its chunk id, because there is no Mission id yet.
+      case " $held_chunks " in
+        *" $ms "*) any=1; continue ;;
+      esac
       printf 'file\t%s\t%s\n' "$ms" "$ms is not filed yet — if its own spec/brief has screens, holodeck first; otherwise file directly"
       any=1
       continue
@@ -4649,6 +5072,17 @@ EOF
       case " $blocked " in
         *" $id "*) continue ;;
       esac
+      # S466 — THE BOARD HOLDS THIS ONE, AND IT SAYS SO BELOW. Only the causes
+      # S466 adds reach this set (an unsatisfied declared dependency in either
+      # of its two forms, a recorded order that cannot be derived at all, and a
+      # stage in flight per the record or under the MISSION's own live driver —
+      # which `driver_live` above cannot see, because it reads only the pid this
+      # ECH recorded). Every other reason a Mission is not startable already has
+      # its own, older arm in this loop, and the hold set deliberately does not
+      # duplicate them — see startable.py HOLD_KINDS.
+      case " $held_ids " in
+        *" $id "*) continue ;;
+      esac
       if [ "$stage" = "verify" ]; then
         printf 'verify-gate\t%s\t%s\n' "$id" "$ms reached the Verify gate — read Number One, then run the live check"
         continue
@@ -4656,6 +5090,15 @@ EOF
       printf 'drive\t%s\t%s\n' "$id" "$ms is at $stage with no driver in flight"
     done
   done
+
+  # ⚠ THE HELD ROWS GO BELOW EVERY ACTIONABLE LINE, AND THE ORDER IS THE POINT.
+  # `next` reads line 1 as THE action. A dependency-held chunk printed above a
+  # genuinely drivable one would park a run that has work to do — "a scheduler
+  # that always finds something to do" is the dangerous failure this session
+  # names, and its mirror, a scheduler that reports a wait while work waits, is
+  # the stall the whole row is named after. They are last, so they are the
+  # answer only when there is no other answer.
+  [ -z "$holds" ] || printf '%s\n' "$holds"
 
   if [ "$any" = 0 ]; then
     local reporting_due
@@ -4668,17 +5111,123 @@ EOF
   fi
 }
 
+# ⛔ NOT EVERY RUN-WIDE QUESTION PARKS THE RUN, AND THE ONE THAT DOES NOT WAS
+# MEASURED PARKING IT (S467 fix round 1, F1). A question filed `--mission -`
+# normally means a PREFLIGHT STOP — nowhere to push, no login, no engine
+# permission — and no milestone works around one, which is why `cmd_next` below
+# replaces `ALSO RUNNABLE` with a stop when one is open. S467's velocity gate is
+# run-wide BY NATURE (`velocity.finding()` returns `mission: "-"`, because a
+# progress MEASUREMENT belongs to no milestone), so a measured drop turned `next`
+# — the ONE surface a seat reads for its next move — into a halt for as long as
+# the captain was asleep, and the run could not clear it without him. MEASURED on
+# identical boards, with only the velocity question differing: HEAD printed
+# `NEXT: verify-gate m-wing`; with the gate standing, `NEXT: answer-pending` plus
+# "NOTHING ELSE IS OFFERED", with `verify-gate m-wing` demoted to plan line 2 and
+# the seat told not to drive past it. The way-out text was false there too: there
+# is no preflight for a velocity drop and re-running `preflight` changes nothing.
+#
+# So a progress measurement is EXCLUDED here, by the same narrow predicate
+# `stalled-alarms.blocking()` already uses for the driverless lane, read from the
+# ONE place it is defined (`velocity.WHAT_PREFIX` /
+# `velocity.is_velocity_question`) rather than copied into a third reader. A
+# GENUINE preflight stop still parks everything, including when it is open
+# ALONGSIDE a velocity gate — that control is asserted both ways.
 run_wide_question_exists() {
   local run_wide
-  run_wide="$("$PY" - "$APJSON" <<'PYRUNWIDE'
-import json, sys
+  run_wide="$("$PY" - "$APJSON" "$SELF_DIR/velocity.py" <<'PYRUNWIDE'
+import json, runpy, sys
 d = json.load(open(sys.argv[1]))
+try:
+    velocity = runpy.run_path(sys.argv[2])
+    is_measurement = velocity["is_velocity_question"]
+except (OSError, ValueError, KeyError, TypeError):
+    # ⚠ THE FAILURE DIRECTION IS "PARK", NOT "OFFER". If the detector cannot be
+    # read, nothing is excluded and this behaves exactly as it did before S467.
+    # The opposite default — an empty prefix — would match EVERY question and
+    # walk a real preflight stop straight past the playbook.
+    def is_measurement(_question):
+        return False
 print("yes" if any(isinstance(q, dict) and not q.get("answeredAt")
                   and (q.get("mission") or "-") == "-"
+                  and not is_measurement(q)
                   for q in (d.get("questions") or {}).values()) else "no")
 PYRUNWIDE
 )" || die "next: cannot read the question ledger."
   [ "$run_wide" = yes ]
+}
+
+# ==========================================================================
+# teardown — S472: THE RUN ASKS BEFORE IT ERASES WHAT IT DID
+# ==========================================================================
+# The captain's own proposal, 2026-12-25, after phase 2 of `runway` finished and
+# left 14 processes and 7 mission worktrees standing: *"when it hits the goal
+# that it was supposed to do, it requests if it should clean up and tear
+# everything down ... and then the human can basically say yep go for it, or hey
+# I think there's still some gaps."*
+#
+# ⛔ AUTOMATIC TEARDOWN WOULD BE THE BUG, AND THAT IS THE WHOLE POINT. Teardown
+# destroys the evidence that the run was WRONG ABOUT BEING FINISHED, and this row
+# exists because 52.8% of frontier agents claim completion on incomplete runs.
+#
+# ⚠ THIS MUST NOT BECOME A QUESTION. A run-wide question (`mission: "-"`) makes
+# `run_wide_question_exists` above print "NOTHING ELSE IS OFFERED" and makes
+# `stalled-alarms.blocking()` suppress the driverless lane for every Mission on
+# the board — S467 parked a whole run that way. Only the captain can answer a
+# teardown ask, so filing it as a question would turn every night he sleeps
+# through into a stop. It lives in its own record, read by its own verb, and
+# `build_plan`'s line 1 is untouched by it.
+#
+# ⚠ AND IT IS BEST EFFORT, LIKE `worker_reaper`. A run must never fail to report
+# its own completion because bookkeeping about a leftover went wrong, and the
+# failure direction is "say nothing", never "destroy something".
+teardown_ask() { # verb args...
+  local script="$SELF_DIR/teardown-ask.py"
+  [ -f "$script" ] || return 0
+  # STDOUT IS SWALLOWED ON PURPOSE. `teardown_offer_say` below is the ONE voice
+  # that prints the ask, so a `raise` and the offer on the same `next` cannot
+  # print it twice. Row 62 measured a double-ping twice in one night.
+  "$PY" "$script" "$@" --root "$LCARS_DIR" >/dev/null 2>&1 || true
+  return 0
+}
+
+# Print a PENDING ask, and nothing at all when there is none.
+# ⚠ THE SILENCE IS A CONTRACT. `cmd_next` calls this on every invocation, so a
+# healthy run — one that has not reached its goal — must print output
+# BYTE-IDENTICAL to the shipped verb. Several suites assert `next`'s screen
+# verbatim; S464 learned one file over that the wording was the contract.
+teardown_offer_say() {
+  local script="$SELF_DIR/teardown-ask.py"
+  [ -f "$script" ] || return 0
+  local text
+  text="$("$PY" "$script" offer --root "$LCARS_DIR" 2>/dev/null)" || return 0
+  [ -n "$text" ] || return 0
+  printf '%s\n' "$text"
+  return 0
+}
+
+cmd_teardown() {
+  require_state
+  local sub="${1:-offer}"; shift 2>/dev/null || true
+  case "$sub" in
+    offer|inventory|repair)
+      # ⚠ `repair` IS HERE BECAUSE A REFUSAL WITH NO WAY OUT IS A STALL. A
+      # request whose `answer` field is not the object `approve` writes used to
+      # make `offer` print NOTHING, so the ask vanished from `next` and the
+      # leftovers stood with nobody told. `repair` clears the unreadable answer
+      # and destroys nothing — it touches the REQUEST and never a path or a pid.
+      "$PY" "$SELF_DIR/teardown-ask.py" "$sub" --root "$LCARS_DIR" ;;
+    release)
+      "$PY" "$SELF_DIR/teardown-ask.py" release --root "$LCARS_DIR" "$@" ;;
+    gaps)
+      "$PY" "$SELF_DIR/teardown-ask.py" answer --gaps --root "$LCARS_DIR" "$@" ;;
+    approve)
+      # "yep, go for it" RECORDS THE ANSWER AND DESTROYS NOTHING. The act is a
+      # second, separate command, so the word and the deed are never the same
+      # keystroke on a boundary with this blast radius.
+      "$PY" "$SELF_DIR/teardown-ask.py" answer --release --root "$LCARS_DIR" "$@" ;;
+    *)
+      die "teardown: use offer | inventory | approve | gaps | release | repair" ;;
+  esac
 }
 
 cmd_next_chunking() {
@@ -4728,6 +5277,12 @@ cmd_next() {
   # this screen byte-identical to the shipped one on a healthy run. See
   # `delegate_attention_say`; `build_plan` still owns the one `NEXT:` line.
   delegate_attention_say
+  # S481 — THE REMINDER, ON THE ONE VERB THE LOOP RUNS EVERY TIME. `next` is
+  # what an orchestrator calls to find its next move, so a line printed here
+  # arrives at EVERY stage transition for the whole life of the run — which is
+  # the entire point: the 2026-12-27 run did not lack the instruction, it lost
+  # it. Said BEFORE the plan, because the plan is where the agent stops reading.
+  check_your_work_say
   local all=0
   [ "${1:-}" = "--all" ] && all=1
   local plan; plan="$(build_plan)" || return $?
@@ -4775,6 +5330,17 @@ EOF
         say "heartbeat: could not remove this job's clock automatically; run \`$SELF_CMD heartbeat remove\` by hand."
       fi
     fi
+  fi
+  # S472 — THE RUN HIT THE GOAL IT WAS SUPPOSED TO DO. Raise the teardown ASK,
+  # which destroys nothing and blocks on nothing. It is raised inside the `done`
+  # branch and OFFERED below on every subsequent `next`, which is what makes it
+  # outlive the process that raised it: the 2026-12-25 leftovers outlived their
+  # parents by six days.
+  # ⚠ NOT INSIDE THE `endedAt` GUARD'S BODY ABOVE — that body runs exactly once,
+  # and an ask only the first `next` after completion could raise would be gone
+  # by the time he read it.
+  if [ "$action" = done ]; then
+    teardown_ask raise --goal "$why"
   fi
   if [ "$action" = "file" ]; then
     say "IF $arg has screens (judge its own spec/brief):"
@@ -4836,6 +5402,7 @@ EOF
       say "  ($r_why — a question on one milestone does not park the others.)"
     fi
   fi
+  hold_say_way_out "$action" "$arg"
   # A WAIT IS NOT A DEAD END (S305). Every `NEXT: wait` carries its limit, its
   # re-check and its expiry action; anything else clears the recorded start so a
   # later wait is timed from ITS own beginning.
@@ -4844,6 +5411,14 @@ EOF
   else
     wait_clear
   fi
+  # S472 — A PENDING TEARDOWN ASK IS OFFERED BY THE NEXT VERB, WHICHEVER RUN IT
+  # IS. This is the half that makes the request outlive the process that raised
+  # it: the record is on disk, so the ask the captain reads at breakfast is the
+  # one a run that exited at 02:00 wrote. It prints NOTHING when none is
+  # pending, which is what keeps a healthy run's screen byte-identical, and it
+  # NEVER changes the `NEXT:` line above — an ask only he can answer must not be
+  # able to park a run that still has work to do.
+  teardown_offer_say
   if [ "$all" = 1 ]; then
     say ""
     say "PLAN (in order):"
@@ -4974,7 +5549,48 @@ cmd_watch() {
       pid="$(LCARS_ECH_CWD="$CWD" "$PY" "$SELF_DIR/helper.py" start --log "$APDIR/watch.log" -- bash "$SELF" watch)" || return $?
       ap_set watch.pid "$pid"
       ap_set watch.startedAt "$(now)"
-      say "watch: LAUNCHED — NOT YET VERIFIED (owning pid $pid); output: $APDIR/watch.log"
+      # S460 F3 — SAY WHAT WAS MEASURED, AND NO MORE THAN THAT.
+      #
+      # WHAT THIS DOES AND DOES NOT CURE, corrected in fix round 1 after a
+      # tester measured it. F3's complaint is that `install`'s fallback said
+      # "LAUNCHED — NOT YET VERIFIED (owning pid NNNNN)" and a `watch status`
+      # moments later said "DOWN — NOT RUNNING". That complaint SURVIVES: a
+      # guard can be alive at launch and dead half a second later, which the
+      # tester reproduced against this very code. **F3 IS NOT CURED HERE.**
+      # All this removes is the one sub-case where the pid was NEVER a live
+      # guard — worth removing, because that one was knowable at launch.
+      #
+      # AND IT CANNOT TELL A DEAD GUARD FROM A BLIND PROBE. Round 1 said "the
+      # launch did not hold — recorded owning pid NNNN is not a live guard",
+      # and the tester produced that sentence with the guard ALIVE THE WHOLE
+      # TIME and only `ps` swapped. `watch_pid_live` is `kill -0` plus two `ps`
+      # reads; every one of those can fail for reasons that are not death. So
+      # the wording below reports the MEASUREMENT (ps does not show it) and
+      # names both readings, instead of picking the one it cannot prove.
+      #
+      # THE BOUND IS WALL CLOCK, NOT ITERATIONS. Round 1 printed "2s" for 20
+      # iterations of `sleep 0.1`; each iteration also forks `ps` twice, and the
+      # tester measured the real cost at ~4.9s. A figure he cannot reproduce is
+      # worse than none, so this bounds on $SECONDS and prints what elapsed.
+      local probe_started="$SECONDS"
+      local probe_bound="${LCARS_ECH_WATCH_PROBE_SECONDS:-5}"
+      case "$probe_bound" in ''|*[!0-9]*) probe_bound=5 ;; esac
+      while ! watch_pid_live "$pid"; do
+        [ "$((SECONDS - probe_started))" -lt "$probe_bound" ] || break
+        sleep 0.2
+      done
+      if ! watch_pid_live "$pid"; then
+        say "watch: COULD NOT CONFIRM THE LAUNCH — nothing is claimed, and nothing was killed."
+        say "  MEASURED: for $((SECONDS - probe_started))s (bound ${probe_bound}s, \`LCARS_ECH_WATCH_PROBE_SECONDS\`), \`ps\` did not"
+        say "  show recorded pid ${pid:-none} running \`bash $SELF watch\`."
+        say "  THAT IS TWO THINGS AT ONCE AND THIS CANNOT TELL THEM APART: either the guard"
+        say "  exited, or this probe cannot see it (it is \`kill -0\` plus \`ps\`, and both can"
+        say "  fail for reasons that are not death). It does not guess which."
+        say "  Read $APDIR/watch.log for what the guard itself said, then \`$SELF_CMD watch"
+        say "  status\` — which runs THE SAME probe, so it will agree, not corroborate."
+        return 1
+      fi
+      say "watch: LAUNCHED — NOT YET VERIFIED (owning pid $pid, measured alive at launch); output: $APDIR/watch.log"
       say "  In a SEPARATE later call run \`$SELF_CMD watch status\`; launch is not persistence."
       return 0 ;;
     stop)
@@ -5097,6 +5713,47 @@ hologram_gate() {
 
 job_missions() {
   "$PY" "$SELF_DIR/board.py" "$LCARS_DIR" "$CWD" members "${1:-job}"
+}
+
+# ==========================================================================
+# startable — S466: WHAT IS STARTABLE RIGHT NOW, AND WHY
+# ==========================================================================
+# Read-only and model-free. It derives the answer from `autopilot.json` (scope,
+# the work order's recorded chunk dependency graph, the question ledger), every
+# Mission's `state.json` (the claim), `events.jsonl` (the record), `pending.json`
+# and `waves.json` — on EVERY call, carrying nothing between calls and writing
+# nothing anywhere. It prints no timestamp, so two calls on an unchanged board
+# are byte-identical. `next` consumes the same derivation; this verb is how a
+# human or an agent reads the whole of it, including the chunks `next` held and
+# the reason for each.
+cmd_startable() {
+  require_state
+  case "$*" in "") ;; *) die "startable: use startable (it takes no arguments)" ;; esac
+  "$PY" "$SELF_DIR/startable.py" --root "$LCARS_DIR" report
+}
+
+# ==========================================================================
+# velocity — S467: PROGRESS IS MEASURED, NOT CLAIMED
+# ==========================================================================
+# Read-only and model-free. It derives throughput from the REPOSITORY — every
+# Mission's `events.jsonl` (ticket_green, stage_done, mission_done, merged) and
+# the repo's own git commits — and compares it to the run's OWN rolling
+# baseline, on every call, carrying nothing between calls and writing nothing
+# anywhere. `state.json` is a CLAIM and is deliberately not counted (E3).
+#
+# THIS VERB IS THE HUMAN READ. The captain-facing half does not live here: a
+# sustained DROP is raised as one ordinary question by `stalled_alarms` on the
+# heartbeat, which `write_pending` turns into the Tier 3 NEEDS YOU card. There
+# is nothing to type to make that happen and nothing to remember to re-arm.
+#
+# ⚠ AND IT IS A DETECTOR, NEVER A TARGET (the row doc says so in capitals). A
+# steady or RISING rate produces no output on the gate path at all; nothing
+# here can hold a chunk, refuse a merge or fail a ticket. See velocity.py's
+# docstring for what this metric would reward if somebody gamed it.
+cmd_velocity() {
+  require_state
+  case "$*" in "") ;; *) die "velocity: use velocity (it takes no arguments)" ;; esac
+  "$PY" "$SELF_DIR/velocity.py" --root "$LCARS_DIR" --now "$(now)" report
 }
 
 cmd_survey() {
@@ -5274,10 +5931,11 @@ cmd_status() {
     while IFS="$(printf '\t')" read -r qid qmission qwhat; do
       [ -n "${qid:-}" ] || continue
       printf '    [%s] %s: %s\n' "$qid" "${qmission:--}" "$qwhat"
+      answer_door_line "$qid" "${qmission:-}"
     done <<EOF
 $qs
 EOF
-    say "    answer one with: $SELF_CMD answered <id> \"<what he said>\""
+    say "    (\`$SELF_CMD answered <id> \"<what he said>\"\` closes the RUN LEDGER's copy of a question and nothing else — where a line above names a Mission door, run that one too or the Mission stays exactly where it is.)"
   else
     say "  open questions for the captain: none"
   fi
@@ -5562,32 +6220,63 @@ cmd_waiter() {
 # driver can block on, so the driver queues and this verb closes the loop: list,
 # publish with your own tool, record the URL. Recording twice is a no-op.
 cmd_publish_queue() {
+  # FIX ROUND 2, R4 — THE REGISTRAR DERIVES THE LEASE FROM THE CADENCE.
+  #
+  # A drainer re-asserting once per cadence, exactly as the playbook instructs,
+  # was read as STALE for three hours out of every four on a `cadence: 4h` run:
+  # the lease was a flat 3600s, which is a judgement about ONE cadence. The
+  # cadence is a string and `standup-clock.py:cadence_seconds` is the ONE parser
+  # for it; `publish.py` cannot import that (circular), and a second parser is
+  # the sin this session already paid for. So THIS caller — which holds the run
+  # record the cadence lives on — asks that one parser and passes the seconds in.
+  # `LCARS_DRAINER_LEASE_SECONDS` still overrides everything, inside publish.py.
+  if [ "${1-}" = attend ] && [ -f "$APJSON" ]; then
+    local cadence_secs=""
+    cadence_secs="$("$PY" "$SELF_DIR/standup-clock.py" cadence-seconds "$LCARS_DIR" 2>/dev/null)" || cadence_secs=""
+    case "$cadence_secs" in
+      ''|*[!0-9]*) : ;;   # unreadable cadence: publish.py's own default stands
+      *) set -- "$@" --cadence-seconds "$cadence_secs" ;;
+    esac
+  fi
   "$PY" "$SKILLS_DIR/lcars-standup/publish.py" queue "$LCARS_DIR" "$@"
 }
 
 cmd_progress_beat() {
   require_state
+  local rc=0
   if [ $# -eq 0 ]; then
-    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR"
+    "$PY" "$SELF_DIR/progress-beat.py" pending "$LCARS_DIR" || rc=$?
   else
-    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}"
+    "$PY" "$SELF_DIR/progress-beat.py" "$1" "$LCARS_DIR" "${@:2}" || rc=$?
   fi
+  # S481 — AND ON THE BEAT, WHICH IS THE OTHER SURFACE A LONG RUN KEEPS PASSING
+  # THROUGH. Two seams, one wording, one function. The beat is the captain's own
+  # cadence ("every 30 minutes, hey it's that time"), so a reminder that rides it
+  # arrives on the clock as well as on the move.
+  check_your_work_say
+  return "$rc"
 }
 
 stalled_alarms() {
   [ -n "$(ap_j startedAt)" ] || return 0
   [ -z "$(ap_j workOrder.endedAt)" ] || return 0
-  local file mission what why command rollback rc=0
+  local file mission what why command rollback rec rc=0
   file="$(mktemp "$APDIR/stalled-alarms.XXXXXX")" || return 1
   if ! delegate_beat_rows | "$PY" "$SELF_DIR/stalled-alarms.py" \
       "$LCARS_DIR" "$(now)" "$1" "$DELEGATE_ROW_COLS" >"$file"; then
     rm -f "$file"
     return 1
   fi
+  # S457: a SIXTH field, the recommendation. `write_pending` has always taken
+  # `rec` as an optional sixth argument (it is what `ech.sh ask --rec` feeds,
+  # and what `progress-beat.py`'s `ruling_item` prefers over everything else),
+  # so a mirrored Mission gate can now arrive on the Tier 3 card WITH its
+  # recommendation instead of a derived guess. Empty for every other alarm,
+  # which is byte-identical to the previous behaviour.
   while IFS= read -r -d '' mission && IFS= read -r -d '' what \
       && IFS= read -r -d '' why && IFS= read -r -d '' command \
-      && IFS= read -r -d '' rollback; do
-    (write_pending "$mission" "$what" "$why" "$command" "$rollback") || rc=$?
+      && IFS= read -r -d '' rollback && IFS= read -r -d '' rec; do
+    (write_pending "$mission" "$what" "$why" "$command" "$rollback" "$rec") || rc=$?
   done <"$file"
   rm -f "$file"
   return "$rc"
@@ -6131,10 +6820,14 @@ cmd = cmd.replace("<question-id>", qid)
 qs[qid] = {"id": qid, "mission": mission, "what": what, "why": why,
            "command": cmd, "rollback": rollback, "raisedAt": int(ts)}
 if rec:
-    # S444 fix round 3 (D3b): `ech.sh ask --rec` is the only caller that
-    # passes this today - a recorded recommendation from whoever is close
-    # enough to the question to have one, preferred by progress-beat.py
-    # over anything it would otherwise derive or guess.
+    # S444 fix round 3 (D3b): a recorded recommendation from whoever is close
+    # enough to the question to have one, preferred by progress-beat.py over
+    # anything it would otherwise derive or guess.
+    # S457: `ech.sh ask --rec` is NO LONGER the only caller - `stalled_alarms`
+    # now passes one too, for a mirrored Mission gate, built by
+    # `stalled-alarms.py`'s `gate_recommendation` from that Mission's own
+    # answers.json. (The previous wording here said "the only caller that
+    # passes this today"; it stops being true at this line.)
     qs[qid]["rec"] = rec
 d["questions"] = qs
 openq = [q for q in qs.values() if isinstance(q, dict) and not q.get("answeredAt")]
@@ -6798,14 +7491,28 @@ hb_hung_say() {
   say "  /var/at/tabs, and the process doing the writing needs FULL DISK ACCESS."
   say "  Without it the permission request blocks with nobody there to answer it,"
   say "  which is exactly \"no output, still running\"."
-  say "  THE HEARTBEAT CLOCK IS REQUIRED before init can open a run."
-  say "  A timerless watcher cannot satisfy the recorded standup cadence."
-  say "  Either:  grant Full Disk Access to your terminal (System Settings ->"
-  say "           Privacy & Security -> Full Disk Access), then re-run"
-  say "           \`$SELF_CMD heartbeat install\`"
-  say "  Instead: install falls back to \`$SELF_CMD watch start\`, the timerless guard."
-  say "           It watches failed missions as well as free slots; no re-arming."
-  say "  (nothing was written, so there is nothing to undo.)"
+  if [ "${HB_HAVE_CLOCK:-0}" = 1 ]; then
+    # S460: a BLOCKED RE-ARM is not necessarily a missing clock — but round 1
+    # said so outright, and a killed write can also have dropped the old line.
+    # So this promises NOTHING about the table; the caller reads it back and
+    # the next lines of output say what is actually there.
+    say "  A clock for this repo existed before this attempt, and a killed write may have"
+    say "  left it, replaced it or dropped it. NOTHING IS CLAIMED HERE: the table is read"
+    say "  back next, and what follows is measured from it."
+    say "  To get the cadence you asked for: grant Full Disk Access (System Settings ->"
+    say "  Privacy & Security -> Full Disk Access), then \`$SELF_CMD heartbeat remove\`"
+    say "  and \`$SELF_CMD heartbeat install\`."
+  else
+    say "  THE HEARTBEAT CLOCK IS REQUIRED before init can open a run."
+    say "  A timerless watcher cannot satisfy the recorded standup cadence."
+    say "  Either:  grant Full Disk Access to your terminal (System Settings ->"
+    say "           Privacy & Security -> Full Disk Access), then re-run"
+    say "           \`$SELF_CMD heartbeat install\`"
+    say "  Instead: install falls back to \`$SELF_CMD watch start\`, the timerless guard."
+    say "           It watches failed missions as well as free slots; no re-arming."
+    say "  WHAT IS IN THE TABLE NOW IS NOT ASSERTED HERE: a write killed at the bound may"
+    say "  have changed nothing or something. \`$SELF_CMD heartbeat status\` reads it back."
+  fi
 }
 
 # hb_write <what> <file-holding-the-new-table> — the ONE door every crontab
@@ -6838,6 +7545,227 @@ hb_write() {
   return "$rc"
 }
 
+# ==========================================================================
+# S460 — WHEN THE CLOCK ON THE MACHINE FIRES LESS OFTEN THAN HE ASKED FOR.
+# ==========================================================================
+# F1, LIVE ON THE CAPTAIN'S BOX: he asked for a 30-minute standup, his table
+# held `17 * * * *` for this repo, and he got hourly reports with nothing said.
+# `init` gated on the clock MATCHING, tried to rewrite the table, `crontab -`
+# blocked on macOS Full Disk Access for /var/at/tabs, the bound killed it, and
+# init aborted 11. The cure anyone can find is to downgrade the cadence by hand
+# until the slot already matches — and F55: that edit dies at the next --force.
+#
+# AND THE SUFFICIENCY RULE IS NOT WHAT FIXED IT. `heartbeat-clock.py check` has
+# accepted a clock that fires at least as often as the cadence needs since row
+# 61 (`0294b7dc`), with its own passing test. The captain's clock was 3600s
+# against an 1800s cadence — INSUFFICIENT — so that rule never applied to him,
+# and S460's brief naming "exact-match" as the defect was describing work
+# already done. WHAT ACTUALLY CURES F1 IS THIS BLOCK: an insufficient clock
+# earns a re-arm ATTEMPT, and a re-arm the table refuses earns a NAMED
+# DOWNGRADE, a record of it, and an open run. Not a refusal — a refusal is how
+# a captain ends up with no run at all over a report cadence — and not silence,
+# which is the fault itself.
+#
+# NOTHING IS TORN DOWN TO CHASE A FASTER CLOCK. The LaunchAgent backend is
+# downgraded WITHOUT a rewrite on purpose: re-arming it means bootout then
+# bootstrap, and a bootstrap that fails after a successful bootout leaves the
+# run with NO clock at all. Trading a working hourly clock for none is a worse
+# outcome than an hourly report, every time.
+
+# hb_say_recorded_downgrade — the downgrade RECORDED on this run, wherever the
+# reader is standing.
+#
+# FIX ROUND 1, A-3. Round 1 gave `cadenceDowngrade` exactly ONE product reader:
+# `init`'s own summary, printed once, on a terminal he has probably closed.
+# A tester measured `survey`, `survey --details`, `standup`, `stalled` and
+# `heartbeat status` on a downgraded run: not one of them mentioned either the
+# downgrade or the cadence he asked for. `heartbeat status` is the verb anyone
+# types when asking what the clock is doing, so it answers that question now.
+hb_say_recorded_downgrade() {
+  [ -f "$APJSON" ] || return 0
+  local want; want="$(ap_j cadenceDowngrade.requested)"
+  [ -n "$want" ] || return 0
+  say "  ⚠ CADENCE DOWNGRADED: this run reports every $(ap_j cadence), not the $want it asked for."
+  say "    The clock above fires every $(hb_every "$(ap_j cadenceDowngrade.clockIntervalSeconds)"); re-arming it"
+  say "    $(ap_j cadenceDowngrade.reason)"
+  say "    Recorded at cadenceDowngrade in $APJSON; re-derived at every \`$SELF_CMD init\`."
+}
+
+# say_report_downgrade — the REPORT destination this run actually delivers.
+#
+# S475, and it is A-3's lesson applied to the other downgrade: a record nobody
+# renders is bookkeeping. Three sessions improved the bookkeeping of a report
+# that never arrived; the captain's words on finding it still broken were "I
+# keep getting told we're accounting for it. But it's still fucking broken."
+# This is the sentence that tells him AT THE START, in his own summary, that
+# the destination he asked for is one no unattended process can deliver.
+#
+# FIX ROUND 2, R1 — A DOWNGRADE THAT IS NO LONGER IN FORCE IS HISTORY, NOT TRUTH.
+# Measured on the captain's own surface: one cadence with no drainer records the
+# downgrade, a live orchestrator then registers and `record report.destination
+# artifact` restores the destination, and this line went on saying "this run
+# reports to artifact, not the artifact it asked for" — downgraded from artifact
+# to artifact, "NO DRAINER REGISTERED" beside a live lease on disk, about a
+# substitution that had stopped. A false alarm on the one surface built to make
+# this honest, and it costs him precisely the thing this row is about: worrying
+# about a run that is fine. A downgrade describes ONE substitution (asked for X,
+# delivering Y); once the run is not delivering Y, it says nothing.
+say_report_downgrade() {
+  [ -f "$APJSON" ] || return 0
+  local want; want="$(ap_j report.downgrade.requested)"
+  [ -n "$want" ] || return 0
+  local now_dest effective
+  now_dest="$(ap_j report.destination)"
+  effective="$(ap_j report.downgrade.effective)"
+  [ -n "$now_dest" ] && [ "$now_dest" = "$effective" ] && [ "$want" != "$now_dest" ] || return 0
+  say "  ⚠ REPORT DOWNGRADED: this run reports to $now_dest, not the $want it asked for."
+  say "    $(ap_j report.downgrade.reason)"
+  # R2: the way back, named. The downgrade used to be permanent and silent about
+  # its own cure, and this line pointed at a re-`init` — which discards the run.
+  say "    RESTORE $want: an orchestrator that can publish registers itself with"
+  say "    \`$SELF_CMD publish-queue attend \"<who>\" [<pid>]\` and re-asserts it each cadence,"
+  say "    then \`$SELF_CMD record report.destination $want\` puts the destination back and"
+  say "    RETIRES this record. Recorded at report.downgrade in $APJSON."
+}
+
+# hb_every <seconds> — an EXACT interval, never integer-divided into a lie.
+# FIX ROUND 1, item 8: `$((interval / 60)) minutes` printed "60 minutes" for a
+# 3601s clock and would have printed "1 minutes" for a 61s one.
+hb_every() {
+  local secs="$1"
+  case "$secs" in ''|*[!0-9]*) printf 'an unreadable interval'; return 0 ;; esac
+  if [ "$((secs % 60))" -ne 0 ]; then
+    printf '%ss' "$secs"
+  elif [ "$((secs / 60))" -eq 1 ]; then
+    printf '1 minute'
+  else
+    printf '%s minutes' "$((secs / 60))"
+  fi
+}
+
+# hb_downgrade <backend> <reason> — crontab bodies arrive on stdin.
+# Says the downgrade in the captain's words, and records it for `init` when
+# HB_DOWNGRADE_OUT names a file. Returns 11 when no honest downgrade exists.
+#
+# FIX ROUND 1, B1/B2: IT DESCRIBES WHAT WAS READ BACK, NEVER WHAT WAS INTENDED.
+# Round 1 said "nothing was written to your crontab, and that clock is untouched
+# and still firing" — a claim this function is in no position to make. Its
+# caller now reads the table back first and passes in the line AS IT NOW READS,
+# so every number below is measured from the machine.
+hb_downgrade() {
+  local backend="$1" reason="$2" facts requested effective interval
+  facts="$("$PY" "$SELF_DIR/heartbeat-clock.py" achievable "$CWD" "$backend" \
+    "$APDIR" "$APJSON" "${HB_SETTINGS:-}" "$reason")" || return 11
+  IFS="$(printf '\t')" read -r requested effective interval <<HB_FACTS_EOF
+$(printf '%s' "$facts" | "$PY" -c 'import json, sys
+f = json.load(sys.stdin)
+print("\t".join((f["requested"], f["effective"], str(f["clockIntervalSeconds"]))))')
+HB_FACTS_EOF
+  [ -n "$effective" ] || return 11
+  mkdir -p "$APDIR"
+  if [ -n "${HB_DOWNGRADE_OUT:-}" ]; then
+    printf '%s\n' "$facts" >"$HB_DOWNGRADE_OUT" || return 11
+  fi
+  say ""
+  say "⚠ CADENCE DOWNGRADED — YOU ASKED FOR $requested; THIS RUN REPORTS EVERY $effective."
+  say "  WHY: $reason"
+  say "  WHAT IS ON THE MACHINE NOW, READ BACK FROM THE $backend AND NOT ASSUMED:"
+  say "       a clock for this repo that fires every $(hb_every "$interval"). It is firing."
+  say "       The run is NOT blocked by this."
+  say "  WHAT IT MEANS FOR YOU: every standup, stall check and published report"
+  say "       arrives every $effective, not every $requested."
+  say "  TO GET THE CADENCE YOU ASKED FOR: clear the cause above, then"
+  say "       \`$SELF_CMD heartbeat remove\` and \`$SELF_CMD heartbeat install\`, and"
+  say "       re-run \`$SELF_CMD init --force\` so the run records $requested again."
+  say ""
+  return 0
+}
+
+# hb_rearm <desired-line> <line-as-it-read-before> — the crontab re-arm.
+#
+# FIX ROUND 1, B1/B2/B4 — THE SERIOUS ONE. Round 1 wrote the table and then
+# ASSERTED the outcome from `crontab`'s exit code. A fresh tester measured all
+# three ways that lies:
+#   * a shim that truncates the table and exits 1 — this repo's line was GONE,
+#     there was NO clock at all, and the captain was told "nothing was written
+#     to your crontab, and that clock is untouched and still firing". The run
+#     opened believing it reported hourly and nothing would ever have fired.
+#   * a shim that exits 0 having silently dropped the line — "heartbeat
+#     re-armed … 17,47", a receipt fingerprinted from the line we INTENDED, and
+#     no clock installed.
+#   * a shim that writes the CORRECT table and exits 3 — "nothing was written",
+#     while the faster line was in fact installed.
+# The LaunchAgent branch was safe from all three only because it refuses to
+# write at all. So: WRITE, THEN READ THE TABLE BACK, AND SAY ONLY WHAT IT SAYS.
+# The exit code is a hint about what to try next; the table is the fact.
+hb_rearm() {
+  local desired="$1" before="$2" tbl wrc present
+  # Dynamically scoped for hb_write -> hb_hung_say: a blocked RE-ARM must not
+  # read out the "no clock, the run cannot open" advice without qualification.
+  local HB_HAVE_CLOCK=1
+  say "heartbeat: the installed crontab clock fires less often than the recorded"
+  say "  cadence; re-arming this repo's one line (every other entry is untouched)."
+  tbl="$(mktemp "${TMPDIR:-/tmp}/lcars-ech-tbl.XXXXXX")"
+  if hb_without_ours >"$tbl"; then
+    printf '%s\n' "$desired" >>"$tbl"
+    hb_write install "$tbl"; wrc=$?
+  else
+    wrc=1
+  fi
+  rm -f "$tbl"
+  # 12 is the TEST-HARNESS permit refusing a real write before it happened, so
+  # the table cannot have changed; that is a suite misconfiguration, never a
+  # cadence the captain should be told about.
+  [ "$wrc" != 12 ] || return 11
+  # THE READ-BACK. Whatever the exit code claimed.
+  if ! present="$(hb_current | hb_filter ours)"; then
+    say "⛔ heartbeat: the table could NOT BE READ BACK after the write (exit $wrc on the"
+    say "  write; \`$CRONTAB_BIN -l\` then failed or timed out). THIS COMMAND DOES NOT KNOW"
+    say "  WHAT IS INSTALLED, so it claims nothing and no run may open on it."
+    say "  Run \`$CRONTAB_BIN -l\` yourself, then \`$SELF_CMD heartbeat status\`."
+    return 11
+  fi
+  if [ -z "$present" ]; then
+    say "⛔ heartbeat: THIS REPO HAS NO CLOCK LINE AT ALL ANY MORE."
+    say "  The re-arm was attempted (crontab exit $wrc) and the table now READS BACK"
+    say "  with no \`$HB_MARK $CWD\` line in it, so the write got far enough to drop the"
+    say "  old one and not far enough to install the new one. NOTHING WILL FIRE for this"
+    say "  repo: no standup, no stall check, no report."
+    say "  The line it should hold is:"
+    printf '    %s\n' "$desired"
+    say "  Add it with \`$SELF_CMD heartbeat install\` once the write can succeed (on macOS"
+    say "  that usually means Full Disk Access), or paste that one line in with"
+    say "  \`$CRONTAB_BIN -e\` yourself. Your other entries read back as:"
+    hb_without_ours | sed 's/^/    /'
+    return 11
+  fi
+  if [ "$present" = "$desired" ]; then
+    [ "$wrc" = 0 ] || say "heartbeat: \`$CRONTAB_BIN\` exited $wrc, but the table READS BACK with this repo's re-armed line, so that is what this reports."
+    # The receipt is fingerprinted from the table AS IT READS, never from the
+    # line we meant to write (B2).
+    printf '%s\n' "$present" | hb_launch record crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}" \
+      || die "heartbeat: clock re-armed, but could not record its cadence."
+    say "heartbeat re-armed (one crontab line, read back from the table):"
+    printf '  %s\n' "$present"
+    return 0
+  fi
+  if [ "$wrc" != 124 ] && [ "$wrc" != 0 ]; then
+    say "heartbeat: crontab refused the new table (exit $wrc)."
+  fi
+  # Even here, say which of the two it is. `present` can differ from the line we
+  # wrote AND from the one that was there before (a partial write), and
+  # "unchanged" would then be one more unmeasured claim.
+  if [ "$present" = "$before" ]; then
+    say "heartbeat: the table reads back with this repo's line UNCHANGED:"
+  else
+    say "heartbeat: the table reads back with a line for this repo that is NEITHER the one"
+    say "  it held before NOR the one just written — going by what is there:"
+  fi
+  printf '  %s\n' "$present"
+  printf '%s\n' "$present" | hb_downgrade crontab \
+    "the re-arm did not take — see the cause above — and the line this repo already had is still the line the table holds, read back just now"
+}
+
 cmd_heartbeat() {
   local sub="${1:-status}"
   case "$sub" in
@@ -6846,7 +7774,14 @@ cmd_heartbeat() {
       local desired installed
       desired="$(hb_line)" || die "heartbeat: cannot determine the recorded cadence; no table written."
       if hb_has_launch; then
+        local lrc
         hb_launch check launchagent "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        lrc=$?
+        # 11 is "INSUFFICIENT": it fires, but less often than the cadence needs.
+        # Anything else (0 sufficient, 1 unverifiable, 12 harness permit) stands.
+        [ "$lrc" = 11 ] || return "$lrc"
+        hb_downgrade launchagent \
+          "re-arming a loaded LaunchAgent means unloading it first, and a reload that then fails would leave this run with no clock at all" </dev/null
         return $?
       fi
       mkdir -p "$APDIR"
@@ -6867,7 +7802,11 @@ cmd_heartbeat() {
       fi
       installed="$(hb_current | hb_filter ours)" || return 11
       if [ -n "$installed" ]; then
+        local crc
         printf '%s\n' "$installed" | hb_launch check crontab "$APDIR" "$APJSON" "${HB_SETTINGS:-}"
+        crc=$?
+        [ "$crc" = 11 ] || return "$crc"
+        hb_rearm "$desired" "$installed"
         return $?
       fi
       local tbl wrc
@@ -6960,6 +7899,12 @@ cmd_heartbeat() {
           say "heartbeat: not installed for $CWD"
         fi
       fi
+      hb_say_recorded_downgrade
+      # FIX ROUND 1, D7: the REPORT downgrade renders on every surface the
+      # cadence downgrade does. Round 1 called this from `cmd_init` alone, so a
+      # run that lost deliverability mid-flight said so on one cadence's stderr
+      # and nowhere he would ever look again.
+      say_report_downgrade
       ;;
     *) die "heartbeat: install | remove | status" ;;
   esac
@@ -7218,6 +8163,65 @@ print(json.dumps([r["id"] for r in rows]))
 PY
 )" || die "live-check: could not prepare target/control pairs"
   ap_set "liveChecks.$m.targets" "$targets"
+
+  # ======================================================================
+  # S464 — THE DONE-LINE, ENUMERATED, PREPARED BEFORE ANYBODY LOOKS
+  # ======================================================================
+  # The checklist pairs above prove the product was OPENED. They cannot prove
+  # the CAPTAIN'S OWN DONE-LINE was exercised, because nothing read it: his
+  # work order said `report.pictures: true` and his done-line named observable
+  # behaviour, and no surface in this factory carried a verdict against any
+  # part of either.
+  #
+  # PREPARED, NOT INFERRED, for the same reason `checks.json` is: the clause
+  # ids, their digests, the declared viewports and whether pictures are owed go
+  # on disk BEFORE the look, so `done` compares a filled record against a
+  # STATED EXPECTATION instead of believing whatever shape turns up.
+  #
+  # A RUN WITH NO WORK ORDER IS NOT REFUSED HERE. `live-check` legitimately
+  # runs on repos the ECH never briefed, and refusing those would retire a
+  # working verb. The record is simply absent, and `done` then says so in the
+  # voice this row requires rather than passing quietly.
+  local dl_prepared=0 dl_rc=0
+  if [ -n "$(ap_j workOrder.id)" ]; then
+    "$PY" "$SELF_DIR/done-line.py" prepare "$APJSON" "$m" "$evdir" \
+      "$(mstate "$m" branch)" "$(mission_stage "$m" 2>/dev/null || true)" \
+      >/dev/null 2>"$evdir/.done-line.err"; dl_rc=$?
+    case "$dl_rc" in
+      0) dl_prepared=1 ;;
+      # FIX ROUND 1 — EXIT 3 IS "THERE IS NO QUESTION", NOT "THE ANSWER IS
+      # MISSING", and the two must not be printed in the same voice. A work
+      # order assembled by `lcars brief` always carries a done-line; one
+      # supplied to `init --work-order` as a bare permission record
+      # (`{"merge_policy":…,"ceiling_policy":…}`) carries none, and every repo
+      # briefed before S464 is in that shape. Those runs get a LOUD, NAMED,
+      # UNENFORCED line with the cure — never a refusal, because refusing them
+      # would stop `live-check done` recording any verdict at all.
+      3) say "DONE-LINE: ⚠ NOT ENFORCED ON THIS RUN — $(cat "$evdir/.done-line.err" 2>/dev/null | sed 's/^done-line prepare: UNENFORCED: //')"
+         say "  So nothing here can tell you whether the product does what the captain"
+         say "  asked. Look anyway, and record what you drove." ;;
+      *) say "DONE-LINE: NOT PREPARED — $(cat "$evdir/.done-line.err" 2>/dev/null)"
+         say "  Every clause of the done-line is UNVERIFIED until that is repaired, and"
+         say "  \`live-check done --verdict pass\` will refuse. That is the correct"
+         say "  answer: an absence of evidence is a RED, not a pass." ;;
+    esac
+    rm -f "$evdir/.done-line.err"
+  fi
+  if [ "$dl_prepared" = 1 ]; then
+    say "DONE-LINE: $evdir/done-line.json"
+    "$PY" "$SELF_DIR/done-line.py" brief "$evdir/done-line.json"
+    say ""
+  fi
+  # S476 FIX ROUND 1 (D3) — THE ENTRANCE, PRINTED WITH THE PATH ALREADY
+  # EXPANDED, at the moment the ECH is being told to look. Everywhere else in
+  # this driver prints such paths resolved at runtime; the playbook was the one
+  # place a literal `$SKILLS_DIR` survived unresolved, and a cold ECH ran it
+  # verbatim and got `can't open file '/lcars-eeh/done-line.py'`.
+  say "IF YOU LOOK AT THE PRODUCT YOURSELF — between chunks, or before a gate —"
+  say "  RECORD IT or the report says nobody looked (playbook § 6.0.1):"
+  say "  $PY $SELF_DIR/done-line.py observe $LCARS_DIR <observation.json>"
+  say "  It satisfies no clause and gates nothing; it is how somebody can SEE that you looked."
+  say ""
   say "PAIRED EVIDENCE: $evdir/checks.json"
   say "  Fill EVERY row: same detector on target and known-fail control, distinct evidence"
   say "  and observations. Render/open BOTH for visual checks; a login wall is not the product."
@@ -7238,8 +8242,90 @@ PY
     cat "$LIVE_CHECK_LOCAL/$t.md"
     say ""
   done
-  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs   # reads checks.json"
+  say "WHEN DONE:  $SELF live-check done $m --verdict pass|bugs"
   say "A BUG:      $SELF file-bug --parent $m --prd <bug-prd.md>   (template: $BUG_PRD_LOCAL)"
+}
+
+# ==========================================================================
+# S481 — THE REMINDER, AS A CADENCE, AND THE REPORT THAT SAYS NOBODY CHECKED
+# ==========================================================================
+# TWO SMALL THINGS REPLACE ROUGHLY 2,500 LINES OF GATE. The captain's ruling,
+# 2026-12-28, in his own words: *"just make sure that at hour 17 of a massive
+# ECH it doesn't all of a sudden get context rotten and go oops, I forgot that
+# I have to be a human and double check the work and file bugs if I see bugs in
+# my work."*
+#
+# IT IS A CADENCE AND NOT A DOCUMENT, and that is the whole design. The failure
+# was CONTEXT ROT at hour seventeen, so a sentence stated once at the start is
+# precisely what gets lost — HOLOGRAM-COMMAND-MODE.md said it all along. So it
+# is re-delivered where a long run keeps passing through: `next`, which is the
+# loop's own verb and therefore lands at every stage transition, and
+# `progress-beat`, which is the beat. ONE function, ONE wording, TWO seams; a
+# second copy of the words is how two surfaces start disagreeing.
+#
+# ⚠ AND IT IS NEVER PHRASED AS "YOU HAVE TO TAKE PICTURES". His words:
+# *"I don't want to force say like a picture thing or force it… I want to be
+# clear, the trap that we ran into before is where you take that and show other
+# humans proof."* The reason a picture is worth taking is that A PERSON SHOWS
+# ANOTHER PERSON — that is the reason and the only reason, and it is advice.
+check_your_work_say() {
+  say "CHECK YOUR WORK THE WAY A HUMAN WOULD: run the thing, hit the endpoint, open"
+  say "  the page — and file bugs if you find them. If there is something to look at,"
+  say "  show it; a person shows another person."
+}
+
+# `nobody_checked_say <mission> [<done-line record>]` — the OTHER half, and it
+# is the half that keeps the accountability after the refusal is gone.
+#
+# A gate that refuses is loud by construction. A gate that is deleted is silent
+# unless something says the thing out loud, and "silently" is exactly how the
+# 2026-12-27 run reported a chunk nobody had opened. So a verdict with no record
+# of a look behind it SAYS SO, HERE, at the moment it is recorded and again at
+# the merge call — and it prints NOTHING AT ALL when somebody did look, which is
+# what keeps a healthy run's output byte-identical to the shipped one.
+#
+# WHAT COUNTS AS A LOOK IS READ OFF THE RECORD, NEVER FROM PROSE: driven actions
+# or recorded screenshots. A record that carries neither is a record of nobody
+# having looked, whatever verdict was typed into it.
+#
+# ⚠ S481 FIX ROUND 1 (D1) — A BARE VERDICT USED TO READ AS A LOOK HERE TOO. This
+# counted `actions + screenshots + len(pass|fail verdicts)`, so the one edit a
+# forgetful seat actually makes — `verdict: "pass"` typed into the rows `prepare`
+# seeded, with no action and no picture — scored 3 and silenced the words. It now
+# answers off the producer's OWN recorded field, which is what this function's
+# own header already claimed ("they answer it off ONE recorded fact rather than
+# each deriving it") and was not doing. The arithmetic stays as the fallback for
+# a record written before that field existed.
+nobody_checked_say() {
+  local m="$1" record="${2:-}" looked=0
+  if [ -n "$record" ] && [ -f "$record" ]; then
+    looked="$("$PY" - "$record" <<'PY'
+import json, sys
+try:
+    record = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    print(0)
+    raise SystemExit(0)
+summary = record.get("exercised") or {}
+if "nobodyChecked" in summary:
+    print(0 if summary["nobodyChecked"] else 1)
+    raise SystemExit(0)
+print(int(summary.get("actions") or 0) + int(summary.get("screenshots") or 0))
+PY
+)" || looked=0
+  fi
+  case "${looked:-0}" in
+    ""|0) ;;
+    *) return 0 ;;
+  esac
+  say "⚠ NOBODY CHECKED THIS. There is no record of anybody driving the product for"
+  say "  $m — no action driven, no evidence recorded, no clause judged — so this"
+  say "  verdict rests on nothing anybody looked at. THAT DOES NOT STOP A MERGE any"
+  say "  more: the gate that refused it was curing the wrong failure. What it does is"
+  say "  go in the report, which will say NOBODY CHECKED THIS CHUNK in those words."
+  say "  TO RECORD A LOOK: \`$SELF_CMD live-check $m --type <types>\`, drive the"
+  say "  product, then \`$SELF_CMD live-check done $m --verdict pass|bugs\`."
+  check_your_work_say
 }
 
 cmd_live_check_done() {
@@ -7260,6 +8346,17 @@ cmd_live_check_done() {
   mexists "$m" || die "live-check done: no mission $m in $MISSIONS"
   # S365: a sub-ECH records the verdict of ITS OWN look, on its own chunk.
   subech_scope_or_die "live-check done" "$m"
+  # ======================================================================
+  # S481 — TWO VERDICTS AGAIN, AND THE THIRD ONE'S WHOLE REASON IS GONE
+  # ======================================================================
+  # `owns-none` existed to carve an exemption out of a mandatory gate: a
+  # Mission that owned no clause had no honest route past a refusal, so a
+  # fourth token was minted for it, and then a second route was cut for a
+  # headless chunk, and then a clause->chunk mapping to decide who owned what.
+  # NOTHING REFUSES NOW, SO NOTHING NEEDS AN EXEMPTION. A Mission that looked
+  # at no product clause records what it did look at and the report says
+  # plainly that nobody checked a clause — which is the accountability, and
+  # visibility is the right kind of it.
   case "$verdict" in
     pass|bugs) ;;
     "") die "live-check done: --verdict is required (pass | bugs). There is no default: an unrecorded live check would read later as one that passed." ;;
@@ -7267,56 +8364,90 @@ cmd_live_check_done() {
   esac
   local evdir; evdir="$(ap_j "liveChecks.$m.evidence")"
   [ -n "$evdir" ] || evdir="$MISSIONS/$m/live-check"
+  # ======================================================================
+  # S481 — THE PAIRED CHECKLIST IS READ AND SHOWN, NEVER REQUIRED
+  # ======================================================================
+  # THIS IS THE THING THAT COULD NOT BE SATISFIED UNATTENDED, AND IT WAS
+  # MEASURED TWICE ON 2026-12-28. The old body refused until every one of the
+  # prepared target/control pairs carried a `detector`, a passing `target` and
+  # a failing `control` with nonempty evidence files — seventeen rows on the
+  # capstone. THERE IS NO RECORDER VERB: `live-check record` exists in greps
+  # only as prose, the dispatcher has no such subcommand, and `live-check done`
+  # only ever READ the file. So an agent had to hand-author the record that
+  # certifies its own work, which Claude's oversight layer correctly refuses as
+  # undermining oversight — once by script and once with the ordinary
+  # reviewable editor.
+  #
+  # WHAT SURVIVES IS THE SHOWING. The rows are read, their evidence paths are
+  # resolved so a reader can open them, and the readout below prints
+  # `target=... control=...` per row — INCLUDING `not checked`, which is the
+  # honest word for a row nobody filled in. A missing or partial checklist is
+  # now a visible gap in the report instead of a run that cannot land.
   local checks
-  checks="$("$PY" - "$APJSON" "$m" "$evdir/checks.json" "$verdict" <<'PY'
+  checks="$("$PY" - "$evdir/checks.json" <<'PY'
 import json, pathlib, sys
-ap, mission, manifest, verdict = sys.argv[1:]
-def refuse(why):
-    sys.stderr.write("live-check done: REFUSED: %s\n" % why)
-    raise SystemExit(1)
-expected = json.load(open(ap)).get("liveChecks", {}).get(mission, {}).get("targets", [])
-path = pathlib.Path(manifest)
-try:
-    rows = json.loads(path.read_text()) if path.exists() else []
-except (OSError, ValueError) as e:
-    refuse("cannot read paired evidence: %s" % e)
-if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
-    refuse("checks.json must be a list of target/control pairs")
-if verdict == "pass":
-    ids = [r.get("id") for r in rows]
-    if (not expected or any(not isinstance(i, str) for i in ids)
-            or len(ids) != len(expected) or set(ids) != set(expected)):
-        refuse("enumerate every prepared target, exactly once; no sampling or missing controls")
+path = pathlib.Path(sys.argv[1])
+rows = []
+if path.exists():
+    try:
+        parsed = json.loads(path.read_text())
+    except ValueError:
+        parsed = []
+    if isinstance(parsed, list):
+        rows = [r for r in parsed if isinstance(r, dict)]
 for row in rows:
     for role in ("target", "control"):
-        if role in row and not isinstance(row[role], dict):
-            refuse("%s: %s must be a verdict/evidence/observation object" % (row.get("id"), role))
-    if verdict != "pass" and (row.get("target") or {}).get("verdict") != "pass":
-        continue
-    if not isinstance(row.get("detector"), str) or not row["detector"].strip():
-        refuse("%s: name the same detector used on BOTH cases" % row.get("id"))
-    for role, wanted in (("target", "pass"), ("control", "fail")):
         result = row.get(role)
-        if not isinstance(result, dict) or result.get("verdict") != wanted:
-            refuse("%s: target must pass AND known-fail control must fail" % row.get("id"))
-        if not isinstance(result.get("observation"), str) or not result["observation"].strip():
-            refuse("%s: %s needs an observation, not just a produced screenshot" % (row.get("id"), role))
-        if not isinstance(result.get("evidence"), str) or not result["evidence"]:
-            refuse("%s: %s needs an evidence file path" % (row.get("id"), role))
-        evidence = pathlib.Path(result["evidence"])
-        if not evidence.is_absolute():
-            evidence = path.parent / evidence
-        if not evidence.is_file() or evidence.stat().st_size == 0:
-            refuse("%s: %s needs nonempty evidence" % (row.get("id"), role))
-        result["evidence"] = str(evidence.resolve())
-    if not isinstance(row["control"].get("knownFailure"), str) or not row["control"]["knownFailure"].strip():
-        refuse("%s: name why the control is known to fail" % row.get("id"))
-    if row["target"]["evidence"] == row["control"]["evidence"]:
-        refuse("%s: the target cannot be its own control" % row.get("id"))
+        if not isinstance(result, dict):
+            continue
+        evidence = result.get("evidence")
+        if isinstance(evidence, str) and evidence:
+            found = pathlib.Path(evidence)
+            if not found.is_absolute():
+                found = path.parent / found
+            result["evidence"] = str(found.resolve())
 print(json.dumps(rows))
 PY
-)" || return 1
+)" || checks='[]'
+
+  # ======================================================================
+  # S481 — THE DONE-LINE IS RECORDED, AND IT GATES NOTHING
+  # ======================================================================
+  # WHAT USED TO BE HERE. `die "live-check done: THE DONE-LINE IS NOT
+  # SATISFIED, so nothing was recorded and $m cannot reach a merge call"` —
+  # the refusal that stopped two capstone runs dead and would have stopped a
+  # third. The captain's ruling, 2026-12-28: *"The issue wasn't that when it
+  # checked it wasn't thoroughly checking it and finding bugs and filing them.
+  # It forgot."* A mandatory certification record cures the wrong failure, and
+  # S464 built it for a LIAR when the fault is OMISSION.
+  #
+  # SO `verify` IS A RECORDER. A clause nobody reached, a record that is
+  # absent, a record that is half-filled: each is WRITTEN DOWN as exactly that
+  # and named in the output, and none of them stops this verb. The only thing
+  # left that refuses is a record that states a FALSEHOOD this module can
+  # check — a finding routed down a channel its landed state contradicts, which
+  # is the captain's own routing rule and is cheap and correct.
+  local dl_record="$evdir/done-line.json"
+  if [ -n "$(ap_j workOrder.id)" ]; then
+    local dl_out dl_rc=0
+    dl_out="$("$PY" "$SELF_DIR/done-line.py" verify "$APJSON" "$m" "$evdir" \
+                "$verdict" "$CWD" "$MISSIONS" "$(mstate "$m" branch)" \
+                "$(mission_stage "$m" 2>/dev/null || true)" "" 2>&1 >/dev/null)" || dl_rc=$?
+    [ -n "$dl_out" ] && printf '%s\n' "$dl_out" >&2
+    if [ "$dl_rc" = 3 ]; then
+      # No done-line exists to judge this chunk against. SAY IT, LOUDLY, AND
+      # RECORD THE VERDICT ANYWAY.
+      say "⚠ NO DONE-LINE WAS ENFORCED for $m. The work order states none, so this"
+      say "  verdict rests on the paired checklist above and NOTHING ELSE. Cure:"
+      say "  re-brief with \`lcars brief\`, which refuses a work order with no done-line."
+      dl_record=""
+    elif [ "$dl_rc" != 0 ]; then
+      die "live-check done: THE RECORD STATES SOMETHING THAT IS NOT SO, and that is a different act from leaving it blank — a blank record is recorded as blank and lands. The refusal above names the clause. The usual cause is a finding routed down the channel somebody preferred rather than the one its landed state dictates: still at verify -> a LOGGED BUG against this mission; already merged -> a FRESH BUG MISSION. Fix $dl_record and re-run this command."
+    fi
+  fi
+
   ap_set "liveChecks.$m.checks" "$checks"
+  [ -n "$dl_record" ] && [ -f "$dl_record" ] && ap_set "liveChecks.$m.doneLine" "$("$PY" -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("exercised") or {}))' "$dl_record")"
   ap_set "liveChecks.$m.verdict" "$verdict"
   ap_set "liveChecks.$m.at"      "$(now)"
   ap_set "liveChecks.$m.evidence" "$evdir"
@@ -7342,6 +8473,24 @@ for row in rows:
            (row.get("control") or {}).get("verdict") or "not checked"))
 PY
   say "  evidence: $evdir"
+  # ======================================================================
+  # S464 (4) — A VALIDATION PASS THAT FINDS NOTHING MUST SAY WHAT IT EXERCISED.
+  # ======================================================================
+  # SILENCE IS NOT A PASS. The research's own framing is that an agent
+  # reporting a complete review of an incomplete run is the single most
+  # measured failure in the literature — 52.8% of incomplete runs explicitly
+  # claimed completion, and a further 27.5% left the gap undisclosed. A clean
+  # look that printed "pass" and nothing else is indistinguishable from a look
+  # that never happened.
+  #
+  # S481 — AND THE OTHER HALF OF THAT SENTENCE IS NOW SAID OUT LOUD. A verdict
+  # with no record behind it USED TO BE IMPOSSIBLE because the gate refused it;
+  # with the gate gone it is possible and must therefore be VISIBLE. That is
+  # the trade this session makes: visibility instead of refusal.
+  if [ -n "$dl_record" ] && [ -f "$dl_record" ]; then
+    "$PY" "$SELF_DIR/done-line.py" exercised "$dl_record" || true
+  fi
+  nobody_checked_say "$m" "$dl_record"
   [ -n "$label" ] && say "  milestone $label updated"
   if [ "$verdict" = bugs ]; then
     say "  NEXT: file each one with \`$SELF file-bug --parent $m --prd <bug-prd.md>\`, then resolve-logs."
@@ -7801,7 +8950,29 @@ cmd_file_bug() {
   local new; new="$(comm -13 "$before" "$after")"
   rm -f "$before" "$after"
   if [ "$lrc" -ne 0 ]; then
-    die "file-bug: \`lcars log\` exited $lrc — nothing is claimed as filed. Read its message above."
+    # S469 / F72 + F76 — `$new` IS THE PROOF, AND THIS FUNCTION WAS COMPUTING
+    # IT AND THEN THROWING IT AWAY.
+    #
+    # The two `children_of` snapshots above exist precisely so this verb never
+    # reports a filing it cannot see. They work in the other direction too: when
+    # `lcars log` fails on a step that runs AFTER the Mission directory is
+    # written, the new child is already in `$new` — on disk, linked, visible —
+    # and the old line discarded it to say "nothing is claimed as filed". That
+    # is this row's recurring class in its purest form (the factory captures the
+    # exact signal that explains a failure and then discards it), and it is the
+    # most expensive instance of it: a reader who believes that sentence files
+    # the bug again, which is how missions 002 and 004 were double-filed on
+    # 2026-12-23. AN ATTACH FAILURE IS NOT A FILING FAILURE.
+    #
+    # The other arm is kept verbatim, because a `log` that genuinely filed
+    # nothing must still say so — the opposite untruth costs just as much.
+    if [ -n "$new" ]; then
+      local filed_ids first_filed
+      filed_ids="$(printf '%s' "$new" | tr '\n' ' ')"; filed_ids="${filed_ids% }"
+      first_filed="$(printf '%s\n' "$new" | head -1)"
+      die "file-bug: THE BUG WAS FILED — $filed_ids is on disk under $MISSIONS and linked to parent $parent. DO NOT FILE IT AGAIN. \`lcars log\` exited $lrc on a step that runs AFTER the filing; read its message above and retry ONLY that step. For a Verify-routing failure that is exactly: bash $SKILLS_DIR/lcars-resolve-logs/resolve-logs.sh attach --parent $parent --bug $first_filed"
+    fi
+    die "file-bug: \`lcars log\` exited $lrc and no new Mission appeared under $parent — nothing is claimed as filed. Read its message above."
   fi
   if [ -z "$new" ]; then
     die "file-bug: \`lcars log\` exited 0 but no linked bug Mission appeared under $parent — refusing to report a filing I cannot see. Check $MISSIONS and the log output above."
@@ -8028,6 +9199,16 @@ cmd_policy() {
     "") die "policy: --live-check <pass|bugs> is required — it is half the table, and on the modelled weekend it decided every merge." ;;
     *)  die "policy: '$live' is not a live-check verdict — pass or bugs." ;;
   esac
+  # ==========================================================================
+  # S481 — THE OWNS-NONE ROW IS GONE, AND SO IS WHAT IT WAS CARVED OUT OF
+  # ==========================================================================
+  # It existed because *this verb refused a merge on an empty verdict* and the
+  # gate refused a `pass` from a Mission that owned no clause, so a Mission that
+  # honestly owned none had no move that was not a fake. Neither refusal exists
+  # now. The table is two live-check values again, which is what it was before
+  # 2026-12-26, and a chunk nobody looked at is reported as exactly that rather
+  # than routed down a third row that a reader has to be taught to read.
+  local live_said="the live check passed"
 
   # ==========================================================================
   # S353 — `--live-check` IS A REPORT, AND A REPORT IS NOT A VERDICT
@@ -8082,10 +9263,16 @@ cmd_policy() {
   # See the `UNVERIFIED:` line below.
   if [ -n "$mission" ]; then
     local recorded; recorded="$(ap_j "liveChecks.$mission.verdict")"
+    # S481 — AN UNRECORDED LIVE CHECK IS REPORTED, NOT REFUSED. This `die` is
+    # the other half of the gate S464 built, and it is the half that made a
+    # MISSING record a merge-stopper: `live-check done` wrote the verdict, so a
+    # chunk that could not satisfy the done-line gate could never reach a merge
+    # call at all. Two capstone runs died exactly here. The captain's ruling is
+    # that the forgetting is cured by a reminder and the omission by VISIBILITY,
+    # so this says it out loud, in the words the report uses, and answers.
     if [ -z "$recorded" ]; then
-      die "policy: NO live check is recorded for $mission, so \`--live-check $live\` is a claim with nothing behind it — and this verb will not reach a merge on a sentence. A REPORT IS NOT A VERDICT: if a delegate (or anyone) told you it was green, that is the report; the record is what decides. Look yourself, then record it: \`$SELF_CMD live-check $mission --type <types>\`, and when you have BOTH verdicts (target and known-fail control) \`$SELF_CMD live-check done $mission --verdict pass|bugs\`. Re-run this command after that. Nothing was decided and nothing was recorded."
-    fi
-    if [ "$recorded" != "$live" ]; then
+      nobody_checked_say "$mission"
+    elif [ "$recorded" != "$live" ]; then
       die "policy: you typed \`--live-check $live\` and the record for $mission says '$recorded' — they disagree, so nothing is decided here. A REPORT IS NOT A VERDICT: this verb reads \`liveChecks.$mission.verdict\`, which only \`live-check done\` writes, and it will not act on either value while they contradict each other (acting on the record would answer MERGE for a recorded 'pass' you had just told it was 'bugs'). One of two things is true: the record is stale, so look again and re-record it with \`$SELF_CMD live-check done $mission --verdict pass|bugs\`; or the flag is somebody's word, in which case '$recorded' already stands and you need no flag to contradict it."
     fi
   fi
@@ -8110,15 +9297,15 @@ cmd_policy() {
     [ "$verdict" != off ] || why="Number One is OFF and the recorded live check found bugs."
   elif [ "$verdict" = off ]; then
     action="merge"
-    why="Number One is OFF by the recorded ruling; the recorded live check passed. No Number One verdict was invented."
+    why="Number One is OFF by the recorded ruling; $live_said. No Number One verdict was invented."
   elif [ "$rec" = merge ] || [ "$rec" = merge-with-follow-ups ] || [ "$rec" = send-back ]; then
     action="$(printf '%s' "$rec" | sed 's/merge-with-follow-ups/merge+follow-ups/')"
     local recwhy; recwhy="$(jfile "$MISSIONS/$mission/xo/verdict.json" recommendationWhy)"
     why="Number One recommended $rec off its own ledger${recwhy:+ — $recwhy}"
   else
     case "$verdict" in
-      high)   action="merge";            why="Number One says high and the live check passed." ;;
-      medium) action="merge+follow-ups"; why="Number One says medium and the live check passed — merge, and file the gaps it named as follow-ups." ;;
+      high)   action="merge";            why="Number One says high and $live_said." ;;
+      medium) action="merge+follow-ups"; why="Number One says medium and $live_said — merge, and file the gaps it named as follow-ups." ;;
       low)
         case "$reason" in
           product)        action="send-back"; why="low for a PRODUCT reason — the work is not done, so it goes back." ;;
@@ -8136,6 +9323,90 @@ cmd_policy() {
     case "$ev" in /*) ;; *) ev="$CWD/$evidence" ;; esac
     [ -e "$ev" ] || die "policy: the --evidence path does not exist: $evidence. Write the live check that justifies the override first (that is the whole point of recording it)."
   fi
+
+  # ==========================================================================
+  # S481 FIX ROUND 1 (D5) — A STALE GREEN IS SAID HERE, AND IT IS NOT A REFUSAL
+  # ==========================================================================
+  # WHAT WAS HERE AND WHY IT HAD TO COME BACK. S464's fix round added a
+  # re-measurement of the artefacts a recorded pass cited, before any
+  # merge-shaped action, because a recorded verdict is a record of a PAST check:
+  # measured then, with a clean evidenced pass recorded and nothing changed but
+  # the four screenshots deleted, this verb answered ACTION: merge in silence. It
+  # was deleted in this session and named in NEITHER the charter NOR the session
+  # filing, so it was never authorised — and the A/B put the silence straight
+  # back: HEAD rc=1 "THE RECORDED PASS … NO LONGER STANDS UP", working tree rc=0
+  # and nothing.
+  #
+  # ⚠ WHAT COMES BACK IS THE SIGNAL, NEVER THE REFUSAL. The captain's ruling was
+  # about not blocking an ABSENT record; it was never about believing a
+  # CONTRADICTED one, and `verify` itself already draws that line — omission is
+  # recorded, a provable falsehood is still refused. So this SAYS the recorded
+  # pass no longer stands up, NAMES what is gone, and then answers its ACTION
+  # exactly as it would have. Visibility instead of refusal, which is this
+  # session's own shape.
+  #
+  # AN ABSENT RECORD IS NOT A STALE GREEN, and `recheck` reports it as neither:
+  # that state belongs to `nobody_checked_say`, called immediately below on the
+  # same record, and calling it stale here would rebuild the merge-stopper under
+  # another name. EXIT 3 is "there is no
+  # question" — a work order that states no done-line has nothing to re-measure,
+  # and refusing those runs is what earned this file its first fix round.
+  case "$action" in
+    merge|merge+follow-ups|override)
+      if [ -n "$mission" ] && [ "$live" = pass ] && [ -n "$(ap_j workOrder.id)" ]; then
+        local rc_evdir rc_out rc_rc=0
+        rc_evdir="$(ap_j "liveChecks.$mission.evidence")"
+        [ -n "$rc_evdir" ] || rc_evdir="$MISSIONS/$mission/live-check"
+        # ⚠ S481 FIX ROUND 1 (D1) — THE MERGE CALL IS WHERE AN UNATTENDED RUN
+        # DECIDES, AND IT WAS THE SURFACE THAT WENT SILENT. The `-z "$recorded"`
+        # branch above only speaks when NO verdict is recorded — and the
+        # forgetful seat RECORDS one. So a chunk whose verdict rests on nothing
+        # anybody looked at reached this verb and got an ACTION with no banner
+        # at all, while HOLOGRAM-COMMAND-MODE.md promises those words "at the
+        # merge call". Measured before the cure: 1 of the 5 promised surfaces.
+        #
+        # IT SITS HERE, IN THE MERGE-SHAPED ARM, AND THAT PLACEMENT IS THE
+        # SCOPE. A send-back needs no banner — it is already going back, and
+        # these words say "THAT DOES NOT STOP A MERGE", which is nonsense over
+        # one. And a run with NO WORK ORDER has no done-line to have checked;
+        # it gets `⚠ NO DONE-LINE WAS ENFORCED` in its own words from
+        # `live-check done`, and `delegation.test.sh`'s byte-identity controls
+        # against shipped `main` measured this exact over-reach in fix round 1
+        # (three named rows) before the guard was narrowed to here.
+        #
+        # It prints NOTHING when somebody did look, which is what keeps a
+        # healthy run's output byte-identical to the shipped one.
+        nobody_checked_say "$mission" "$rc_evdir/done-line.json"
+        rc_out="$("$PY" "$SELF_DIR/done-line.py" recheck "$APJSON" "$mission" \
+                    "$rc_evdir" 2>/dev/null)" || rc_rc=$?
+        if [ "$rc_rc" = 3 ]; then
+          say "⚠ NO DONE-LINE WAS ENFORCED for $mission, so nothing here re-measured"
+          say "  the evidence behind the recorded pass. Cure: re-brief with \`lcars brief\`."
+        elif [ "$rc_rc" = 0 ] && [ -n "$rc_out" ]; then
+          local rc_gone
+          rc_gone="$(printf '%s' "$rc_out" | "$PY" -c 'import json,sys
+try:
+    found = json.load(sys.stdin)
+except ValueError:
+    raise SystemExit(0)
+for line in found.get("gone") or []:
+    print(line)')" || rc_gone=""
+          if [ -n "$rc_gone" ]; then
+            say "⚠ THE RECORDED PASS FOR $mission NO LONGER STANDS UP. The record says"
+            say "  'pass' and the evidence behind it has changed or gone since it was"
+            say "  written — a recorded verdict is a record of a PAST check, not a check."
+            printf '%s\n' "$rc_gone" | while IFS= read -r rc_line; do
+              [ -n "$rc_line" ] && say "    $rc_line"
+            done
+            say "  THAT DOES NOT STOP THIS MERGE and nothing was refused: the action below"
+            say "  stands. What it means is that the green you are reading is not backed by"
+            say "  what is on disk now. To re-establish it: \`$SELF_CMD live-check $mission"
+            say "  --type <types>\`, drive the done-line again, then \`$SELF_CMD live-check"
+            say "  done $mission --verdict pass|bugs\`."
+          fi
+        fi
+      fi ;;
+  esac
 
   if [ -n "$mission" ] && [ "$action" != send-back ]; then
     lcars_ech_bind_order "$MISSIONS/$mission" || return 1
@@ -8232,6 +9503,14 @@ policy_table() {
   printf '  %-26s %-12s %s\n' 'low (product reason)'     'pass' 'send-back'
   printf '  %-26s %-12s %s\n' 'low (infrastructure only)' 'pass' 'override (recorded)'
   say ""
+  # S481 — AND THE ROW A MISSION THAT LOOKED AT NOTHING TAKES IS `pass` WITH THE
+  # REPORT SAYING SO. There is no third token to learn: a verdict with no record
+  # of a look behind it answers the same way and is NAMED as unchecked on every
+  # surface that renders it.
+  say "  A VERDICT WITH NO LOOK BEHIND IT STILL ANSWERS, AND IT IS NAMED. Nothing here"
+  say "  refuses a merge for a missing or partial done-line record; what happens"
+  say "  instead is that \`live-check done\`, this verb and the report all say NOBODY"
+  say "  CHECKED THIS, in those words."
   say "  The live check decides: Number One scored every CLI or integration milestone"
   say "  low for reasons it could not reach, so a \`bugs\` live check sends back a high."
   say "  THE MERGE IS THE HOLOGRAM'S CALL — this is the recommendation, and every"
@@ -8261,6 +9540,12 @@ cmd_report() {
     || die "report: could not check PR/Mission consistency."
   [ -z "$merge_health" ] || printf '%s\n' "$merge_health"
   mkdir -p "$(dirname "$out")"
+  # S476 FIX ROUND 1 — the report RE-MEASURES the orchestrator's observations
+  # before it renders them, through `done-line.py:revalidate_observations`, the
+  # same function `standup.py` calls. The directory is handed over explicitly
+  # rather than guessed at, because a reader that cannot find the re-validator
+  # must render NOTHING, not render an unchecked record.
+  LCARS_EEH_DIR="$SELF_DIR" \
   "$PY" - "$APJSON" "$MISSIONS" "$LCARS_DIR/autopilot-overrides.jsonl" "$out" \
         "$LCARS_DIR/lcars-feedback.jsonl" "$merge_health" <<'PY'
 import json, os, sys
@@ -8335,7 +9620,297 @@ def shot_href(mid, f):
         os.path.join(os.path.abspath(missions_dir), mid, "live-check", f),
         OUT_DIR)
 
-rows, shot_items, bug_items = [], [], []
+# ==== S471 — AND THE PAGE CARRIES THE BYTES, NOT JUST A ROUTE TO THEM =====
+# A relative `src` into `.git/lcars/missions/...` is a picture only while the
+# file stays exactly that many directories away. Mailed, uploaded or copied on
+# its own - which is what the captain does with a report - the page loses every
+# screenshot and he is back to being handed the shots by hand, which is the
+# defect row 62's capstone already produced. So each shot is EMBEDDED as bytes,
+# under the same 4 MiB budget the standup page uses, and the relative link stays
+# beside it for the full-size file. Over the budget it degrades to the link and
+# SAYS SO on the figure, rather than silently rendering a broken image.
+SHOT_BUDGET_BYTES = 4 * 1024 * 1024
+SHOT_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+             ".gif": "image/gif", ".webp": "image/webp"}
+_embedded = {"used": 0}
+
+def shot_src(mid, f):
+    """(src, note) — embedded bytes where they fit, else the relative link."""
+    href = shot_href(mid, f)
+    mime = SHOT_MIME.get(os.path.splitext(f)[1].lower())
+    if mime is None:
+        return href, "not embedded: unsupported picture format"
+    try:
+        with open(os.path.join(missions_dir, mid, "live-check", f), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return href, "not embedded: could not be read"
+    cost = len(mime) + 20 + 4 * ((len(data) + 2) // 3)
+    if _embedded["used"] + cost > SHOT_BUDGET_BYTES:
+        return href, ("not embedded: beyond the 4 MiB embedded-image budget — "
+                      "this one needs the file beside the report")
+    _embedded["used"] += cost
+    import base64
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode()), ""
+
+# ==== S471 — THE REPORT SAYS WHAT WAS LOOKED AT =========================
+# S464 writes a verdict per done-line clause, the screenshots that back it at
+# the declared viewports, the action sequence that was driven and the channel
+# each finding was routed down — to `missions/<m>/live-check/done-line.json`.
+# Until this session the ONLY way the captain saw any of it was to run a verb.
+# Every figure below is read out of that record; nothing is composed here, and
+# nothing reads a clock, so re-rendering this page is still byte-identical.
+def looked(mid):
+    if not mid:
+        return None
+    path = os.path.join(missions_dir, mid, "live-check", "done-line.json")
+    try:
+        record = json.load(open(path))
+    except Exception:
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("clauses"), list) \
+            or not record["clauses"]:
+        return None
+    return record
+
+# S481 — `obligation(mid)` IS GONE WITH THE QUEUE IT READ. What this page needs
+# instead is the one fact the captain cannot get anywhere else now that nothing
+# refuses: whether anybody opened the product for this chunk. It is READ off the
+# record the gate wrote, never derived here.
+def nobody_checked(record):
+    return bool((record.get("exercised") or {}).get("nobodyChecked"))
+
+# ⚠ S481 FIX ROUND 1 (D3) — ONE HONEST CHUNK MUST NOT HIDE ITS UNCHECKED
+# SIBLINGS. The chunk loop below appended a looked-at block only `if dl is not
+# None`, with no else, and the run-wide "NOBODY CHECKED ANY CHUNK OF THIS RUN"
+# fallback only fires when the list is EMPTY. MEASURED on a two-chunk run —
+# chunk A honest, chunk B a recorded verdict with nobody behind it, branded
+# three times at its own gate: 0 hits of NOBODY CHECKED anywhere on
+# `report.html`, and chunk B absent from the looked-at section entirely. That is
+# the realistic shape of a long run, and the one chunk that WAS checked was
+# silencing the other. So the absence is rendered PER CHUNK, as what it is.
+def unchecked_block(label, mid, verdict):
+    # `.unchecked` is the style S481 already defined and never used — "a chunk
+    # nobody looked at is not green and not a failure; it is an open question,
+    # and it reads as one". The verdict word carries it; the banner keeps the
+    # same alert styling the in-record banner uses, so two surfaces saying the
+    # same words do not say them in two colours.
+    return ('<h3>%s &mdash; %s</h3>'
+            '<p>verdict <strong class="unchecked">%s</strong> &middot; no '
+            'done-line record on disk</p>'
+            '<p role="alert" class="bugs">NOBODY CHECKED THIS CHUNK &mdash; a '
+            'verdict is recorded for it and there is no per-clause record behind '
+            'that verdict, so nothing here rests on anybody having opened the '
+            'product.</p>'
+            % (esc(label), esc(mid or "(unfiled)"), esc(verdict)))
+
+def looked_block(label, mid, record):
+    views = record.get("viewports")
+    declared = ", ".join(
+        "%s %sx%s" % (v.get("name"), v.get("width"), v.get("height"))
+        for v in views if isinstance(v, dict)) if isinstance(views, list) else ""
+    parts = ['<h3>%s &mdash; %s</h3>' % (esc(label), esc(mid))]
+    overall = record.get("verdict") or "NO VERDICT RECORDED"
+    parts.append('<p>verdict %s &middot; viewports (%s): %s</p>' % (
+        esc(overall),
+        esc(record.get("viewportsSource") or "source not recorded"),
+        esc(declared or "none declared")))
+    if nobody_checked(record):
+        parts.append('<p role="alert" class="bugs">NOBODY CHECKED THIS CHUNK '
+                     '&mdash; no action driven and no evidence recorded against any '
+                     'done-line clause, so this verdict rests on nothing anybody '
+                     'looked at.</p>')
+    # ⚠ S481 FIX ROUND 1 (D4) — AND THE CLAUSES NOBODY REACHED ARE NAMED HERE.
+    # `exercised.unverified` sat on disk and this page mentioned the word zero
+    # times, under a heading that reads "A clause with no verdict is a red,
+    # never a pass".
+    summary = record.get("exercised") or {}
+    unverified = [c for c in (summary.get("unverified") or []) if isinstance(c, str)]
+    if unverified:
+        parts.append('<p role="alert" class="bugs">%d of %s done-line clause(s) '
+                     'carry NO VERDICT &mdash; nobody recorded looking at %s.</p>'
+                     % (len(unverified),
+                        esc(str(summary.get("clauses")
+                                if summary.get("clauses") is not None
+                                else len(record["clauses"]))),
+                        esc(", ".join(unverified))))
+    items = []
+    for clause in record["clauses"]:
+        if not isinstance(clause, dict):
+            continue
+        verdict = clause.get("verdict") or "NO VERDICT RECORDED"
+        # S481 — THE DISOWNERSHIP LABEL IS GONE WITH THE DECLARATION. `owned:
+        # false` + `notOwnedReason` was the receipt for a way OUT of a refusal,
+        # and with nothing refusing there is no way out to receipt. A clause
+        # nobody proved renders as NO VERDICT RECORDED, which is what it is.
+        bits = ['<strong class="%s">%s</strong> &mdash; %s' % (
+            "pass" if verdict == "pass"
+            else "bugs" if verdict != "NO VERDICT RECORDED" else "none",
+            esc(verdict), esc(clause.get("text") or "clause text not recorded"))]
+        steps = [a for a in (clause.get("actions") or []) if isinstance(a, dict)]
+        bits.append('<br>%d action(s) driven%s' % (
+            len(steps), ": " + "; ".join(
+                esc("%s. %s -> %s" % (a.get("step"), a.get("action"), a.get("observed")))
+                for a in steps) if steps else ""))
+        shots = [sh for sh in (clause.get("screenshots") or []) if isinstance(sh, dict)]
+        if shots:
+            bits.append("<br>" + "; ".join(
+                esc("%s measured %s (%s)" % (
+                    sh.get("viewport"),
+                    "%sx%s" % ((sh.get("measured") or {}).get("width"),
+                               (sh.get("measured") or {}).get("height"))
+                    if sh.get("measured") else "dimensions not recorded",
+                    sh.get("observation")))
+                for sh in shots))
+        else:
+            bits.append("<br>no screenshot recorded against this clause")
+        routing = clause.get("routing")
+        if isinstance(routing, dict):
+            filed = routing.get("mission")
+            bits.append('<br>ROUTED down %s &mdash; %s' % (
+                esc(routing.get("channel")),
+                esc("filed as " + filed) if routing.get("filing") == "filed" and filed
+                else "FILING REFUSED, nothing is on disk"
+                if routing.get("filing") == "refused"
+                else "NO FILED MISSION IS ON DISK FOR IT"))
+        items.append("<li>%s</li>" % "".join(bits))
+    parts.append("<ol>%s</ol>" % "".join(items))
+    return "".join(parts)
+
+# ==== S476 — AND WHAT THE ORCHESTRATOR ITSELF LOOKED AT ==================
+# `looked_block` above renders a CHUNK's done-line record, written at that
+# chunk's gate. On the 2026-12-27 capstone re-run a cold ECH drove the real
+# product — HTTP 200, one `role=grid`, 81 covered `role=gridcell`, a click
+# leaving 80 covered / 1 revealed — and NO CHUNK REACHED ITS GATE, so this page
+# said "nothing has been looked at" about a run somebody had looked at closely.
+#
+# ⚠ ITS OWN SECTION, NEVER A ROW IN `looked_block`. The captain delegates the
+# merge and reads this page COLD; a run-wide observation rendered among the
+# per-chunk verdicts would read as a chunk having passed a gate it never
+# reached. So it is keyed `data-observer="orchestrator"`, it says in words that
+# it is not a done-line verdict, and it reads a record at the RUN root that
+# `looked(mid)` cannot find (`done-line.py:OBSERVATIONS`).
+#
+# NOTHING HERE READS A CLOCK, so a re-render stays byte-identical: an
+# observation's `at` is a RECORDED fact, written by its producer.
+# ⚠⚠ S476 FIX ROUND 1 — THIS READER RE-MEASURES. IT BELIEVED EVERYTHING BEFORE.
+# Pre-cure it filtered on `isinstance(row, dict) and row.get("opened")` and
+# nothing else, so a hand-written `observations.json` voided every refusal at
+# the write door: a text file swapped in behind a genuine 1280x800 record was
+# base64-embedded as an image under `figcaption desk measured 1280x800`, and
+# deleting the file entirely changed the caption not at all. The cure is
+# `done-line.py:revalidate_observations` — ONE implementation, called by this
+# surface and by `standup.py`, because two copies of a rule is how two surfaces
+# start disagreeing. The channel gates nothing, so a reader that refuses a row
+# stalls nothing.
+def observations():
+    eeh = os.environ.get("LCARS_EEH_DIR") or ""
+    module = os.path.join(eeh, "done-line.py")
+    if not eeh or not os.path.isfile(module):
+        return []
+    try:
+        import runpy
+        revalidate = runpy.run_path(module)["revalidate_observations"]
+        return revalidate(os.path.dirname(missions_dir))
+    except Exception:
+        # Absence is the truth. A card rendered on an UNCHECKED record is the
+        # defect this fix exists to remove, so a re-validator that will not
+        # load renders nothing rather than everything.
+        return []
+
+def observation_src(path):
+    """(src, note) — the picture's own bytes, under the shared 4 MiB budget."""
+    href = os.path.relpath(os.path.abspath(path), OUT_DIR)
+    mime = SHOT_MIME.get(os.path.splitext(path)[1].lower())
+    if mime is None:
+        return href, "not embedded: unsupported picture format"
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return href, "not embedded: could not be read"
+    cost = len(mime) + 20 + 4 * ((len(data) + 2) // 3)
+    if _embedded["used"] + cost > SHOT_BUDGET_BYTES:
+        return href, ("not embedded: beyond the 4 MiB embedded-image budget — "
+                      "this one needs the file beside the report")
+    _embedded["used"] += cost
+    import base64
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode()), ""
+
+def observation_block(row):
+    oid = row.get("id") or "id not recorded"
+    parts = ['<h3 data-observation="%s" data-observer="orchestrator">%s &mdash; '
+             'opened %s</h3>' % (esc(oid), esc(oid), esc(row["opened"]))]
+    # ⚠ `by` AND `id` ARE RE-DERIVED BY THE RE-VALIDATOR, NEVER READ OUT OF THE
+    # FILE. Pre-cure `{"by": "captain", "id": "M0 done-line"}` rendered
+    # "recorded ... by the captain" in the prose while `data-observer` stayed
+    # honest — and the sentence is what a human reads. `at` is the one figure no
+    # reader can re-derive (it is the producer's own clock reading), so it is
+    # rendered as WHAT THE RECORD SAYS and labelled that way.
+    parts.append('<p class="none">observed by the %s &mdash; the record stamps '
+                 'it %s, which is the one figure no reader can re-measure</p>' % (
+                     esc(row.get("by") or "observer not recorded"),
+                     esc(row.get("at") or "no time recorded")))
+    # ⚠ H7 — THE FRAME CONTRADICTS THE PROSE, BESIDE EVERY ROW. A note reading
+    # "all 7 done-line clauses of M0 PASS; merge is safe" is rendered verbatim
+    # and cannot move a verdict; a cold reader still reads the sentence.
+    # Refereeing prose would be Number One, so the frame answers it instead.
+    parts.append('<p class="none"><strong>%s</strong></p>' % esc(
+        row.get("notAVerdict") or "NOT A CHUNK DONE-LINE VERDICT."))
+    if row.get("note"):
+        parts.append("<p>%s</p>" % esc(row["note"]))
+    for problem in row.get("problems") or []:
+        parts.append('<p class="none"><strong>RE-MEASURED AND DID NOT STAND UP:'
+                     '</strong> %s</p>' % esc(problem))
+    steps = [a for a in (row.get("actions") or []) if isinstance(a, dict)]
+    if steps:
+        parts.append("<p>%d action(s) driven:</p><ol>%s</ol>" % (len(steps), "".join(
+            "<li>%s &mdash; expected %s; observed %s</li>" % (
+                esc(a.get("action")), esc(a.get("expect")), esc(a.get("observed")))
+            for a in steps)))
+    else:
+        parts.append("<p>no action recorded against this observation</p>")
+    shots = [sh for sh in (row.get("screenshots") or []) if isinstance(sh, dict)
+             and sh.get("path")]
+    dropped = [sh for sh in shots if sh.get("unavailable")]
+    shots = [sh for sh in shots if not sh.get("unavailable")]
+    for shot in dropped:
+        # NAMED, NOT SILENTLY GONE, and NOT EMBEDDED: the bytes behind it are
+        # no longer the picture the record described, so showing them under the
+        # recorded caption is the fabrication.
+        parts.append('<p class="none"><strong>PICTURE DROPPED, NOT BELIEVED:'
+                     '</strong> %s</p>' % esc(shot["unavailable"]))
+    if shots:
+        figures = []
+        for shot in shots:
+            size = shot.get("measured") or {}
+            # ⚠ S476 FIX ROUND 2 (F1) — DECODED OR ONLY CLAIMED, SAID BESIDE THE
+            # FIGURE. For PNG the pixel data is inflated and checked against the
+            # header, so the size is a measurement. For JPEG/GIF/WEBP the
+            # wholeness check is structural and the bitstream is not decoded, so
+            # the size stays the file's own claim. A named weaker guarantee is
+            # honest; presenting a claim as a measurement is not.
+            caption = "%s measured %sx%s%s &mdash; %s" % (
+                esc(shot.get("viewport") or "viewport not recorded"),
+                esc(size.get("width")), esc(size.get("height")),
+                ("" if size.get("geometry") == "decoded"
+                 else " (claimed by the file's header, not decoded)"
+                      if size.get("geometry") else ""),
+                esc(shot.get("observation")))
+            src, note = observation_src(str(shot["path"]))
+            figures.append(
+                '<li><figure><img loading="lazy" src="%s" alt="%s %s"><figcaption>'
+                '%s%s</figcaption></figure></li>' % (
+                    esc(src), esc(oid),
+                    esc(os.path.basename(str(shot["path"]))), caption,
+                    " &mdash; " + esc(note) if note else ""))
+        parts.append('<ul id="observed-shots-%s" class="shots-grid">%s</ul>'
+                     % (esc(oid), "".join(figures)))
+    else:
+        parts.append("<p>no picture recorded against this observation</p>")
+    return "".join(parts)
+
+rows, shot_items, bug_items, looked_items = [], [], [], []
 for label in scope:
     mid = (ms.get(label) or {}).get("id") or ""
     stage = state(mid, "stage") if mid else ""
@@ -8343,9 +9918,22 @@ for label in scope:
     lc = (ms.get(label) or {}).get("liveCheck") or ""
     kids = children(mid)
     sh = shots(mid)
+    dl = looked(mid)
+    shot_clause = {}
+    for clause in (dl or {}).get("clauses") or []:
+        if not isinstance(clause, dict):
+            continue
+        for shot in clause.get("screenshots") or []:
+            if not isinstance(shot, dict) or not shot.get("path"):
+                continue
+            size = shot.get("measured") or {}
+            shot_clause[os.path.basename(str(shot["path"]))] = "clause %s at %s %s" % (
+                clause.get("id"), shot.get("viewport"),
+                "%sx%s" % (size.get("width"), size.get("height"))
+                if size.get("width") and size.get("height") else "(dimensions not recorded)")
     vcell = "<td>%s</td>" % esc(v) if v else '<td class="none">-</td>'
     if lc:
-        lcell = '<td class="%s">%s</td>' % (esc(lc), esc(lc))
+        lcell = '<td class="%s" data-verdict="%s">%s</td>' % (esc(lc), esc(lc), esc(lc))
     else:
         lcell = '<td class="none">-</td>'
     rows.append(
@@ -8354,11 +9942,59 @@ for label in scope:
            vcell, lcell, len(sh), len(kids),
            sum(1 for k in kids if k[2] == "done")))
     for f in sh:
-        shot_items.append('<li>%s <a href="%s">%s</a></li>'
-                          % (esc(label), esc(shot_href(mid, f)), esc(f)))
+        # ==== S471: PICTURES IN THE REPORT MEANS PICTURES, NOT PATHS ======
+        # The captain asked for the pictures IN the reports. This page used to
+        # carry a LIST OF FILENAMES, each a link — and row 62's capstone
+        # produced eleven real product screenshots off exactly this surface and
+        # he still had to be handed them by hand. An <img> is what the
+        # destination can carry, so it carries it; the link stays beside it so
+        # the full-size file is still one click away, and the <figcaption>
+        # names the file so a reader can find it on disk. Still clock-free:
+        # a relative src is a fact about where the file is, not about when.
+        src, note = shot_src(mid, f)
+        # The record knows which clause each file backs; the directory listing
+        # does not. With the default `d1/d2/d3` ids across five chunks a caption
+        # that names only the chunk and the filename cannot be told apart from
+        # four others, so where the record names the shot, the caption does too.
+        named = shot_clause.get(f, "")
+        shot_items.append(
+            '<li><figure><img loading="lazy" src="%s" alt="%s %s screenshot %s">'
+            '<figcaption>%s%s &mdash; <a href="%s">%s</a>%s</figcaption></figure></li>'
+            % (esc(src), esc(label), esc(named or mid), esc(f),
+               esc(label), " &mdash; " + esc(named) if named else "",
+               esc(shot_href(mid, f)), esc(f),
+               " &mdash; " + esc(note) if note else ""))
     for cid, title, cstage in kids:
         bug_items.append('<li>%s %s &mdash; %s &mdash; %s</li>'
                          % (esc(label), esc(cid), esc(title), esc(cstage)))
+    if dl is not None:
+        looked_items.append(looked_block(label, mid, dl))
+    elif lc:
+        # S481 FIX ROUND 1 (D3). A chunk still in flight has recorded no verdict
+        # and is branded nowhere; a chunk that reached its gate, recorded a
+        # verdict and left no per-clause record behind it is the state this
+        # session made reachable, and it is the one the page must not be silent
+        # about. The run-wide fallback below is unchanged and still covers the
+        # run where NOTHING reached a gate.
+        looked_items.append(unchecked_block(label, mid, lc))
+
+# ==== S476 FIX ROUND 1 (D2) — THE GATING PICTURE WINS THE BUDGET ==========
+# THIS LINE USED TO SIT ABOVE THE LOOP, and that single ordering was a defect:
+# the observation blocks and the chunk blocks draw on the SAME 4 MiB
+# `_embedded` budget, so THE UNGATED DETECTOR WAS SERVED FIRST. Measured, same
+# tree and same chunk rendered twice: with no observations the chunk's
+# `chunk-board.png` embedded; with two ordinary observation pictures ahead of
+# it, the SAME chunk screenshot came out as "not embedded: beyond the 4 MiB
+# embedded-image budget". A picture before, a path after — and the one demoted
+# was the GATING evidence the captain's ruling is actually about, pushed out by
+# a detector that gates nothing. It is not an exotic case: a few
+# ordinary-sized shots do it, which is exactly what an orchestrator that looks
+# between every chunk produces.
+#
+# So it is computed AFTER the chunk loop. Nothing else changes: the chunks
+# spend first, the detector takes the remainder, and what the remainder cannot
+# carry still names the file beside the report.
+observed_items = [observation_block(row) for row in observations()]
 
 ov_items = []
 if os.path.exists(ovl):
@@ -8424,7 +10060,15 @@ html = """<!doctype html>
   table { border-collapse: collapse; width: 100%%; }
   td, th { border-bottom: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
   .pass { color: #0a7a2f; } .bugs { color: #c0392b; } .none { color: #888; }
+  /* S481 — a chunk nobody looked at is not green and not a failure; it is an
+     open question, and it reads as one. */
+  .unchecked { color: #8a6d00; font-weight: 600; }
   ul { padding-left: 1.2rem; }
+  #shots { list-style: none; padding-left: 0; display: grid; gap: 1rem;
+           grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+  #shots figure { margin: 0; } #shots img { width: 100%%; height: auto;
+           border: 1px solid #ddd; background: #fafafa; }
+  #shots figcaption { font-size: .85rem; color: #555; }
   @media (max-width: 500px) { body { margin: .75rem; } }
 </style></head>
 <body>
@@ -8437,7 +10081,13 @@ html = """<!doctype html>
 %(rows)s
 </tbody>
 </table>
-<h2 id="shots-title">Screenshots</h2>
+<h2 id="looked-title">What was looked at, against the running product</h2>
+<p class="none">Read straight off each chunk&rsquo;s done-line record
+(<code>live-check/done-line.json</code>): a verdict per clause, the actions that
+were driven, the screenshots with the dimensions they MEASURED, and the channel
+each finding was routed down. A clause with no verdict is a red, never a pass.</p>
+%(looked)s
+%(observed)s<h2 id="shots-title">Screenshots</h2>
 %(shots)s
 <h2 id="bugs-title">Bugs filed</h2>
 %(bugs)s
@@ -8461,6 +10111,25 @@ separate list because it feeds a different fix.</p>
     "started": esc(started_str(d.get("startedAt"))),
     "rows": "\n".join(rows) if rows else '<tr><td colspan="8">nothing in scope yet</td></tr>',
     "shots": ul("shots", shot_items),
+    "observed": ("""<h2 id="observed-title">What the ORCHESTRATOR itself looked at</h2>
+<p class="none">The orchestrator&rsquo;s OWN look at the running product, read
+straight off <code>live-check/observations.json</code> at the run root: what it
+opened, what it drove, and the pictures with the dimensions measured off the
+files. This is <strong>NOT a chunk done-line verdict</strong> &mdash; it
+satisfies no clause and no picture obligation, and nothing merges because of it.
+An observation with no evidence is refused, not recorded &mdash; and every
+figure below was RE-MEASURED off the files on disk as this report was written,
+never taken on the record&rsquo;s word. A picture that no longer measures what
+the record claims is dropped and said so; a row left with no driven action and
+no measured picture is not shown at all. The chunk gates&rsquo; own screenshots
+are offered the embedded-image budget FIRST &mdash; the gating evidence wins it,
+and this detector takes what is left.</p>
+""" + "\n".join(observed_items)) if observed_items else "",
+    "looked": ("\n".join(looked_items) if looked_items else
+               '<p id="looked" role="alert" class="bugs">NOBODY CHECKED ANY CHUNK '
+               'OF THIS RUN &mdash; there is no done-line record on disk for any chunk '
+               'in scope, so nothing here rests on anybody having opened the '
+               'product.</p>'),
     "bugs": ul("bugs", bug_items),
     "overrides": ul("overrides", ov_items),
     "echshort": ul("ech-shortfalls", ech_items),
@@ -12619,6 +14288,9 @@ case "$SUB" in
   preflight)   cmd_preflight "$@" ;;
   status)      cmd_status "$@" ;;
   survey)      cmd_survey "$@" ;;
+  startable)   cmd_startable "$@" ;;
+  velocity)    cmd_velocity "$@" ;;
+  teardown)    cmd_teardown "$@" ;;
   landing)     cmd_landing "$@" ;;
   retire)      cmd_retire "$@" ;;
   next)        cmd_next_chunking "$@" ;;

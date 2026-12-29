@@ -71,6 +71,9 @@
 100644 tests/fixtures/plan-mockup/t-012-null-anchor.json
 100644 tests/fixtures/plan-mockup/t-012-two-declarations.json
 100644 tests/fixtures/plan-mockup/t-012-verbatim.json
+100644 tests/fixtures/recorded-answer-live/README.md
+100644 tests/fixtures/recorded-answer-live/answers.json
+100644 tests/fixtures/recorded-answer-live/pending.json
 100644 tests/fixtures/replan/dropped-edge-plan.json
 100644 tests/fixtures/replan/live/.plan-reject-note
 100644 tests/fixtures/replan/live/README.md
@@ -109,6 +112,8 @@
 100644 tests/fixtures/s407-negative-control.log
 100644 tests/fixtures/s425-runway-publish-queue.json
 100644 tests/fixtures/s426-messy-state.json
+100644 tests/fixtures/s457-validate-bundles.json
+100644 tests/fixtures/s468-live-flip-flop-records.json
 100644 tests/fixtures/standup-before-s403.html
 100644 tests/fixtures/standup-mission-baseline.json
 100644 tests/fixtures/suite-watch-register.json

@@ -461,9 +461,32 @@ EOF
 if [ -n "$VERB" ]; then
   case "$VERB" in
     standup)
+      # FIX ROUND 1, D10 — NO GREEN TICK FOR A DESTINATION NOTHING CAN DELIVER.
+      #
+      # `lcars-ech record report.destination` preflights the mid-run door and
+      # this one, a level up, had no deliverability check at all: `--standup
+      # artifact` printed a ✓ and the next run queued into the void. This is a
+      # repo DEFAULT, not a run's contract, so it is written (the captain is
+      # entitled to his preference, and a drainer may well be registered by the
+      # time a run starts) — but it is written with the truth beside it rather
+      # than a tick that says it will work. `init` is where the preflight
+      # binds; this is where it is foretold, out of the same one reader.
+      if standup_warning="$(python3 "$SCRIPT_DIR/../lcars-standup/publish.py" \
+             deliverable "$LCARS_DIR" "$VERB_STANDUP" 2>&1)"; then
+        standup_warning=""   # deliverable: nothing to say
+      fi
       lcars_config_set_or_add_string "$CONFIG" standup "$VERB_STANDUP" \
         || die "could not write standup in .git/lcars/config.json."
-      echo "  ✓ standup destination recorded: $VERB_STANDUP"
+      if [ -n "$standup_warning" ]; then
+        echo "  ⚠ standup destination recorded: $VERB_STANDUP — BUT IT IS NOT"
+        echo "    DELIVERABLE AS THINGS STAND, so a run started now reports to file:"
+        echo "    ${standup_warning#lcars publish-queue: }"
+        echo "    This is a recorded preference, not a working report. Register a"
+        echo "    drainer before the run (\`lcars-ech publish-queue attend \"<who>\"\`)"
+        echo "    or leave the destination at file."
+      else
+        echo "  ✓ standup destination recorded: $VERB_STANDUP"
+      fi
       exit 0
       ;;
     runner)
@@ -548,9 +571,66 @@ if [ -n "$VERB" ]; then
           || echo "    ◇ note: '$(lcars_engine_bin "$VERB_ENGINE")' is not on this machine — the record stands, but a mission cannot run here until it is installed."
       fi
       if [ -n "$NEW_MODEL" ]; then
+        # ===================================================================
+        # S463 FIX ROUND 1 — THE DOOR THE REFUSAL PRESCRIBES IS NOW GUARDED,
+        # AND IT WRITES THE KEY THE WORKER IS ACTUALLY SPAWNED FROM.
+        #
+        # TWO MEASURED DEFECTS, both in the ONE verb `lcars init`'s model
+        # refusal tells the captain to run:
+        #
+        #   1. IT DID NOT PROBE. `lcars update --model garbage-model-0001`
+        #      exited 0 and WROTE IT, with zero `--model` invocations on the
+        #      engine log. So following the printed cure could record exactly
+        #      the thing the refusal exists to prevent — the whole "it must not
+        #      guess a model" discipline, bypassed through its own front door.
+        #   2. IT WROTE `model` AND LEFT `workerModel` ALONE. Since
+        #      `resolve_worker_model` reads `workerModel` FIRST, the captain's
+        #      correction had NO EFFECT on what the worker was spawned with. He
+        #      would fix the model, read a tick, and get the old one.
+        #
+        # THIS IS S364's DEFECT B, EXACTLY, one verb over: *"the one door a
+        # narrowing refusal tells the captain to use and the one door the probe
+        # did not watch"*. The cure has the same shape as that one — the record
+        # still stands if the captain insists, but it is not accepted silently.
+        #
+        # THE RECORD IS REFUSED, NOT WARNED ABOUT, because unlike a test command
+        # there is no useful half-state: a model the engine rejects cannot run a
+        # worker at all. `LCARS_MODEL_PROBE=0` remains the named, deliberate
+        # override, and the refusal says so.
+        # ===================================================================
+        VERB_ENGINE_FOR_MODEL="$VERB_ENGINE"
+        [ -n "$VERB_ENGINE_FOR_MODEL" ] \
+          || VERB_ENGINE_FOR_MODEL="$(lcars_default_engine "$CONFIG")"
+        # A legacy LCARS id is renamed here too, so the captain cannot be told
+        # to type the very id that was just refused.
+        if lcars_model_is_legacy "$VERB_ENGINE_FOR_MODEL" "$NEW_MODEL"; then
+          NEW_MODEL_WAS="$NEW_MODEL"
+          NEW_MODEL="$(lcars_engine_native_model "$VERB_ENGINE_FOR_MODEL" "$NEW_MODEL")"
+          echo "    ◇ \"$NEW_MODEL_WAS\" is an id LCARS used to seed and $VERB_ENGINE_FOR_MODEL rejects — recording \"$NEW_MODEL\"."
+        fi
+        if lcars_model_probe_enabled; then
+          lcars_model_accepted "$VERB_ENGINE_FOR_MODEL" "$NEW_MODEL"
+          VERB_MODEL_PROBE=$?
+          case "$VERB_MODEL_PROBE" in
+            0|3) : ;;   # accepted, or that engine's CLI is not on this machine
+            *)   die "$(lcars_model_refusal "$VERB_ENGINE_FOR_MODEL" "$NEW_MODEL" \
+                         "$VERB_MODEL_PROBE" "lcars update --model '<model>'")" ;;
+          esac
+        fi
         lcars_config_set_or_add_string "$CONFIG" model "$NEW_MODEL" \
           || die "could not write .git/lcars/config.json — check permissions and re-run."
-        echo "  ✓ model set: $NEW_MODEL"
+        # AND `workerModel`, which is the key run.sh reads. It goes into the slot
+        # init's canonical order gives it — after `workerBin` when this config
+        # carries a pin, else straight after `model` — so the next init/update
+        # reorders nothing (the S309 D6 rule, which `workerBin` itself pays).
+        WORKER_MODEL_SLOT=model
+        lcars_config_has_key "$CONFIG" workerBin && WORKER_MODEL_SLOT=workerBin
+        lcars_config_set_or_add_string "$CONFIG" workerModel "$NEW_MODEL" "$WORKER_MODEL_SLOT" \
+          || die "could not write .git/lcars/config.json — check permissions and re-run."
+        echo "  ✓ model set: $NEW_MODEL  (model + workerModel, the key the worker is spawned from)"
+        if ! lcars_model_probe_enabled; then
+          echo "    ◇ NOT VERIFIED — LCARS_MODEL_PROBE=0 was set, so nothing asked $VERB_ENGINE_FOR_MODEL whether it takes \"$NEW_MODEL\"."
+        fi
       fi
       exit 0
       ;;
@@ -909,8 +989,37 @@ if lcars_config_has_key "$CONFIG" standup; then
 standup=$(lcars_config_get_raw "$CONFIG" standup)"
 fi
 
+# S463 (F78) — `workerModel`, THE KEY run.sh ACTUALLY READS, LISTED SO IT
+# SURVIVES AND BACKFILLED SO AN OLD REPO GETS ONE.
+#
+# lcars_config_merge treats its desired list as the canonical schema and DELETES
+# every top-level key absent from it. MEASURED at HEAD: a config carrying a
+# hand-set `workerModel` came back out of this merge WITHOUT it — the exact
+# failure cloneId (S196), gateTimeout (S308) and workerBin (S309) each paid for,
+# and here it threw away the ONE key that decides whether a worker gets a
+# `--model` at all. An existing value is preserved by the merge; the default
+# below only ever fires on a config that predates the key.
+#
+# AND THE BACKFILL FOLLOWS THE REPO'S OWN `model`, not the engine constant. A
+# repo whose captain recorded `model: <something>` and has no `workerModel` must
+# come out with BOTH saying the same thing — seeding the engine default here
+# would hand the worker a different model from the one he recorded.
+WORKER_MODEL_BACKFILL="$DEFAULT_MODEL"
+if ! lcars_config_has_key "$CONFIG" workerModel \
+   && [ -n "$(lcars_json_top_string "$CONFIG" model)" ]; then
+  # TOP-LEVEL ONLY — see lcars_json_top_string: `model` is nested under
+  # stages.<key>.model and numberOne.model, and the flat reader answers those.
+  WORKER_MODEL_BACKFILL="$(lcars_json_top_string "$CONFIG" model)"
+fi
+
+# S463 FIX ROUND 1 — the SAME optional-key block init uses. A key that only one
+# of the two lists carries is a key the other one deletes: that is precisely how
+# `workerBin` survived init from S207 and was wiped by update until S309.
+OPTIONAL_LINES="$(lcars_config_optional_lines "$CONFIG")"
+
 DESIRED_CONFIG="cloneId=\"$CLONE_ID\"
 model=\"$DEFAULT_MODEL\"$WORKERBIN_LINE
+workerModel=\"$(lcars_json_escape "$WORKER_MODEL_BACKFILL")\"
 projectName=\"$PROJECT_NAME\"
 contextFile=$CONTEXT_VALUE
 stack=$STACK_VALUE
@@ -919,7 +1028,7 @@ worktreeSetupCommand=$WTSETUP_VALUE
 comprehensionBudget=1200
 gateTimeout=$GATE_TIMEOUT_VALUE
 numberOne={\"enabled\": false}$VERSION_LINE$STANDUP_LINE
-created=\"$CREATED\""
+created=\"$CREATED\"$OPTIONAL_LINES"
 lcars_config_merge "$CONFIG" "$DESIRED_CONFIG" \
   || die "could not merge .git/lcars/config.json; settings were not replaced."
 CONFIG_ADDED="$LCARS_CONFIG_ADDED_KEYS"

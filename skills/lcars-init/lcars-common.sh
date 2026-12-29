@@ -46,6 +46,44 @@ if result is not None:
 PY
 }
 
+# ---------------------------------------------------------------------------
+# S463 — A TOP-LEVEL-ONLY STRING READ, and it exists because `model` is not a
+# unique name in config.json.
+#
+# `lcars_json_string` above is FLAT BY DESIGN (run.sh says so in as many words):
+# it returns the first matching key ANYWHERE in the document. That is harmless
+# for `workerModel`, `cloneId` or `standup`, which nothing nests. It is NOT
+# harmless for `model`, which config.json nests under `stages.<key>.model`,
+# `numberOne.model` and `engines.<role>.model`.
+#
+# MEASURED, and by the repo's own suite: with S463's fallback first written on
+# the flat reader, a config of `{"stages":{"plan":{"model":"opus"}}}` answered
+# `opus` for a GLOBAL model — so a per-stage tier set for ONE stage silently
+# became the global flag for EVERY stage, and four `stage-model` assertions that
+# exist to pin exactly that boundary went red. A fallback that reads the wrong
+# `model` would have replaced "no model at all" with "the wrong model
+# everywhere", which is not an improvement.
+#
+# So the fallback reads ONLY the top-level key. Non-string values answer empty,
+# exactly as lcars_json_string does, and an unreadable file answers empty rather
+# than dying: this is a fallback, and it may not turn a malformed config into a
+# failure its caller never had before.
+lcars_json_top_string() { # file key  → the TOP-LEVEL string value, or empty
+  [ -f "$1" ] || return 0
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+if isinstance(data, dict):
+    value = data.get(sys.argv[2])
+    if isinstance(value, str):
+        sys.stdout.write(value)
+PY
+}
+
 lcars_question_guard() { # mission text...
   python3 - "$@" <<'PY'
 import re, sys
@@ -2376,9 +2414,33 @@ lcars_recorded_run_engine_raw() { # <lcars-dir> → the engine as recorded, or e
 # S309 — THE MODEL AN ENGINE ACTUALLY RUNS. The ONE place `lcars init` and
 # `lcars update` answer "what goes in config.json's `model` for engine X".
 #
-#   claude  → `claude-sonnet`   the historical seed, unchanged, so every repo
-#                               set up on Claude comes out byte-identical.
+#   claude  → `sonnet`          what the Claude CLI ACTUALLY ACCEPTS.
 #   copilot → `claude-opus-5.5` what a copilot worker is REALLY spawned with.
+#
+# ⚠ S463 FIX ROUND 1 — `claude-sonnet` WAS NEVER A MODEL THE CLAUDE CLI TAKES,
+# AND THE SEED SHIPPED IT FOR MONTHS. Measured against the live CLI, twice,
+# independently, on 2026-12-25:
+#
+#   claude --model claude-sonnet  → rc=1 in ~1s, "There's an issue with the
+#       selected model (claude-sonnet)… isn't described by this version's model
+#       catalog … [claude-code:unrecognized_model]"
+#   claude --model sonnet         → rc=0 in ~2s, replies OK
+#   claude --model opus           → rc=0      claude --model haiku → rc=0
+#
+# IT WAS INVISIBLE BECAUSE NOTHING EVER SENT IT. While `resolve_worker_model`
+# read a key `lcars init` never wrote (F78), the seeded value was never put on
+# an argv, so a wrong value cost nothing. S463's own fallback is what would have
+# started sending it — converting "the worker runs with no --model" into "the
+# worker is rejected by the CLI in about a second". A latent wrong constant and
+# a reader that ignores it cancelled out; fixing only the reader would have
+# uncovered the constant on the captain's machine, on a bare `git init`.
+#
+# THE PROJECT ALREADY KNEW THE RIGHT ANSWER IN TWO PLACES AND USED IT IN
+# NEITHER HERE: `alias_for_tier` (skills/lcars-run/run.sh) maps the claude
+# sonnet tier to `sonnet`, and `delegate-launch.py` carries an explicit
+# `{"claude-sonnet": "sonnet"}` rename table. This seed was the third opinion
+# and the only wrong one. See `lcars_engine_native_model` below, which is now
+# the one home for those renames.
 #
 # WHY copilot IS OPUS. That is run.sh's standing policy, not a new choice here:
 # `alias_for_tier` (skills/lcars-run/run.sh) pins BOTH copilot tiers to
@@ -2396,8 +2458,354 @@ lcars_recorded_run_engine_raw() { # <lcars-dir> → the engine as recorded, or e
 lcars_default_model_for_engine() { # <engine> → the model string for a fresh config
   case "${1:-}" in
     copilot) printf 'claude-opus-5.5' ;;
-    *)       printf 'claude-sonnet' ;;
+    *)       printf 'sonnet' ;;
   esac
+}
+
+# ===========================================================================
+# S463 FIX ROUND 1 — LCARS'S LEGACY MODEL IDS, RENAMED. The ONE home.
+#
+# WHAT THIS IS AND IS NOT. It is a RENAME TABLE for ids LCARS ITSELF wrote into
+# configs and that the engine does not accept under that spelling. It is NOT a
+# guesser: it maps three exact literals LCARS is known to have seeded, and
+# returns every other value BYTE-FOR-BYTE. A model it does not recognise is
+# handed on untouched, to be accepted or REFUSED BY NAME by the probe — which is
+# the whole discipline of this session and is not weakened here.
+#
+# WHY IT IS NEEDED EVEN THOUGH THE SEED IS FIXED. Fixing the constant cures
+# every repo set up from now on. It does nothing for the configs already on
+# disk, which hold `model: claude-sonnet` — and S463's reader fallback is
+# precisely what starts putting that value on a worker's argv. So the readers
+# normalise at the boundary: `claude-sonnet` on the claude engine means `sonnet`,
+# because that is what LCARS meant when it wrote it, and `delegate-launch.py`
+# has said so in code since S352.
+#
+# ENGINE-SCOPED, because `claude-sonnet` means nothing to copilot either and
+# must keep reaching copilot's own refusal rather than being silently rewritten
+# into a claude id.
+#
+# The claude natives were MEASURED against the live CLI on 2026-12-25:
+# `sonnet`, `opus` and `haiku` each returned rc=0; `claude-sonnet` and
+# `claude-opus-5.5` each returned rc=1.
+# ===========================================================================
+lcars_engine_native_model() { # <engine> <model> → the id that engine accepts
+  local engine="${1:-}" model="${2:-}"
+  if [ "$engine" = claude ]; then
+    case "$model" in
+      claude-sonnet) printf 'sonnet'; return 0 ;;
+      claude-opus)   printf 'opus';   return 0 ;;
+      claude-haiku)  printf 'haiku';  return 0 ;;
+    esac
+  fi
+  printf '%s' "$model"
+}
+
+# lcars_model_is_legacy <engine> <model> — 0 iff the rename above would change
+# it. The migrations in `init`/`update` fire on exactly this and nothing else,
+# which is what makes them fingerprinted rather than a rewrite of whatever the
+# captain put there.
+lcars_model_is_legacy() { # <engine> <model>
+  [ -n "${2:-}" ] || return 1
+  [ "$(lcars_engine_native_model "${1:-}" "$2")" != "$2" ]
+}
+
+# ===========================================================================
+# S463 — AND IT MUST NOT GUESS A MODEL. THE SEED IS VERIFIED BY INVOCATION.
+#
+# `lcars_default_model_for_engine` above is a CONSTANT. S309 made it
+# engine-aware; it is still a constant, and a constant naming a model id the
+# engine may have retired is exactly the shape of the fault S463 cured on the
+# other side of this seam. A model that the engine refuses, or that is simply
+# not available to this account, must be a REFUSAL THAT NAMES IT — never a
+# silent substitution, never a fall-through to no `--model` at all, and never a
+# config seeded with a value nothing checked.
+#
+# ⚠ THE CHECK IS A REAL INVOCATION, because nothing else can answer the
+# question. There is no manifest of a CLI's models to read, and both engines'
+# tool surfaces are already known (worker-adapter.sh, from measurement) to vary
+# with the model — so a table would be a second opinion that drifts. The ECH did
+# exactly this by hand on the live run that found F78
+# (`copilot --model claude-opus-5.5 -p "…"`) and that is the shape.
+#
+# IT IS BOUNDED, AND A TIMEOUT IS A RED. `lcars init` may not be held open by
+# whatever the engine is doing; equally, "the probe did not answer" is an ABSENCE
+# OF EVIDENCE and this project's standing rule is that an absence of evidence is
+# a red, not a pass. So a timeout refuses too — by name, naming the deadline and
+# naming the explicit opt-out. The opt-out exists so a captain on a dead network
+# is never stuck, and it is LOUD: `LCARS_MODEL_PROBE=0` makes init SAY the model
+# went unverified rather than implying it passed.
+#
+# ⚠ THE KILL IS BY A PID THIS FUNCTION ITSELF CREATED, one line earlier, and by
+# nothing else. Row 62's standing rule — never kill by name or pattern, only by
+# a pid whose parentage was established first — is satisfied by construction
+# here: `$!` of a command this shell just started is the only pid ever signalled,
+# and no pattern, name or `pkill` appears anywhere in this function.
+#
+# Exit status: 0 accepted · 1 refused by the engine · 2 no answer within the
+# deadline · 3 nothing to probe (unknown engine, or its CLI is not installed —
+# the caller decides what that means; init already has its own worded note for
+# an engine that is not here).
+#
+# Sets, for the caller's message: LCARS_MODEL_PROBE_CMD (the invocation, as run),
+# LCARS_MODEL_PROBE_RC (the engine's exit status, or `timeout`) and
+# LCARS_MODEL_PROBE_ERR (the first lines the engine printed).
+# ===========================================================================
+LCARS_MODEL_PROBE_PROMPT='Reply with the single word OK and nothing else.'
+
+# lcars_model_probe_enabled — 0 unless the captain turned the probe off BY NAME.
+lcars_model_probe_enabled() {
+  case "${LCARS_MODEL_PROBE:-1}" in 0|off|false|no|OFF|FALSE|NO) return 1 ;; esac
+  return 0
+}
+
+lcars_model_accepted() { # <engine> <model>
+  local engine="${1:-}" model="${2:-}" bin tmo errf pid rc waited probedir
+  LCARS_MODEL_PROBE_CMD=""; LCARS_MODEL_PROBE_RC=""; LCARS_MODEL_PROBE_ERR=""
+  [ -n "$model" ] || return 3
+  bin="$(lcars_engine_bin "$engine")" || return 3
+  [ -n "$bin" ] || return 3
+  command -v "$bin" >/dev/null 2>&1 || return 3
+  # ⚠ 180s, AND THE NUMBER IS MEASURED, NOT GUESSED. Against the REAL GitHub
+  # Copilot CLI (1.0.89) on 2026-12-25, `copilot --model claude-opus-5.5 -p
+  # "Reply with the single word OK…"` returned 0 after **1 minute 7 seconds**
+  # (18.78 AI credits, 37.5k tokens). A 60s bound — which is what this line said
+  # when it was first written — would have TIMED OUT on a model the engine
+  # plainly accepts, and turned a working setup into a refusal. The refusal arm
+  # is fast by comparison: a bogus model came back rc 1 in under a second with
+  # `Error: Model "…" from --model flag is not available.`
+  # S463 FIX ROUND 1 — A BOUND OF ZERO IS NOT A BOUND. `LCARS_MODEL_PROBE_TIMEOUT=0`
+  # was accepted as a deadline, so the loop below broke before the engine had
+  # drawn breath and init REFUSED every model: a denial of `lcars init` from a
+  # single mistyped env var. Zero (and anything that is not a positive integer)
+  # is a malformed bound, and a malformed bound falls back to the default rather
+  # than becoming the most aggressive setting available.
+  tmo="${LCARS_MODEL_PROBE_TIMEOUT:-180}"
+  case "$tmo" in ''|*[!0-9]*|0) tmo=180 ;; esac
+  LCARS_MODEL_PROBE_CMD="$(printf '%q --model %q -p %q' \
+    "$bin" "$model" "$LCARS_MODEL_PROBE_PROMPT")"
+  errf="$(mktemp)" || return 3
+  # RUN IT IN AN EMPTY DIRECTORY. The same measurement showed copilot ingesting
+  # the repo it is standing in for a one-word prompt (37.5k tokens written). The
+  # question being asked — does this engine accept this model — has nothing to do
+  # with the repo, so the probe is not given one to read.
+  probedir="$(mktemp -d)" || probedir=""
+  # NO WRAPPER PROCESS AROUND THE BINARY — note the `exec`. `$!` must BE the
+  # engine: a deadline that fires on a wrapper would signal the wrapper and leave
+  # the engine running. `exec` REPLACES the subshell with the binary, so the
+  # subshell exists only long enough to change directory and the pid below is
+  # the engine's own.
+  #
+  # ⚠ `set -m` IS LOAD-BEARING, AND IT IS HERE BECAUSE OF A MEASURED ORPHAN.
+  # S463 fix round 1: signalling `$pid` alone left a GRANDCHILD alive — a stub
+  # that forked before sleeping was found at `PPID 1, ALIVE` after init had
+  # returned. Real engines fork (copilot runs node subprocesses), so this is the
+  # orphan class this row is already carrying, manufactured by the very function
+  # meant to be bounded. Monitor mode puts the child in its OWN process group,
+  # which is what makes a group kill both possible and safe: the group is the
+  # engine's, never this shell's. It is turned straight back off so no later
+  # command inherits job control, and the job-control chatter monitor mode would
+  # otherwise write to this script's stderr is suppressed — a `[1]+ Terminated`
+  # line leaking ahead of a refusal is noise in front of the only message that
+  # matters.
+  set -m 2>/dev/null
+  # ⚠ `</dev/null`, AND THE ENGINE ITSELF ASKED FOR IT. Running the ablation
+  # against the real CLI, claude printed: "Warning: no stdin data received in 3s,
+  # proceeding without it … redirect stdin explicitly: < /dev/null to skip".
+  # Two things were wrong without it: three seconds added to every probe, and —
+  # the real hazard — the probe INHERITED `lcars init`'s stdin, which in an
+  # interactive setup is the captain's terminal. A bounded check that can sit
+  # waiting on a human is not bounded in the way that matters.
+  ( [ -n "$probedir" ] && cd "$probedir"
+    exec "$bin" --model "$model" -p "$LCARS_MODEL_PROBE_PROMPT" ) \
+      </dev/null >/dev/null 2>"$errf" &
+  pid=$!
+  set +m 2>/dev/null
+  waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$waited" -ge "$tmo" ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    # ⚠ THE GROUP, AND ONLY AFTER ITS IDENTITY IS ESTABLISHED. Row 62's standing
+    # rule is never to kill by name or pattern, and only by a pid whose
+    # parentage and pgid were established first. Both are established here by
+    # construction and then CHECKED: `$pid` is a child this function started one
+    # loop ago, and the group is signalled ONLY when `ps` confirms the child is
+    # its own group LEADER (pgid == pid) and that the group is not this shell's.
+    # If either check fails we fall back to the single pid — a leaked grandchild
+    # is bad, signalling our own process group would be catastrophic.
+    lcars_model_probe_pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    if [ -n "$lcars_model_probe_pgid" ] \
+       && [ "$lcars_model_probe_pgid" = "$pid" ] \
+       && [ "$lcars_model_probe_pgid" != "$$" ] \
+       && [ "$lcars_model_probe_pgid" != "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" ]; then
+      kill -TERM "-$lcars_model_probe_pgid" 2>/dev/null || :
+      sleep 1
+      kill -0 "$pid" 2>/dev/null && { kill -KILL "-$lcars_model_probe_pgid" 2>/dev/null || :; }
+    else
+      kill -TERM "$pid" 2>/dev/null || :
+      sleep 1
+      kill -0 "$pid" 2>/dev/null && { kill -KILL "$pid" 2>/dev/null || :; }
+    fi
+    unset lcars_model_probe_pgid
+    wait "$pid" 2>/dev/null || :
+    LCARS_MODEL_PROBE_RC="timeout"
+    LCARS_MODEL_PROBE_ERR="$(head -5 "$errf" 2>/dev/null)"
+    # `rm -rf`, NOT `rmdir`. Copilot writes a `.copilot/` directory into its cwd,
+    # so the probe dir is never empty and `rmdir` failed silently every time,
+    # leaking one directory per probe (S463 fix round 1).
+    rm -f "$errf"; [ -n "$probedir" ] && rm -rf "$probedir" 2>/dev/null
+    return 2
+  fi
+  wait "$pid"; rc=$?
+  LCARS_MODEL_PROBE_RC="$rc"
+  LCARS_MODEL_PROBE_ERR="$(head -5 "$errf" 2>/dev/null)"
+  rm -f "$errf"; [ -n "$probedir" ] && rm -rf "$probedir" 2>/dev/null
+  [ "$rc" -eq 0 ] && return 0
+  # ⚠ A NON-ZERO EXIT IS NOT AUTOMATICALLY "THE MODEL IS WRONG" (S463 fix round
+  # 1). Measured: an unauthenticated CLI (`Invalid API key · Please run /login`)
+  # and an exhausted quota (`Claude usage limit reached`) both exit non-zero and
+  # both produced a headline telling the captain to go and pick a different
+  # model — sending him to change the one thing that was not broken. The engine's
+  # own words were already being carried, which is what makes the distinction
+  # possible: status 4 means THE ENGINE COULD NOT ANSWER, and it is still a
+  # refusal (an absence of evidence is a red) but it blames the right thing and
+  # names a different cure.
+  if lcars_model_probe_blocked "$LCARS_MODEL_PROBE_ERR"; then return 4; fi
+  return 1
+}
+
+# lcars_model_probe_blocked <engine-stderr> — 0 iff the engine's complaint is
+# about ITSELF (credentials, entitlement, quota, reachability) rather than about
+# the model. Matched on the engine's own text, which the probe already captures.
+# Deliberately NARROW: anything unrecognised stays a model refusal, because
+# mis-reading a real model rejection as an outage would let a bad id through.
+lcars_model_probe_blocked() { # <stderr-text>
+  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+    *"invalid api key"*|*"please run /login"*|*"/login"*|*"not logged in"*|\
+    *"authentication"*|*"unauthorized"*|*"401"*|*"403"*|\
+    *"usage limit reached"*|*"rate limit"*|*"quota"*|*"insufficient credit"*|\
+    *"too many requests"*|*"429"*|\
+    *"network"*|*"econnrefused"*|*"enotfound"*|*"getaddrinfo"*|*"offline"*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# lcars_model_refusal <engine> <model> <probe-status> <fix-hint> — the WORDS.
+#
+# ⚠ AND IT NAMES THE RIGHT CULPRIT. Three statuses, three sentences, two
+# different cures, because S463 fix round 1 measured ONE headline serving all of
+# them: an auth failure (`Invalid API key · Please run /login`) and an exhausted
+# quota (`Claude usage limit reached`) both told the captain to go and choose a
+# different model — the one thing that was not broken. Status 1 is the model.
+# Statuses 2 and 4 are the ENGINE, and for those the cure is never `--model`.
+# One function so init, update and anything later refuse in the same sentence,
+# and so the refusal always carries the four things a captain needs: the model
+# BY NAME, the engine that refused it, the invocation that was actually run, and
+# the verb that corrects it. It NEVER names a model it would have used instead —
+# a refusal that offers a substitute is how a guess gets taken.
+lcars_model_refusal() { # <engine> <model> <status> <fix-hint>
+  local engine="$1" model="$2" status="$3" fix="$4" head body cure=model
+  case "$status" in
+    2) cure=engine
+       head="THE MODEL PROBE DID NOT ANSWER — \"$model\" is UNVERIFIED, not rejected"
+       body="\`$engine\` did not answer within ${LCARS_MODEL_PROBE_TIMEOUT:-180}s, so nothing here knows whether
+    \"$model\" works. An absence of evidence is not a pass: LCARS will not write a
+    model it could not verify. THIS IS NOT A VERDICT ON THE MODEL." ;;
+    4) cure=engine
+       head="THE ENGINE COULD NOT ANSWER — \"$model\" is UNVERIFIED, not rejected"
+       body="\`$engine\` exited ${LCARS_MODEL_PROBE_RC:-non-zero}, and what it said is about ITSELF — credentials,
+    entitlement, quota or reachability — not about \"$model\". CHANGING THE MODEL
+    WILL NOT FIX THIS. Clear what the engine reported below, then re-run; the
+    model may well be fine." ;;
+    *) head="THE ENGINE REFUSED THE MODEL — refusing to seed \"$model\""
+       body="\`$engine\` exited ${LCARS_MODEL_PROBE_RC:-non-zero} when asked to run on \"$model\". A worker spawned
+    on a model the engine will not take either dies or silently runs with NO
+    \`--model\` at all — and the tool surface changes with the model, so it would
+    run without the tools its own stage prompt assumes." ;;
+  esac
+  printf '%s:\n    %s\n' "$head" "$body"
+  printf '    the invocation that was run:  %s\n' "${LCARS_MODEL_PROBE_CMD:-(none)}"
+  [ -n "${LCARS_MODEL_PROBE_ERR:-}" ] \
+    && printf '    what %s said:  %s\n' "$engine" "$(printf '%s' "$LCARS_MODEL_PROBE_ERR" | tr '\n' ' ')"
+  # THE VERB AND THE RUNNABLE FORM, both — the shape every other init note uses.
+  # A captain reading a refusal needs to know which command owns the setting AND
+  # be able to paste one that works from where he is standing.
+  # "NO CONFIG WAS WRITTEN", not "nothing was written". By the time init reaches
+  # the model it has already created `.git/lcars/missions/` and the clone-id
+  # bridge, exactly as it has before every other refusal in this script. Claiming
+  # more than happened is the same overstatement this row exists to stamp out.
+  if [ "$cure" = engine ]; then
+    printf '    NO CONFIG WAS WRITTEN, and THE MODEL IS NOT WHAT TO CHANGE.\n'
+    printf '    Fix what %s reported above (log in, wait out the limit, restore the\n' "$engine"
+    printf '    network), then re-run `lcars init`. The model was never judged.\n'
+  else
+    printf '    NO CONFIG WAS WRITTEN. Name a model this engine takes with\n'
+    printf '    `lcars update --model '"'"'<model>'"'"'` — run: %s\n' "$fix"
+  fi
+  printf '    or proceed WITHOUT the check, knowingly:  LCARS_MODEL_PROBE=0\n'
+}
+
+# ===========================================================================
+# S463 FIX ROUND 1 — THE SCHEMA-DELETION CLASS, FIXED AS A CLASS.
+#
+# `lcars_config_merge` treats its desired list as the CANONICAL SCHEMA and
+# DELETES every top-level key absent from it (config.py rebuilds the document
+# from the list — it is a whitelist, not an overlay). Three sessions have each
+# paid a fix round for one key falling off that list: `cloneId` (S196),
+# `gateTimeout` (S308), `workerBin` (S309). S463 found a fourth, `workerModel`,
+# and then MEASURED the whole list instead of fixing the one:
+#
+#   SEVENTEEN top-level keys the product itself writes were being deleted by
+#   both `init` and `update`:
+#     copilotBilling copilotPlan engine engines estimatorModel mainBranch
+#     modelAliases notifyNtfyServer notifyNtfyTopic notifyPushoverToken
+#     notifyPushoverUser report scratchGlobs stages suiteSize usageCapture
+#     verifySeed
+#
+# FOUR OF THEM ARE INSIDE S463's OWN BLAST RADIUS, which is how it was found:
+#   `stages`        the ladder arm S463 patched reads `stages.<key>.model`
+#   `modelAliases`  the tier mapper that same ladder calls
+#   `engines`       the data behind the F79 table S463 just fixed
+#   `suiteSize`     written by init's OWN narrowing check AFTER the merge, so it
+#                   survives the run that writes it and dies on the next one
+# And `report` carries `report.pictures: true` — the field S464 is built on.
+#
+# SO IT IS NOT A LIST OF EXCEPTIONS ANY MORE. One helper, both callers, every
+# optional key: PRESERVED WHEN PRESENT, never invented when absent. That last
+# half matters — adding these keys unconditionally would give every repo
+# settings nobody chose, so a key the config does not carry stays uncarried and
+# the schema is unchanged for it. The value supplied is the EXISTING raw JSON
+# (objects, arrays, numbers and booleans all round-trip through
+# `lcars_config_get_raw`); the merge would preserve it anyway, but a default
+# that differed from the record would be a trap for the next reader.
+#
+# ⚠ ADD NEW OPTIONAL KEYS HERE, NOT TO A CALLER. A key that only one of
+# `init`/`update` lists is a key the other one deletes, which is exactly how
+# `workerBin` survived init since S207 and was wiped by update until S309.
+LCARS_CONFIG_OPTIONAL_KEYS="engine engines stages modelAliases estimatorModel
+report suiteSize usageCapture verifySeed mainBranch scratchGlobs
+copilotBilling copilotPlan
+notifyNtfyServer notifyNtfyTopic notifyPushoverToken notifyPushoverUser"
+
+# lcars_config_optional_lines <config> — the `key=<raw>` lines for every
+# optional key this config ACTUALLY carries, each prefixed with a newline so a
+# caller can append the block straight onto its desired list. Empty when the
+# config carries none of them, which is the common case.
+lcars_config_optional_lines() { # <config>
+  local config="${1:-}" key raw
+  [ -f "$config" ] || return 0
+  for key in $LCARS_CONFIG_OPTIONAL_KEYS; do
+    lcars_config_has_key "$config" "$key" || continue
+    raw="$(lcars_config_get_raw "$config" "$key")"
+    # A key present but unreadable is left OUT rather than written as empty:
+    # emitting `key=` would make the merge refuse the whole document and take
+    # every other setting down with it.
+    [ -n "$raw" ] || continue
+    printf '\n%s=%s' "$key" "$raw"
+  done
 }
 
 # lcars_config_has_key — 0 if the config file has a top-level "key": present.

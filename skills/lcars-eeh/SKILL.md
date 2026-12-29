@@ -461,7 +461,31 @@ tool inside your turn, not a binary — so a standup it cannot publish is kept
 and queued. `stalled` prints `PUBLISH QUEUE: N standups waiting …` and `status`
 prints `standup publish queue: N waiting` once anything has queued. Drain it:
 `lcars-ech publish-queue` lists the files; publish each with your own tool, then
-`lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op.
+`lcars-ech publish-queue record <id> <url>`. Recording twice is a no-op. If your
+publisher refused, say so with `lcars-ech publish-queue fail <id> "<reason>"` —
+the row stays outstanding, keeps its age and keeps alarming; going quiet is the
+one thing it must not do.
+
+**The report is due before you take new work.** `lcars-ech next` puts
+`report-due` in the plan **ahead of every `drive`, `verify-gate`, `file` and
+`land`** whenever this run owes a report — an unsent row in the queue, or a
+required published standup past its cadence. It is a one-to-three-minute turn:
+publish, record, and pick the work back up.
+
+It is **not always the `NEXT:` line**. The chat progress beat is emitted above it
+and is essentially always due on a long unattended run, so `NEXT:` usually reads
+`progress-beat` and the report is plan item 2 — both are reporting turns you owe,
+and neither is work. **Read `next --all`**, not only line 1.
+
+`report-due` in the plan is **the channel this rests on**: it is the one surface
+an agent must consult to find its next move. The heartbeat's
+`UNSENT STANDUPS OVERDUE:` line is a better *sentence* than the bare count it
+replaced, but it is the same stdout-and-notify channel F14 already proved nobody
+acts on — treat it as corroboration, never as the thing that gets the report out.
+
+One run publishes ONE report, updated in place; the listing names which, a
+different URL for the same run is refused, and so is a URL already recorded
+against a **different** run.
 **Required undeliverable reports refuse at init.** LCARS ships no callable
 artifact publisher, on either engine; an in-turn Claude tool is not an
 executable. Use `report.destination=file` for a local required report. Optional

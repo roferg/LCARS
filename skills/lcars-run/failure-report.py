@@ -11,6 +11,13 @@ import xml.etree.ElementTree as ET
 
 
 RAW_NOTICE = "failures could not be extracted; this is the raw tail."
+# S468/F74: the names `failures()` gives its OWN synthetic records — the ones it
+# adds for a report-level `errors[]` entry, a suite that died before registering
+# a test, an unhandled rejection surfaced by the rerun reporter, and a runner the
+# harness watched die. None of them is a test. They are the shape a GENUINE setup
+# failure takes, and they carry no location because there is no test to locate.
+SETUP_NAMES = ("runner setup", "suite setup", "runner unhandled error",
+               "runner termination")
 REPORTER_RUNNERS = ("playwright", "vitest", "jest", "pytest")
 RUNNERS = (*REPORTER_RUNNERS, "node", "node:test")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -356,6 +363,50 @@ def failures(runner, report, root):
     return found
 
 
+def located(records):
+    """The extracted records that are MEASUREMENTS OF A TEST, not of the runner.
+
+    S468/F74 — THE FACT THE GATE WAS HOLDING AND THROWING AWAY. A record that
+    carries a resolved `file`, a `line` and a test `name` describes a test the
+    RUNNER CONSTRUCTED AND ATTRIBUTED A FAILURE TO. Whether it failed by
+    asserting or by throwing is a fact about the product, not about the harness:
+    `assertion_kind` reads the error's type, so a test whose body raises a plain
+    `Error` is kinded `error` and a whole run in which EVERY failing case throws
+    comes back `outcome: "error"` with nothing wrong with the run at all.
+
+    WHAT THIS DOES **NOT** ESTABLISH, corrected in S468 fix round 1 because the
+    claim that used to stand here — that a located record "describes a test that
+    WAS CONSTRUCTED, WAS RUN AND FAILED" — IS FALSE. MEASURED on vitest 3.2.4: a
+    `beforeEach` that throws is attributed to EACH TEST, with that test's own
+    name, its own file and its DECLARATION line, while the test's BODY NEVER
+    RUNS. The report is structurally identical to an in-body failure —
+    `testResults[0].message` empty, one `assertionResults` entry with status
+    `failed` and a line — whereas a `beforeAll` failure is separable (message
+    present, tests reported `skipped`) and is refused by the outcome rule. So a
+    located record proves the runner reached the test, NOT that the test's own
+    assertions ran, and this function cannot and does not separate a
+    behaviour red from an environment-caused per-test setup failure. The only
+    text-level separator is the error string, which the row this was built under
+    forbids as a basis for a verdict. The flip-flop gate closes the reachable
+    case of that gap OUTSIDE this function, from the DIFF rather than from the
+    report: see the `FF_IMPL_CHANGED` check in run.sh's `flip_flop_gate`, which
+    refuses a `staged`-mode pass whose implementation diff is empty.
+
+    MEASURED, 2026-12-26, with the real vitest this project ships (3.2.4):
+      test('x', () => { throw new Error('boom') })  -> extracted / outcome error
+          [{name: 'x', file: 't/throws.test.js', line: 2, kind: 'error'}]
+      a module-level `throw`                       -> extracted / outcome error
+          [{name: 'suite setup', file: 't/setup.test.js', line: None, ...}]
+    The first is a measurement; the second is a runner that could not construct
+    the run. They are the same `outcome`, and the LOCATION is what tells them
+    apart — which is why this returns records and the callers count them.
+    """
+    return [record for record in records
+            if isinstance(record, dict) and record.get("file")
+            and record.get("line") is not None and record.get("name")
+            and record["name"] not in SETUP_NAMES]
+
+
 def validate_success(runner, report):
     """A zero exit is not evidence that the declared reporter completed."""
     if runner == "pytest":
@@ -483,8 +534,15 @@ def feedback(runner, report, root, raw, rc):
                 outcome = ("error" if signalled else
                            "failure" if any(r["kind"] == "failure" for r in records)
                            else "error")
+                # S468/F74: `measured` is ADDITIVE and is ALWAYS printed on an
+                # extracted payload — how many of these records locate a test
+                # that ran and failed. It is written verbatim into
+                # flip-flop.json's `tip`/`parent` by run.sh's _ff_write_json, so
+                # a reader never has to re-derive it, and the gate reads it with
+                # the `measured` action below rather than guessing from
+                # `outcome`. Zero means every record describes the RUNNER.
                 return {"status": "extracted", "runner": runner, "failures": records,
-                        "outcome": outcome}
+                        "outcome": outcome, "measured": len(located(records))}
             reason = "structured report contained no usable failed-test records"
     if signalled:
         reason = f"runner terminated abnormally (exit {rc}); no complete assertion verdict"
@@ -540,3 +598,18 @@ if __name__ == "__main__":
         sys.exit(0 if data.get("outcome") == "failure" else 1)
     elif action == "outcome":
         print(json.load(sys.stdin).get("outcome", "unknown"))
+    elif action == "measured":
+        # S468/F74 — THE READER THE GATE USES. Prints the number of extracted
+        # records that locate a failing TEST. Recomputed from `failures` rather
+        # than trusting a `measured` key a stale artifact might carry, and 0 for
+        # a raw payload (nothing was extracted, so nothing was measured).
+        payload = json.load(sys.stdin)
+        print(len(located(payload.get("failures") or []))
+              if payload.get("status") == "extracted" else 0)
+    elif action == "located":
+        # The same records as identifiers, for a verdict a human reads:
+        # "<file>:<line>  <test name>", one per line.
+        payload = json.load(sys.stdin)
+        for record in (located(payload.get("failures") or [])
+                       if payload.get("status") == "extracted" else []):
+            print(f"{record['file']}:{record['line']}  {record['name']}")

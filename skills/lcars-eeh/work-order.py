@@ -12,6 +12,23 @@ import time
 
 MISSION_RECORD = runpy.run_path(str(
     Path(__file__).resolve().parent.parent / "lcars-resolve-logs/mission-record.py"))
+# S456: the ONE place the forward door's text lives, so the refusal below, the
+# `pending.json` record and `respond.sh show` cannot drift apart again.
+#
+# S456 fix round 1, D7 — GUARDED, BECAUSE THIS IS MODULE SCOPE. Unguarded, a
+# missing or unreadable gate-door.py made EVERY authority check in this file die
+# on a raw FileNotFoundError traceback: fail-closed, which is right, but
+# unactionable, and a partial install is a specific risk of this row (the
+# captain's `~/.claude/skills/lcars-*` are symlinks into a checkout that may be
+# mid-update). Permission is still never granted without it — the refusal in
+# `forward_door` below re-raises — but the operator gets a sentence naming the
+# file instead of a stack trace.
+GATE_DOOR_PATH = Path(__file__).with_name("gate-door.py")
+try:
+    GATE_DOOR = runpy.run_path(str(GATE_DOOR_PATH))
+except (OSError, ValueError, SyntaxError) as exc:
+    GATE_DOOR = None
+    GATE_DOOR_ERROR = f"{type(exc).__name__}: {exc}"
 WORK_ORDER_SCHEMA = "lcars-work-order-v1"
 MIGRATE_BINDINGS_COMMAND = "migrate-bindings"
 MIGRATABLE_BINDING_FIELDS = ("ceiling_policy",)
@@ -429,7 +446,22 @@ def pickup(mission, caller):
         "what is refused is picking up the unit. Nothing was driven or claimed.")
 
 
-def anonymous(mission):
+def reentry(mission, command):
+    """F58's cure: the SAME command, re-run through the seat that carries an
+    identity. A seat that lands here has already paid for the stage it tried to
+    start, so what it needs back is something it can paste, not a description
+    of the mechanism. `command` is what the calling script recorded in
+    LCARS_ECH_REENTRY; with nothing recorded we still name the shape rather
+    than nothing, because `lcars-ech exec <script> ...` is the answer either
+    way."""
+    typed = command.strip() or "<the script and arguments you just ran>"
+    return ("\n  lcars-ech exec " + typed
+            + "\n  A delegated seat exports its own identity from its brief "
+              "(`export LCARS_ECH_AS=<seat>`); the main ECH needs no flag. "
+              f"Nothing about Mission {mission.name} was read or changed.")
+
+
+def anonymous(mission, command=""):
     """Recognize legacy captains and the terminal handoff for a live wait order."""
     try:
         record_path = mission.parent.parent / "autopilot.json"
@@ -451,9 +483,40 @@ def anonymous(mission):
             if order["merge_policy"] == "wait" and bound_present and read(bound) == order:
                 require_job_scope(context, mission)
                 return
-        raise ValueError("missing caller identity for recorded assistant context; "
-                         "use lcars-ech exec with its main or delegated seat; "
-                         "nothing was changed")
+        raise ValueError("missing caller identity for recorded assistant context: "
+                         "this stage was started outside a seat, so it carries "
+                         "no ECH identity. Re-run the SAME command through the "
+                         "ECH, which carries one for you:"
+                         + reentry(mission, command))
+
+
+def forward_door(kind, pending, mission):
+    """The sanctioned next step for a refused gate, or nothing.
+
+    ONLY `scope` HAS ONE. `money`, `spend`, `public` and `permission` have no
+    command that discharges them — inventing a cure for those would repeat
+    exactly the fault S456 fixes, in the other direction.
+
+    S456 fix round 1, D3 — AND `scope` IS NOT ONLY A VALIDATE GATE. The first
+    draft of this docstring asserted that `validate-pause` is the only writer of
+    `escalationType=scope`. THAT WAS FALSE, and a fresh tester proved it:
+    `run.sh:17970` sets `esctype="scope"` on `FULL_SUITE_SCOPE_REFUSAL` and
+    `run.sh:18032` writes it with `write_pending "$q" "implement"`. So the stage
+    is passed through to `gate-door.cure`, which answers with the Validate door
+    at `validate` and with an explicit "there is no runnable cure for this one"
+    anywhere else — never by reaching for the nearest command.
+    """
+    if kind != "scope":
+        return ""
+    if GATE_DOOR is None:
+        # The refusal still stands; it just cannot carry its cure. Say which file
+        # is missing rather than printing a cure that is not there (D7).
+        return (" The cure for this gate could not be composed: "
+                f"{GATE_DOOR_PATH} is unreadable ({GATE_DOOR_ERROR}). "
+                "Restore it (reinstall LCARS) to get the runnable remedy; "
+                "nothing was changed and no permission was granted.")
+    return " " + GATE_DOOR["cure"](mission.name, kind,
+                                   str(pending.get("stage") or "unknown"))
 
 
 def check(action, mission, caller):
@@ -479,7 +542,17 @@ def check(action, mission, caller):
             pending = read(pending_path)
             kind = pending.get("escalationType")
             if kind in ("money", "spend", "public", "scope", "permission"):
-                raise ValueError(f"{kind} is outside this work order's authority; stop and ask")
+                # THE REFUSAL IS UNCHANGED — still every one of these five
+                # types, still every caller. What is ADDED is the cure, for the
+                # one type that has a sanctioned forward door: a Validate
+                # `scope` gate clears by delivering the synthesis. S456 exists
+                # because this line used to stop here, and every surface that
+                # suggested a next step suggested the one command that cannot
+                # work. HOLOGRAM-COMMAND-MODE.md § "A REFUSAL THAT NAMES ITS OWN
+                # CURE IS NOT A WALL" is the standing rule this now satisfies.
+                raise ValueError(f"{kind} is outside this work order's authority; "
+                                 "stop and ask."
+                                 + forward_door(kind, pending, mission))
             if not kind and pending.get("stage") == "validate":
                 raise ValueError("unclassified spec deviation; stop and ask")
             if kind == "freshness":
@@ -529,7 +602,7 @@ if __name__ == "__main__":
         elif sys.argv[1] == "pickup":
             pickup(Path(sys.argv[2]), sys.argv[3])
         elif sys.argv[1] == "anonymous":
-            anonymous(Path(sys.argv[2]))
+            anonymous(Path(sys.argv[2]), *sys.argv[3:4])
         else:
             check(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
     except WaitPermission as exc:

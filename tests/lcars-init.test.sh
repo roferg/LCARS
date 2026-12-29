@@ -151,7 +151,7 @@ for flag in --help -h --nope -x --dry-run; do
         "qgrep -qxF 'Would write config: $repo/.git/lcars/config.json' '$repo/out.txt'"
       sed -n '/^{$/,/^}$/p' "$repo/out.txt" >"$repo/preview.json"
       check "args $flag: previews valid JSON with the real config defaults" \
-        "python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c[\"model\"] == \"claude-sonnet\" and c[\"projectName\"] == sys.argv[2] and c[\"contextFile\"] is None and c[\"stack\"] == \"unknown\" and c[\"testCommand\"] is None and c[\"worktreeSetupCommand\"] is None and c[\"comprehensionBudget\"] == 1200 and c[\"numberOne\"] == {\"enabled\": False} and len(c[\"cloneId\"]) == 32 and c[\"created\"]' '$repo/preview.json' '$(basename "$repo")'"
+        "python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c[\"model\"] == \"sonnet\" and c[\"projectName\"] == sys.argv[2] and c[\"contextFile\"] is None and c[\"stack\"] == \"unknown\" and c[\"testCommand\"] is None and c[\"worktreeSetupCommand\"] is None and c[\"comprehensionBudget\"] == 1200 and c[\"numberOne\"] == {\"enabled\": False} and len(c[\"cloneId\"]) == 32 and c[\"created\"]' '$repo/preview.json' '$(basename "$repo")'"
       ( . "$REPO_ROOT/skills/lcars-init/lcars-common.sh"; lcars_all_labels ) >"$repo/labels.expected"
       sed -n '/^lcars:.*|/p' "$repo/out.txt" >"$repo/labels.actual"
       check "args $flag: previews every canonical label and color" \
@@ -525,7 +525,7 @@ check "S43 init: summary banner reflects the PERSISTED custom model" \
 check "S43 init: summary banner reflects the PERSISTED custom testCommand" \
   "grep -q 'my-custom-test-cmd' '$repoB/outB.txt'"
 check "S43 init: summary banner does NOT show the detected default model on a re-run" \
-  "! grep -q 'model: claude-sonnet' '$repoB/outB.txt'"
+  "! grep -q 'model: sonnet' '$repoB/outB.txt'"
 
 # --- Session 82: worktreeSetupCommand detection (gate-worktree-deps) --------
 # init seeds a default worktreeSetupCommand per ecosystem so the S81 provisioning
@@ -1456,7 +1456,7 @@ rcRec=0
 check "S309-1: init succeeds on a repo whose run engine is recorded" \
   "[ '$rcRec' -eq 0 ]"
 check "S309-1: a run recorded as copilot NEVER seeds a claude model" \
-  "! qgrep -q '\"model\": *\"claude-sonnet\"' '$repoRec/.git/lcars/config.json'"
+  "! qgrep -q '\"model\": *\"sonnet\"' '$repoRec/.git/lcars/config.json'"
 check "S309-1: it seeds the model copilot actually runs" \
   "qgrep -q '\"model\": *\"claude-opus-5.5\"' '$repoRec/.git/lcars/config.json'"
 check "S309-1: and it RECORDS the engine as this repo's pin, so no mission re-guesses it" \
@@ -1483,7 +1483,7 @@ printf '{\n  "engine": "copilot"\n}\n' >"$repoRecGone/.git/lcars/autopilot.json"
 check "S309-1: a recorded engine that is not installed cannot pin the repo" \
   "! qgrep -q 'workerBin' '$repoRecGone/.git/lcars/config.json'"
 check "S309-1: …and the model falls back to the engine that IS here" \
-  "qgrep -q '\"model\": *\"claude-sonnet\"' '$repoRecGone/.git/lcars/config.json'"
+  "qgrep -q '\"model\": *\"sonnet\"' '$repoRecGone/.git/lcars/config.json'"
 
 # --- S309 fix round 1, D2: AND IT SAYS SO, instead of denying the record ----
 # MEASURED on the shipped fix: with `{"engine":"copilot"}` on disk and copilot
@@ -1510,7 +1510,7 @@ check "S309-D2: …says it is not on this machine, and the record still stands" 
   "qgrep -qF 'is not on this machine' '$repoRecGone/out.txt' \
      && qgrep -qF 'The record stands and was NOT obeyed' '$repoRecGone/out.txt'"
 check "S309-D2: …names what was seeded INSTEAD, and for which engine" \
-  "qgrep -qF 'model seeded as \"claude-sonnet\" for claude' '$repoRecGone/out.txt'"
+  "qgrep -qF 'model seeded as \"sonnet\" for claude' '$repoRecGone/out.txt'"
 check "S309-D2: …and names the verb that corrects the record" \
   "qgrep -qF 'lcars update --engine' '$repoRecGone/out.txt'"
 
@@ -1560,8 +1560,8 @@ check "S309-D16: …nor denied, the way a no-record repo is described" \
 check "S309-D16: …it still names the verb that corrects the record" \
   "qgrep -qF 'lcars update --engine' '$repoRecJunk/out.txt'"
 check "S309-D16: …and still seeds the model for the engine that IS here" \
-  "qgrep -qF 'model seeded as \"claude-sonnet\" for claude' '$repoRecJunk/out.txt' \
-     && qgrep -q '\"model\": *\"claude-sonnet\"' '$repoRecJunk/.git/lcars/config.json'"
+  "qgrep -qF 'model seeded as \"sonnet\" for claude' '$repoRecJunk/out.txt' \
+     && qgrep -q '\"model\": *\"sonnet\"' '$repoRecJunk/.git/lcars/config.json'"
 check "S309-D16: …a name LCARS cannot drive never pins the repo" \
   "! qgrep -q 'workerBin' '$repoRecJunk/.git/lcars/config.json'"
 check "S309-D16: …config.json is still valid JSON" \
@@ -1572,6 +1572,15 @@ check "S309-D16: a RECOGNISED engine that is absent still reads as NOT INSTALLED
   "qgrep -qi 'RECORDED ENGINE NOT INSTALLED' '$repoRecGone/out.txt' \
      && qgrep -qF \"looked for '$repoRecGone/no-copilot-here'\" '$repoRecGone/out.txt'"
 
+# S463 FIX ROUND 1 — THE SEEDED CLAUDE MODEL IS `sonnet`, NOT `claude-sonnet`,
+# and every assertion in this file that pinned the old spelling moved with it.
+# The live Claude CLI REJECTS `claude-sonnet` (rc=1 in ~1s,
+# "isn't described by this version's model catalog … [claude-code:unrecognized_model]"),
+# measured twice independently on 2026-12-25. Nothing ever sent the seeded value
+# to a worker, so the wrong constant was free — until S463 made the worker model
+# a value that is read and sent, at which point a bare `git init` + `lcars init`
+# exited 1 on the captain's own machine. These fixtures pinned the broken id.
+#
 # --- S309 fix round 1, D4: AN INCOHERENT PAIR IS NAMED, NOT LEFT SILENT ----
 # MEASURED: an existing config carrying `model: claude-sonnet`, plus an
 # autopilot record of `copilot` with copilot installed, came out of init as
@@ -1593,8 +1602,8 @@ export GH_EXISTING="$repoMix/existing"; : >"$GH_EXISTING"
   LCARS_COPILOT_BIN="$repoMix/no-copilot-here" \
   LCARS_GH_BIN="$repoMix/gh" bash "$SCRIPT" >out1.txt 2>&1
 )
-check "S309-D4: the fixture starts with model claude-sonnet and NO pin" \
-  "qgrep -q '\"model\": *\"claude-sonnet\"' '$repoMix/.git/lcars/config.json' \
+check "S309-D4: the fixture starts with the seeded claude model and NO pin" \
+  "qgrep -q '\"model\": *\"sonnet\"' '$repoMix/.git/lcars/config.json' \
      && ! qgrep -q 'workerBin' '$repoMix/.git/lcars/config.json'"
 # Now a run records copilot, and copilot IS installed. init pins copilot and
 # keeps his model — and must say that the two no longer agree.
@@ -1607,14 +1616,14 @@ rcMix=0
 ) || rcMix=$?
 check "S309-D4: init still succeeds (one line, never a refusal)" "[ '$rcMix' -eq 0 ]"
 check "S309-D4: the captain's recorded model is NOT clobbered" \
-  "qgrep -q '\"model\": *\"claude-sonnet\"' '$repoMix/.git/lcars/config.json'"
+  "qgrep -q '\"model\": *\"sonnet\"' '$repoMix/.git/lcars/config.json'"
 check "S309-D4: the engine pin IS recorded" \
   "qgrep -q '\"workerBin\": *\"copilot\"' '$repoMix/.git/lcars/config.json'"
 check "S309-D4: and the incoherent pair is NAMED, not left silent" \
   "qgrep -qi 'ENGINE AND MODEL DISAGREE' '$repoMix/out2.txt'"
 check "S309-D4: …naming both halves of the pair it left" \
   "qgrep -qF 'engine recorded as \"copilot\"' '$repoMix/out2.txt' \
-     && qgrep -qF 'model left as \"claude-sonnet\"' '$repoMix/out2.txt'"
+     && qgrep -qF 'model left as \"sonnet\"' '$repoMix/out2.txt'"
 check "S309-D4: …and the verb that aligns them" \
   "qgrep -qF 'lcars update --engine copilot' '$repoMix/out2.txt' \
      && qgrep -qF 'lcars update --model' '$repoMix/out2.txt'"
@@ -1663,7 +1672,7 @@ check "S309-2: …names WHY it chose it" \
 check "S309-2: …and names the verb that corrects it" \
   "qgrep -qF 'lcars update --engine' '$repoSay/out.txt'"
 check "S309-2: with BOTH engines and no record, claude is still the answer" \
-  "qgrep -q '\"model\": *\"claude-sonnet\"' '$repoSay/.git/lcars/config.json'"
+  "qgrep -q '\"model\": *\"sonnet\"' '$repoSay/.git/lcars/config.json'"
 check "S309-2: …and the config is still left UNPINNED (config gets no say it never had)" \
   "! qgrep -q 'workerBin' '$repoSay/.git/lcars/config.json'"
 

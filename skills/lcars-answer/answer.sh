@@ -46,15 +46,73 @@ die() { printf 'lcars answer: %s\n' "$1" >&2; exit 1; }
 json_raw() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([^,}\"[:space:]]*\).*/\1/p" "$1" | head -1; }
 
 # Read pending.json's questions, one per line (same line-oriented awk as respond.sh).
+# S469 FIX ROUND 1 / F71b — AND IT DECODES `\n`, BECAUSE THE EVIDENCE HAS TO BE
+# SOMETHING HE CAN READ (the captain's standing rule).
+#
+# MEASURED. F71b routes the ride-along coverage into this very record — it is
+# APPENDED to the questions of the gate already standing, so it arrives in this
+# inbox beside the captain's own question, verified end to end. But the coverage
+# is a MULTI-LINE string, and this reader decoded only `\"` and `\\`. So what he
+# actually saw was ONE long line with literal `\n` escapes in it, and the
+# commands inside it (`lcars approve parent`, `lcars feedback …`) were buried
+# mid-sentence instead of sitting on their own lines where they can be copied.
+# Pre-existing renderer; newly routed through it by this session.
+#
+# A SINGLE LEFT-TO-RIGHT PASS, NOT A CHAIN OF gsubs. The old chain decoded `\\`
+# after `\"`, which is fine for two escapes but cannot be extended: a `gsub` for
+# `\n` added to it would also fire on the trailing `n` of a decoded `\\n`
+# (JSON for a LITERAL backslash-n), turning text into a line break. The loop
+# below consumes each escape exactly once, so `\\n` stays `\n` and only a real
+# `\n` becomes a newline.
+#
+# THE MULTI-LINE SHAPE SURVIVES AS A TAB-MARKED CONTINUATION. Every caller reads
+# this one line at a time with `read -r`, so a question that decodes to several
+# lines is emitted as its first line plus continuation lines each prefixed with a
+# TAB — a marker that cannot be confused with content, because `\t` is NOT
+# decoded here and nothing in the record starts with a real tab. Callers render a
+# tab-prefixed line as an indented continuation of the bullet above it.
 read_questions() { # pending.json
   awk '
+    function decode(s,   out, i, c, d, n) {
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < n) {
+          d = substr(s, i + 1, 1)
+          if (d == "n")  { out = out "\n"; i++; continue }
+          if (d == "\"") { out = out "\""; i++; continue }
+          if (d == "\\") { out = out "\\"; i++; continue }
+        }
+        out = out c
+      }
+      return out
+    }
     /"questions"[[:space:]]*:[[:space:]]*\[/ { inq=1; next }
     inq && /^[[:space:]]*\]/ { inq=0; next }
     inq {
       s=$0; sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s); sub(/,$/,"",s)
-      sub(/^"/,"",s); sub(/"$/,"",s); gsub(/\\"/,"\"",s); gsub(/\\\\/,"\\",s)
-      if (s != "") print s
+      sub(/^"/,"",s); sub(/"$/,"",s)
+      s = decode(s)
+      if (s != "") {
+        parts = split(s, line, "\n")
+        for (k = 1; k <= parts; k++) {
+          if (k == 1) print line[k]; else printf "\t%s\n", line[k]
+        }
+      }
     }' "$1"
+}
+
+# ONE BULLET PER QUESTION, AND ITS CONTINUATION LINES INDENTED UNDER IT.
+# `read_questions` marks a continuation with a leading TAB (see its header).
+print_question_lines() { # indent  bullet-prefix  < lines
+  local q
+  while IFS= read -r q; do
+    case "$q" in
+      '') continue ;;
+      $'\t'*) printf '%s%s\n' "$1" "${q#	}" ;;
+      *)       printf '%s%s\n' "$2" "$q" ;;
+    esac
+  done
 }
 
 locate_missions_dir() {
@@ -118,7 +176,7 @@ cmd_list() {
       printf '  %s (%s) — %s, awaiting your answer\n' "$id" "$issue" "${stage:-unknown}"
       printf '    %s\n' "$title"
       if [ -f "$pend" ]; then
-        while IFS= read -r q; do [ -n "$q" ] && echo "      • $q"; done < <(read_questions "$pend")
+        print_question_lines "        " "      • " < <(read_questions "$pend")
       else
         pq="$(lcars_json_string "$s" pendingQuestion)"; [ -n "$pq" ] && echo "      • $pq"
       fi
@@ -138,7 +196,35 @@ cmd_list() {
       if [ "$xo_status" = "escalated" ] && [ -n "$xo_note" ]; then
         printf '    ◈ Number One handed this one back to you: %s\n' "$xo_note"
       fi
-      printf '    → answer (lcars answer respond) — run: bash %q answer --mission %q --answer "<your answer>"\n' "$RESPOND_SCRIPT" "$id"
+      # S456 fix round 1, D4 — THE INBOX MUST NOT HAND HIM A REFUSED COMMAND.
+      # This line printed `respond.sh answer` for EVERY gate, including an
+      # `escalationType=scope` one that the escalation check refuses — and F64
+      # records that this is the surface the captain answered from, twice, at 2am
+      # and 4:45am, while nothing moved. The cure text comes from
+      # `lcars-eeh/gate-door.py`, the same single source the refusal,
+      # `validate-pause` and `respond.sh show` use, so the inbox cannot drift
+      # from them. A non-scope gate still gets the answer verb, which is correct
+      # for it.
+      local esc="" cure_line="" cure_rc=0
+      [ -f "$pend" ] && esc="$(lcars_json_string "$pend" escalationType)"
+      if [ "$esc" = scope ]; then
+        local pstage; pstage="$(lcars_json_string "$pend" stage)"
+        cure_line="$("${LCARS_PYTHON_BIN:-python3}" \
+          "$SKILL_DIR/../lcars-eeh/gate-door.py" line "$id" scope \
+          "${pstage:-unknown}" 2>&1)" || cure_rc=$?
+        if [ "$cure_rc" -ne 0 ] || [ -z "$cure_line" ]; then
+          printf '    → SCOPE GATE — `answer` is refused for it, and its remedy could not be composed (%s). Restore skills/lcars-eeh/gate-door.py; do NOT run the answer verb on this one.\n' \
+            "${cure_line:-gate-door.py could not be run}"
+        elif [ "${cure_line#NO RUNNABLE CURE}" != "$cure_line" ]; then
+          # gate-door.py's NO_CURE sentinel: there is no command, so this row
+          # must not be introduced as one.
+          printf '    → scope gate — `answer` is refused for it, and %s\n' "$cure_line"
+        else
+          printf '    → scope gate — do NOT use `answer`, it is refused for this type. Run: %s\n' "$cure_line"
+        fi
+      else
+        printf '    → answer (lcars answer respond) — run: bash %q answer --mission %q --answer "<your answer>"\n' "$RESPOND_SCRIPT" "$id"
+      fi
     elif [ "$stage" = "verify" ]; then
       [ -z "$(lcars_json_string "$s" verifyWith)" ] || continue
       # The Verify gate — ship or send back.

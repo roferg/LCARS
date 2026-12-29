@@ -135,16 +135,144 @@ The script handles everything above and prints a readiness summary. Show its
 output to the user. It looks like:
 
 ```
-  ◇ NO ENGINE RECORDED — model seeded as "claude-sonnet" for claude:
+  ◇ NO ENGINE RECORDED — model seeded as "sonnet" for claude:
     nothing records which engine this repo runs on, so init took claude — LCARS's historical default.
     If this repo should run on another engine, record it rather than letting a
     mission re-guess it:  lcars update --engine <engine>
   ✓ .git/lcars/ created
-  ✓ config.json written  (model: claude-sonnet, context: CONTEXT.md)
+  ✓ config.json written  (model: sonnet, context: CONTEXT.md)
   ✓ Claude CLI verified  (2.0.44 (Claude Code))
   ✓ 20 labels created on github.com/owner/repo
   LCARS ready — run `lcars file` to start your first Mission.
 ```
+
+### The seed writes `workerModel` as well as `model` — the key the worker resolver reads (S463)
+
+**F78, measured on a live run.** `lcars init` seeded the model under `model`.
+`skills/lcars-run/run.sh`'s `resolve_worker_model` and `resolve_stage_model`
+read **`workerModel`**, which did not exist — so the worker model was empty, the
+adapter emitted no `--model` flag at all, every stage line in every drive log
+read `model=- (model: unset)`, and `ps` on a live worker showed `copilot -p …`
+with **no `--model` in argv**, across 639 implement-tdd, 178 plan and 112
+validate spawns. **The tool surface changes with the model** (measured, and
+documented in `worker-adapter.sh`): with no `--model`, copilot's `create` tool is
+simply absent and the worker writes no file. **A config key that looks like the
+answer and is read by nothing is worse than no key.**
+
+**The same seam failed in October 2026** (S309, below): that fix made the seeded
+*value* engine-aware and never made the seeded *key* the one the reader reads.
+So S463 fixed **both halves** — this seed, and a `workerModel` → `model`
+fallback in every reader — because the failure mode of this seam is that one
+half gets fixed and the other does not.
+
+- `workerModel` is in the **canonical schema** of both `init` and `update`.
+  It has to be: `lcars_config_merge` deletes every top-level key absent from that
+  list, so until S463 a hand-set `workerModel` was wiped by the next run.
+- It is seeded from the **same value** as `model`, and from the repo's existing
+  top-level `model` when it has one — the two keys agree or neither is
+  trustworthy.
+- An existing `workerModel` is **preserved**, never clobbered.
+- **The model is verified by a real invocation before it is accepted.** See
+  *the model is not guessed*, below.
+
+### ⚠ The claude seed is `sonnet` — `claude-sonnet` was never a real id (S463 fix round 1)
+
+**Measured against the live CLI, twice, independently, 2026-12-25:**
+
+| invocation | result |
+|---|---|
+| `claude --model sonnet` | **rc=0**, ~2s, replies `OK` |
+| `claude --model opus` / `--model haiku` | **rc=0** |
+| `claude --model claude-sonnet` | **rc=1**, ~1s, `[claude-code:unrecognized_model]` |
+| `copilot --model claude-opus-5.5` | **rc=0**, 1m07s |
+
+`lcars_default_model_for_engine claude` returned **`claude-sonnet`** for months.
+It was invisible because **nothing ever sent it**: while the worker resolver read
+a key init never wrote (F78), the seeded value never reached an argv, so a wrong
+constant cost nothing. S463's own fallback is what would have started sending it
+— turning *"the worker runs with no `--model`"* into *"the worker is rejected by
+the CLI in about a second"*. A bare `git init` + `lcars init` exited 1.
+
+The project already knew the right answer in two places and used it in neither
+here: `alias_for_tier` maps the claude sonnet tier to `sonnet`, and
+`delegate-launch.py` carries `{"claude-sonnet": "sonnet"}`. This seed was the
+third opinion and the only wrong one.
+
+**Repos already on disk hold the broken id**, so `lcars_engine_native_model`
+(lcars-common.sh) is now the one home for LCARS's legacy renames —
+`claude-sonnet`→`sonnet`, `claude-opus`→`opus`, `claude-haiku`→`haiku`. It is a
+**rename table for three exact literals LCARS itself wrote**, not a guesser:
+every other value passes through byte-for-byte to be accepted or refused by
+name, and it is engine-scoped. All three readers apply it
+(`resolve_worker_model`, `resolve_stage_model`, `launch_worker_model`), and
+`init` additionally **migrates the file**, fingerprint-gated, so the config stops
+lying to whoever reads it.
+
+### The model is not guessed — it is verified, or refused by name (S463)
+
+`lcars_default_model_for_engine` is a **constant**. A constant naming a model id
+the engine has retired, or one this account cannot reach, seeds a repo whose
+workers die or silently run with no model — which is exactly what the row above
+records happening. So before writing it, init runs the engine once:
+
+```
+<engine> --model <model> -p 'Reply with the single word OK and nothing else.'
+```
+
+Exit 0 → accepted, silently. Anything else → **a refusal naming the model, the
+engine, the invocation that was run, what the engine said, and the verb that
+corrects it — and nothing is written.** It never names a substitute it would have
+used instead; a refusal that offers one is how a guess gets taken.
+
+**It blames the right thing.** An auth failure (`Invalid API key · Please run
+/login`) and an exhausted quota (`Claude usage limit reached`) are the ENGINE's
+fault, not the model's. Three statuses, two cures:
+
+| status | headline | cure |
+|---|---|---|
+| the engine rejected the model | `THE ENGINE REFUSED THE MODEL` | `lcars update --model '<model>'` |
+| credentials / quota / network | `THE ENGINE COULD NOT ANSWER — "<m>" is UNVERIFIED, not rejected` | fix what the engine reported; **the model was never judged** |
+| no answer inside the deadline | `THE MODEL PROBE DID NOT ANSWER — "<m>" is UNVERIFIED, not rejected` | re-run, or `LCARS_MODEL_PROBE=0` |
+
+All three still **refuse** — an absence of evidence is a red — but only the first
+tells the captain to change the model.
+
+**And the cure recovers.** `lcars update --model` now probes before recording and
+writes **`workerModel`** as well as `model`. Until S463 fix round 1 it did
+neither: `lcars update --model garbage-model-0001` exited 0, wrote it, made zero
+engine invocations, and left `workerModel` untouched — so since the resolver
+reads `workerModel` first, the captain's correction had **no effect on what the
+worker got**. That is S364's Defect B one verb over: *the one door a refusal
+tells the captain to use and the one door the probe did not watch.*
+
+- **Bounded, and the bound is measured.** `LCARS_MODEL_PROBE_TIMEOUT`, default
+  **180s**. Against the real Copilot CLI (1.0.89, 2026-12-25) an accepted model
+  returned 0 after **1 minute 7 seconds**; a 60s bound would have refused a model
+  the engine plainly takes. A refused model came back in under a second. A probe
+  that does not answer is a **red, not a pass**: it refuses too, naming the
+  deadline — and it runs in an **empty directory**, because the same measurement
+  caught copilot ingesting the repo it was standing in (37.5k tokens) to answer a
+  one-word prompt.
+- **Skipped, never silently.** No probe on `--dry-run`, none when the engine's
+  CLI is not on this machine (there is nothing to ask, and init already has its
+  own worded note for that), none under `LCARS_INIT_SKIP_PROBE` (this script's
+  existing no-spend switch, which every other bounded probe in it obeys), and
+  none under `LCARS_MODEL_PROBE=0` — which makes init print a
+  `◇ MODEL NOT VERIFIED` line rather than imply the check passed.
+- **Not re-paid on every re-init.** A value this repo already records under
+  `workerModel`, unchanged, was verified by the init that wrote it. The probe
+  fires when the value is NEW or CHANGED; `LCARS_MODEL_PROBE=force` re-verifies
+  an unchanged one anyway. Measured cost of not doing this: three consecutive
+  inits made three real invocations, at ~1m07s and ~7 AI credits each on copilot.
+- **It runs in its own process GROUP and the deadline kills the group.** A stub
+  that forked before sleeping was measured left at `PPID 1, ALIVE` after init
+  returned; real engines fork (copilot runs node subprocesses). The group is
+  signalled only after `ps` confirms the child leads its own group and that the
+  group is not this shell's — never by name, never by pattern.
+- **Its stdin is `/dev/null`.** The engine itself asked for this: *"Warning: no
+  stdin data received in 3s … redirect stdin explicitly: < /dev/null"*. Without
+  it the probe inherited `lcars init`'s stdin, which in an interactive setup is
+  the captain's terminal.
 
 ### The `model` seed follows the recorded engine (S309)
 
@@ -155,7 +283,7 @@ run actually **recorded**, in this order:
 2. an existing `model` in `config.json` — preserved by the merge, never clobbered.
 3. the repo's `workerBin` pin, else an ECH run's `.git/lcars/autopilot.json`
    `engine` (a record for an engine that is **not installed** is skipped, never
-   obeyed), then `lcars_default_model_for_engine`: `claude` → `claude-sonnet`,
+   obeyed), then `lcars_default_model_for_engine`: `claude` → `sonnet`,
    `copilot` → `claude-opus-5.5`.
 4. nothing recorded → the engine installed here, and init prints the
    `◇ NO ENGINE RECORDED` line above naming the engine, the reason and the verb
@@ -170,7 +298,7 @@ that would have saved him the bill is the thing being thrown away). Init says
 which of the two happened:
 
 ```
-  ◇ RECORDED ENGINE NOT INSTALLED — model seeded as "claude-sonnet" for claude:
+  ◇ RECORDED ENGINE NOT INSTALLED — model seeded as "sonnet" for claude:
     this repo's run record names 'copilot', but 'copilot' is not on this machine
     (looked for 'copilot'). The record stands and was NOT obeyed:
     init seeded the model for claude, the engine that IS installed here.
@@ -183,7 +311,7 @@ that one: there is no binary to look for and nothing to install, so saying
 not exist. It gets `lcars update --engine`'s sentence instead:
 
 ```
-  ◇ RECORDED ENGINE NOT RECOGNISED — model seeded as "claude-sonnet" for claude:
+  ◇ RECORDED ENGINE NOT RECOGNISED — model seeded as "sonnet" for claude:
     this repo's run record names 'gpt5', but 'gpt5' is not an engine LCARS drives —
     it knows claude and copilot. There is nothing to install.
     The record stands and was NOT obeyed: init seeded the model for claude,
@@ -199,7 +327,7 @@ refusal: top-level `model` is read by `lcars xo` (Number One's model) and not by
 run.sh's resolver, which uses `modelAliases` / `stages.*.model`.
 
 ```
-  ◇ ENGINE AND MODEL DISAGREE — engine recorded as "copilot", model left as "claude-sonnet":
+  ◇ ENGINE AND MODEL DISAGREE — engine recorded as "copilot", model left as "sonnet":
     a model this repo already records is never clobbered, so init kept yours, and copilot
     runs "claude-opus-5.5". Align them when you want to —
     `lcars update --engine copilot` records the engine and moves the model with it;
@@ -208,7 +336,7 @@ run.sh's resolver, which uses `modelAliases` / `stages.*.model`.
 
 This closes a measured **cost surprise**: a run started
 `lcars-ech init --engine copilot` had its engine recorded in `autopilot.json`
-and init wrote `claude-sonnet` anyway, so a mission filed without an explicit
+and init wrote a claude model anyway, so a mission filed without an explicit
 engine would have billed a captain who asked for Copilot only. When the engine
 is recorded, init also writes the `workerBin` pin, so no later stage re-guesses
 it. `numberOne.enabled` stays `false` — the model seeding changed, not the switch.

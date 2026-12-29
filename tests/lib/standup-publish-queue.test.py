@@ -75,6 +75,24 @@ class PublishQueue(unittest.TestCase):
                   "engines": {"orchestrator": {"engine": orchestrator}},
                   "report": {"destination": destination}, **fields}
         self.save(self.data / "autopilot.json", record)
+        # S475: AN ARTIFACT DESTINATION WITH NO REGISTERED DRAINER NOW
+        # DOWNGRADES TO FILE AND QUEUES NOTHING. A queue nobody drains is the
+        # twenty-hour silence these suites' own fault reports measured, so it
+        # is no longer a configuration LCARS will carry. Every case here is
+        # about an ATTENDED run's outbox — the half that still exists and still
+        # works — so the run declares its drainer exactly as a live
+        # orchestrator does with `lcars-ech publish-queue attend <who>`.
+        self.save(self.data / "standups/drainer.json",
+                  {"who": "suite-orchestrator",
+                   "scope": "run:" + str(record["startedAt"]),
+                   "registeredAt": "2026-12-12T00:00:00Z",
+                   # S475 fix round 1, D3: a registration is a LEASE and an
+                   # expired one reads as NO drainer, so the working `file`
+                   # fallback comes back. These cases are about an attended
+                   # run's OUTBOX, not about the lease, so the suite's drainer
+                   # holds a deliberately long one. The lease itself is
+                   # measured in tests/lib/standup-drainer.test.py.
+                   "leaseSeconds": 3600, "expiresAt": "2099-01-01T00:00:00Z"})
 
     def standup(self):
         return subprocess.run(["bash", str(STANDUP), "--run"], cwd=self.repo, env=self.env,
@@ -127,18 +145,29 @@ class PublishQueue(unittest.TestCase):
                          "no queue yet: the frozen status board must not change")
         for _ in range(2):
             self.standup()
-        self.assertEqual(len(self.queue()), 2)
+        # S475 — TWO RENDERS OF ONE RUN ARE ONE WAITING REPORT. Both are still
+        # on the record; only the newest can ever be published, because a run
+        # updates ONE artifact in place (S458 (4)). Before this, the surfaces
+        # counted every render, and a thirty-minute cadence turned one
+        # undelivered report into sixteen things that looked like faults.
+        self.assertEqual(len(self.queue()), 2, "every render is still on the record")
+        waiting = [e for e in self.queue() if e["status"] in ("pending", "failed")]
+        retired = [e for e in self.queue() if e["status"] == "superseded"]
+        self.assertEqual(len(waiting), 1)
+        self.assertEqual(len(retired), 1)
         status = self.ech("status")
-        self.assertIn("standup publish queue: 2 waiting", status.stdout, status.stderr)
+        self.assertIn("standup publish queue: 1 waiting", status.stdout, status.stderr)
         self.assertIn("lcars-ech publish-queue", status.stdout)
         heartbeat = self.ech("stalled")
-        self.assertIn("2 standups waiting", heartbeat.stdout, heartbeat.stderr)
+        self.assertIn("1 standup waiting", heartbeat.stdout, heartbeat.stderr)
         self.assertIn("lcars-ech publish-queue", heartbeat.stdout)
         listing = self.ech("publish-queue")
         self.assertEqual(listing.returncode, 0, listing.stderr)
-        for entry in self.queue():
-            self.assertIn(entry["id"], listing.stdout)
-            self.assertIn(entry["standup"], listing.stdout)
+        self.assertIn(waiting[0]["id"], listing.stdout)
+        self.assertIn(waiting[0]["standup"], listing.stdout)
+        self.assertNotIn(retired[0]["id"], listing.stdout,
+                         "a retired render is accounted for, not listed as work")
+        self.assertIn("superseded: 1 older render", listing.stdout)
 
     # 3 -------------------------------------------------------------------
     def test_3_recording_a_url_marks_the_entry_published(self):

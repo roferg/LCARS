@@ -77,6 +77,67 @@ Honor answers already supplied in the request; do not ask them again.
    the ECH stands in for a human and already tests and validates, so a second
    robot reviewer is redundant there. This is not a rule: honor ON; someone
    driving without an ECH may want that reviewer.
+9. **Where the standup is delivered** (`report.destination`, default `file`):
+   `file`, `viewscreen`, or `artifact`. Ask it with the consequence attached,
+   because two of the three depend on this host and not on his preference:
+   `file` writes every standup, pictures included, under
+   `<repo>/.git/lcars/standups` and needs only a writable repo; `viewscreen`
+   serves those same standups in a browser but only where a viewscreen daemon
+   is already recorded **in that repo** and answering; `artifact` needs an
+   executable `LCARS_ARTIFACT_BIN`, **which LCARS does not ship** — an
+   orchestrator's artifact capability is a tool inside its own turn, not a
+   binary an unattended driver can run. `brief.sh` checks the chosen
+   destination at assembly time, so an undeliverable answer is refused here,
+   where changing it is free, instead of at `init`, where it costs the whole
+   run. **What that check is and is not, exactly**, because an earlier version
+   of this file overclaimed it and was refuted:
+   - For `artifact` and `viewscreen` it calls `lcars-standup/publish.py`'s
+     `require_publisher` — the same reader `lcars-eeh/standup-clock.py` runs at
+     `init`.
+   - For `file` that reader checks **nothing at all** (it returns
+     immediately), so `brief.sh` adds its **own** check that the repo is
+     writable. Do not describe that as the shared reader's work.
+   - The brief resolves the product repo from `repo.path` through
+     `git rev-parse`; `init` resolves `${LCARS_ECH_CWD:-$PWD}/.git/lcars` from
+     wherever it is later run. **The formula matches, the inputs do not bind**,
+     so a brief-time pass is not a guarantee of an init-time pass. The
+     assembled document names the root it checked and says so. Run `init` in
+     the repo named in the work order.
+   - `viewscreen` sends **one loopback HTTP GET** to the URL recorded in that
+     repo's `viewscreen.json` and reads one byte, under a 10-second wall-clock
+     deadline (`LCARS_BRIEF_PUBLISHER_TIMEOUT`). Briefing a repo whose record
+     names the captain's own live daemon **will contact it**. Say so if he asks
+     why a brief touched the network.
+   - A verified `artifact` publisher is recorded in `report.publisher`; `init`
+     must be run with the same `LCARS_ARTIFACT_BIN` or its own check refuses.
+10. **The Holodeck permit, but only when the slice has UI chunks**
+    (`viewscreen_permit` / `viewscreen_permit_source`): ask it in one line
+    that says why it is needed and what happens without it — *"four of your
+    seven chunks have screens, your own guard sends every screen through the
+    Holodeck first, and this permission can only be granted now."* It is not
+    a formality and it is not reversible: `lcars-ech holodeck-start` mints it
+    only from this record at `init` and **can never add it to a run
+    afterwards**, so an unanswered permit costs every UI chunk its holodeck
+    step for the whole run. `brief.sh` refuses to assemble a slice with
+    `ui: true` chunks and no answer, and it does **not** ask when no chunk in
+    the slice builds UI. Recommend `true` when the slice has screens the
+    captain will want to look at before implementation; record who granted it
+    in `viewscreen_permit_source`. On `false` the assembled document drops the
+    holodeck-first instruction for those chunks and states the consequence
+    instead — a document that orders a step it has already guaranteed will be
+    refused is the fault this skill exists to avoid.
+
+**Every brief-time refusal comes out in ONE pass.** An undeliverable
+destination and an unanswered permit are reported together, joined on one
+line, so the captain fixes both and re-runs once. Never report one, let him
+fix it, and then surface the other.
+
+**Never ask a question without saying what it is for.** The captain's measured
+complaint about the opening round was *"I didn't quite understand why extra
+permission for the holodeck… it wasn't great executive, I had to ask a lot of
+questions."* Every item above carries its reason; so does every refusal
+`brief.sh` prints. If an answer is about to be refused, say what it would cost
+and what the alternatives actually deliver, never just the field name.
 
 Save accepted projects directory, working hours and cadence
 immediately using `brief.sh defaults set answers.json`. Pass only these keys;
@@ -150,6 +211,8 @@ not suggested engine or reviewer defaults:
   "ceiling_policy": "ask",
   "cadence": "2 hours",
   "report": {"destination": "file", "pictures": true, "required": true},
+  "viewscreen_permit": true,
+  "viewscreen_permit_source": "captain, approved in this work order",
   "engines": {"orchestrator": "claude", "workers": "copilot"},
   "number_one": "off",
   "chunks": [
@@ -182,11 +245,37 @@ research, implementation, helpers and validation explicitly (role lists may
 use commas or `and`), or use `all other subordinate roles` for the remainder.
 Any additional named role must also name its engine.
 `number_one`: `on` or `off`, always supplied by the captain.
-`report.destination`: `file`, `artifact` (the brief's existing default), or
+`report.destination`: `file` (the default), `artifact`, or
 `viewscreen`. The brief's reporting contract requires pictures and publication;
 its saved work-order record now carries those obligations in `report`.
 `gist` plus pictures is refused before a run starts. Published reports update
 one target, and a required report that has never been published blocks Done.
+**The chosen destination is checked at assembly time**, and `file` is the
+default — the same destination `lcars-eeh/standup-clock.py` falls back to when
+a work order names none, so the brief no longer refuses a shape `init`
+accepts. `artifact` and `viewscreen` are checked through
+`lcars-standup/publish.py`'s `require_publisher`, the reader `init` also runs;
+`file` is checked by `brief.sh` itself, because that reader verifies nothing
+for `file`. A bare `artifact` is refused unless `LCARS_ARTIFACT_BIN` names an
+executable (the verified value is then recorded in `report.publisher`, and
+`init` must be run with the same one); `viewscreen` is refused unless the
+product repo already records a daemon that answers within the probe's
+10-second deadline; `file` is refused if the repo is not writable. A path that
+is missing, not a directory, or not a git checkout is reported **as that**,
+never as a missing daemon. When the root cannot be bound at all — a
+`new-private` repo that does not exist yet — the document says the destination
+was **NOT VERIFIED** rather than implying a check that did not happen. The
+refusal names what the alternatives deliver. **A brief-time pass is not an
+init-time guarantee:** the brief resolves `repo.path`, `init` resolves its own
+working directory, and the document names the root it actually checked.
+`viewscreen_permit` / `viewscreen_permit_source`: **mandatory whenever any
+chunk is `ui: true`**, either answer. `true` is the captain's advance consent
+for the holodeck daemon those chunks need; `false` withholds it and makes
+`holodeck-start` refuse. It can only be minted at `init` from this record and
+can never be added to a run afterwards, which is why the brief asks before
+assembly rather than letting a round discover it. A slice with no UI chunks is
+never asked, and work orders recorded before this field existed are unaffected
+at `init` and `holodeck-start`.
 
 Omit `working_hours` or `cadence` to reuse a standing answer.
 `merge_policy` is mandatory for every work order; it is never a standing answer.

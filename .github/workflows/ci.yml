@@ -137,6 +137,12 @@ jobs:
         run: python3 tests/lib/cage.py 300 bash tests/preflight-selfheal.test.sh < /dev/null
       - name: tests/host-adapter.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/host-adapter.test.sh < /dev/null
+      # S464 — done means somebody looked. Gated rather than registered: it
+      # drives a disposable product and a local git repo only, with every
+      # engine binary pinned at a stub that exits 99, so a cold runner can run
+      # it exactly as this machine does.
+      - name: tests/done-line-evidence.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/done-line-evidence.test.sh < /dev/null
       # Exclude tests/lcars-xo-rail-pictures.test.sh: it asserts against a
       # PRESERVED LIVE LOOK captured on the captain's own machine
       # (lcars-dev/tests/drives/s247/...), which no runner has, so it exits 77
@@ -170,5 +176,20 @@ jobs:
       # this round's headline fix. No macOS-only constructs.
       - name: tests/stalled-bound.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/stalled-bound.test.sh < /dev/null
+      # S456's proof that a scope gate names the door that works. ~6s locally,
+      # well inside the cage bound; no engine (its own spend fuse asserts zero
+      # invocations) and no network. GATED, NOT REGISTERED -- a suite may be one
+      # or the other and never both, or suite_watch refuses the register row as
+      # a lying claim.
+      - name: tests/ech-scope-gate.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/ech-scope-gate.test.sh < /dev/null
+      - name: tests/recorded-answer.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/recorded-answer.test.sh < /dev/null
+      - name: tests/worker-confession.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worker-confession.test.sh < /dev/null
+      - name: tests/question-triage.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/question-triage.test.sh < /dev/null
+      - name: tests/worker-reaper.test.sh
+        run: python3 tests/lib/cage.py 300 bash tests/worker-reaper.test.sh < /dev/null
       - name: tests/suite-watch.test.sh
         run: python3 tests/lib/cage.py 300 bash tests/suite-watch.test.sh < /dev/null

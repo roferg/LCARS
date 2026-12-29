@@ -364,8 +364,23 @@ def recover(root, job, records, observed, children):
                       "action": "restart-seat", "delegate": delegate, "mission": mission.name,
                       "why": "seat relaunched; no verdict changed", "observed": receipt})
         return key, None
+    # S465 — THE GENERIC SENTENCE GAINS THE SPECIFIC REASON, AND STAYS ONE PING.
+    # The reconciler re-derives, every tick, what it found and could not repair
+    # (a Mission live with no driver, no gate and no open sub-ECH, say) and
+    # publishes it beside this file. Appending it here is what keeps the captain
+    # on ONE message for one stalled run while making that message name the
+    # Mission — the opposite of F18, where the right answer was computed and then
+    # written where nobody looks. A missing or unreadable view appends nothing.
     return deferred or (
-        None, "Top ECH stalled; cause is outside the fixed recovery ladder. Captain required.")
+        None, "Top ECH stalled; cause is outside the fixed recovery ladder. "
+              "Captain required." + reconcile_findings(root))
+
+
+def reconcile_findings(root):
+    try:
+        return runpy.run_path(str(HERE / "ech-reconciler.py"))["findings_text"](root)
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def escalate(root, journal, key, reason, observed):
@@ -418,6 +433,163 @@ def observe(root, args, journal, children):
         return
     key = key or digest([job["workOrder"]["id"], current])
     escalate(root, journal, key, reason, observed)
+
+
+# === S465 / E1 — THE RECONCILER, ARMED BY THIS DAEMON AND BY NOTHING ELSE ====
+# `observe()` watches and ESCALATES; the reconciler re-derives and ACTS. They
+# are deliberately separate functions sharing one loop and one ladder, because
+# an observer that also repairs cannot be trusted to report what it could not
+# repair — and because E1's fault was never the watching, it was that the
+# watching depended on an agent remembering to re-arm it.
+#
+# THE IMPORT IS LAZY ON PURPOSE. `ech-reconciler.py` runs THIS file to borrow
+# the ladder (`attempt_limit`, `ledger`, `escalate`, `recovery_state`,
+# `launch_seat`), so importing it at module scope here would recurse forever.
+RECONCILE_SECONDS = 60.0
+
+
+def reconcile_tick(root, args, journal, children, may_escalate=True):
+    if os.environ.get("LCARS_RECONCILER_DISABLE") == "1":
+        return
+    # A RATE LIMIT, NOT A MEMORY OF THE WORLD. The supervisor interval can be
+    # fractions of a second; re-deriving every Mission that often would spend
+    # the machine on reading it. `reconciledAt` lives in the journal ON DISK and
+    # is re-read, and it records only WHEN WE LAST LOOKED — never what we saw.
+    every = max(float(getattr(args, "reconcile_seconds", RECONCILE_SECONDS)), args.interval)
+    now = time.time()
+    if now - float(journal.get("reconciledAt") or 0) < every:
+        return
+    journal["reconciledAt"] = now
+    reconciler = runpy.run_path(str(HERE / "ech-reconciler.py"))
+    limits = argparse.Namespace(
+        dry_run=False,
+        idle_seconds=float(args.progress_seconds),
+        beat_seconds=float(args.progress_seconds),
+        interval=float(args.interval),
+        loop=False)
+    reconciler["tick"](root, limits, journal, children, may_escalate)
+
+
+# === S465 / F-T7 — THE RECONCILER'S OWN CRASH IS NOT A SECOND PING ==========
+# ⛔ MEASURED, AND THE FIRST CURE DID NOT COVER THIS HALF. Rung 3 was taken off
+# the escalate path (findings are published for the observer to speak), and
+# tests/ech-supervisor.test.sh still failed
+# test_lcars_observation_bug_escalates_once_without_patching_it at 2 != 1 in
+# 9 of 12 runs: ONE corrupt result.json produced BOTH
+#   "LCARS reconciler bug; no repair performed: Expecting value: line 1 column 11"
+#   "LCARS observation bug; no recovery permitted: Expecting value: line 1 column 11"
+# because `observe()` read the board BEFORE the corruption landed and
+# `reconcile_tick()` re-derived it AFTER. With the journal still empty the
+# reconciler's own exception was judged `quiet` and escalated first; the observer
+# escalated the SAME fault on the next iteration, and `escalate()` cannot dedupe
+# two different cause keys. Two pings, one fault — the "bothered every 40
+# minutes" failure this row is named after, in the exception path instead of the
+# findings path.
+#
+# THE OBSERVER IS THE VOICE. A board it cannot read is a fault it raises on its
+# very next iteration (`snapshot()` is the first thing `observe()` does, before
+# any early return), so the reconciler HOLDS its own crash for one iteration and
+# then speaks only if the observer has stayed silent. A reconciler-only bug —
+# one the observer genuinely cannot see — is therefore still reported, one
+# interval later, and never twice.
+HELD_SLOTS = ("heldReconcilerFault", "heldReconcileFindings")
+
+
+def hold_reconciler_fault(journal, error):
+    """Record the reconciler's own crash. Speaks on a later iteration, or never."""
+    journal["heldReconcilerFault"] = {
+        "key": digest(["reconcile", str(error)]),
+        "why": f"LCARS reconciler bug; no repair performed: {error}",
+        "observed": {"error": str(error), "observerSpoke": False},
+        "heldIterations": 0,
+    }
+    return journal["heldReconcilerFault"]["why"]
+
+
+# === S465 / F-T5 — F18 REPRODUCED INSIDE THE FIX FOR F18, AND THIS IS THE CURE
+# `ech-reconcile-findings.json` had exactly ONE consumer in the whole tree:
+# `recover()`'s fallback sentence. `recover()` is reached only from `observe()`,
+# which RETURNS EARLY unless the top ECH is quiet past `quiet_seconds` or the
+# board digest has been unchanged past `progress_seconds`. So while the top ECH
+# beat normally — E1's exact scenario, "still reporting progress, truthfully as
+# far as it went, while the machine was quieter than it believed" — the
+# reconciler's "Captain required" findings were written to a JSON file NOTHING
+# OPENED. Every rig run that published findings sent zero notifications. That is
+# F18's fault (the right answer computed and filed where nobody looks) rebuilt
+# inside the session that exists to kill it.
+#
+# The findings now take the SAME held path as the reconciler's own crash: if the
+# observer speaks for this run, its sentence already carries them and the held
+# copy is dropped; if the observer stays silent, they are escalated once, by
+# cause, with the Mission named.
+#
+# ⛔ AND THE RELEASE IS GATED ON THE BOARD HAVING MOVED, WHICH IS NOT A TIMER.
+# Delivering these on a fixed delay reddened
+# test_looping_top_beats_are_not_forward_progress at 2 != 1 in this suite, and
+# the reason is structural: `reconcile_tick()` runs the reconciler with
+# `idle_seconds = progress_seconds`, so "this Mission has not advanced past the
+# limit" and the observer's "the whole board digest has not changed past the
+# limit" are THE SAME FAULT ON THE SAME THRESHOLD, and the reconciler's clock
+# (a Mission's own file mtimes) starts earlier than the observer's (the digest
+# this daemon last saw change). Any delay short enough to be useful loses that
+# race, and any delay long enough to win it is a delay nobody can justify.
+#
+# So the release asks the recorded question instead of a clock: HAS THE BOARD
+# DIGEST CHANGED SINCE THE FINDINGS WERE HELD? If it has not, the run is static
+# and the observer owns it — its escalation is coming and carries these findings.
+# If it has, the board is MOVING while this Mission is stuck, which is E1's
+# scenario exactly and the one case `observe()` can never speak for. The two
+# conditions are mutually exclusive by construction, so there is no race left.
+def hold_reconcile_findings(root, journal):
+    """Hold this tick's published findings for delivery the observer won't make."""
+    said = reconcile_findings(root).strip()
+    if not said:
+        journal.pop("heldReconcileFindings", None)
+        return None
+    journal["heldReconcileFindings"] = {
+        "key": digest(["reconcile-findings", said]),
+        "why": ("The reconciler found work it cannot repair while the top ECH is still "
+                "reporting progress; nothing below is a top-ECH stall. " + said),
+        "observed": {"findings": said, "observerSpoke": False},
+        "heldIterations": 0,
+        # The board as it was when these findings were derived. Released only
+        # when this no longer matches what the daemon sees.
+        "progress": journal.get("progress"),
+    }
+    return said
+
+
+def speak_held_fault(root, journal):
+    """Escalate anything held that the observer never spoke for.
+
+    Dropped outright when ANY escalation is open — the twin the observer raised
+    for the same fault, or any other question the captain has not cleared. That
+    is the same one-open-question-at-a-time discipline the `quiet` gate applies,
+    and it is why one corrupt record produces one message whichever half sees it
+    first. `escalate()` keys on the cause, so an unchanged finding never pings
+    twice however many ticks it survives.
+    """
+    spoken = None
+    for slot in HELD_SLOTS:
+        held = journal.get(slot)
+        if not held:
+            continue
+        if journal.get("escalations"):
+            journal.pop(slot, None)
+            continue
+        if "progress" in held and journal.get("progress") == held["progress"]:
+            # THE BOARD HAS NOT MOVED, so this run is the observer's to speak
+            # for. Held, not dropped: the moment the board moves again these
+            # findings are the only account of what is still stuck.
+            continue
+        if not held["heldIterations"]:
+            held["heldIterations"] = 1
+            continue
+        escalate(root, journal, held["key"], held["why"],
+                 dict(held["observed"], heldIterations=held["heldIterations"]))
+        journal.pop(slot, None)
+        spoken = held["why"]
+    return spoken
 
 
 def manage(root, args):
@@ -551,6 +723,45 @@ def main():
                         reason = f"LCARS observation bug; no recovery permitted: {error}"
                         escalate(root, journal, digest(["observation", str(error)]),
                                  reason, {"error": str(error)})
+                    # === S465 / E1 — THE RECONCILER RIDES THIS LOOP ============
+                    # It is wired HERE, into the daemon the drive path already
+                    # starts, and nowhere else. E1's whole fault was that the
+                    # ECH's only visibility was a Monitor an AGENT had to
+                    # re-arm every 30 minutes: it re-armed five times and then
+                    # forgot. A reconciler that needs arming is the same bug.
+                    #
+                    # ⚠ ONE OPEN QUESTION AT A TIME, AND IT WAS MEASURED.
+                    # Wired without `quiet`, the reconciler raised its OWN
+                    # escalation for the same stalled run the observer had just
+                    # escalated — two ledger rows and two pings for one fault,
+                    # which is precisely the "bothered every 40 minutes" failure
+                    # this row is named after. `tests/ech-supervisor.test.sh`
+                    # caught it by identifier:
+                    # test_lcars_observation_bug_escalates_once_without_patching_it
+                    # and test_looping_top_beats_are_not_forward_progress both
+                    # went from green to 2 != 1.
+                    #
+                    # So while this run has ANY escalation the captain has not
+                    # cleared, the reconciler still ACTS — two hands — and does
+                    # not ask — one voice. A second, different fault waits until
+                    # the first is answered. That is a real limitation and it is
+                    # the one the captain asked for.
+                    quiet = not (journal.get("escalations") or {})
+                    looked = journal.get("reconciledAt")
+                    try:
+                        reconcile_tick(root, args, journal, children, quiet)
+                        if journal.get("reconciledAt") != looked:
+                            # IT ACTUALLY RECONCILED (not just rate-limited), so
+                            # any held crash is answered by a clean re-derivation
+                            # and this tick's findings are the ones to deliver.
+                            journal.pop("heldReconcilerFault", None)
+                            hold_reconcile_findings(root, journal)
+                    except (OSError, ValueError, KeyError, TypeError,
+                            subprocess.SubprocessError) as error:
+                        # ⛔ F-T7: NOT ESCALATED HERE. See hold_reconciler_fault.
+                        print(hold_reconciler_fault(journal, error),
+                              file=sys.stderr, flush=True)
+                    speak_held_fault(root, journal)
                     journal["checkedAt"] = time.time()
                     save(path, journal)
                     stopped.wait(args.interval)

@@ -107,6 +107,21 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
         self.save(self.data / "autopilot.json",
                   {"startedAt": 438, "engine": "claude",
                    "report": {"destination": "artifact"}})
+        # S475: an artifact destination with NO registered drainer now
+        # downgrades to file and queues nothing — a queue nobody drains is not
+        # a report. These cases are about an ATTENDED run's publish path, so
+        # the run declares its drainer exactly as a live orchestrator does with
+        # `lcars-ech publish-queue attend <who>`.
+        self.save(self.data / "standups/drainer.json",
+                  {"who": "suite-orchestrator", "scope": "run:438",
+                   "registeredAt": "2026-12-12T00:00:00Z",
+                   # S475 fix round 1, D3: a registration is a LEASE and an
+                   # expired one reads as NO drainer, so the working `file`
+                   # fallback comes back. These cases are about an attended
+                   # run's OUTBOX, not about the lease, so the suite's drainer
+                   # holds a deliberately long one. The lease itself is
+                   # measured in tests/lib/standup-drainer.test.py.
+                   "leaseSeconds": 3600, "expiresAt": "2099-01-01T00:00:00Z"})
 
     def test_artifact_url_stdout_is_recorded_against_the_run(self):
         self.artifact_stub()
@@ -456,7 +471,9 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
         del self.env["LCARS_ARTIFACT_BIN"]
         result = self.cli("standup", "--mission", "main")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("unavailable", result.stderr)
+        # S475: "degrades" is now SAID, at the top, in one sentence — and it no
+        # longer queues a row nobody is registered to drain.
+        self.assertIn("REPORT DOWNGRADED to file", result.stderr)
         self.assertIn("file", result.stderr)
         self.assertTrue((self.data / "standups/latest/index.html").is_file())
 
@@ -470,9 +487,21 @@ elif sys.argv[1:] == ["--version"]: print("engine test")
             self.assertEqual(result.returncode, 0, result.stderr)
             directory = (self.data / "standups/latest").resolve()
             self.assertTrue((directory / "index.html").is_file())
-            self.assertIn("kept file", result.stderr)
-            self.assertEqual(json.loads((directory / "publish.json").read_text())["status"],
-                             "file")
+            receipt = json.loads((directory / "publish.json").read_text())
+            if target == "gist":
+                self.assertIn("kept file", result.stderr)
+                self.assertEqual(receipt["status"], "file")
+            else:
+                # S475: an artifact publisher that is NOT EXECUTABLE, with no
+                # registered drainer, cannot deliver — so the run reports to
+                # file and SAYS WHICH BINARY, instead of queueing a row nobody
+                # can discharge. The render is still never discarded, which is
+                # this case's actual subject.
+                self.assertIn("REPORT DOWNGRADED to file", result.stderr)
+                self.assertIn("is not executable or not on PATH", result.stderr)
+                self.assertEqual(receipt["status"], "published")
+                self.assertEqual(receipt["destination"], "file")
+                self.assertEqual(receipt["downgradedFrom"], "artifact")
 
     def test_viewscreen_reuses_daemon_and_serves_latest_assets_and_archives(self):
         self.configure("viewscreen")
